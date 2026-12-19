@@ -462,6 +462,7 @@ struct CloudTopicBranch: View {
     }
 }
 struct CloudEntryView: View {
+    @ScaledMetric(relativeTo: .body) private var conceptBottomMargin: CGFloat = 68
     let entity: CloudEntity
     @Environment(CloudLibraryStore.self) private var library
     @State private var editing = false
@@ -514,6 +515,7 @@ struct CloudEntryView: View {
                 Section(suggestion.text("basis") == "generalKnowledge" ? "AI-inferred · Not externally verified" : "Suggested from note context") { Text(suggestion.text("suggestedName")); Text(suggestion.text("rationale")) }
             }
         }
+        .contentMargins(.bottom, saved.kind == "concept" ? conceptBottomMargin : nil, for: .scrollContent)
         .navigationTitle(saved.kind == "concept" ? saved.title : saved.kind.capitalized)
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
         .task { await library.refreshForNavigation() }
