@@ -6,6 +6,7 @@ import { DomainError, canonical, expected, hash, invalidate, jsonArray, jsonObje
 import { entities, entityLinks, entityVersions, fileCleanup, imports, jobs, learningEvents, operations, passages, pendingDecisions, recallMaterials, recallSessions, recallTargets, revisions, sources, subjects } from "./schema.js";
 import { z } from "zod";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
+import { invalidateObjectives } from "./objectives.js";
 
 const subjectDTO = (row: typeof subjects.$inferSelect): Subject => ({ id: row.id, name: row.name, version: row.version, revisionID: row.revisionId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 const editable: Record<EntityKind, Set<string>> = {
@@ -33,14 +34,37 @@ function references(record: LibraryEntity): { id: string; kind: EntityKind; fiel
   if (record.kind === "contribution") result.push({ id: stringValue(record.fields.entityID), kind: stringValue(record.fields.entityKind) as EntityKind, field: "entityID" });
   return result;
 }
-export async function validateGraph(tx: Transaction, userId: string, subjectId: string, records: LibraryEntity[]) {
+interface GraphEvidence {
+  readonly tx: Transaction;
+  readonly userId: string;
+  readonly subjectId: string;
+  readonly originals: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+const normalizedEvidence = (text: string) => text.normalize("NFKC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
+
+// The caller holds the subject lock while applying proposals and writing the
+// revision. Only the original passages are reusable. Every proposed graph must
+// still pass the reference, evidence, placement and cycle checks below.
+export async function loadGraphEvidence(tx: Transaction, userId: string, subjectId: string): Promise<GraphEvidence> {
+  const rows = await tx.select({ sourceId: passages.sourceId, id: passages.id, text: passages.text }).from(passages)
+    .innerJoin(sources, and(eq(sources.userId, passages.userId), eq(sources.subjectId, passages.subjectId), eq(sources.id, passages.sourceId)))
+    .where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectId), eq(sources.status, "ready")));
+  const originals = new Map<string, Map<string, string>>();
+  for (const row of rows) {
+    let segments = originals.get(row.sourceId);
+    if (!segments) {
+      segments = new Map();
+      originals.set(row.sourceId, segments);
+    }
+    segments.set(row.id, normalizedEvidence(row.text));
+  }
+  return { tx, userId, subjectId, originals };
+}
+export async function validateGraph(tx: Transaction, userId: string, subjectId: string, records: LibraryEntity[], evidenceIndex?: GraphEvidence) {
   const map = new Map(records.map(r => [r.id, r]));
   if (map.size !== records.length) throw new DomainError("INVALID_LIBRARY", "Duplicate library identities.");
-  const subjectSources = await tx.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectId)));
-  const ready = new Set(subjectSources.filter(s => s.status === "ready").map(s => s.id));
-  const sourcePassages = await tx.select().from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectId)));
-  const passageMap = new Map(sourcePassages.map(p => [p.sourceId + "/" + p.id, p.text]));
-  const normalize = (text: string) => text.normalize("NFKC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
+  const index = evidenceIndex ?? await loadGraphEvidence(tx, userId, subjectId);
+  if (index.tx !== tx || index.userId !== userId || index.subjectId !== subjectId) throw new DomainError("INVALID_EVIDENCE", "Source evidence is unavailable for this transaction.");
   for (const record of records) {
     if (record.subjectID !== subjectId) throw new DomainError("INVALID_LIBRARY", "A library entry belongs to another subject.");
     for (const ref of references(record)) {
@@ -51,8 +75,9 @@ export async function validateGraph(tx: Transaction, userId: string, subjectId: 
       const evidence = jsonArray(record.fields.evidence);
       if (evidence.length === 0) throw new DomainError("INVALID_EVIDENCE", "A library entry has no source evidence.");
       for (const raw of evidence) {
-        const e = jsonObject(raw), sourceID = stringValue(e.sourceID), quote = normalize(stringValue(e.quote));
-        if (!ready.has(sourceID) || !quote || !normalize(passageMap.get(sourceID + "/" + stringValue(e.segmentID)) ?? "").includes(quote)) throw new DomainError("INVALID_EVIDENCE", "An evidence quotation does not match the original source.");
+        const e = jsonObject(raw), quote = normalizedEvidence(stringValue(e.quote));
+        const original = index.originals.get(stringValue(e.sourceID))?.get(stringValue(e.segmentID));
+        if (!quote || !original?.includes(quote)) throw new DomainError("INVALID_EVIDENCE", "An evidence quotation does not match the original source.");
       }
     }
     if (record.kind === "connection" && (record.fields.fromConceptID === record.fields.toConceptID || jsonArray(record.fields.supportingFactIDs).length === 0)) throw new DomainError("INVALID_CONNECTION", "Connections require different endpoints and supporting facts.");
@@ -74,8 +99,8 @@ export async function validateGraph(tx: Transaction, userId: string, subjectId: 
   if (new Set(siblings).size !== siblings.length) throw new DomainError("INVALID_TOPIC", "Sibling topics must have distinct names.");
 }
 export async function writeRevision(tx: Transaction, userId: string, subject: typeof subjects.$inferSelect, operationID: string,
-  before: LibraryEntity[], after: LibraryEntity[], origin: string, title: string, undoesRevisionID: string | null = null) {
-  await validateGraph(tx, userId, subject.id, after);
+  before: LibraryEntity[], after: LibraryEntity[], origin: string, title: string, undoesRevisionID: string | null = null, evidenceIndex?: GraphEvidence) {
+  await validateGraph(tx, userId, subject.id, after, evidenceIndex);
   const old = new Map(before.map(r => [r.id, r])), next = new Map(after.map(r => [r.id, r]));
   const changes: EntityChange[] = [...new Set([...old.keys(), ...next.keys()])].sort().flatMap(id => {
     const a = old.get(id) ?? null, b = next.get(id) ?? null;
@@ -83,12 +108,20 @@ export async function writeRevision(tx: Transaction, userId: string, subject: ty
   });
   const revisionID = randomUUID(), manifest: Record<string, string> = {};
   const changedIDs = new Set(changes.map(c => (c.after ?? c.before)!.id));
+  const versions: (typeof entityVersions.$inferInsert)[] = [];
   for (const record of after) {
     const contentHash = hash(record); manifest[record.kind + "/" + record.id] = contentHash;
-    if (!changedIDs.has(record.id)) continue;
-    await tx.insert(entityVersions).values({ userId, hash: contentHash, payload: record }).onConflictDoNothing();
-    await tx.insert(entities).values({ userId, subjectId: subject.id, id: record.id, kind: record.kind, record })
-      .onConflictDoUpdate({ target: [entities.userId, entities.subjectId, entities.id], set: { record, updatedAt: new Date() } });
+    if (changedIDs.has(record.id)) versions.push({ userId, hash: contentHash, payload: record });
+  }
+  // Persist immutable versions and live rows in bounded batches before links.
+  // Graph validation guarantees a single upsert per identity in the revision.
+  const batchSize = 200;
+  for (let offset = 0; offset < versions.length; offset += batchSize) {
+    const batch = versions.slice(offset, offset + batchSize);
+    await tx.insert(entityVersions).values(batch).onConflictDoNothing();
+    await tx.insert(entities).values(batch.map(({ payload: record }) => ({ userId, subjectId: subject.id, id: record.id, kind: record.kind, record })))
+      .onConflictDoUpdate({ target: [entities.userId, entities.subjectId, entities.id],
+        set: { record: sql`excluded.${sql.identifier(entities.record.name)}`, updatedAt: new Date() } });
   }
   // Clear links first so physical placement removals cannot violate another record's FK.
   if (changedIDs.size) await tx.delete(entityLinks).where(and(eq(entityLinks.userId, userId), eq(entityLinks.subjectId, subject.id), inArray(entityLinks.fromId, [...changedIDs])));
@@ -109,6 +142,7 @@ export async function writeRevision(tx: Transaction, userId: string, subject: ty
   if (changedMaterial.size) await tx.update(recallMaterials).set({ status: "stale" }).where(and(eq(recallMaterials.userId, userId), eq(recallMaterials.subjectId, subject.id), inArray(recallMaterials.entityId, [...changedMaterial])));
   const retired = after.filter(r => r.isRetired && ["fact", "connection"].includes(r.kind)).map(r => r.id);
   if (retired.length) await tx.update(recallTargets).set({ retired: true, version: sql`${recallTargets.version}+1` }).where(and(eq(recallTargets.userId, userId), eq(recallTargets.subjectId, subject.id), inArray(recallTargets.materialId, retired)));
+  await invalidateObjectives(tx, userId, subject.id, revisionID, before, after, changes);
   await invalidate(tx, userId, "library", subject.id, version);
   return { revisionID, version };
 }
@@ -133,7 +167,7 @@ export class LibraryService {
       if ((suggestion.changedLibraryName === true || wordingIndex === null && jsonArray(record.fields.sourceIDs).length === 1) && record.fields.name === suggestion.suggestedName && typeof suggestion.previousName === "string") record.fields.name = suggestion.previousName;
       suggestion.status = "dismissed"; record.protectedFields = [...new Set([...record.protectedFields, "name"])];
       if (wordingIndex !== null) record.fields.wordings = wordings;
-      const top = jsonObject(record.fields.resolutionSuggestion);
+      const top = jsonObject(record.fields.resolutionSuggestion ?? {});
       if (top.status === "applied" && top.suggestedName === suggestion.suggestedName && top.previousName === suggestion.previousName) top.status = "dismissed";
       return writeRevision(tx, userId, subject, operationID, before, after, "edit", "Undid an AI suggestion");
     });

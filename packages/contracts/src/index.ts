@@ -36,11 +36,11 @@ export interface Revision extends RevisionSummary {
   undoJob: Pick<Job, "id" | "version" | "status" | "error" | "progress"> | null;
 }
 export interface EntityChange { before: LibraryEntity | null; after: LibraryEntity | null }
-export const jobKinds = ["extract", "import", "prepareRecall", "prepareCommit", "prepareUndo"] as const;
+export const jobKinds = ["extract", "import", "prepareRecall", "prepareCommit", "prepareUndo", "prepareObjectives"] as const;
 export type JobKind = typeof jobKinds[number];
 export type JobStatus = "queued" | "running" | "paused" | "blocked" | "failed" | "completed" | "cancelled";
 export interface Job {
-  id: string; subjectID: string; importID: string | null; sourceID: string | null; kind: JobKind; status: JobStatus;
+  id: string; subjectID: string; importID: string | null; sourceID: string | null; isRecheck: boolean; kind: JobKind; status: JobStatus;
   version: number; progress: JSONObject; error: string | null; createdAt: string; updatedAt: string;
   selection: AISelection | null;
 }
@@ -58,8 +58,28 @@ export interface ImportEntryChange {
   id: string; selected?: boolean | undefined; name?: string | undefined; fields?: JSONObject | undefined; acceptMerge?: boolean | undefined;
   resolutionAction?: "apply" | "undo" | "dismiss" | "restore" | undefined;
 }
+export interface ImportSaveRequest extends Mutation {
+  choices: Record<string, "current" | "incoming">;
+  expectedSubjectVersion: number | null;
+  decisionID?: string | null | undefined;
+  expectedSelection?: AISelection | undefined;
+}
 export interface ImportDraftSummary { id: string; subjectID: string; sourceID: string; version: number; status: string; updatedAt: string; sourceTitle: string; processing: boolean; jobStatus: JobStatus | null; activity: string }
 export interface PendingDecision { id: string; subjectID: string; importID: string | null; state: JSONObject; version: number }
+export const objectiveDimensions = ["comprehension", "explanation", "application", "analysis", "evaluation", "creation"] as const;
+export type ObjectiveDimension = typeof objectiveDimensions[number];
+export interface ObjectiveCriterion { id: string; meaning: string; evidence: Evidence[] }
+/** A curriculum capability. No grade, memory or learner state is implied by its existence. */
+export interface LearningObjective {
+  id: string; version: string; title: string; dimension: ObjectiveDimension;
+  teachingIntent: string; demonstrationForms: string[];
+  conceptID: string; conceptIDs: string[]; materialIDs: string[];
+  prerequisiteConceptIDs: string[]; criteria: ObjectiveCriterion[];
+}
+export interface SubjectObjectives {
+  subjectID: string; revisionID: string; objectives: LearningObjective[];
+  pendingConceptIDs: string[]; issueConceptIDs: string[];
+}
 export interface RecallSession { id: string; subjectID: string; version: number; finished: boolean; state: JSONObject; updatedAt: string }
 export interface RecallSessionSummary { completed: number; independent: number; supported: number; needsPractice: number; skipped: number; additionalRecalled: number }
 export interface RecallSessionPresentation {

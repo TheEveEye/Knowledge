@@ -1,0 +1,44 @@
+import type { AISelection, JSONObject, SourcePassage } from "@knowledge/contracts";
+import { DomainError, invalidate, requireValue } from "./core.js";
+import type { Transaction } from "./database.js";
+import { batchPlan, extractionProgress, sourceBatches } from "./import-batches.js";
+import { imports, jobs, type subjects } from "./schema.js";
+
+type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection };
+
+export function sameImportSelection(a: AISelection, b: AISelection) {
+  return a.funding === b.funding && a.connectionID?.toLowerCase() === b.connectionID?.toLowerCase()
+    && a.model === b.model && a.reasoning === b.reasoning;
+}
+
+/** Preserve the original operation fingerprint when a client has not requested objectives. */
+export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null): ImportSettings {
+  if (!objectiveSelection) return { selection };
+  if (!sameImportSelection(selection, objectiveSelection)) {
+    throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Use the same model, reasoning level and funding for the import and its learning objectives.");
+  }
+  return { selection, objectiveSelection };
+}
+
+export function initialExtraction(segments: SourcePassage[], previous: JSONObject = {}) {
+  const chunks = sourceBatches(segments);
+  if (!chunks.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable passages.");
+  const checkpoint = { ...previous, batchPlan: batchPlan(chunks) };
+  return { checkpoint, progress: extractionProgress(segments, chunks, checkpoint) };
+}
+
+/** The caller owns the subject lock. Only new uploads need a file-preparation step. */
+export async function enqueueImport(tx: Transaction, subject: typeof subjects.$inferSelect, sourceID: string,
+                                    settings: ImportSettings, segments?: SourcePassage[]) {
+  const { userId, id: subjectId, revisionId } = subject;
+  const { selection, objectiveSelection } = settings;
+  const initial = segments ? initialExtraction(segments) : { checkpoint: {}, progress: { stage: "preparingSource", completed: 0 } };
+  const draft = requireValue((await tx.insert(imports).values({ userId, subjectId, sourceId: sourceID,
+    baseRevisionId: revisionId, selection, aiConnectionId: selection.connectionID }).returning({ id: imports.id, version: imports.version }))[0]);
+  const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...objectiveSelection } : null };
+  if (!segments) input.sourceID = sourceID;
+  const job = requireValue((await tx.insert(jobs).values({ userId, subjectId, importId: draft.id, kind: "import", input, ...initial,
+    selection, aiConnectionId: selection.connectionID }).returning({ id: jobs.id }))[0]);
+  await invalidate(tx, userId, "imports", subjectId, draft.version);
+  return { importID: draft.id, jobID: job.id };
+}

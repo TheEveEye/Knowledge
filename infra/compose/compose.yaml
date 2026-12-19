@@ -114,6 +114,7 @@ services:
       AI_ENCRYPTION_KEY_FILE: /run/secrets/ai_encryption_key
       CHATGPT_SELF_HOSTED_ENABLED: ${CHATGPT_SELF_HOSTED_ENABLED:-true}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      IMPORT_AI_CONCURRENCY: ${IMPORT_AI_CONCURRENCY:-4}
       AI_API_DAILY_REQUEST_LIMIT: ${AI_API_DAILY_REQUEST_LIMIT:-0}
     secrets:
       - source: db_app_password

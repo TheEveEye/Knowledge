@@ -126,6 +126,18 @@ export class RecallService {
   async generate(job: ClaimedJob, signal: AbortSignal) {
     const subject = await ownedSubject(this.db, job.userId, job.subjectId), selection = requireValue(job.selection), records = await snapshot(this.db, job.userId, job.subjectId), units = this.units(records);
     const checkpoint = structuredClone(job.checkpoint), done: JSONObject = {};
+    // A cooperative yield continues this preparation pass. Do not retry
+    // terminal source issues or exhausted repairs each time a save arrives.
+    const continuation = jsonObject(checkpoint.recallYield ?? {});
+    delete checkpoint.recallYield;
+    if (continuation.revisionID && continuation.revisionID !== subject.revisionId) {
+      // Match the revision fence in install. Clear the marker so an explicit
+      // retry can start against the new revision and current model selection.
+      await this.queue.checkpoint(job, checkpoint, {});
+      throw new DomainError("MATERIAL_CHANGED", "The subject changed during preparation. Retry to use the latest saved material.", 409);
+    }
+    const resuming = continuation.revisionID === subject.revisionId && continuation.policy === designVersion;
+    const processed: JSONObject = resuming ? jsonObject(checkpoint.materials ?? {}) : {};
     const open = await this.db.select().from(recallSessions).where(and(eq(recallSessions.userId, job.userId), eq(recallSessions.subjectId, job.subjectId), eq(recallSessions.finished, false)));
     const reserved = new Set(open.flatMap(s => jsonArray(s.state.queue).slice(Number(s.state.index ?? 0))));
     const prepared = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId)));
@@ -143,7 +155,8 @@ export class RecallService {
     }
     for (const unit of units) {
       const saved = prepared.find(m => m.id === unit.materialID && m.signature === unit.signature);
-      if (saved && saved.bank.policyVersion === designVersion && ["ready", "context"].includes(saved.status) && job.input.regenerateMaterialID !== unit.materialID) done[unit.key] = unit.signature;
+      if (saved && saved.bank.policyVersion === designVersion && job.input.regenerateMaterialID !== unit.materialID
+        && (["ready", "context"].includes(saved.status) || saved.status !== "pending" && processed[unit.key] === unit.signature)) done[unit.key] = unit.signature;
       if (saved?.signature === unit.signature) unit.snapshot.learningPlan = saved.snapshot.learningPlan ?? null;
     }
     const sourcePassages = units.some(u => u.entity.kind === "connection") ? await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId))).orderBy(asc(passages.ordinal)) : [];
@@ -171,7 +184,8 @@ export class RecallService {
       const members = pending.filter(u => u.snapshot.conceptID === conceptID).sort((a,b) => a.key.localeCompare(b.key));
       for (let i = 0; i < members.length; i += 6) batches.push(members.slice(i, i + 6));
     }
-    let completed = 0;
+    let completed = resuming ? Number(continuation.completed ?? 0) : 0;
+    const total = completed + pending.length;
     const controller = new AbortController();
     signal = AbortSignal.any([signal, controller.signal]);
     const processBatch = async (sourceFocus: Unit[]) => {
@@ -281,17 +295,32 @@ export class RecallService {
         else issues[u.key] ??= "No verified focused question was produced after bounded repairs. Retry preparation.";
       }
       await this.install(job, subject.revisionId, bundle.filter(u => focusKeys.includes(u.key) || accepted.some(q => q.criteria.every(c => c.unitKey === u.key))), plans, accepted, issues, false, diagnostics.slice(-12));
-      completed += focus.length; checkpoint.materials = done; await this.queue.checkpoint(job, checkpoint, { stage: "preparingRecall", completed, total: pending.length });
+      completed += focus.length; checkpoint.materials = done; await this.queue.checkpoint(job, checkpoint, { stage: "preparingRecall", completed, total });
     };
     const concurrency = Math.min(16, batches.length);
     let cursor = 0, failure: unknown;
-    const workers = Array.from({ length: concurrency }, async () => {
-      try {
-        for (;;) { signal.throwIfAborted(); const batch = batches[cursor++]; if (!batch) return; await processBatch(batch); }
-      } catch (error) { failure ??= error; controller.abort(); throw error; }
-    });
-    await Promise.allSettled(workers);
-    if (failure) throw failure;
+    while (cursor < batches.length) {
+      let draining = false;
+      const workers = Array.from({ length: concurrency }, async () => {
+        try {
+          while (!draining && cursor < batches.length) {
+            signal.throwIfAborted();
+            await processBatch(batches[cursor++]!);
+            if (!draining && cursor < batches.length && await this.queue.foregroundWaiting()) draining = true;
+          }
+        } catch (error) { failure ??= error; controller.abort(); throw error; }
+      });
+      // All in-flight verification, installs and checkpoints must finish
+      // under this lease before it can return to the queue.
+      await Promise.allSettled(workers);
+      if (failure) throw failure;
+      signal.throwIfAborted();
+      if (cursor < batches.length) {
+        for (const batch of batches.slice(0, cursor)) for (const unit of batch) done[unit.key] = unit.signature;
+        if (await this.queue.yieldToForeground(job, { ...checkpoint, materials: done,
+          recallYield: { revisionID: subject.revisionId, policy: designVersion, completed } })) return;
+      }
+    }
     await this.queue.complete(job, async () => {});
   }
   private async verifyQuestion(job: ClaimedJob, focus: Unit[], question: Question, signal: AbortSignal, plans: JSONObject = {}) {

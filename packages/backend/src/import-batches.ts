@@ -39,22 +39,46 @@ export const batchPlan = (batches: SourceBatch[]): JSONValue[] => batches.map(ba
 export function extractionProgress(passages: SourcePassage[], batches: SourceBatch[], checkpoint: JSONObject, live: ReadonlyMap<number, JSONObject> = new Map()): JSONObject {
   const saved = jsonObject(checkpoint.batches ?? {}), completed = batches.filter(b => !!saved[String(b.index)]).length;
   const active = [...live.values()].filter(b => b.state === "active");
+  const flagged = new Set<string>(), substantive = new Set<string>(), citedByFact = new Set<string>();
+  const previews = batches.map(b => {
+    const current = live.get(b.index) ?? {}, accepted = saved[String(b.index)], data = jsonObject(accepted ?? {});
+    const counts = { concepts: 0, facts: 0, connections: 0 };
+    const concepts: JSONValue[] = [];
+    for (const raw of jsonArray(data.entries)) {
+      const entry = jsonObject(raw), record = jsonObject(entry.record), fields = jsonObject(record.fields);
+      if (record.kind === "concept") {
+        counts.concepts++;
+        if (concepts.length < 3) concepts.push({ id: record.id!, name: fields.name!,
+          segmentIDs: jsonArray(fields.evidence).map(e => jsonObject(e).segmentID ?? ""), checked: true, reviewReason: entry.reviewReason ?? null });
+      } else if (record.kind === "fact") counts.facts++;
+      else if (record.kind === "connection") counts.connections++;
+      if (entry.reviewReason || record.kind === "fact") {
+        for (const ref of jsonArray(fields.evidence)) {
+          const id = stringValue(jsonObject(ref).segmentID);
+          if (entry.reviewReason) flagged.add(id);
+          if (record.kind === "fact") citedByFact.add(id);
+        }
+      }
+    }
+    for (const raw of jsonArray(data.coverage)) {
+      const item = jsonObject(raw), id = stringValue(item.segmentID);
+      if (item.disposition === "uncertain") flagged.add(id);
+      if (item.contentKind === "substantive") substantive.add(id);
+    }
+    return { index: b.index, state: accepted ? "checked" : current.state ?? "queued", location: batchLocation(b),
+      activity: current.activity ?? "waiting", attempt: current.attempt ?? 1, error: current.error ?? null,
+      counts, concepts: accepted ? concepts : jsonArray(current.previewConcepts) };
+  });
+  // Match source review across all accepted batches. A context quote can cite
+  // a neighboring batch, so count each warning on the passage's owner once.
+  for (const id of substantive) if (!citedByFact.has(id)) flagged.add(id);
   return {
     stage: "extracting", activity: active.some(b => b.activity === "receiving") ? "receiving" : active.length ? "processing" : completed ? "saved" : "waiting",
     receivedCharacters: [...live.values()].reduce((sum, b) => sum + (typeof b.receivedCharacters === "number" ? b.receivedCharacters : 0), 0),
     completed, total: batches.length, extractionCompleted: completed, extractionTotal: batches.length, lastActivityAt: new Date().toISOString(),
     sourceSections: sourceSections(passages, batches),
-    batches: batches.map(b => {
-      const current = live.get(b.index) ?? {};
-      const entries = jsonArray(jsonObject(saved[String(b.index)] ?? {}).entries).map(jsonObject), records = entries.map(e => jsonObject(e.record));
-      return { index: b.index, state: saved[String(b.index)] ? "checked" : current.state ?? "queued", location: batchLocation(b),
-        activity: current.activity ?? "waiting", attempt: current.attempt ?? 1, error: current.error ?? null,
-        counts: { concepts: records.filter(r => r.kind === "concept").length, facts: records.filter(r => r.kind === "fact").length, connections: records.filter(r => r.kind === "connection").length },
-        concepts: saved[String(b.index)] ? entries.filter(e => jsonObject(e.record).kind === "concept").slice(0, 3).map(e => {
-          const record = jsonObject(e.record), fields = jsonObject(record.fields);
-          return { id: record.id!, name: fields.name!, segmentIDs: jsonArray(fields.evidence).map(e => jsonObject(e).segmentID ?? ""), checked: true, reviewReason: e.reviewReason ?? null };
-        }) : jsonArray(current.previewConcepts) };
-    }),
+    batches: batches.map((batch, index) => ({ ...previews[index]!,
+      reviewSegmentIDs: batch.required.filter(p => flagged.has(p.id)).map(p => p.id) })),
   };
 }
 
