@@ -8,13 +8,13 @@ A verified Knowledge email/password account is required. Existing registration, 
 
 The permanent Knowledge user UUID owns subjects, source documents, saved concepts/facts/connections, organization, import drafts, history, Recall questions, sessions, answers, memory state, and model preferences. AI connections are separate permissions. Changing a ChatGPT connection does not change Knowledge ownership.
 
-`KnowledgeApp` opens `CloudAuthenticationRootView`. After Knowledge authentication, `CloudLibraryStore` creates an account-scoped cache directory under `Library/Caches/KnowledgeCloud-v1/<origin-hash>/<user-UUID>/` for pending-operation metadata and downloaded source files. Confirmed display snapshots stay in memory; the app does not create or open a SwiftData container. Obsolete account cache database files are removed with the account directory on sign-out. The old shared library is never opened, converted, or uploaded. Existing development content is intentionally abandoned; existing server accounts remain intact.
+`KnowledgeApp` opens `CloudAuthenticationRootView`. After authentication the cloud store keeps replaceable source downloads under `Library/Caches/KnowledgeCloud-v1/<origin-hash>/<user-UUID>/`. Pending command IDs and fingerprints live in the corresponding backup-excluded Application Support directory. Existing command journals move there on first use. Confirmed display snapshots stay in memory. There is no SwiftData container or offline study library.
 
 Library content becomes available only after a successful server refresh. The client refreshes on sign-in, foregrounding, subject navigation, confirmed changes, and SSE invalidation. SSE reconnects trigger authoritative refetches. A connection failure covers library views and library sheets with retry UI, preserving unsent form input underneath. There is no offline library mode or offline mutation queue.
 
 Library setup uses one `/api/v1/library` request for subjects, draft summaries, preferences, and AI connection metadata. Opening a subject uses one `/api/v1/subjects/:subjectID/snapshot` request for its entries, sources, imports, jobs, decisions, and Recall dashboard. The server reads the subject snapshot in a read-only repeatable-read transaction, so the client does not page through entries or issue a separate version-check request. Recall question banks and source files remain on-demand reads. Existing paginated collection endpoints remain available for other clients.
 
-Subject navigation includes import metadata only. An open import review requests its own unsaved draft with `?importID=...` so server refreshes continue to update that editor; other drafts stay unloaded. Saved imports never include their historical draft body, and worker checkpoints are excluded from import responses and subject snapshot SQL projections. Job reads also project display fields instead of loading worker inputs and checkpoints.
+Subject navigation includes import metadata only. An open review requests its own unsaved draft with `?importID=...`. `knownDraftVersion` allows the server to omit an unchanged draft body while still sending fresh settings and job state. Saved imports and private worker checkpoints stay out of navigation responses. Progress events update active jobs through `/api/v1/jobs/progress`.
 
 Navigation snapshots exclude internal contribution records. A caller with confirmed entries sends `knownRevisionID`; when it matches the server revision, the response returns `entries: null` with fresh metadata. iOS reuses entries only after matching both subject and revision IDs. Healthy navigation reuses snapshots until invalidation; there is no speculative subject prefetch. Foreground/reconnect and explicit refresh still perform authoritative reads.
 
@@ -22,9 +22,9 @@ Recall home fetches its dashboard and session summaries without loading banks. C
 
 Background suspension cancels foreground reads and the event stream silently. Only the current foreground connection may report a connection failure; cancelled or superseded work cannot replace a resumed library with an error. Brief inactive transitions retain the existing connection, and an explicit connection retry shows progress in its button.
 
-Changes use asynchronous `/api/v1` commands and appear saved only after server confirmation. Forms retain their starting resource version, so a refresh cannot silently turn stale input into an overwrite. Uncertain mutations retain operation IDs in account-scoped cache metadata; retries reuse the same ID. Raw uploads use a content fingerprint. The metadata stores no request bodies or provider credentials.
+Changes use asynchronous `/api/v1` commands and appear saved only after server confirmation. Forms retain their starting resource version. A retry of an uncertain mutation uses the same operation ID. The journal stores fingerprints and UUIDs without note bodies or provider credentials.
 
-Sign-out cancels URLSession requests and event streams, clears displayed account state and session-only chats, and deletes the account cache directory. Closed clients reject late responses. Server jobs continue across app termination and Knowledge sign-out; Pause, Cancel, and provider disconnection are separate controls.
+Sign-out cancels URLSession requests and event streams, clears displayed account state and session-only chats, and deletes the account’s cache and command journal. Closed clients reject late responses. Server jobs continue across app termination and Knowledge sign-out. Pause, Cancel and provider disconnection remain separate controls.
 
 ## Native flows
 
@@ -34,9 +34,13 @@ The cloud client reuses the native account sheet, floating subject/import chat, 
 
 The library uses a navigation split view with subjects, topics, concepts, facts, connections, evidence, source reading, history, and subject settings. Wording and placement changes are versioned server commands. Manual wording is protected from later import proposals. Import and undo conflicts present explicit current/proposed choices.
 
-PDF, TXT, Markdown, and pasted text are uploaded to the server. Canonical extraction runs on the worker; the iOS client does not extract or execute imports locally. Limits are 25 MiB and 300,000 characters. Source passages preserve page references, and original files are downloaded separately through authenticated requests into the account cache.
+PDF, TXT, Markdown and pasted text use one binary upload and import command. The worker handles passage preparation and extraction even if the app closes after acknowledgement. Limits remain 25 MiB and 300,000 characters. The new app requires the API and worker with [migration 0009](../api/drizzle/0009_import_results_and_objectives.sql).
 
-Import review supports selection dependencies, concept identity merges, naming suggestions with apply/undo, source evidence, coverage warnings, progress, pause/retry, saving, and draft deletion. Import chat has bounded tools for reading source passages and reversible draft selection, naming, and placement changes. It cannot save or delete the draft or change saved library content. Chat conversations remain session-only.
+The progress screen lets students inspect checked sections, original passages, quotations and qualifications before the entire draft is ready. These sections remain read-only during processing. Streamed names can still change. Retry resumes an interrupted or cancelled initial import. Cancelling a source recheck restores the prior review.
+
+Import review supports manual selections, identity matches, naming suggestions, source evidence and passage warnings. The editor serializes manual edits and acknowledgements. A pending Save keeps editing disabled. A changed decision can return the draft to review with affected entries and the previous and current merge targets. Conflict choices refer to the displayed values and versions. Import chat can read passages and propose reversible draft edits. Saving and discarding remain manual actions.
+
+The new import form offers **Prepare learning objectives**. It starts on for ChatGPT and off for API funding. Automatic preparation uses the import’s settings. Changing them on retry clears the previous authorization. The concept map opens from a subject or concept and displays saved relationships immediately. Verified objectives add success criteria, evidence and suggested prerequisites as they become available. Manual preparation uses the preparation settings and can prioritize the selected topic. Opening the map does not start a provider request.
 
 Reopening an import review attaches its account-scoped in-memory editor before awaiting navigation refresh. While connected, review navigation reuses a confirmed subject snapshot with a matching subject version and invalidation epoch; mutations, server invalidations, and reconnects still require fresh server reads. This reuse lasts only for the current account session and does not enable offline access.
 
@@ -64,7 +68,7 @@ Personal self-hosted ChatGPT authorization starts locally and explicitly transfe
 
 API-funded Recall assessment and optional extra-credit verification request Fast mode (`service_tier: "fast"`), which uses premium API pricing. The backend logs the service tier returned by OpenAI so a fallback to Standard is visible. ChatGPT-funded requests, imports, preparation, chat, and explanations keep their existing service tier. Grading model and reasoning settings are unchanged.
 
-Import extraction, Recall preparation, assessment, and scheduling execute on the server. The iOS app retains the native presentation and draft editing code; the former device execution, persistence, and request queue implementations have been removed. Presentation preferences remain local.
+Import extraction, objective preparation, Recall preparation, assessment and scheduling execute on the server. The iOS app retains native presentation, review controls and local presentation preferences.
 
 Recall and topic presentation models contain only values consumed by the native UI; the cloud adapters map server responses into them. Preparation metadata, grading details, and scheduling state remain server-owned. `RecallInput` retains its wire fields and equality checks so a changed question cannot silently reuse an incompatible unsent answer.
 
