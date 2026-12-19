@@ -17,10 +17,20 @@ import Foundation
         result.completed = summary.value("completed").int; result.independent = summary.value("independent").int
         result.supported = summary.value("supported").int; result.needsPractice = summary.value("needsPractice").int
         result.skipped = summary.value("skipped").int; result.additionalRecalled = summary.value("additionalRecalled").int
-        result.lastReviewEventID = UUID(uuidString: raw.text("lastEventID"))
+        let episode = raw.value("episode")
+        let preservesAnswer = session.value("finished").flag && raw.text("mode") != "voice" &&
+            (episode.value("assessmentPending").flag || !episode.value("turns").array.isEmpty || episode.value("draft") != .null)
+        if !preservesAnswer { result.lastReviewEventID = UUID(uuidString: raw.text("lastEventID")) }
         guard !session.value("finished").flag, value.value("question") != .null else { return result }
-        let episode = raw.value("episode"), wireQuestion = value.value("question")
+        let wireQuestion = value.value("question")
         guard let targetID = UUID(uuidString: episode.text("targetID")) else { throw KnowledgeAccountError.invalidResponse }
+        // An integrated question may advance several targets. Use the actual
+        // queue slot, including the server-provided index for a preloaded episode.
+        let queue = raw.value("queue").array
+        if case .number(let offset) = raw.value("index"), let index = Int(exactly: offset),
+           queue.indices.contains(index), UUID(uuidString: queue[index].string ?? "") == targetID {
+            result.targetPosition = (index + 1, queue.count)
+        }
         let question = try question(wireQuestion, targetID: targetID.uuidString.lowercased(), library: library)
         var current = RecallEpisode(targetID: targetID, question: question, isRelearning: episode.value("isRelearning").flag)
         let assessments = episode.value("assessments").array, turns = episode.value("turns").array

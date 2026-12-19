@@ -31,6 +31,29 @@ import SwiftUI
     private var version: Int { presentation.value("session").value("version").int }
     private var prefix: String { "/api/v1/recall/sessions/" + sessionID }
     var sessionIssue: String? { presentation.value("issue").value("message").string }
+    var unavailableFinishVersion: Int? {
+        guard !closed, sessionIssue != nil, version > 0, !presentation.value("session").value("finished").flag else { return nil }
+        switch pending {
+        case nil, .command("/finish", _): return version
+        default: return nil
+        }
+    }
+
+    func finishUnavailableSession(expectedVersion: Int) {
+        guard !isRequesting, unavailableFinishVersion == expectedVersion, library.ready, library.isForeground else { return }
+        if let pending { start(pending) } else { finishSession() }
+    }
+
+    var canReloadUnavailableSession: Bool {
+        if case .refresh = pending { return true }
+        return false
+    }
+
+    func reloadUnavailableSession() {
+        guard sessionIssue != nil, !isRequesting, canReloadUnavailableSession else { return }
+        start(.refresh)
+    }
+
     var requestLabel: String {
         switch pending {
         case .answer: "Saving your answer…"
@@ -42,7 +65,15 @@ import SwiftUI
         }
     }
     var canRetryRequest: Bool { pending != nil }
+    var retryLabel: String {
+        switch pending {
+        case .refresh: "Reload session"
+        case .assessment, .answer, nil: sessionUsesAPI ? "Retry with API" : "Retry"
+        default: "Retry"
+        }
+    }
     var requestAction: String? { commandPath }
+    private var sessionUsesAPI: Bool { presentation.value("session").value("state").value("selection").text("funding") == "api" }
     var canEditPendingAnswer: Bool { state.episode?.phase == "awaiting" && state.episode?.pendingOperation == "assess" && presentation.value("session").value("state").value("episode").value("assessmentPending").flag }
 
     func refresh(duringRequest: Bool = false) async throws {
@@ -50,8 +81,13 @@ import SwiftUI
         guard duringRequest || !isRequesting else { return }
         // An unconfirmed advance must retain both its preview and retry command.
         if !duringRequest, isPresentingPreloadedQuestion, pending != nil { return }
+        guard let id = UUID(uuidString: sessionID) else { throw KnowledgeAccountError.invalidResponse }
         let run = generation
         let value = try await library.client.json(prefix)
+        try Task.checkCancellation()
+        guard !closed, generation == run else { throw CancellationError() }
+        let session = value.value("session")
+        guard UUID(uuidString: session.text("id")) == id else { throw KnowledgeAccountError.invalidResponse }
         try await applyPresentation(value, run: run)
     }
     private func applyPresentation(_ value: CloudJSON, run: UUID) async throws {
@@ -279,13 +315,35 @@ struct CloudRecallSessionScreen: View {
     var isHistory = false
     @Environment(CloudLibraryStore.self) private var library
     @State private var controller: CloudRecallController?
+    @State private var finishVersion: Int?
     @State private var error: String?
     var body: some View {
         Group {
             if let controller, let issue = controller.sessionIssue {
                 ContentUnavailableView { Label("Session unavailable", systemImage: "exclamationmark.bubble") }
-                description: { Text(issue) }
-                actions: { Button { controller.finishSession() } label: { HStack { if controller.isRequesting { ProgressView() }; Text("Finish session") } }.disabled(controller.isRequesting) }
+                description: {
+                    Text(issue)
+                    if let error = controller.error, error != issue { Text(error) }
+                }
+                actions: {
+                    if controller.canReloadUnavailableSession {
+                        Button { controller.reloadUnavailableSession() } label: {
+                            HStack {
+                                if controller.isRequesting { ProgressView(); Text(controller.requestLabel) }
+                                else { Text("Reload session") }
+                            }
+                        }.disabled(controller.isRequesting)
+                    }
+                    if let version = controller.unavailableFinishVersion {
+                        Button { finishVersion = version } label: {
+                            HStack {
+                                if controller.isRequesting && controller.requestAction == "/finish" {
+                                    ProgressView(); Text("Finishing session…")
+                                } else { Text("Finish session") }
+                            }
+                        }.disabled(controller.isRequesting)
+                    }
+                }
             }
             else if let controller { RecallSessionContent(controller: controller, isHistory: isHistory) }
             else if let error { ContentUnavailableView("Session unavailable", systemImage: "exclamationmark.bubble", description: Text(error)) }
@@ -293,6 +351,12 @@ struct CloudRecallSessionScreen: View {
         }
         .navigationTitle(isHistory ? "Session summary" : "Recall")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Finish this session?", isPresented: Binding(get: { finishVersion != nil }, set: { if !$0 { finishVersion = nil } }), presenting: finishVersion) { version in
+            Button("Finish session", role: .destructive) { controller?.finishUnavailableSession(expectedVersion: version) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Finishing ends this session and keeps saved answers and completed results. Unfinished answers won’t be graded.")
+        }
         .task(id: library.invalidationID(for: library.activeSubjectID)) {
             do {
                 let current = library.recallController(for: sessionID)

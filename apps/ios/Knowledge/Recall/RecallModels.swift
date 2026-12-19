@@ -111,6 +111,7 @@ nonisolated struct RecallEpisode: Sendable {
 
 nonisolated struct RecallSessionState: Sendable {
     var episode: RecallEpisode?
+    var targetPosition: (current: Int, total: Int)?
     var completed = 0
     var independent = 0
     var supported = 0

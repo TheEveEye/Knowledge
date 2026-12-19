@@ -113,11 +113,11 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
                         Button { controller.reloadSession() } label: { HStack { if controller.isRequesting { ProgressView() }; Text("Discard draft and reload") } }.disabled(controller.isRequesting)
                     }
                     if controller.usageLimited { Link("Manage ChatGPT usage", destination: ChatGPTAccountLinks.usage) }
-                    if controller.canRetryRequest {
+                    if controller.canRetryRequest && !controller.canEditPendingAnswer {
                         Button { controller.retry() } label: {
                             HStack {
                                 if controller.isRequesting { ProgressView(); Text(controller.requestLabel) }
-                                else { Label("Retry", systemImage: "arrow.clockwise") }
+                                else { Label(controller.retryLabel, systemImage: "arrow.clockwise") }
                             }
                         }.disabled(controller.isRequesting)
                     }
@@ -211,7 +211,9 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
     @ViewBuilder private func questionSections(_ episode: RecallEpisode) -> some View {
         Section {
             HStack {
-                Text("Question \(controller.state.completed + 1)").font(.subheadline).foregroundStyle(.secondary)
+                if let position = controller.state.targetPosition {
+                    Text("Target \(position.current) of \(position.total)").font(.subheadline).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if episode.isRelearning { Text("Revisit").font(.caption).foregroundStyle(.secondary) }
             }
@@ -318,8 +320,10 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
         HStack(spacing: 16) {
             Button { controller.retry() } label: {
                 HStack {
-                    if controller.isRequesting { ProgressView() }
-                    Text(controller.isRequesting ? "Checking" : "Retry")
+                    if controller.isRequesting {
+                        ProgressView()
+                        Text(controller.requestLabel)
+                    } else { Text(controller.retryLabel) }
                 }
                 .frame(maxWidth: .infinity, minHeight: 32)
             }

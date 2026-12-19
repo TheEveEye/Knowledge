@@ -163,6 +163,7 @@ import Observation
         let editor = try CloudImportEditor(importID: id, library: self); importEditors[id] = editor; return editor
     }
     func recallController(for id: String) -> CloudRecallController {
+        let id = id.lowercased()
         if let controller = recallControllers[id] { return controller }
         let controller = CloudRecallController(sessionID: id, library: self); recallControllers[id] = controller; return controller
     }

@@ -9,6 +9,7 @@ import Observation
     var canEditPendingAnswer: Bool { get }
     var hasStaleInput: Bool { get }
     var requestLabel: String { get }
+    var retryLabel: String { get }
     var requestAction: String? { get }
     var canRetryRequest: Bool { get }
     var isPresentingPreloadedQuestion: Bool { get }
