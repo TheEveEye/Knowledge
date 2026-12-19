@@ -53,6 +53,7 @@ nonisolated struct DraftConcept: Sendable, Identifiable {
     var mergeTargetID: UUID? = nil
     var mergeReason: String? = nil
     var acceptMerge: Bool = false
+    var mergeDecisionLocked = false
     var resolutionSuggestion: ConceptResolutionSuggestion? = nil
     var isUserEdited: Bool { original != ConceptWording(name: name, aliases: aliases, explanation: explanation) }
 }

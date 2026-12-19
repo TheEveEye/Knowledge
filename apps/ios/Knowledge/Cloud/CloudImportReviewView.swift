@@ -8,8 +8,9 @@ struct CloudImportReviewView: View {
     @State private var error: String?
     @State private var saving = false
     @State private var pendingSaveJobID: String?
-    @State private var rechecking = false
-    @State private var showsChanges = false
+    @State private var requestingRecheck = false
+    @State private var pendingRecheckVersion: Int?
+    @State private var reviewDecision: CloudImportDecision?
     @State private var evidence: EvidencePresentation?
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
     private var sourceTitle: String {
@@ -17,10 +18,36 @@ struct CloudImportReviewView: View {
             ?? library.allDrafts.first { $0.text("id") == importID }?.value("sourceTitle").string ?? "Notes"
     }
     private var job: CloudJSON? { library.currentJob(importID: importID) }
+    private var rechecking: Bool {
+        requestingRecheck || (pendingRecheckVersion ?? 0) > draft.value("version").int
+    }
+    private var acknowledging: Bool { editor?.acknowledging == true }
+    private var hasPendingSave: Bool {
+        CloudImportDecision.hasPendingSave(library, importID: importID)
+    }
+    private var changingJob: Bool {
+        guard let job else { return false }
+        return library.busyActions.contains("import-control-" + job.text("id"))
+    }
+    private var reviewVersion: Int? {
+        guard draft.text("status") == "review", draft.value("draft") != .null else { return nil }
+        return draft.value("version").int
+    }
+    private var saveAcknowledged: Bool {
+        guard let pendingSaveJobID else { return false }
+        return draft.text("status") == "saved" || library.jobs.contains { $0.text("id") == pendingSaveJobID }
+    }
+    private var currentDecision: CloudImportDecision? {
+        guard let editor, !committing, !rechecking else { return nil }
+        return CloudImportDecision(library: library, editor: editor)
+    }
     private var committing: Bool {
         saving || pendingSaveJobID != nil || library.jobs.contains {
             $0.text("importID") == importID && $0.text("kind") == "prepareCommit" && ["queued", "running"].contains($0.text("status"))
         }
+    }
+    private var canShowChat: Bool {
+        draft.text("status") != "saved" && !committing && !hasPendingSave && !rechecking && !acknowledging
     }
     var body: some View {
         Group {
@@ -29,8 +56,16 @@ struct CloudImportReviewView: View {
             } else if draft.text("status") == "review", let editor {
                 List {
                     if let job, ["failed", "blocked", "paused"].contains(job.text("status")) { Section { CloudJobRow(job: job) } }
-                    if library.decisions.contains(where: { $0.text("importID") == importID }) { Section { Button("Review changes") { showsChanges = true } } }
-                    CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking, evidence: $evidence).disabled(committing || rechecking || editor.chatEditing)
+                    if let decision = currentDecision {
+                        Section {
+                            Button("Review changes") {
+                                if decision == currentDecision { reviewDecision = decision }
+                            }
+                        }
+                    }
+                    CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
+                                              canRecheck: !hasPendingSave && !editor.requiresReview, evidence: $evidence)
+                        .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
                     if let message = editor.error ?? error {
                         Section {
                             InlineErrorMessage(message: message)
@@ -44,14 +79,15 @@ struct CloudImportReviewView: View {
                                 Button("Reload saved draft") { do { try editor.reloadSaved() } catch { self.error = error.localizedDescription } }
                             } else {
                                 Button { Task { do { try await editor.flush() } catch is CancellationError { } catch { self.error = error.localizedDescription } } } label: {
-                                    ActionProgressLabel(title: "Retry saving changes", isBusy: editor.saving)
-                                }.disabled(editor.saving)
+                                    ActionProgressLabel(title: "Retry saving changes", isBusy: editor.saving && !acknowledging)
+                                }.disabled(editor.saving || committing || hasPendingSave || rechecking)
                             }
                         }
                     }
                 }
+                .disabled(acknowledging)
             } else if let job {
-                ImportProgressView(progress: CloudImportProgress.make(job), model: job.value("selection").text("model"), title: sourceTitle,
+                ImportProgressView(progress: CloudImportProgress.make(job), model: library.aiSelectionSummary(job.value("selection")), importID: importID, title: sourceTitle,
                     isRunning: ["queued", "running"].contains(job.text("status")), error: job.value("error").string, serverStatus: job.text("status"))
                     .toolbar { ToolbarItem(placement: .primaryAction) { CloudImportJobControls(job: job) } }
             } else if let error {
@@ -61,34 +97,44 @@ struct CloudImportReviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(draft.text("status") == "review" ? "Review import" : "Import")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaPadding(.bottom, draft.text("status") == "saved" ? 0 : 68)
+        .safeAreaPadding(.bottom, canShowChat || acknowledging ? 68 : 0)
         .scrollDismissesKeyboard(.interactively)
         .anchorPreference(key: ImportChatPlacementKey.self, value: .bounds) { bounds in
-            guard draft.text("status") != "saved", let id = UUID(uuidString: importID) else { return nil }
+            guard canShowChat, let id = UUID(uuidString: importID) else { return nil }
             return .init(jobID: id, bounds: bounds)
         }
-        .preference(key: ImportChatJobKey.self, value: draft.text("status") == "saved" ? nil : UUID(uuidString: importID))
+        .preference(key: ImportChatJobKey.self, value: canShowChat ? UUID(uuidString: importID) : nil)
         .toolbar {
             if draft.text("status") == "saved" {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
                 }
-            } else {
+            } else if draft != .null {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ImportDraftActionsMenu(onDiscard: discard, isDiscarding: library.busyActions.contains("deleteDraft-" + importID)).disabled(committing || rechecking || editor?.chatEditing == true || library.busyActions.contains("deleteDraft-" + importID))
+                    ImportDraftActionsMenu(onDiscard: discard, isDiscarding: library.busyActions.contains("deleteDraft-" + importID))
+                        .disabled(committing || rechecking || acknowledging || changingJob || editor?.chatEditing == true || library.busyActions.contains("deleteDraft-" + importID))
                 }
             }
             if draft.text("status") == "review" {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: save) {
                         ActionProgressLabel(title: "Save", systemImage: "checkmark", isBusy: committing, style: .toolbar).labelStyle(.iconOnly)
-                    }.accessibilityLabel("Save").buttonStyle(.borderedProminent).disabled(committing || rechecking || editor == nil || editor?.requiresReview == true || editor?.chatEditing == true)
+                    }.accessibilityLabel("Save").buttonStyle(.borderedProminent)
+                        .disabled(committing || hasPendingSave || rechecking || acknowledging || editor == nil || editor?.requiresReview == true || editor?.chatEditing == true)
                 }
             }
         }
         .task(id: importID) {
             library.beginImportReview(importID)
             loadEditor()
+            let justUploaded = draft == .null && job == nil && !library.allDrafts.contains { $0.text("id") == importID }
+            if justUploaded || reviewVersion != nil || draft.text("status") == "processing" {
+                // A new upload needs the job and source. A warm review can
+                // revalidate its confirmed draft with the same snapshot read.
+                await library.refreshForNavigation(reuseConfirmedSnapshot: true)
+                guard !Task.isCancelled else { return }
+                if draft != .null, draft.text("status") != "review" || reviewVersion != nil { loadEditor(); return }
+            }
             do {
                 try await library.loadDraft(importID)
                 error = nil
@@ -99,17 +145,20 @@ struct CloudImportReviewView: View {
             await library.refreshForNavigation(reuseConfirmedSnapshot: true)
             loadEditor()
         }
-        .onChange(of: library.drafts) { loadEditor(); reconcileSaveJob() }
-        .onChange(of: library.jobs) { reconcileSaveJob() }
+        .onChange(of: reviewVersion) { loadEditor() }
+        .onChange(of: saveAcknowledged) { if saveAcknowledged { pendingSaveJobID = nil } }
         .onDisappear {
             library.endImportReview(importID)
             guard let editor, editor.dirty else { return }
             Task { do { try await editor.flush() } catch is CancellationError { } catch { editor.error = error.localizedDescription } }
         }
-        .sheet(isPresented: $showsChanges) { CloudImportChangesView(importID: importID) }
+        .sheet(item: $reviewDecision) { decision in
+            if let editor { CloudImportChangesView(editor: editor, decision: decision, onSaved: finishSave) }
+        }
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
     }
     private func discard() {
+        guard !acknowledging else { return }
         library.discardDraft(importID, version: draft.value("version")) {
             editor?.close()
             dismiss()
@@ -120,35 +169,57 @@ struct CloudImportReviewView: View {
         do { if editor == nil { editor = try library.importEditor(for: importID) }; try editor?.synchronize() }
         catch { self.error = error.localizedDescription }
     }
-    private func reconcileSaveJob() {
-        guard let pendingSaveJobID else { return }
-        if draft.text("status") == "saved" || library.jobs.contains(where: { $0.text("id") == pendingSaveJobID }) {
-            self.pendingSaveJobID = nil
-        }
-    }
     private func save() {
-        guard let editor, !committing, !rechecking, !editor.chatEditing else { return }; saving = true; error = nil
+        guard let editor, !committing, !rechecking, !acknowledging, !editor.chatEditing, !editor.requiresReview,
+              !CloudImportDecision.hasPendingSave(library, importID: importID) else { return }
+        if let currentDecision { reviewDecision = currentDecision; return }
+        let selection = draft.value("selection")
+        saving = true; error = nil
         Task {
             defer { saving = false }
             do {
                 try await editor.flush()
-                let decision = library.decisions.first { $0.text("importID") == importID }?.value("state")
-                let result = try await library.mutate("/api/v1/imports/\(importID)/save", fields: ["expectedVersion": .number(editor.version), "expectedSubjectVersion": decision?.value("subjectVersion") ?? .null, "choices": .object([:])])
-                // The command queues work; a superseded refresh may return before that job is displayed.
-                pendingSaveJobID = result.value("jobID").string
-                reconcileSaveJob()
-                library.scheduleRefresh()
+                guard !editor.dirty, !editor.saving, !acknowledging, !editor.chatEditing, !editor.requiresReview,
+                      draft.text("status") == "review", draft.value("selection") == selection,
+                      !CloudImportDecision.hasPendingSave(library, importID: importID) else {
+                    throw CloudFailure(code: "VERSION_CONFLICT", message: "This import changed. Review it before saving.")
+                }
+                if let decision = CloudImportDecision(library: library, editor: editor) {
+                    reviewDecision = decision
+                    return
+                }
+                // A previous decision is invalid after edits. Ask for new choices
+                // against the acknowledged editor version, without reusing any.
+                let result = try await library.mutate("/api/v1/imports/\(importID)/save", fields: [
+                    "expectedVersion": .number(editor.version), "expectedSubjectVersion": .null,
+                    "expectedSelection": selection, "choices": .object([:])
+                ])
+                finishSave(result)
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }
     }
-    private func recheck() {
-        guard let editor, !committing, !rechecking, !editor.chatEditing else { return }; rechecking = true; error = nil
+    private func finishSave(_ result: CloudJSON) {
+        // A superseded refresh may return before the queued job is displayed.
+        pendingSaveJobID = result.value("jobID").string
+        if saveAcknowledged { pendingSaveJobID = nil }
+        library.scheduleRefresh()
+    }
+    private func recheck(using selection: CloudJSON) {
+        guard let editor, !committing, !hasPendingSave, !rechecking, !acknowledging, !editor.chatEditing, !editor.requiresReview else { return }
+        requestingRecheck = true; error = nil
         Task {
-            defer { rechecking = false }
+            defer { requestingRecheck = false }
             do {
                 try await editor.flush()
-                _ = try await library.mutate("/api/v1/imports/\(importID)/recheck", fields: ["expectedVersion": .number(editor.version), "selection": library.selection(for: "import").json])
+                guard !editor.dirty, !editor.saving, !acknowledging, !editor.requiresReview, !editor.chatEditing, !hasPendingSave,
+                      draft.text("status") == "review", selection != .null, selection == draft.value("selection") else {
+                    throw CloudFailure(code: "VERSION_CONFLICT", message: "The draft or its AI settings changed. Review them before rechecking.")
+                }
+                let result = try await library.mutate("/api/v1/imports/\(importID)/recheck", fields: [
+                    "expectedVersion": .number(editor.version), "selection": selection, "expectedSelection": selection
+                ])
+                pendingRecheckVersion = result.value("version").int
                 library.scheduleRefresh()
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
@@ -159,46 +230,151 @@ struct CloudImportReviewView: View {
 private struct CloudImportJobControls: View {
     let job: CloudJSON
     @Environment(CloudLibraryStore.self) private var library
+    private var running: Bool { ["queued", "running"].contains(job.text("status")) }
+    private var title: String { running ? "Pause" : job.text("status") == "paused" ? "Resume" : "Retry" }
     var body: some View {
-        CloudActionButton(["queued", "running"].contains(job.text("status")) ? "Pause" : "Resume", key: "import-control-" + job.text("id"), systemImage: ["queued", "running"].contains(job.text("status")) ? "pause" : "play", toolbarProgress: true) {
-            try await library.controlJob(job.text("id"), action: ["queued", "running"].contains(job.text("status")) ? "pause" : "retry", expectedSelection: job.value("selection"))
+        CloudActionButton(title, key: "import-control-" + job.text("id")) {
+            try await library.controlJob(job.text("id"), action: running ? "pause" : "retry", expectedSelection: job.value("selection"),
+                                         retryCancelledImport: job.text("status") == "cancelled")
         }
-        .labelStyle(.iconOnly)
-        .accessibilityHint(["queued", "running"].contains(job.text("status")) ? "Keeps checked batches so you can resume later" : "Processes only unfinished batches using the selected model")
+        .disabled(library.busyActions.contains("deleteDraft-" + job.text("importID")))
+        .accessibilityHint(running ? "Keeps checked batches so you can resume later" : "Processes only unfinished batches using the selected model")
     }
 }
 
-struct CloudImportChangesView: View {
-    let importID: String
+/// Choices are valid only for the exact decision the student read. Conflict
+/// keys can recur with different wording on a later save of the same draft.
+private struct CloudImportDecision: Identifiable, Equatable {
+    let record: CloudJSON
+    let selection: CloudJSON
+    var id: String { record.text("id") }
+    var state: CloudJSON { record.value("state") }
+    var conflicts: [CloudJSON] { state.value("conflicts").array }
+
+    static func hasPendingSave(_ library: CloudLibraryStore, importID: String) -> Bool {
+        library.jobs.contains { job in
+            guard job.text("importID") == importID, job.text("kind") == "prepareCommit" else { return false }
+            return ["queued", "running", "paused", "blocked"].contains(job.text("status"))
+                || library.busyActions.contains { $0.hasPrefix("job-" + job.cloudID + "-") }
+        }
+    }
+
+    init?(library: CloudLibraryStore, editor: CloudImportEditor) {
+        let importID = editor.importID
+        guard !editor.dirty, !editor.saving, !editor.acknowledging, !editor.chatEditing, !editor.requiresReview,
+              !Self.hasPendingSave(library, importID: importID),
+              !library.busyActions.contains("deleteDraft-" + importID),
+              let subject = library.activeSubject, subject.id == library.loadedSubjectID,
+              subject.revisionID == library.displayedRevisionID,
+              let draft = library.drafts.first(where: { $0.text("id") == importID }),
+              UUID(uuidString: draft.text("subjectID")) == subject.id,
+              draft.text("status") == "review", draft.value("draft") != .null,
+              draft.value("version").int == editor.version else { return nil }
+        let records = library.decisions.filter { $0.text("importID") == importID }
+        guard records.count == 1, let record = records.first, UUID(uuidString: record.text("id")) != nil,
+              UUID(uuidString: record.text("subjectID")) == subject.id else { return nil }
+        let state = record.value("state"), keys = state.value("conflicts").array.map(\.cloudID)
+        guard state.value("importVersion").int == editor.version,
+              state.value("subjectVersion").int == subject.version,
+              !keys.isEmpty, !keys.contains(""), Set(keys).count == keys.count else { return nil }
+        self.record = record
+        selection = draft.value("selection")
+    }
+}
+
+private struct CloudImportChangesView: View {
+    let editor: CloudImportEditor
+    let decision: CloudImportDecision
+    let onSaved: (CloudJSON) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var choices: [String: CloudJSON] = [:]
-    private var state: CloudJSON { library.decisions.first { $0.text("importID") == importID }?.value("state") ?? .null }
+    @State private var saving = false
+    @State private var failure: String?
+    private var isCurrent: Bool { CloudImportDecision(library: library, editor: editor) == decision }
+    private func title(for conflict: CloudJSON) -> String {
+        let id = UUID(uuidString: conflict.text("entityID"))
+        guard let entry = library.entries.first(where: { $0.id == id }) else {
+            return conflict.text("field") == "parentID" ? "Topic" : conflict.text("field").capitalized
+        }
+        if entry.kind == "placement", let conceptID = UUID(uuidString: entry.text("conceptID")) {
+            return library.entries.first { $0.id == conceptID }?.title ?? "Concept placement"
+        }
+        return entry.title
+    }
+    private var canSave: Bool {
+        !saving && isCurrent && library.ready && library.isForeground &&
+            Set(choices.keys) == Set(decision.conflicts.map(\.cloudID))
+    }
     var body: some View {
         NavigationStack {
             List {
-                ForEach(state.value("conflicts").array, id: \.cloudID) { conflict in
+                Section { CloudImportFundingLabel(selection: decision.selection) }
+                ForEach(decision.conflicts, id: \.cloudID) { conflict in
+                    let field = conflict.text("field")
+                    let isTopic = field == "parentID" || field == "topicID"
                     Section {
-                        Text(library.entries.first { $0.id.uuidString.lowercased() == conflict.text("entityID").lowercased() }?.title ?? conflict.text("field").capitalized).font(.headline)
+                        Text(title(for: conflict)).font(.headline)
                         Text(conflict.text("reason")).font(.callout).foregroundStyle(.secondary)
-                        LibraryReviewChoiceRow(title: "Keep current wording", text: library.reviewText(conflict.value("current"), field: conflict.text("field")), selected: choices[conflict.text("id")] == .string("current")) { choices[conflict.text("id")] = .string("current") }
-                        LibraryReviewChoiceRow(title: "Use new wording", text: library.reviewText(conflict.value("incoming"), field: conflict.text("field")), selected: choices[conflict.text("id")] == .string("incoming")) { choices[conflict.text("id")] = .string("incoming") }
+                        LibraryReviewChoiceRow(title: isTopic ? "Keep current topic" : "Keep current wording",
+                            text: choiceText(conflict.value("current"), field: field),
+                            selected: choices[conflict.cloudID] == .string("current")) { choices[conflict.cloudID] = .string("current") }
+                        LibraryReviewChoiceRow(title: isTopic ? "Use new topic" : "Use new wording",
+                            text: choiceText(conflict.value("incoming"), field: field),
+                            selected: choices[conflict.cloudID] == .string("incoming")) { choices[conflict.cloudID] = .string("incoming") }
                     }
                 }
-                if state.value("subjectVersion").int != library.activeSubject?.version { Text("The subject changed. Refresh this review before applying choices.").foregroundStyle(.secondary) }
             }
+            .disabled(saving || !isCurrent)
             .navigationTitle("Review changes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    CloudActionButton("Save", key: "apply-review-" + importID, toolbarProgress: true) {
-                        guard let draft = library.drafts.first(where: { $0.text("id") == importID }) else { return }
-                        _ = try await library.mutate("/api/v1/imports/\(importID)/save", fields: ["expectedVersion": draft.value("version"), "expectedSubjectVersion": state.value("subjectVersion"), "choices": .object(choices)])
-                        dismiss()
-                    }.disabled(state.value("conflicts").array.contains { choices[$0.text("id")] == nil } || state.value("subjectVersion").int != library.activeSubject?.version)
+                    Button(action: save) {
+                        ActionProgressLabel(title: "Save", isBusy: saving, busyTitle: "Saving…")
+                    }.disabled(!canSave)
                 }
             }
-        }.cloudConnectionGate()
+        }
+        .interactiveDismissDisabled(saving)
+        .onChange(of: !saving && !isCurrent, initial: true) { _, expired in if expired { dismiss() } }
+        .errorAlert("Knowledge", message: $failure)
+        .cloudConnectionGate()
+    }
+
+    private func choiceText(_ value: CloudJSON, field: String) -> String {
+        if field == "parentID" || field == "topicID", let id = value.string,
+           let draft = library.drafts.first(where: { $0.cloudID == editor.importID }),
+           let topic = draft.value("draft").value("entries").array.first(where: {
+               $0.cloudID == id && $0.value("record").text("kind") == "topic"
+           }) {
+            return topic.value("record").value("fields").text("name")
+        }
+        return library.reviewText(value, field: field)
+    }
+
+    private func save() {
+        guard canSave else { return }
+        let submitted = choices
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await editor.flush()
+                guard isCurrent, library.ready, library.isForeground else { dismiss(); return }
+                let result = try await library.mutate("/api/v1/imports/\(editor.importID)/save", fields: [
+                    "expectedVersion": decision.state.value("importVersion"),
+                    "expectedSubjectVersion": decision.state.value("subjectVersion"),
+                    "decisionID": .string(decision.id), "expectedSelection": decision.selection, "choices": .object(submitted)
+                ])
+                onSaved(result)
+                dismiss()
+            } catch is CancellationError { }
+            catch {
+                if isCurrent { failure = error.localizedDescription }
+                else { dismiss() }
+            }
+        }
     }
 }

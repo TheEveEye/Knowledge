@@ -1,9 +1,11 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
 
 nonisolated enum CloudSourceReader {
+    @concurrent static func digest(_ data: Data) async -> String { Data(SHA256.hash(data: data)).base64EncodedString() }
     @concurrent static func write(_ data: Data, to url: URL) async throws -> URL { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]); return url }
     @concurrent static func read(_ url: URL) async throws -> Data {
         let accessed = url.startAccessingSecurityScopedResource(); defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -16,6 +18,7 @@ nonisolated enum CloudSourceReader {
 }
 struct CloudImportModelPicker: View {
     @Binding var selection: CloudSelection
+    @Binding var prepareObjectives: Bool
     @Environment(CloudLibraryStore.self) private var library
     @State private var loading = false
     @State private var error: String?
@@ -27,6 +30,7 @@ struct CloudImportModelPicker: View {
             if connected {
                 ModelPicker(title: "Model", selection: $selection.model)
                 ReloadModelsButton(isLoading: loading) { await reload() }
+                Toggle("Prepare learning objectives", isOn: $prepareObjectives)
             } else {
                 Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
                 Button("Account settings") { showAccount = true }
@@ -53,6 +57,8 @@ struct CloudSourcePassagesView: View {
     @State private var error: String?
     @State private var original: URL?
     @State private var opening = false
+    @State private var prepareObjectives = false
+    @State private var importError: String?
     var body: some View {
         ScrollViewReader { proxy in
             SourceDetailContent(title: source.value("title").string ?? library.sources.first { $0.text("id") == sourceID }?.text("title") ?? "Source", importedAt: CloudDates.date(source.text("createdAt")), segments: segments,
@@ -78,12 +84,30 @@ struct CloudSourcePassagesView: View {
             .onChange(of: segments.count) { if let focus { proxy.scrollTo(focus) } }
             .toolbar {
                 if source.text("status") == "ready", !library.drafts.contains(where: { $0.text("sourceID") == sourceID }) {
-                    CloudActionButton("Import notes", key: "import-source-" + sourceID, systemImage: "square.and.arrow.down") {
-                        guard let subject = library.activeSubject else { return }
-                        _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: ["sourceID": .string(sourceID), "selection": library.selection(for: "import").json])
+                    let selection = library.selection(for: "import")
+                    let key = "import-source-" + sourceID
+                    Menu {
+                        Toggle("Prepare learning objectives", isOn: $prepareObjectives)
+                            .menuActionDismissBehavior(.disabled)
+                        Button("Import notes", systemImage: "square.and.arrow.down") {
+                            let includeObjectives = prepareObjectives
+                            library.perform(key, reportError: { importError = $0 }) {
+                                guard let subject = library.activeSubject, subject.id == UUID(uuidString: source.text("subjectID")) else {
+                                    throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.")
+                                }
+                                var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
+                                if includeObjectives { fields["objectiveSelection"] = selection.json }
+                                _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
+                            }
+                        }
+                    } label: {
+                        ActionProgressLabel(title: "Import notes", systemImage: "square.and.arrow.down", isBusy: library.busyActions.contains(key))
                     }
+                    .disabled(library.busyActions.contains(key))
+                    .onChange(of: selection.funding, initial: true) { _, funding in prepareObjectives = funding == "chatgpt" }
                 }
             }
+            .errorAlert("Knowledge", message: $importError)
         }.quickLookPreview($original)
     }
 }

@@ -16,10 +16,11 @@ struct NewImportView: View {
     @State private var showFiles = false
     @State private var titleInput = ImportTextInput()
     @State private var notesInput = ImportTextInput()
-    @State private var createdJobID: UUID?
+    @State private var createdImportID: UUID?
     @State private var error: String?
     @State private var isPreparing = false
     @State private var cloudSelection = CloudSelection()
+    @State private var prepareObjectives = true
     @State private var didLoadSelection = false
     @FocusState private var focusedField: InputField?
     init(subjectID: UUID) { self.subjectID = subjectID }
@@ -56,7 +57,7 @@ struct NewImportView: View {
                             .accessibilityLabel("Notes to import")
                     }
                 } header: { Text("Your notes") }
-                CloudImportModelPicker(selection: $cloudSelection)
+                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
                 if let error { Section { InlineErrorMessage(message: error) } }
             }
             .disabled(isPreparing)
@@ -101,10 +102,10 @@ struct NewImportView: View {
                 do { selectedFile = try result.get() }
                 catch { if (error as? CocoaError)?.code != .userCancelled { self.error = error.localizedDescription } }
             }
-            .navigationDestination(item: $createdJobID) { id in
+            .navigationDestination(item: $createdImportID) { id in
                 CloudImportReviewView(importID: id.uuidString.lowercased())
             }
-            .onChange(of: createdJobID) { previous, current in
+            .onChange(of: createdImportID) { previous, current in
                 // A native back-button tap or completed swipe keeps the created draft
                 // and closes the creation flow instead of returning to the input form.
                 if previous != nil, current == nil { dismiss() }
@@ -113,18 +114,24 @@ struct NewImportView: View {
         .modifier(ImportChatHost())
         .interactiveDismissDisabled(isPreparing)
         .onAppear {
-            if !didLoadSelection { cloudSelection = library.selection(for: "import"); didLoadSelection = true }
+            if !didLoadSelection {
+                cloudSelection = library.selection(for: "import")
+                prepareObjectives = cloudSelection.funding == "chatgpt"
+                didLoadSelection = true
+            }
         }
         .onChange(of: library.preferences) { _, _ in
             let selected = library.selection(for: "import")
             if selected.connectionID != cloudSelection.connectionID || selected.funding != cloudSelection.funding { cloudSelection = selected }
         }
+        .onChange(of: cloudSelection.funding) { _, funding in prepareObjectives = funding == "chatgpt" }
     }
     private func prepare() {
         guard !isPreparing else { return }
         isPreparing = true
         focusedField = nil
         error = nil
+        let selection = cloudSelection, includeObjectives = prepareObjectives
         Task {
             defer { isPreparing = false }
             do {
@@ -142,10 +149,10 @@ struct NewImportView: View {
                 } else {
                     data = Data(notesInput.text.utf8); title = titleInput.text.trimmed.isEmpty ? "Pasted notes" : titleInput.text; kind = "text"
                 }
-                let id = try await library.upload(data: data, title: title, kind: kind, selection: cloudSelection)
-                try await library.refresh()
-                createdJobID = id
-            } catch { self.error = error.localizedDescription }
+                guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
+                createdImportID = try await library.upload(data: data, title: title, kind: kind, selection: selection, prepareObjectives: includeObjectives)
+            } catch is CancellationError { }
+            catch { self.error = error.localizedDescription }
         }
     }
 }

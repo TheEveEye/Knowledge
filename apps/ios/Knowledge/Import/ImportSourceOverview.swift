@@ -10,7 +10,7 @@ nonisolated struct ImportSourceSection: Sendable, Identifiable {
 
 nonisolated struct ImportSourceSummary: Sendable, Identifiable {
     nonisolated enum Status: String, Sendable {
-        case waiting = "Waiting", reading = "Reading", checking = "Checking", checked = "Checked"
+        case waiting = "Waiting", reading = "Reading", checking = "Checking", checked = "Checked", saved = "Saved"
         case needsReview = "Needs review", needsAttention = "Needs attention", paused = "Paused"
 
         var symbol: String {
@@ -19,6 +19,7 @@ nonisolated struct ImportSourceSummary: Sendable, Identifiable {
             case .reading: "doc.text"
             case .checking: "magnifyingglass"
             case .checked: "checkmark.circle"
+            case .saved: "tray.and.arrow.down"
             case .needsReview, .needsAttention: "exclamationmark.circle"
             case .paused: "pause.circle"
             }
@@ -56,7 +57,12 @@ nonisolated struct ImportSourceSummary: Sendable, Identifiable {
             if batches.contains(where: { $0.state == .failed }) { status = .needsAttention }
             else if !batches.isEmpty, batches.count == section.batchIndices.count,
                     batches.allSatisfy({ $0.state == .checked }) {
-                status = cards.contains(where: { $0.validation == .needsReview }) ? .needsReview : .checked
+                if batches.contains(where: { $0.reviewSegmentIDs?.isDisjoint(with: section.segmentIDs) == false }) {
+                    status = .needsReview
+                } else if batches.contains(where: { $0.reviewSegmentIDs == nil }) {
+                    // Legacy examples can prove a warning, but cannot rule one out.
+                    status = cards.contains(where: { $0.validation == .needsReview }) ? .needsReview : .saved
+                } else { status = .checked }
             } else if !isRunning { status = .paused }
             else if !active.isEmpty { status = active.allSatisfy(\.isChecking) ? .checking : .reading }
             else { status = .waiting }

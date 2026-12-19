@@ -15,7 +15,7 @@ nonisolated enum ImportActivity: Sendable, Equatable {
 }
 
 nonisolated struct ExtractionProgress: Sendable {
-    enum Stage: Sendable { case extracting, connecting }
+    enum Stage: Sendable { case preparingSource, extracting, connecting }
     let stage: Stage
     var completed: Int
     let total: Int
@@ -47,5 +47,7 @@ nonisolated struct ImportBatchActivity: Sendable, Identifiable {
     var location: String?
     var error: String?
     var isChecking = false
+    // Older saved progress has no complete warning list.
+    var reviewSegmentIDs: Set<String>?
     var id: Int { index }
 }

@@ -1,108 +1,329 @@
 import SwiftUI
 
+struct CloudImportFundingLabel: View {
+    let selection: CloudJSON
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        LabeledContent("Save checks", value: library.aiSelectionSummary(selection))
+            .font(.subheadline)
+    }
+}
+
+/// Display data that changes only when the server publishes new material.
+private struct ImportReviewSource {
+    let existingWarnings: [CloudJSON]
+    let changedIDs: Set<UUID>
+    let previousTargets: [UUID: CloudJSON]
+    let topics: [TopicRecord]
+    var paths: [UUID: String] = [:]
+    var savedNames: [UUID: String] = [:]
+    var savedFacts: [UUID: CloudEntity] = [:]
+    var savedPlacements: [UUID: ConceptPlacementRecord] = [:]
+    var proposals: [ConceptPlacementRecord] = []
+
+    init(saved: CloudJSON, entries: [CloudEntity]) {
+        existingWarnings = saved.value("existingFactReviews").array
+        let warningIDs = Set(existingWarnings.compactMap { UUID(uuidString: $0.text("factID")) })
+        changedIDs = Set(saved.value("changedDecisionIDs").array.compactMap { $0.string.flatMap(UUID.init(uuidString:)) })
+        // Null means there was no accepted merge. Older drafts can omit the key.
+        previousTargets = saved.value("previousMergeTargets").object.reduce(into: [:]) { result, pair in
+            if let id = UUID(uuidString: pair.key) { result[id] = pair.value }
+        }
+        var byID: [UUID: TopicRecord] = [:]
+        for entry in entries {
+            if entry.kind == "concept" { savedNames[entry.id] = entry.title }
+            if entry.kind == "fact", warningIDs.contains(entry.id) { savedFacts[entry.id] = entry }
+            guard !entry.isRetired else { continue }
+            if entry.kind == "topic" {
+                byID[entry.id] = Self.topic(entry.id, .object(entry.fields))
+            } else if entry.kind == "placement", let placement = Self.placement(.object(entry.fields)) {
+                savedPlacements[placement.conceptID] = placement
+            }
+        }
+        for entry in saved.value("entries").array {
+            let record = entry.value("record")
+            switch record.text("kind") {
+            case "topic":
+                if let id = UUID(uuidString: record.text("id")), byID[id] == nil {
+                    byID[id] = Self.topic(id, record.value("fields"))
+                }
+            case "placement":
+                if let placement = Self.placement(record.value("fields")) { proposals.append(placement) }
+            default: break
+            }
+        }
+        topics = Array(byID.values)
+        for topic in topics {
+            var names: [String] = [], visited: Set<UUID> = []
+            var cursor: TopicRecord? = topic
+            while let current = cursor, visited.insert(current.id).inserted {
+                names.append(current.name)
+                cursor = current.parentTopicID.flatMap { byID[$0] }
+            }
+            paths[topic.id] = names.reversed().joined(separator: " › ")
+        }
+    }
+
+    private static func topic(_ id: UUID, _ fields: CloudJSON) -> TopicRecord {
+        .init(id: id, parentTopicID: UUID(uuidString: fields.text("parentID")),
+              name: fields.value("name").string ?? "Topic", sortOrder: fields.value("sortOrder").int)
+    }
+
+    private static func placement(_ fields: CloudJSON) -> ConceptPlacementRecord? {
+        guard let id = UUID(uuidString: fields.text("conceptID")) else { return nil }
+        return .init(conceptID: id, topicID: UUID(uuidString: fields.text("topicID")), reason: fields.value("reason").string)
+    }
+}
+
+/// Resolves only the presentation. The editor keeps the student's direct
+/// decision, including any explicit lock on that decision.
+private struct ImportReviewIndex {
+    private enum Destination {
+        case target(UUID), excluded, cycle
+    }
+
+    private let source: ImportReviewSource
+    private let destinations: [UUID: Destination]
+    let concepts: [UUID: DraftConcept]
+    let facts: [UUID: [DraftFact]]
+    let placements: [UUID: ConceptPlacementRecord]
+    let topics: [ImportTopicSummary]
+    let flagCounts: [UUID?: Int]
+
+    init(draft: ImportDraft, source: ImportReviewSource) {
+        self.source = source
+        let concepts = Dictionary(draft.concepts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let facts = Dictionary(grouping: draft.facts, by: \.conceptID)
+        let destinations = Self.resolveMerges(concepts)
+        self.concepts = concepts
+        self.facts = facts
+        self.destinations = destinations
+
+        func destination(_ id: UUID) -> UUID {
+            if case let .target(target) = destinations[id] { return target }
+            return id
+        }
+        // The first placement for a merged concept wins in draft order.
+        // An existing placement takes priority, including a locked Unsorted.
+        var proposed: [UUID: ConceptPlacementRecord] = [:]
+        for placement in source.proposals {
+            let id = destination(placement.conceptID)
+            if proposed[id] == nil { proposed[id] = placement }
+        }
+        var placements: [UUID: ConceptPlacementRecord] = [:]
+        for concept in draft.concepts {
+            let id = destination(concept.id)
+            if let placement = source.savedPlacements[id] ?? proposed[id] {
+                placements[concept.id] = .init(conceptID: concept.id, topicID: placement.topicID, reason: placement.reason)
+            }
+        }
+        self.placements = placements
+        let summaries = ImportTopicSummary.make(topics: source.topics, placements: Array(placements.values),
+                                                 concepts: draft.concepts.map { ($0.id, $0.name) })
+        var counts: [UUID?: Int] = [:]
+        var flagged: [ImportTopicSummary] = [], remaining: [ImportTopicSummary] = []
+        for topic in summaries {
+            var count = 0
+            for id in topic.conceptIDs {
+                if concepts[id]?.reviewReason != nil { count += 1 }
+                count += facts[id]?.count(where: { $0.reviewReason != nil }) ?? 0
+            }
+            counts[topic.id] = count
+            if count > 0 { flagged.append(topic) } else { remaining.append(topic) }
+        }
+        flagCounts = counts
+        topics = flagged + remaining
+    }
+
+    // Cache every visited alias. An incomplete edit may temporarily create a
+    // cycle or exclude a target. Never follow it indefinitely or mutate the form.
+    private static func resolveMerges(_ concepts: [UUID: DraftConcept]) -> [UUID: Destination] {
+        var resolved: [UUID: Destination] = [:]
+        for concept in concepts.values where concept.selected && concept.acceptMerge && resolved[concept.id] == nil {
+            var id = concept.id, path: Set<UUID> = []
+            let result: Destination
+            while true {
+                if let cached = resolved[id] { result = cached; break }
+                guard let entry = concepts[id] else { result = .target(id); break }
+                guard entry.selected else { result = .excluded; break }
+                guard entry.acceptMerge, let target = entry.mergeTargetID else { result = .target(id); break }
+                guard path.insert(id).inserted else { result = .cycle; break }
+                id = target
+            }
+            for alias in path { resolved[alias] = result }
+        }
+        return resolved
+    }
+
+    func path(for conceptID: UUID) -> String {
+        placements[conceptID]?.topicID.flatMap { source.paths[$0] } ?? "Unsorted"
+    }
+
+    func conceptName(_ id: UUID, identifyDraft: Bool = false) -> String {
+        if let match = concepts[id] { return identifyDraft ? "\(match.name) (this import)" : match.name }
+        return source.savedNames[id] ?? "Unavailable concept"
+    }
+
+    func proposedTargetName(_ concept: DraftConcept) -> String? {
+        guard let id = concept.mergeTargetID else { return nil }
+        if case let .target(target) = destinations[id], target != concept.id {
+            return conceptName(target, identifyDraft: true)
+        }
+        return conceptName(id, identifyDraft: true)
+    }
+
+    func previousMergeSummary(_ concept: DraftConcept) -> String? {
+        guard let previous = source.previousTargets[concept.id] else { return nil }
+        // Warnings and inclusion changes can also appear in changedDecisionIDs.
+        // Compare actual IDs, since different concepts may share a name.
+        let current: UUID?
+        if case let .target(id) = destinations[concept.id] { current = id } else { current = nil }
+        if previous == .null { return current == nil ? nil : "No merge" }
+        guard let target = previous.string.flatMap(UUID.init(uuidString:)) else { return nil }
+        guard target != current else { return nil }
+        // The prior ID was already resolved by the server before this revision.
+        return "Merge with \(conceptName(target, identifyDraft: true))"
+    }
+
+    func mergeSummary(_ concept: DraftConcept) -> String {
+        guard concept.selected else { return "Excluded" }
+        switch destinations[concept.id] {
+        case .target(let id): return "Merge with \(conceptName(id, identifyDraft: true))"
+        case .cycle: return "Merge cycle"
+        case .excluded: return "Merge target excluded"
+        case nil:
+            guard let target = proposedTargetName(concept) else { return "Keep separate" }
+            return "Keep separate from \(target)"
+        }
+    }
+}
+
 struct CloudImportReviewSections: View {
     @Bindable var editor: CloudImportEditor
     let title: String
-    let onRecheck: () -> Void
+    let onRecheck: (CloudJSON) -> Void
     var isRechecking = false
+    var canRecheck = true
     @Binding var evidence: EvidencePresentation?
     @Environment(CloudLibraryStore.self) private var library
-    private var existingWarnings: [CloudJSON] { library.drafts.first { $0.text("id") == editor.importID }?.value("draft").value("existingFactReviews").array ?? [] }
-    private var rawEntries: [CloudJSON] { library.drafts.first { $0.text("id") == editor.importID }?.value("draft").value("entries").array ?? [] }
-    private var topics: [TopicRecord] {
-        let values = library.entries.filter { $0.kind == "topic" && !$0.isRetired }.map { ($0.id, $0.fields) }
-            + rawEntries.filter { $0.value("record").text("kind") == "topic" }.compactMap { entry -> (UUID, [String: CloudJSON])? in
-                guard let id = UUID(uuidString: entry.value("record").text("id")) else { return nil }; return (id, entry.value("record").value("fields").object)
-            }
-        return Dictionary(values.map { ($0.0, TopicRecord(id: $0.0, parentTopicID: $0.1["parentID"]?.string.flatMap(UUID.init(uuidString:)), name: $0.1["name"]?.string ?? "Topic", sortOrder: $0.1["sortOrder"]?.int ?? 0)) }, uniquingKeysWith: { first, _ in first }).values.map { $0 }
-    }
-    private func placement(_ concept: DraftConcept) -> ConceptPlacementRecord {
-        let id = concept.acceptMerge ? concept.mergeTargetID ?? concept.id : concept.id
-        let saved = library.entries.first { $0.kind == "placement" && !$0.isRetired && $0.text("conceptID").lowercased() == id.uuidString.lowercased() }
-        let proposed = rawEntries.first {
-            guard $0.value("record").text("kind") == "placement", let conceptID = UUID(uuidString: $0.value("record").value("fields").text("conceptID")) else { return false }
-            return conceptID == concept.id || conceptID == id
-        }?.value("record").value("fields")
-        let value = saved.map { $0.fields["isLocked"]?.flag == true || $0.fields["topicID"]?.string != nil ? CloudJSON.object($0.fields) : proposed ?? .object($0.fields) } ?? proposed ?? .null
-        return .init(conceptID: concept.id, topicID: UUID(uuidString: value.text("topicID")), reason: value.value("reason").string)
-    }
-    private var topicSummaries: [ImportTopicSummary] {
-        let values = ImportTopicSummary.make(topics: topics, placements: editor.draft.concepts.map(placement), concepts: editor.draft.concepts.map { ($0.id, $0.name) })
-        return values.filter { flagged($0) > 0 } + values.filter { flagged($0) == 0 }
-    }
-    private func flagged(_ topic: ImportTopicSummary) -> Int {
-        editor.draft.concepts.filter { topic.conceptIDs.contains($0.id) && $0.reviewReason != nil }.count
-            + editor.draft.facts.filter { topic.conceptIDs.contains($0.conceptID) && $0.reviewReason != nil }.count
-    }
-    private var issues: Int { editor.draft.concepts.filter { $0.reviewReason != nil }.count + editor.draft.facts.filter { $0.reviewReason != nil }.count + editor.draft.connections.filter { $0.reviewReason != nil }.count + editor.draft.passagesNeedingReview.count + existingWarnings.filter { !$0.value("reviewed").flag }.count }
     var body: some View {
+        // Only the child reads editor.draft, so typing does not re-index the
+        // saved subject and the server's copy of every draft entry.
+        let row = library.drafts.first { $0.text("id") == editor.importID } ?? .null
+        ImportReviewContent(editor: editor, title: title, onRecheck: onRecheck, isRechecking: isRechecking,
+                            canRecheck: canRecheck, evidence: $evidence, selection: row.value("selection"),
+                            source: ImportReviewSource(saved: row.value("draft"), entries: library.entries))
+    }
+}
+
+private struct ImportReviewContent: View {
+    let editor: CloudImportEditor
+    let title: String
+    let onRecheck: (CloudJSON) -> Void
+    let isRechecking: Bool
+    let canRecheck: Bool
+    @Binding var evidence: EvidencePresentation?
+    let selection: CloudJSON
+    let source: ImportReviewSource
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var recheckSelection: CloudJSON?
+
+    var body: some View {
+        let draft = editor.draft
+        let index = ImportReviewIndex(draft: draft, source: source)
+        let flaggedConcepts = draft.concepts.filter { $0.reviewReason != nil }
+        let flaggedFacts = draft.facts.filter { $0.reviewReason != nil }
+        let flaggedConnections = draft.connections.filter { $0.reviewReason != nil }
+        let flaggedEntries = flaggedConcepts.count + flaggedFacts.count + flaggedConnections.count
+        let uncertain = draft.passagesNeedingReview.count
+        let issues = flaggedEntries + uncertain + source.existingWarnings.count { !$0.value("reviewed").flag }
         Group {
             Section {
                 Text(title).font(.headline)
-                Text("\(editor.draft.concepts.filter(\.selected).count) concepts · \(editor.draft.facts.filter(\.selected).count) facts · \(editor.draft.connections.filter(\.selected).count) connections").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(draft.concepts.count(where: \.selected)) concepts · \(draft.facts.count(where: \.selected)) facts · \(draft.connections.count(where: \.selected)) connections").font(.subheadline).foregroundStyle(.secondary)
                 if issues > 0 { ReviewFlag(text: issues == 1 ? "1 issue needs review." : "\(issues) issues need review.") }
-                Button(action: onRecheck) {
+                CloudImportFundingLabel(selection: selection)
+                Button {
+                    if selection.text("funding") == "api" || selection != library.selection(for: "import").json {
+                        recheckSelection = selection
+                    } else { onRecheck(selection) }
+                } label: {
                     ActionProgressLabel(
                         title: isRechecking ? "Rechecking source…" : "Recheck with source",
                         systemImage: "text.magnifyingglass",
                         isBusy: isRechecking
                     )
-                }.disabled(isRechecking)
+                }
+                .disabled(isRechecking || !canRecheck || selection == .null)
+                .confirmationDialog("Recheck with source?", isPresented: Binding(
+                    get: { recheckSelection != nil }, set: { if !$0 { recheckSelection = nil } }
+                ), titleVisibility: .visible, presenting: recheckSelection) { approved in
+                    Button("Recheck with source") { onRecheck(approved) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { approved in
+                    Text("This recheck will use \(library.aiSelectionSummary(approved)).")
+                }
             }
-            if issues > 0 {
+            reviewNotes(index)
+            if flaggedEntries > 0 {
                 Section("Needs review") {
-                    ForEach(editor.draft.concepts.filter { $0.reviewReason != nil }) { concept in
-                        NavigationLink { Form { conceptFields(concept) } } label: { issueLabel(concept.name, reason: concept.reviewReason ?? "") }
+                    ForEach(flaggedConcepts) { concept in
+                        NavigationLink { Form { conceptFields(concept, index) } } label: { issueLabel(concept.name, reason: concept.reviewReason ?? "") }
                     }
-                    ForEach(editor.draft.facts.filter { $0.reviewReason != nil }) { fact in
+                    ForEach(flaggedFacts) { fact in
                         NavigationLink { Form { factFields(fact) } } label: { issueLabel(fact.statement, reason: fact.reviewReason ?? "") }
                     }
-                    ForEach(editor.draft.connections.filter { $0.reviewReason != nil }) { connection in
-                        NavigationLink { Form { connectionFields(connection) } } label: { issueLabel(connection.explanation, reason: connection.reviewReason ?? "") }
+                    ForEach(flaggedConnections) { connection in
+                        NavigationLink { Form { connectionFields(connection, index) } } label: { issueLabel(connection.explanation, reason: connection.reviewReason ?? "") }
                     }
                 }
             }
-            let suggestions = editor.draft.concepts.filter { $0.resolutionSuggestion?.status == .pending || placement($0).reason != nil }
+            let suggestions = draft.concepts.filter { $0.resolutionSuggestion?.status == .pending || index.placements[$0.id]?.reason != nil }
             if !suggestions.isEmpty {
                 Section("Optional suggestions") {
                     ForEach(suggestions) { concept in
-                        NavigationLink { Form { conceptFields(concept) } } label: {
-                            VStack(alignment: .leading, spacing: 4) { Text(concept.name); Text(concept.resolutionSuggestion?.rationale ?? placement(concept).reason ?? "Topic suggestion").font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                        NavigationLink { Form { conceptFields(concept, index) } } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(concept.name)
+                                Text(concept.resolutionSuggestion?.rationale ?? index.placements[concept.id]?.reason ?? "Topic suggestion")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
                         }
                     }
                 }
             }
-            if !existingWarnings.isEmpty {
+            if !source.existingWarnings.isEmpty {
                 Section("Existing facts to revisit") {
-                    ForEach(Array(existingWarnings.enumerated()), id: \.offset) { _, warning in
-                        let fact = library.entries.first { $0.id.uuidString.lowercased() == warning.text("factID").lowercased() }
+                    ForEach(Array(source.existingWarnings.enumerated()), id: \.offset) { _, warning in
+                        let fact = UUID(uuidString: warning.text("factID")).flatMap { source.savedFacts[$0] }
                         VStack(alignment: .leading, spacing: 8) {
                             Text(fact?.text("statement") ?? "Saved fact unavailable").font(.headline)
                             ReviewFlag(text: warning.text("reason"))
                             if let fact { Button("View source") { evidence = fact.evidencePresentation }.buttonStyle(.borderless) }
-                            CloudActionButton(warning.value("reviewed").flag ? "Reopen review" : "Mark as reviewed", key: "review-fact-" + warning.text("factID")) {
-                                try await editor.flush()
-                                _ = try await library.mutate("/api/v1/imports/\(editor.importID)/existing-facts/\(warning.text("factID"))/review", fields: ["expectedVersion": .number(editor.version), "reviewed": .bool(!warning.value("reviewed").flag)])
-                                try await library.refresh(); try editor.synchronize()
-                            }.buttonStyle(.borderless)
+                            let review = CloudImportEditor.Review.fact(warning.text("factID"))
+                            let reviewed = warning.value("reviewed").flag
+                            CloudActionButton(reviewed ? "Reopen review" : "Mark as reviewed", key: review.actionKey(for: editor.importID)) {
+                                try await editor.acknowledge(review, reviewed: !reviewed)
+                            }.buttonStyle(.borderless).disabled(editor.requiresReview)
                         }
                     }
                 }
             }
             Section("Review by topic") {
-                ForEach(topicSummaries) { topic in
+                ForEach(index.topics) { topic in
                     DisclosureGroup {
-                        ForEach(editor.draft.concepts.filter { topic.conceptIDs.contains($0.id) }) { concept in
+                        ForEach(topic.conceptIDs.compactMap { index.concepts[$0] }) { concept in
                             DisclosureGroup {
-                                conceptFields(concept)
-                                ForEach(editor.draft.facts.filter { $0.conceptID == concept.id }) { fact in factFields(fact) }
+                                conceptFields(concept, index)
+                                ForEach(index.facts[concept.id] ?? []) { fact in factFields(fact) }
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Label(concept.name, systemImage: concept.selected ? "checkmark.circle.fill" : "circle")
                                     Text(concept.explanation).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                    Label(TopicTree.path(for: placement(concept).topicID, topics: topics), systemImage: "folder").font(.caption).foregroundStyle(.secondary)
+                                    Label(index.path(for: concept.id), systemImage: "folder").font(.caption).foregroundStyle(.secondary)
                                     if let reason = concept.reviewReason { ReviewFlag(text: reason) }
-                                    if concept.mergeTargetID != nil { Text("Merge proposed").font(.caption).foregroundStyle(.secondary) }
+                                    if concept.mergeTargetID != nil { Text(index.mergeSummary(concept)).font(.caption).foregroundStyle(.secondary) }
                                 }
                             }
                         }
@@ -110,7 +331,9 @@ struct CloudImportReviewSections: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(topic.name).font(.headline)
                             Text(topic.examples.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            if flagged(topic) > 0 { ReviewFlag(text: flagged(topic) == 1 ? "1 entry needs review" : "\(flagged(topic)) entries need review") }
+                            if let flags = index.flagCounts[topic.id], flags > 0 {
+                                ReviewFlag(text: flags == 1 ? "1 entry needs review" : "\(flags) entries need review")
+                            }
                         }.padding(.vertical, 4)
                     }.accessibilityHint("Shows the concepts and facts in this topic")
                 }
@@ -119,27 +342,59 @@ struct CloudImportReviewSections: View {
                 Section("Connections") {
                     DisclosureGroup("Review \(editor.draft.connections.count) connections") {
                         if editor.draft.connections.contains(where: \.isInferred) { Button("Include suggested connections") { ReviewSelection.includeSuggested(draft: &editor.draft); editor.edited() } }
-                        ForEach(editor.draft.connections) { connection in connectionFields(connection) }
+                        ForEach(draft.connections) { connection in connectionFields(connection, index) }
                     }
                 }
             }
-            if !editor.draft.processingNotes.isEmpty { Section("Import notes") { ForEach(editor.draft.processingNotes, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) } } }
             Section("Passage coverage") {
-                Text("\(editor.draft.coverage.filter { $0.disposition == .extracted }.count) extracted · \(editor.draft.coverage.filter { $0.disposition == .excluded }.count) excluded · \(editor.draft.passagesNeedingReview.count) need review").font(.callout)
+                Text("\(draft.coverage.count { $0.disposition == .extracted }) extracted · \(draft.coverage.count { $0.disposition == .excluded }) excluded · \(uncertain) need review").font(.callout)
                 DisclosureGroup("Inspect excluded and uncertain passages") {
                     ForEach(editor.draft.coverage.filter { $0.disposition != .extracted }, id: \.segmentID) { decision in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(decision.reason).foregroundStyle(.secondary)
                             Button("View source") { evidence = .init(references: [.init(sourceID: editor.draft.sourceID, segmentID: decision.segmentID, quote: "")]) }
                             if decision.disposition == .uncertain {
-                                CloudActionButton(editor.draft.isPassageReviewed(decision.segmentID) ? "Reopen review" : "Mark as reviewed", key: "review-passage-" + decision.segmentID, systemImage: editor.draft.isPassageReviewed(decision.segmentID) ? "arrow.uturn.backward" : "checkmark.circle") {
-                                    try await editor.flush()
-                                    let passage = decision.segmentID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))) ?? decision.segmentID
-                                    _ = try await library.mutate("/api/v1/imports/\(editor.importID)/passages/\(passage)/review", fields: ["expectedVersion": .number(editor.version), "reviewed": .bool(!editor.draft.isPassageReviewed(decision.segmentID))])
-                                    try await library.refresh(); try editor.synchronize()
-                                }.buttonStyle(.borderless)
+                                let review = CloudImportEditor.Review.passage(decision.segmentID)
+                                let reviewed = draft.isPassageReviewed(decision.segmentID)
+                                CloudActionButton(reviewed ? "Reopen review" : "Mark as reviewed", key: review.actionKey(for: editor.importID),
+                                                  systemImage: reviewed ? "arrow.uturn.backward" : "checkmark.circle") {
+                                    try await editor.acknowledge(review, reviewed: !reviewed)
+                                }.buttonStyle(.borderless).disabled(editor.requiresReview)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func reviewNotes(_ index: ImportReviewIndex) -> some View {
+        let changed = source.changedIDs
+        let notes = editor.draft.processingNotes
+        if !notes.isEmpty || !changed.isEmpty {
+            Section(changed.isEmpty ? "Import notes" : "Changes to review") {
+                ForEach(notes.indices, id: \.self) { index in Text(notes[index]).font(.callout) }
+                ForEach(editor.draft.concepts.filter { changed.contains($0.id) }) { concept in
+                    NavigationLink { Form { conceptFields(concept, index) } } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(concept.name, systemImage: concept.selected ? "checkmark.circle.fill" : "circle")
+                            if let previous = index.previousMergeSummary(concept) {
+                                LabeledContent("Before", value: previous)
+                                LabeledContent("Now", value: index.mergeSummary(concept))
+                            } else {
+                                Text(index.mergeSummary(concept)).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                ForEach(editor.draft.facts.filter { changed.contains($0.id) }) { fact in
+                    NavigationLink { Form { factFields(fact) } } label: {
+                        Label(fact.statement, systemImage: fact.selected ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+                ForEach(editor.draft.connections.filter { changed.contains($0.id) }) { connection in
+                    NavigationLink { Form { connectionFields(connection, index) } } label: {
+                        let label = "\(index.conceptName(connection.fromConceptID)) \(connection.kind.label) \(index.conceptName(connection.toConceptID))"
+                        Label(label, systemImage: connection.selected ? "checkmark.circle.fill" : "circle")
                     }
                 }
             }
@@ -148,10 +403,10 @@ struct CloudImportReviewSections: View {
     private func issueLabel(_ title: String, reason: String) -> some View {
         VStack(alignment: .leading, spacing: 6) { ReviewFlag(text: "Needs review"); Text(title).foregroundStyle(.primary); Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2) }.padding(.vertical, 4)
     }
-    private func conceptFields(_ fallback: DraftConcept) -> some View {
+    private func conceptFields(_ fallback: DraftConcept, _ index: ImportReviewIndex) -> some View {
         ConceptReviewFields(value: Binding(get: { editor.draft.concepts.first { $0.id == fallback.id } ?? fallback }, set: { value in
             guard let index = editor.draft.concepts.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.concepts[index] = value; editor.edited()
-        }), target: fallback.mergeTargetID.flatMap { id in library.entries.first { $0.id == id }?.title }, onSelect: {
+        }), target: index.proposedTargetName(fallback), onSelect: {
             ReviewSelection.concept(fallback.id, selected: $0, draft: &editor.draft); editor.edited()
         }, onEvidence: { evidence = .init(references: fallback.evidence) }, onResolutionEvidence: { evidence = .init(references: $0) })
     }
@@ -160,10 +415,9 @@ struct CloudImportReviewSections: View {
             guard let index = editor.draft.facts.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.facts[index] = value; editor.edited()
         }), onSelect: { ReviewSelection.fact(fallback.id, selected: $0, draft: &editor.draft); editor.edited() }, onEvidence: { evidence = .init(references: fallback.evidence) })
     }
-    private func connectionFields(_ fallback: DraftConnection) -> some View {
-        func name(_ id: UUID) -> String { editor.draft.concepts.first { $0.id == id }?.name ?? library.entries.first { $0.id == id }?.title ?? "Unavailable concept" }
+    private func connectionFields(_ fallback: DraftConnection, _ index: ImportReviewIndex) -> some View {
         return ConnectionReviewFields(value: Binding(get: { editor.draft.connections.first { $0.id == fallback.id } ?? fallback }, set: { value in
             guard let index = editor.draft.connections.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.connections[index] = value; editor.edited()
-        }), from: name(fallback.fromConceptID), to: name(fallback.toConceptID), onSelect: { ReviewSelection.connection(fallback.id, selected: $0, draft: &editor.draft); editor.edited() }, onEvidence: { evidence = .init(references: fallback.evidence) })
+        }), from: index.conceptName(fallback.fromConceptID), to: index.conceptName(fallback.toConceptID), onSelect: { ReviewSelection.connection(fallback.id, selected: $0, draft: &editor.draft); editor.edited() }, onEvidence: { evidence = .init(references: fallback.evidence) })
     }
 }

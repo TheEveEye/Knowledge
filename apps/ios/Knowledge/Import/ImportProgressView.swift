@@ -3,6 +3,7 @@ import SwiftUI
 struct ImportProgressView: View {
     let progress: ExtractionProgress
     let model: String
+    let importID: String
     var title = "Notes"
     var isRunning = true
     var error: String? = nil
@@ -23,11 +24,16 @@ struct ImportProgressView: View {
                         Button("View details") { showDetails = true }
                     }
                 }
+                let accepted = progress.batches.filter { $0.state == .checked }
+                if !accepted.isEmpty {
+                    CloudImportBatchPreviews(importID: importID, batches: accepted)
+                        .id(importID)
+                }
                 if !progress.sourceSections.isEmpty { sourceOverview }
                 else if !isRunning {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Your draft is kept").font(.headline)
-                        Text("Resume when you’re ready. Your completed work is saved.")
+                        Text(serverStatus == "cancelled" ? "Retry to continue from your saved progress." : "Resume when you’re ready. Your completed work is saved.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -72,6 +78,7 @@ struct ImportProgressView: View {
                         .accessibilityAddTraits(.isHeader)
                     ActionProgressLabel(title: stageTitle, isBusy: isRunning && error == nil, style: .status)
                         .font(.subheadline).foregroundStyle(.secondary)
+                    if !isRunning { Text(model).font(.caption).foregroundStyle(.secondary) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Import details", systemImage: "info.circle") { showDetails = true }
@@ -91,10 +98,12 @@ struct ImportProgressView: View {
     }
 
     private var stageTitle: String {
+        if serverStatus == "cancelled" { return "Import cancelled" }
         if serverStatus == "failed" || serverStatus == "blocked" { return "Import needs attention" }
         if serverStatus == "queued" { return "Import queued" }
         if error != nil { return "Import needs attention" }
         if !isRunning { return "Import paused" }
+        if progress.stage == .preparingSource { return "Preparing your notes…" }
         if progress.isReviewingSource { return "Checking source support…" }
         if progress.isResolving { return "Considering names and classifications…" }
         if progress.organizationLabel != nil { return "Organizing topics…" }
@@ -194,7 +203,7 @@ private struct ImportProgressDetailsView: View {
             List {
                 Section("Source") { Text(title).textSelection(.enabled) }
                 Section("Import") {
-                    LabeledContent("Model", value: model)
+                    LabeledContent("AI settings", value: model)
                     LabeledContent("Status") {
                         ActionProgressLabel(title: stage, isBusy: isRunning && error == nil, style: .status)
                     }

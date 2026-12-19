@@ -22,8 +22,14 @@ struct ConceptReviewFields: View {
             .onAppear { aliases = value.aliases.joined(separator: ", ") }
         if let reason = value.reviewReason { ReviewFlag(text: reason) }
         if let target {
-            Toggle("Merge with \(target)", isOn: $value.acceptMerge)
-            Text(value.mergeReason ?? "").font(.callout).foregroundStyle(.secondary)
+            Toggle("Merge with \(target)", isOn: Binding(get: { value.acceptMerge }, set: { accept in
+                // Toggling back to the original value before autosave is still an explicit choice.
+                var edited = value
+                edited.acceptMerge = accept
+                edited.mergeDecisionLocked = true
+                value = edited
+            }))
+            if let reason = value.mergeReason, !reason.isEmpty { Text(reason).font(.callout).foregroundStyle(.secondary) }
             Text("Merging keeps the existing name and explanation and adds this source’s facts and wording.")
                 .font(.caption).foregroundStyle(.secondary)
         }

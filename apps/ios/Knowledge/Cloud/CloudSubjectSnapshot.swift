@@ -39,17 +39,27 @@ nonisolated struct CloudSubjectSnapshot: Sendable {
     let entries: [CloudEntity]
     let sources: [CloudJSON]
     let drafts: [CloudJSON]
-    let jobs: [CloudJSON]
+    var jobs: [CloudJSON]
     let decisions: [CloudJSON]
     let recall: CloudJSON
 }
 
 extension CloudClient {
-    func subjectSnapshot(_ subject: CloudSubject, reviewingImportID: String? = nil, confirmed: CloudSubjectSnapshot? = nil) async throws -> CloudSubjectSnapshot {
+    func subjectSnapshot(_ subject: CloudSubject, reviewingImportID: String? = nil, confirmed: CloudSubjectSnapshot? = nil,
+                         confirmedDraft: CloudJSON? = nil) async throws -> CloudSubjectSnapshot {
         var parameters: [String] = []
+        var knownDraft: CloudJSON?
         if let reviewingImportID {
             guard let id = UUID(uuidString: reviewingImportID) else { throw KnowledgeAccountError.invalidResponse }
             parameters.append("importID=" + id.uuidString.lowercased())
+            // Only confirmed, complete server payloads qualify. The editor can be
+            // newer than the last read or still contain local, unsent changes.
+            if let row = confirmedDraft, UUID(uuidString: row.text("subjectID")) == subject.id,
+               UUID(uuidString: row.text("id")) == id, row.text("status") != "saved",
+               row.value("version").int > 0, row.value("draft") != .null {
+                parameters.append("knownDraftVersion=" + String(row.value("version").int))
+                knownDraft = row
+            }
         }
         if let confirmed, confirmed.subject.id == subject.id { parameters.append("knownRevisionID=" + confirmed.subject.revisionID.uuidString.lowercased()) }
         let query = parameters.isEmpty ? "" : "?" + parameters.joined(separator: "&")
@@ -59,11 +69,31 @@ extension CloudClient {
         if let returned = value.entries { entries = returned }
         else if let confirmed, confirmed.subject.id == value.subject.id, confirmed.subject.revisionID == value.subject.revisionID { entries = confirmed.entries }
         else { throw KnowledgeAccountError.invalidResponse }
-        return .init(subject: value.subject, entries: entries, sources: value.sources, drafts: value.drafts, jobs: value.jobs, decisions: value.decisions, recall: value.recall)
+        var drafts = value.drafts
+        if let knownDraft, let index = drafts.firstIndex(where: { $0.cloudID == knownDraft.cloudID }),
+           drafts[index].text("status") != "saved", drafts[index].value("draft") == .null {
+            drafts[index] = drafts[index].restoringDraft(from: knownDraft)
+            guard drafts[index].value("draft") != .null else { throw KnowledgeAccountError.invalidResponse }
+        }
+        return .init(subject: value.subject, entries: entries, sources: value.sources, drafts: drafts, jobs: value.jobs, decisions: value.decisions, recall: value.recall)
     }
 }
 
-/// Entries may be omitted only after the server confirms the caller's revision.
+extension CloudJSON {
+    /// Retry can change provider selection at the same draft version. Preserve
+    /// the new response's metadata and restore only the unchanged payload.
+    func restoringDraft(from confirmed: CloudJSON) -> CloudJSON {
+        guard text("id") == confirmed.text("id"), text("subjectID") == confirmed.text("subjectID"),
+              text("sourceID") == confirmed.text("sourceID"), text("status") == confirmed.text("status"),
+              text("status") != "saved", value("version") == confirmed.value("version"),
+              value("draft") == .null, confirmed.value("draft") != .null else { return self }
+        var fields = object
+        fields["draft"] = confirmed.value("draft")
+        return .object(fields)
+    }
+}
+
+/// Entries and an open draft can each be omitted at a confirmed version.
 private nonisolated struct CloudSubjectSnapshotResponse: Decodable, Sendable {
     let subject: CloudSubject
     let entries: [CloudEntity]?

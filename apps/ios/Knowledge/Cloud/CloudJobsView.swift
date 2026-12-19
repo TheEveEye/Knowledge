@@ -1,5 +1,26 @@
 import SwiftUI
 
+extension CloudLibraryStore {
+    func aiSelectionSummary(_ selection: CloudJSON) -> String {
+        let funding: String
+        switch selection.text("funding") {
+        case "api":
+            funding = "Server API allowance"
+        case "chatgpt":
+            let id = selection.text("connectionID").lowercased()
+            let label = connections.first { $0.text("id").lowercased() == id }?.text("label") ?? ""
+            funding = label.isEmpty || label == "ChatGPT" ? "ChatGPT plan" : "ChatGPT · " + label
+        default:
+            return "AI settings unavailable"
+        }
+        var details = [funding, selection.text("model")]
+        if let reasoning = RecallPreparationReasoning(rawValue: selection.text("reasoning")), reasoning != .automatic {
+            details.append(reasoning.title + " reasoning")
+        }
+        return details.joined(separator: " · ")
+    }
+}
+
 struct CloudJobsView: View {
     @Environment(CloudLibraryStore.self) private var library
 
@@ -8,12 +29,13 @@ struct CloudJobsView: View {
     }
 
     var body: some View {
+        let ordered = sortedJobs
         List {
-            jobSection("In progress", jobs: sortedJobs.filter { ["queued", "running"].contains($0.text("status")) })
-            jobSection("Needs attention", jobs: sortedJobs.filter {
-                !["queued", "running", "completed", "cancelled"].contains($0.text("status"))
+            jobSection("In progress", jobs: ordered.filter { ["queued", "running"].contains($0.text("status")) })
+            jobSection("Needs attention", jobs: ordered.filter {
+                !["queued", "running", "completed", "cancelled"].contains($0.text("status")) || library.canRetryCancelledImport($0)
             })
-            jobSection("Recent", jobs: sortedJobs.filter { ["completed", "cancelled"].contains($0.text("status")) })
+            jobSection("Recent", jobs: ordered.filter { ["completed", "cancelled"].contains($0.text("status")) && !library.canRetryCancelledImport($0) })
         }
         .listStyle(.insetGrouped)
         .overlay {
@@ -39,18 +61,40 @@ struct CloudJobsView: View {
 }
 
 struct CloudJobRow: View {
+    private struct FundingChange {
+        let jobID: String
+        let version: CloudJSON
+        let selection: CloudJSON
+        let message: String
+        let action: String
+    }
     let job: CloudJSON
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var fundingChange: FundingChange?
+    @State private var fundingError: String?
+    @State private var confirmingDiscard = false
 
     private var status: String { job.text("status") }
-    private var isFinished: Bool { ["completed", "cancelled"].contains(status) }
+    private var cancelledImport: Bool { library.canRetryCancelledImport(job) }
+    private var isFinished: Bool { status == "completed" || (status == "cancelled" && !cancelledImport) }
+    private var canRetry: Bool { ["paused", "blocked", "failed"].contains(status) || cancelledImport }
+    private var sourceTitle: String? {
+        let id = job.text("importID")
+        guard !id.isEmpty else { return nil }
+        let sourceID = library.drafts.first { $0.text("id") == id }?.text("sourceID")
+        return library.sources.first { $0.text("id") == sourceID }?.value("title").string
+            ?? library.allDrafts.first { $0.text("id") == id }?.value("sourceTitle").string
+    }
     private var title: String {
         switch job.text("kind") {
         case "prepareRecall": "Recall preparation"
+        case "prepareObjectives": "Learning objectives"
         case "prepareCommit": "Saving import"
         case "prepareUndo": "Undo preparation"
         case "extract": "Preparing source"
+        case "import" where job.value("isRecheck").flag: "Rechecking source"
+        case "import" where cancelledImport: sourceTitle ?? "Import draft"
         default: "Importing"
         }
     }
@@ -64,6 +108,25 @@ struct CloudJobRow: View {
         }
     }
     private var isCancelling: Bool { library.busyActions.contains("job-\(job.text("id"))-cancel") }
+    private var isChangingFunding: Bool { library.busyActions.contains("changeFunding-" + job.text("id")) }
+    private var isDiscarding: Bool { cancelledImport && library.busyActions.contains("deleteDraft-" + job.text("importID")) }
+    private var statusTitle: String {
+        if isCancelling { return "Cancelling…" }
+        if isChangingFunding { return "Changing AI settings…" }
+        if isDiscarding { return "Discarding draft…" }
+        return status.capitalized
+    }
+    private var newSelection: CloudJSON? {
+        guard canRetry, job.value("selection") != .null else { return nil }
+        let preparation = ["prepareRecall", "prepareObjectives"].contains(job.text("kind"))
+        let selected = library.selection(for: preparation ? "preparation" : "import")
+        guard selected.json != job.value("selection") else { return nil }
+        if selected.funding == "api" { return library.apiEnabled ? selected.json : nil }
+        guard let id = selected.connectionID, library.connections.contains(where: {
+            UUID(uuidString: $0.text("id")) == id && $0.text("status") == "active"
+        }) else { return nil }
+        return selected.json
+    }
     private var total: Int { max(0, job.value("progress").value("total").int) }
     private var completed: Int { min(total, max(0, job.value("progress").value("completed").int)) }
 
@@ -74,9 +137,9 @@ struct CloudJobRow: View {
                     Text(title)
                         .font(.body.weight(.medium))
                     ActionProgressLabel(
-                        title: isCancelling ? "Cancelling…" : status.capitalized,
+                        title: statusTitle,
                         systemImage: statusSymbol,
-                        isBusy: status == "running" || isCancelling
+                        isBusy: status == "running" || isCancelling || isChangingFunding || isDiscarding
                     )
                     .controlSize(.small)
                     .symbolRenderingMode(.hierarchical)
@@ -89,6 +152,11 @@ struct CloudJobRow: View {
                 if !isFinished {
                     controls
                 }
+            }
+
+            if !isFinished, job.value("selection") != .null {
+                Text(library.aiSelectionSummary(job.value("selection")))
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             if !isFinished, total > 0 {
@@ -106,45 +174,88 @@ struct CloudJobRow: View {
                 InlineErrorMessage(message: job.text("error"))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            let issues = job.value("progress").value("issues").int
+            if job.text("kind") == "prepareObjectives", issues > 0 {
+                Label(issues == 1 ? "Couldn’t verify objectives for 1 concept" : "Couldn’t verify objectives for \(issues) concepts",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
     private var controls: some View {
-        Group {
-            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-            layout {
-                if ["queued", "running"].contains(status) {
-                    control("Pause", "pause", symbol: "pause.fill")
-                        .labelStyle(.titleOnly)
-                }
-                if ["paused", "failed", "blocked"].contains(status) {
-                    control(status == "paused" ? "Resume" : "Retry", "retry", symbol: "play.fill")
-                        .labelStyle(.titleOnly)
-                }
-                Menu {
-                    control("Cancel", "cancel", symbol: "xmark")
-
-                    let selection = library.selection(for: job.text("kind") == "prepareRecall" ? "preparation" : "import")
-                    if ["paused", "blocked", "failed"].contains(status), job.value("selection") != .null, job.value("selection") != selection.json {
-                        CloudActionButton(selection.funding == "api" ? "Retry using Server API allowance" : "Retry using selected ChatGPT connection", key: "changeFunding-" + job.text("id")) {
-                            _ = try await library.mutate("/api/v1/jobs/\(job.text("id"))/control", fields: ["expectedVersion": job.value("version"), "action": .string("retry"), "selection": selection.json])
-                        }
-                    }
-                } label: {
-                    Label("Job actions", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Actions for \(title)")
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            if ["queued", "running"].contains(status) {
+                control("Pause", "pause", symbol: "pause.fill")
+                    .labelStyle(.titleOnly)
             }
-            .buttonStyle(.borderless)
-            .disabled(isCancelling)
+            if canRetry {
+                control(status == "paused" ? "Resume" : "Retry", "retry", symbol: "play.fill")
+                    .labelStyle(.titleOnly)
+            }
+            jobActions
+        }
+        .buttonStyle(.borderless)
+        .disabled(isCancelling || isChangingFunding || isDiscarding || library.busyActions.contains("job-\(job.text("id"))-retry")
+                  || library.busyActions.contains("job-\(job.text("id"))-pause"))
+        .modifier(DiscardDraftConfirmation(isPresented: $confirmingDiscard) {
+            guard cancelledImport, let draft = library.drafts.first(where: { $0.text("id") == job.text("importID") }) else { return }
+            library.discardDraft(job.text("importID"), version: draft.value("version")) {}
+        })
+        .errorAlert("Knowledge", message: $fundingError)
+    }
+
+    private var jobActions: some View {
+        Menu {
+            if let newSelection {
+                Button("Change AI settings…", systemImage: "slider.horizontal.3") {
+                    proposeFundingChange(to: newSelection)
+                }
+            }
+            if cancelledImport {
+                Button("Discard Draft", systemImage: "trash", role: .destructive) { confirmingDiscard = true }
+            } else { control("Cancel", "cancel", symbol: "xmark") }
+        } label: {
+            Label("Job actions", systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Actions for \(title)")
+        .confirmationDialog("Change AI settings?", isPresented: Binding(
+            get: { fundingChange != nil }, set: { if !$0 { fundingChange = nil } }
+        ), titleVisibility: .visible, presenting: fundingChange) { change in
+            Button(change.action) { applyFundingChange(change) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
+    }
+
+    private func proposeFundingChange(to selection: CloudJSON) {
+        let current = library.aiSelectionSummary(job.value("selection"))
+        let proposed = library.aiSelectionSummary(selection)
+        var message = "Current settings\n\(current)\n\nNew settings\n\(proposed)"
+        let recheck = job.value("isRecheck").flag
+        let draftSelection = library.drafts.first { $0.text("id") == job.text("importID") }?.value("selection")
+        if ["import", "prepareCommit"].contains(job.text("kind")), !recheck || selection != draftSelection {
+            let timing = recheck ? "If the recheck succeeds, future save checks will use the new settings." : "Future save checks will use the new settings."
+            message += "\n\n" + timing + " This change turns off automatic objective preparation for this draft. You can still prepare objectives manually after saving."
+        }
+        // Freeze both the displayed selection and job version for this confirmation.
+        fundingChange = FundingChange(jobID: job.text("id"), version: job.value("version"), selection: selection,
+                                      message: message, action: status == "paused" ? "Change and resume" : "Change and retry")
+    }
+
+    private func applyFundingChange(_ change: FundingChange) {
+        library.perform("changeFunding-" + change.jobID, reportError: { fundingError = $0 }) {
+            _ = try await library.mutate("/api/v1/jobs/\(change.jobID)/control", fields: [
+                "expectedVersion": change.version, "action": .string("retry"), "selection": change.selection
+            ])
         }
     }
 
     private func control(_ title: String, _ action: String, symbol: String) -> some View {
         CloudActionButton(title, key: "job-\(job.text("id"))-\(action)", role: action == "cancel" ? .destructive : nil, systemImage: symbol) {
-            try await library.controlJob(job.text("id"), action: action, expectedSelection: job.value("selection"))
+            try await library.controlJob(job.text("id"), action: action, expectedSelection: job.value("selection"), retryCancelledImport: cancelledImport)
         }
         // Preserve the iOS minimum hit area around the compact button artwork.
         .frame(minWidth: 44, minHeight: 44)

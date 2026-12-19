@@ -7,10 +7,13 @@ struct CloudImportLabel: View {
     private var title: String { summary.value("sourceTitle").string ?? library.sources.first { $0.text("id") == draft.text("sourceID") }?.text("title") ?? "Import" }
     private var isDiscarding: Bool { library.busyActions.contains("deleteDraft-" + draft.text("id")) }
     private var status: String {
+        if summary.text("jobStatus") == "cancelled" { return "Import cancelled" }
         if ["failed", "blocked"].contains(summary.text("jobStatus")) { return "Needs attention" }
         if summary.value("processing").flag {
             return switch summary.text("activity") {
+            case "preparingSource": "Preparing your notes"
             case "extracting": "Extracting concepts and facts"
+            case "reconciling": "Connecting ideas"
             case "reviewing": "Checking remaining issues against your notes"
             case "naming": "Considering names and classifications"
             case "organizing": "Organizing concepts into topics"

@@ -42,14 +42,23 @@ import Foundation
             throw CloudFailure(code: body?.text("code") ?? "CONNECTION", message: body?.text("message") ?? "Knowledge could not complete this request. Try again.")
         }
     }
-    func data(_ path: String, method: String = "GET", body: CloudJSON? = nil, bytes: Data? = nil) async throws -> Data {
+    func data(_ path: String, method: String = "GET", body: CloudJSON? = nil, bytes: Data? = nil, importMetadata: CloudJSON? = nil) async throws -> Data {
         try Task.checkCancellation()
-        let request = try request(path, method: method, body: body, bytes: bytes)
+        var request = try request(path, method: method, body: body, bytes: bytes)
+        if let importMetadata {
+            request.setValue(try JSONEncoder().encode(importMetadata).base64EncodedString(), forHTTPHeaderField: "X-Knowledge-Import")
+        }
         let data: Data
         let response: URLResponse
         do { (data, response) = try await session.data(for: request) }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
-        try Task.checkCancellation(); try accept(response, data: data)
+        try Task.checkCancellation()
+        do { try accept(response, data: data) }
+        catch let failure as CloudFailure where importMetadata != nil && failure.code.isEmpty && (response as? HTTPURLResponse)?.statusCode == 404 {
+            // An older server lacks the combined command. Never replay a possibly
+            // accepted upload as a different operation on the legacy endpoint.
+            throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import notes with this app version.")
+        }
         guard data.count <= 32 * 1024 * 1024 else { throw KnowledgeAccountError.invalidResponse }
         return data
     }

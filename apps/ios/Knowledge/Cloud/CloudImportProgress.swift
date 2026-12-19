@@ -14,7 +14,8 @@ import Foundation
         case "saved": activity = .saved
         default: activity = status == "queued" ? .waiting : .processing
         }
-        var result = ExtractionProgress(stage: extracting ? .extracting : .connecting, completed: completed, total: total)
+        let currentStage: ExtractionProgress.Stage = stage == "preparingSource" ? .preparingSource : extracting ? .extracting : .connecting
+        var result = ExtractionProgress(stage: currentStage, completed: completed, total: total)
         result.startedAt = CloudDates.date(job.text("createdAt")) ?? CloudDates.date(job.text("updatedAt")) ?? .now
         result.receivedCharacters = value.value("receivedCharacters").int
         let batchIndex = value.value("batchIndex") == .null ? nil : value.value("batchIndex").int
@@ -29,15 +30,26 @@ import Foundation
             }
             let state: ImportBatchActivity.State
             let label: String
-            if checked { state = .checked; label = "Checked and saved" }
-            else if batch.text("state") == "failed" { state = .failed; label = "Needs attention" }
+            let reviewSegmentIDs: Set<String>?
+            if case .array(let ids) = batch.value("reviewSegmentIDs") {
+                reviewSegmentIDs = Set(ids.compactMap(\.string))
+            } else { reviewSegmentIDs = nil }
+            if checked {
+                state = .checked
+                switch reviewSegmentIDs?.count {
+                case nil: label = "Saved"
+                case 0: label = "Checked and saved"
+                case 1: label = "1 passage needs review"
+                case let count?: label = "\(count) passages need review"
+                }
+            } else if batch.text("state") == "failed" { state = .failed; label = "Needs attention" }
             else if active, ["failed", "blocked"].contains(status) { state = .failed; label = "Needs attention" }
             else if status == "paused" { state = .paused; label = "Paused" }
             else if active, status == "running" { state = .active; label = batchActivity.label }
             else { state = .queued; label = "Queued" }
             return ImportBatchActivity(index: batch.value("index").int, state: state, label: label, location: batch.value("location").string,
                 error: state == .failed ? batch.value("error").string ?? job.value("error").string : nil,
-                isChecking: batchActivity == .validating)
+                isChecking: batchActivity == .validating, reviewSegmentIDs: reviewSegmentIDs)
         }
         result.sourceSections = value.value("sourceSections").array.map { section in
             .init(id: section.text("id"), title: section.text("title"), segmentIDs: Set(section.value("segmentIDs").array.compactMap(\.string)), batchIndices: Set(section.value("batchIndices").array.map(\.int)))
@@ -47,9 +59,9 @@ import Foundation
             var concepts = batch.value("concepts").array
             if batch.value("concepts") == .null, index == batchIndex, extracting, batch.text("state") != "checked" { concepts = value.value("previewConcepts").array }
             for concept in concepts {
-                let reason = concept.value("reviewReason").string
+                let needsReview = !concept.text("reviewReason").isEmpty
                 result.feed.append(.init(name: concept.text("name"),
-                    validation: concept.value("checked").flag ? reason == nil ? .checked : .needsReview : .awaiting,
+                    validation: concept.value("checked").flag ? needsReview ? .needsReview : .checked : .awaiting,
                     sourceSegmentIDs: concept.value("segmentIDs").array.compactMap(\.string)))
             }
         }
