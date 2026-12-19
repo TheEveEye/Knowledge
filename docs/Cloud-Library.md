@@ -113,6 +113,6 @@ Authenticated `/operations/status` reports account-filtered queue counts/oldest 
 
 ## Verification boundary
 
-Follow the repository's no-tests policy. Permitted verification is TypeScript build/typecheck, an iOS build, shell syntax/Compose configuration validation, and static review of migrations, JSON contracts, ownership predicates, transaction boundaries, leases, funding, and deployment packaging. Do not add/run tests, fixtures, harnesses, provider requests, or manual app/API testing as part of that verification.
+Follow the [project testing policy](../AGENTS.md). Permitted verification includes TypeScript build/typecheck, an iOS build, manual and automated UI testing in the iOS Simulator, shell syntax/Compose configuration validation, and static review of migrations, JSON contracts, ownership predicates, transaction boundaries, leases, funding, and deployment packaging. Do not add tests, fixtures, or harnesses. The simulator exception does not authorize provider requests, API testing, or other testing.
 
 Compilation and static review do not establish live multi-account isolation, reinstall recovery, runtime job interruption, or provider interoperability. No migration application, Pi deployment, credential installation, or live provider call is implied by implementing this change. The prior device pipelines remain unreachable source references while backend behavior is reviewed; the app never falls back to device execution.

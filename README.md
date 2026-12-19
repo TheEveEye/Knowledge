@@ -40,4 +40,4 @@ Use Xcode 27 and the shared **Knowledge** scheme. See the [iOS README](apps/ios/
 
 ## Development policy
 
-Follow [AGENTS.md](AGENTS.md) throughout the repository. Do not add tests or test infrastructure. Do not run automated or manual tests unless explicitly requested by the user.
+Follow [AGENTS.md](AGENTS.md) throughout the repository. Do not add tests or test infrastructure. Manual and automated UI testing in the iOS Simulator is allowed. All other testing requires an explicit user request.

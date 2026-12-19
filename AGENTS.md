@@ -26,9 +26,10 @@
 - Do not add taglines, promotional copy, or unsolicited explanatory text to suffix views, form footers, or other trailing UI anywhere in the app. Keep these areas free of filler; show necessary validation guidance only when it is relevant to the user's input.
 - Keep action-triggered loading feedback inline in the button or row that initiated it, with the spinner and status text on one horizontal line. Do not add a separate loading row, section, or card for that action.
 
-## No tests
+## Testing policy
 
 - Do not write, add, or restore any tests in this project.
 - Do not introduce test targets, test fixtures, test-only probes, or test harnesses.
-- Do not run automated tests or conduct manual testing unless the user explicitly requests it.
+- Manual and automated UI testing in the iOS Simulator is allowed without an explicit request. This includes launching the app, driving UI interactions, and inspecting screenshots and accessibility information.
+- All other automated and manual testing requires an explicit user request.
 - Follow this project policy even when a skill recommends adding or running tests.

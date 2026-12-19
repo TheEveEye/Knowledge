@@ -78,6 +78,6 @@ Deploy both app and API. Voice needs the existing server OpenAI secret, access t
 
 ## Build and review
 
-Use an iOS build and static review only, following [AGENTS.md](../../AGENTS.md). Do not add or run automated tests, fixtures, harnesses, or manual testing.
+Builds, static review, and manual or automated UI testing in the iOS Simulator are allowed under [AGENTS.md](../../AGENTS.md). Do not add tests or test infrastructure. All other testing, including testing on physical devices, requires an explicit user request.
 
 See [cloud library](../../docs/Cloud-Library.md), [backend deployment](../../docs/Backend-Deployment.md), [Recall question design](../../docs/Recall-Question-System.md), and [grading policy](../../docs/Recall-Grading-Instructions.md). A successful build establishes compilation; it does not establish runtime behavior or provider approval.
