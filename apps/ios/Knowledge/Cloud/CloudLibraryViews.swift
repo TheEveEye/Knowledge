@@ -169,22 +169,23 @@ struct CloudLibraryView: View {
         .allowsHitTesting(!chatExpanded)
         .accessibilityHidden(chatExpanded)
         .overlayPreferenceValue(SubjectChatBoundsKey.self) { placement in
-            if let placement, case .subject = selection, let subject = library.activeSubject {
+            // Transparent glass controls can still win accessibility hit tests
+            // over the destination's bottom actions. Remove them when pushed.
+            if let placement, placement.isSubjectRoot, case .subject = selection, let subject = library.activeSubject {
                 GeometryReader { geometry in
                     let column = geometry[placement.bounds]
                     let overlayWidth = horizontalSizeClass == .compact ? geometry.size.width : column.width
                     let overlayMidX = layoutDirection == .rightToLeft ? overlayWidth / 2 : geometry.size.width - overlayWidth / 2
                     let departure = layoutDirection == .rightToLeft ? geometry.size.width - column.maxX : column.minX
                     let departureProgress = horizontalSizeClass == .compact ? min(1, max(0, departure) / max(1, column.width * 0.25)) : 0
-                    let visibility = placement.isSubjectRoot ? 1 - departureProgress : 0
+                    let visibility = 1 - departureProgress
                     CloudSubjectChatOverlay(subjectID: subject.id, isExpanded: $chatExpanded, search: $search)
                         .id(subject.id)
                         .opacity(visibility)
                         .blur(radius: reduceMotion ? 0 : 6 * (1 - visibility))
                         .scaleEffect(reduceMotion ? 1 : 0.96 + 0.04 * visibility, anchor: .bottom)
-                        .allowsHitTesting(placement.isSubjectRoot && departureProgress == 0)
-                        .accessibilityHidden(!placement.isSubjectRoot || departureProgress > 0)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: placement.isSubjectRoot)
+                        .allowsHitTesting(departureProgress == 0)
+                        .accessibilityHidden(departureProgress > 0)
                         .frame(width: overlayWidth, height: geometry.size.height)
                         .position(x: overlayMidX, y: geometry.size.height / 2)
                 }.transition(.identity)
@@ -221,8 +222,6 @@ struct CloudSubjectView: View {
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
     private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subject.id.uuidString.lowercased() }
-    @State private var practiceTopic: TopicRecord?
-    @State private var pendingPractice: PracticeDestination?
     var body: some View {
         let index = library.conceptIndex
         let concepts = index.concepts
@@ -233,7 +232,22 @@ struct CloudSubjectView: View {
             List {
                 if !concepts.isEmpty {
                     Section("Practice") {
-                        LearningMethodGrid { method in path.append(PracticeDestination(method: method, subjectID: subject.id, topicID: nil)) }
+                        NavigationLink(value: RecallDestination(subjectID: subject.id, topicID: nil)) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Recall").font(.headline)
+                                    if let session = library.study?.sessions.first(where: { $0.subjectID == subject.id && $0.topicID == nil }) {
+                                        Text(session.remaining == 1 ? "1 item left" : "\(session.remaining) items left")
+                                            .font(.subheadline).foregroundStyle(.secondary)
+                                    } else if let count = library.study?.subjects.first(where: { $0.subjectID == subject.id }) {
+                                        Text("\(count.due) due · \(count.new) new").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            } icon: {
+                                Image(systemName: "brain.head.profile").font(.title2).foregroundStyle(.orange)
+                            }
+                        }
                     }
                 }
                 CloudSubjectRecallPreparationSection()
@@ -256,7 +270,11 @@ struct CloudSubjectView: View {
                 } else {
                     if !hierarchy.roots.isEmpty {
                         Section("Topics") {
-                            ForEach(hierarchy.roots) { node in CloudTopicBranch(node: node, concepts: concepts, expandedIDs: $expandedTopics) { practiceTopic = $0 } }
+                            ForEach(hierarchy.roots) { node in
+                                CloudTopicBranch(node: node, concepts: concepts, expandedIDs: $expandedTopics) { topic in
+                                    path.append(RecallDestination(subjectID: subject.id, topicID: topic.id))
+                                }
+                            }
                         }
                     }
                     if !hierarchy.unsortedIDs.isEmpty {
@@ -300,17 +318,9 @@ struct CloudSubjectView: View {
             }
             .sheet(isPresented: $importing) { NewImportView(subjectID: subject.id) }
             .sheet(isPresented: $history) { NavigationStack { CloudHistoryView(subjectID: subject.id) } }
-            .sheet(item: $practiceTopic, onDismiss: {
-                if let pendingPractice { path.append(pendingPractice); self.pendingPractice = nil }
-            }) { topic in
-                TopicPracticePicker(topic: topic) { method in
-                    pendingPractice = PracticeDestination(method: method, subjectID: subject.id, topicID: topic.id); practiceTopic = nil
-                }
-            }
             .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subject.id, name: subject.name).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
-            .navigationDestination(for: PracticeDestination.self) { destination in
-                if destination.method == .recall { CloudRecallView(subjectID: subject.id, topicID: destination.topicID) }
-                else { Rectangle().fill(.background.secondary).ignoresSafeArea().navigationTitle(destination.method.rawValue) }
+            .navigationDestination(for: RecallDestination.self) { destination in
+                CloudRecallView(subjectID: destination.subjectID, topicID: destination.topicID)
             }
             .navigationDestination(for: ImportDestination.self) { destination in
                 CloudImportReviewView(importID: destination.id)

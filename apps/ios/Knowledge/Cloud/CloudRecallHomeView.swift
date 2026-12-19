@@ -26,6 +26,10 @@ struct CloudRecallView: View {
         return result
     }
     private var preparationJob: CloudJSON? { library.currentJob(kind: "prepareRecall") }
+    private var scopeName: String {
+        if let topicID { return library.conceptIndex.hierarchy.topics.first { $0.id == topicID }?.name ?? dashboard.value("overview").text("scopeName") }
+        return library.activeSubject?.name ?? dashboard.value("overview").text("scopeName")
+    }
     private var isPreparing: Bool { preparationJob.map { ["queued", "running"].contains($0.text("status")) } ?? false }
     private var needsQuestionBankUpdate: Bool { dashboard.value("overview").value("materialUpgrade").int > 0 }
     private var preparationTitle: String {
@@ -42,19 +46,21 @@ struct CloudRecallView: View {
                         if active.value("state").text("mode") == "voice" { voiceSessionID = active.text("id") }
                         else { sessionID = active.text("id") }
                     }
+                    .font(.headline)
                     Button("Finish session", systemImage: "checkmark.circle") { sessionToFinish = active }
                 } else {
                     CloudActionButton("Start Recall", key: "recall-start-" + subjectID.uuidString, systemImage: "brain.head.profile") {
                         let result = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/sessions", fields: ["selection": library.selection(for: "assessment").json, "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null])
                         sessionID = result.value("session").text("id")
-                    }.disabled(overview.due + overview.new == 0)
+                    }.font(.headline).disabled(overview.due + overview.new == 0)
                     CloudActionButton("Start voice recall", key: "recall-voice-start-" + subjectID.uuidString, systemImage: "waveform") {
                         let result = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/sessions", fields: ["selection": library.selection(for: "assessment").json, "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null, "mode": .string("voice")])
                         voiceSessionID = result.value("session").text("id")
                     }.disabled(overview.due + overview.new == 0)
                 }
-            }
+            }.tint(.primary)
             Section {
+                NavigationLink(value: Destination.history) { Label("Session history", systemImage: "clock.arrow.circlepath") }
                 Button { questions = true } label: {
                     HStack {
                         Label("Questions and sources", systemImage: "list.bullet.rectangle")
@@ -72,15 +78,15 @@ struct CloudRecallView: View {
                         ActionProgressLabel(title: preparationTitle, systemImage: "sparkles", isBusy: isPreparing)
                     }
                 }
-            }
+            }.tint(.primary)
             if overview.prepared == 0 { preparation(detailed: false) }
             if let error { Section { InlineErrorMessage(message: error) } }
         }
         .navigationTitle("Recall")
+        .navigationSubtitle(scopeName)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Recall options", systemImage: "ellipsis") {
-                    NavigationLink(value: Destination.history) { Label("Session history", systemImage: "clock.arrow.circlepath") }
                     NavigationLink(value: Destination.preparation) { Label("Question preparation", systemImage: "sparkles") }
                     Button("Model settings", systemImage: "slider.horizontal.3") { account = true }
                     NavigationLink(value: Destination.troubleshooting) { Label("Troubleshooting", systemImage: "wrench.and.screwdriver") }
@@ -89,7 +95,9 @@ struct CloudRecallView: View {
         }
         .navigationDestination(for: Destination.self) { destination in
             switch destination {
-            case .history: CloudRecallHistoryView(sessions: sessions).navigationTitle("Session history")
+            case .history: CloudRecallHistoryView(sessions: sessions.filter {
+                topicID == nil || $0.value("state").value("topicID").string == topicID?.uuidString.lowercased()
+            }).navigationTitle("Session history").navigationSubtitle(scopeName)
             case .preparation: List { preparation(detailed: true) }.navigationTitle("Question preparation")
             case .sourceIssues: CloudRecallSourceIssuesView(subjectID: subjectID, topicID: topicID)
             case .troubleshooting: CloudJobsView().navigationTitle("Troubleshooting")
@@ -146,14 +154,15 @@ struct CloudRecallView: View {
 
 private struct CloudRecallHistoryView: View {
     let sessions: [CloudJSON]
+    @Environment(CloudLibraryStore.self) private var library
     @Environment(\.calendar) private var calendar
     private var finished: [CloudJSON] { sessions.filter { $0.value("finished").flag } }
     private var days: [Date] { Array(Set(finished.compactMap { CloudDates.date($0.text("updatedAt")).map(calendar.startOfDay(for:)) })).sorted(by: >) }
     var body: some View {
         List {
-            if sessions.isEmpty { Text("Your sessions will appear here after you start practising.").foregroundStyle(.secondary) }
+            if sessions.isEmpty { ContentUnavailableView("No sessions yet", systemImage: "clock") }
             let open = sessions.filter { !$0.value("finished").flag }
-            if !open.isEmpty { Section { ForEach(open, id: \.cloudID) { session in row(session, history: false) } } }
+            if !open.isEmpty { Section("In progress") { ForEach(open, id: \.cloudID) { session in row(session, history: false) } } }
             ForEach(days, id: \.self) { day in
                 Section(calendar.isDateInToday(day) ? "Today" : calendar.isDateInYesterday(day) ? "Yesterday" : day.formatted(date: .abbreviated, time: .omitted)) {
                     ForEach(finished.filter { CloudDates.date($0.text("updatedAt")).map { calendar.isDate($0, inSameDayAs: day) } ?? false }, id: \.cloudID) { session in row(session, history: true) }
@@ -162,10 +171,27 @@ private struct CloudRecallHistoryView: View {
         }
     }
     private func row(_ session: CloudJSON, history: Bool) -> some View {
-        NavigationLink { CloudRecallSessionScreen(sessionID: session.text("id"), isHistory: history) } label: {
-            VStack(alignment: .leading) {
-                Text(history ? "Session summary" : "Resume session")
-                if let date = CloudDates.date(session.text("updatedAt")) { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+        let state = session.value("state")
+        let voice = state.text("mode") == "voice"
+        let topic = UUID(uuidString: state.text("topicID")).flatMap { id in
+            library.conceptIndex.hierarchy.topics.first { $0.id == id }?.name
+        }
+        return NavigationLink {
+            if voice && !history { CloudRecallVoiceScreen(sessionID: session.text("id")) }
+            else { CloudRecallSessionScreen(sessionID: session.text("id"), isHistory: history) }
+        } label: {
+            Label {
+                LabeledContent {
+                    if let date = CloudDates.date(session.text("updatedAt")) {
+                        Text(history ? date.formatted(date: .omitted, time: .shortened) : date.formatted(date: .abbreviated, time: .shortened))
+                            .font(.subheadline.monospacedDigit())
+                    }
+                } label: {
+                    Text(voice ? "Voice Recall" : "Text Recall")
+                    if let topic { Text(topic) }
+                }
+            } icon: {
+                Image(systemName: voice ? "waveform" : "text.bubble")
             }
         }
     }
