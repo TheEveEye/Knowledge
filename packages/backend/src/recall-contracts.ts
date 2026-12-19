@@ -62,6 +62,35 @@ export function judgmentSchema(ids: string[], allowFollowUp: boolean, extras: { 
     contradictions: z.array(text.max(1500)).max(6), feedback: text.max(3000), followUp: allowFollowUp ? followUp.nullable() : z.null(), sourceConcern: nullable, sourceConcernEvidence: z.array(text).max(2) });
 }
 
+// Only an undisputed first text answer has a known evidence turn and no prior
+// credit. Expand its wire format before running the same checks as a full grade.
+export function initialJudgmentSchema(ids: string[], answer: string, extras: { key: string; criteria: { id: string }[] }[]) {
+  const full = judgmentSchema(ids, true, extras);
+  return z.strictObject({
+    taskFairness: full.shape.taskFairness.nullable(),
+    decisions: keyed(ids, judgmentDecision.omit({ completionTurn: true })),
+    ambiguities: full.shape.ambiguities.nullable(),
+    contradictions: full.shape.contradictions,
+    sourceConcern: z.strictObject({ reason: text, evidence: full.shape.sourceConcernEvidence }).nullable(),
+    ...(extras.length ? { additionalRecall: full.shape.additionalRecall } : {}),
+    feedback: full.shape.feedback,
+    followUp: full.shape.followUp,
+  }).transform(value => full.parse({
+    ...value,
+    taskFairness: value.taskFairness ?? { status: "fair" as const, reason: null, alternativeAnswer: null },
+    decisions: Object.fromEntries(ids.map(id => {
+      const decision = value.decisions[id]!;
+      return [id, { ...decision, completionTurn: decision.status === "met" ? 0 : null }];
+    })),
+    ambiguities: value.ambiguities ?? Object.fromEntries(ids.map(id => [id, []])),
+    sourceConcern: value.sourceConcern?.reason ?? null,
+    sourceConcernEvidence: value.sourceConcern?.evidence ?? [],
+    additionalRecall: value.additionalRecall ?? {},
+    creditRetractions: [],
+    interpretedAnswer: answer.slice(0, 1200),
+  }));
+}
+
 export function designBankSchema(maximum: number, keys: string[], format: "number" | null = null) {
   const criterion = criterionSchema.omit({ essentialReason: true, promptGivens: true }).extend({ unitKey: z.enum(keys as [string, ...string[]]) });
   const question = questionSchema.extend({ criteria: z.array(criterion).min(1).max(6), input: format ? z.strictObject({ kind: z.literal("number"), unit: z.string(), expectedValue: z.number(), tolerance: z.number().nonnegative() }) : answerInputSchema });

@@ -62,7 +62,10 @@ export interface ImportDraftSummary { id: string; subjectID: string; sourceID: s
 export interface PendingDecision { id: string; subjectID: string; importID: string | null; state: JSONObject; version: number }
 export interface RecallSession { id: string; subjectID: string; version: number; finished: boolean; state: JSONObject; updatedAt: string }
 export interface RecallSessionSummary { completed: number; independent: number; supported: number; needsPractice: number; skipped: number; additionalRecalled: number }
-export interface RecallSessionPresentation { session: RecallSession; question: JSONObject | null; summary: RecallSessionSummary; targetID?: string; upcoming?: JSONObject[]; issue?: { code: string; message: string } }
+export interface RecallSessionPresentation {
+  session: RecallSession; question: JSONObject | null; summary: RecallSessionSummary; targetID?: string;
+  inlineAssessment?: boolean; deferredUpcoming?: boolean; upcoming?: JSONObject[]; issue?: { code: string; message: string };
+}
 export interface RecallOverview {
   total: number; prepared: number; assessed: number; due: number; new: number; issues: number;
   materialUpgrade: number; materialPending: number; materialBlocked: number; contextMaterials: number; duplicateMaterials: number;

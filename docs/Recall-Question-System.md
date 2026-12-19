@@ -1,3 +1,7 @@
+## First-answer grading — 2026-12-19
+
+The bank remains `recall-design-v14`. [Assessment policy v22](Recall-Grading-Instructions.md) uses a shorter provider response on initial text answers and expands it before validation. Session previews are now limited to the next eligible question. Existing banks and schedules need no changes.
+
 ## Server migration parity restoration — 2026-11-05
 
 The executable server generation contract is now `recall-design-v14`; the fixed instruction text and assessment policy `recall-evidence-v21` are unchanged. Earlier entries below describe historical iOS implementations. Production generation lives in `packages/backend/src/recall.ts` and `recall-design.ts`. The canonical instruction text lives in `policies.json` and is loaded by `policies.ts`.

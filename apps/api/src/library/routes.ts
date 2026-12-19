@@ -13,6 +13,7 @@ import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js"
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160) });
+const answerSchema = mutationSchema.extend({ answer: z.string().min(1).max(20_000), inputValue: z.json().default(null) });
 const object = z.record(z.string().max(120), z.json());
 // Recover conversations already containing a blank assistant reply from older builds.
 // Empty user messages remain invalid; empty assistant placeholders are never model input.
@@ -41,7 +42,7 @@ function stream(reply: FastifyReply) {
 }
 export function registerLibraryRoutes(parent: FastifyInstance, db: Database, pool: pg.Pool, auth: Authentication, config: Config) {
   const files = new FileStore(), library = new LibraryService(db), queue = new JobQueue(db), ai = new AIService(db, pool), sources = new SourceService(db, files), importer = new ImportService(db, ai, queue), recall = new RecallService(db, ai, queue);
-  const shutdown = new AbortController(); parent.addHook("preClose", async () => { shutdown.abort(); });
+  const shutdown = new AbortController(); parent.addHook("preClose", async () => { shutdown.abort(); await recall.close(); });
   const recallVoice = new RecallVoiceService(recall, ai);
   const voiceDiagnostics = new VoiceDiagnostics();
   parent.addHook("preClose", async () => { await voiceDiagnostics.close(); });
@@ -221,8 +222,12 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       // billable session to recover the event stream.
     });
     app.get("/recall/sessions/:sessionID", r => recall.presentation(userID(r), parseID(r, "sessionID")));
+    app.get("/recall/sessions/:sessionID/upcoming", r => {
+      const { version } = z.strictObject({ version: z.coerce.number().int().positive() }).parse(r.query);
+      return recall.previewNext(userID(r), parseID(r, "sessionID"), version);
+    });
     app.post("/recall/sessions/:sessionID/answer", async r => {
-      const b = mutationSchema.extend({ answer: z.string().min(1).max(20_000), inputValue: z.json().default(null) }).parse(r.body);
+      const b = answerSchema.parse(r.body);
       const userId = userID(r), sessionID = parseID(r, "sessionID");
       const result = await recall.answer(userId, sessionID, b.operationID, b.expectedVersion, b.answer, b.inputValue as JSONObject);
       return { ...result, presentation: await recall.presentation(userId, sessionID) };
@@ -240,17 +245,37 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
     app.post("/recall/sessions/:sessionID/assess", async (r, reply) => {
-      const b = mutationSchema.extend({ dispute: z.string().min(1).max(3000).nullable().default(null), disputeScope: z.enum(["initial", "conversation"]).default("initial") }).parse(r.body);
+      const b = mutationSchema.extend({
+        dispute: z.string().min(1).max(3000).nullable().default(null), disputeScope: z.enum(["initial", "conversation"]).default("initial"),
+        submission: answerSchema.optional(), deferUpcoming: z.boolean().default(false),
+      }).parse(r.body);
+      const submission = b.submission;
+      if (submission && (b.dispute || b.disputeScope !== "initial" || submission.operationID === b.operationID || submission.expectedVersion + 1 !== b.expectedVersion)) {
+        throw new DomainError("INVALID_REQUEST", "The assessment must follow the submitted answer.");
+      }
+      const userId = userID(r), sessionID = parseID(r, "sessionID");
       const controller = new AbortController(); reply.raw.once("close", () => controller.abort());
-      const assess = async () => {
-        const userId = userID(r), sessionID = parseID(r, "sessionID");
-        const result = await recall.assess(userId, sessionID, b.operationID, b.expectedVersion, AbortSignal.any([shutdown.signal, controller.signal]), b.dispute, b.disputeScope);
-        return { ...result, presentation: await recall.presentation(userId, sessionID) };
+      const signal = AbortSignal.any([shutdown.signal, controller.signal]);
+      let saved = !submission;
+      const assess = async (emit?: ReturnType<typeof stream>) => {
+        // Two independent receipts keep retries safe on either side of the
+        // answer commit. No transaction or presentation read spans inference.
+        if (submission) {
+          const receipt = await recall.answer(userId, sessionID, submission.operationID, submission.expectedVersion, submission.answer, submission.inputValue);
+          expected(Number(receipt.version), b.expectedVersion);
+          saved = true;
+          emit?.("saved", receipt);
+        }
+        signal.throwIfAborted();
+        const result = await recall.assess(userId, sessionID, b.operationID, b.expectedVersion, signal, b.dispute, b.disputeScope);
+        const presentation = await recall.presentation(userId, sessionID, b.deferUpcoming);
+        return b.deferUpcoming ? { version: result.version, presentation } : { ...result, presentation };
       };
       if (!r.headers.accept?.includes("text/event-stream")) return assess();
       const emit = stream(reply);
-      try { emit("completed", await assess()); }
-      catch (error) { emit("failed", { code: error instanceof DomainError ? error.code : "ASSESSMENT_FAILED", message: error instanceof DomainError ? error.message : "The assessment was interrupted. Your answer was kept; retry with the same operation." }); }
+      try { emit("completed", await assess(emit)); }
+      catch (error) { emit("failed", { code: error instanceof DomainError ? error.code : "ASSESSMENT_FAILED", message: error instanceof DomainError ? error.message :
+        saved ? "The assessment was interrupted. Your answer was kept." : "The answer could not be confirmed. Retry to continue." }); }
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
     app.post("/recall/sessions/:sessionID/advance", r => { const b = mutationSchema.extend({ effort: z.enum(["easy", "someEffort", "veryDifficult"]).nullable().default(null), skip: z.boolean().default(false) }).parse(r.body); return recall.advance(userID(r), parseID(r, "sessionID"), b.operationID, b.expectedVersion, b.effort, b.skip); });
