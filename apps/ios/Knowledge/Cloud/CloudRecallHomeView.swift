@@ -13,7 +13,7 @@ struct CloudRecallView: View {
     @State private var category: RecallOverviewCategory?
     @State private var account = false
     @State private var sessionToFinish: CloudJSON?
-    private enum Destination: Hashable { case history, preparation, troubleshooting }
+    private enum Destination: Hashable { case history, preparation, sourceIssues, troubleshooting }
     private var active: CloudJSON? { sessions.first { !$0.value("finished").flag && $0.value("state").value("topicID").string == topicID?.uuidString.lowercased() } }
     private var overview: RecallOverview {
         let value = dashboard.value("overview")
@@ -94,6 +94,7 @@ struct CloudRecallView: View {
             switch destination {
             case .history: CloudRecallHistoryView(sessions: sessions).navigationTitle("Session history")
             case .preparation: List { preparation(detailed: true) }.navigationTitle("Question preparation")
+            case .sourceIssues: CloudRecallSourceIssuesView(subjectID: subjectID, topicID: topicID)
             case .troubleshooting: CloudJobsView().navigationTitle("Troubleshooting")
             }
         }
@@ -116,11 +117,19 @@ struct CloudRecallView: View {
     }
     @ViewBuilder private func preparation(detailed: Bool) -> some View {
         Section("Question preparation") {
+            if overview.materialBlocked > 0 {
+                NavigationLink(value: Destination.sourceIssues) {
+                    LabeledContent {
+                        Text(overview.materialBlocked.formatted()).foregroundStyle(.secondary)
+                    } label: {
+                        Label("Review source issues", systemImage: "exclamationmark.triangle")
+                    }
+                }
+            }
             if let preparationJob { CloudJobRow(job: preparationJob) }
             else {
                 if detailed {
                     if overview.materialPending > 0 { Text("\(overview.materialPending) saved learning targets waiting for questions").foregroundStyle(.secondary) }
-                    if overview.materialBlocked > 0 { Text("\(overview.materialBlocked) learning targets have source issues to review.").foregroundStyle(.secondary) }
                     if overview.contextMaterials + overview.duplicateMaterials > 0 { Text("\(overview.contextMaterials) context-only items · \(overview.duplicateMaterials) equivalent connections").font(.footnote).foregroundStyle(.secondary) }
                 }
                 CloudActionButton(needsQuestionBankUpdate ? "Update question bank" : overview.prepared == 0 ? "Prepare Recall" : "Prepare remaining material", key: "recall-prepare-" + subjectID.uuidString, systemImage: "sparkles") {
