@@ -3,12 +3,16 @@ import { z } from "zod";
 import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
+import { readImportBatch, subjects as jobSubjects } from "@knowledge/backend";
+import { importBatchPreview } from "./import-batch.js";
+import type { ImportSaveRequest } from "@knowledge/contracts";
 import type pg from "pg";
 import type { AccountPreferences, APIError, ImportDraft, Invalidation, JSONObject, LibraryBootstrap, Page, PendingDecision, Source, SubjectSnapshot } from "@knowledge/contracts";
 import type { Authentication } from "../auth/auth.js";
 import { authHeaders, forwardHeaders } from "../auth/routes.js";
 import type { Config } from "../config.js";
 import { RecallVoiceService, voiceCommandSchema, voicePresentedSchema } from "@knowledge/backend";
+import { ObjectiveService } from "@knowledge/backend";
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -44,6 +48,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
   const files = new FileStore(), library = new LibraryService(db), queue = new JobQueue(db), ai = new AIService(db, pool), sources = new SourceService(db, files), importer = new ImportService(db, ai, queue), recall = new RecallService(db, ai, queue);
   const shutdown = new AbortController(); parent.addHook("preClose", async () => { shutdown.abort(); await recall.close(); });
   const recallVoice = new RecallVoiceService(recall, ai);
+  const objectives = new ObjectiveService(db, ai, queue);
   const voiceDiagnostics = new VoiceDiagnostics();
   parent.addHook("preClose", async () => { await voiceDiagnostics.close(); });
   parent.addHook("preClose", async () => { await recallVoice.close(); });
@@ -91,7 +96,9 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
       const owner = userID(r), id = parseID(r, "subjectID");
-      const { importID, knownRevisionID } = z.strictObject({ importID: uuid.optional(), knownRevisionID: uuid.optional() }).parse(r.query);
+      const { importID, knownRevisionID, knownDraftVersion } = z.strictObject({
+        importID: uuid.optional(), knownRevisionID: uuid.optional(), knownDraftVersion: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+      }).parse(r.query);
       // One MVCC snapshot includes worker progress and Recall state as well as
       // the subject revision. Concurrent writes cannot mix versions in this read.
       return db.transaction(async tx => {
@@ -104,7 +111,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         // must not even travel from PostgreSQL to the API during navigation.
         const draftValues = await tx.select({ id: imports.id, subjectID: imports.subjectId, sourceID: imports.sourceId, baseRevisionID: imports.baseRevisionId,
           version: imports.version, status: imports.status, selection: imports.selection, createdAt: imports.createdAt, updatedAt: imports.updatedAt,
-          draft: sql<JSONObject | null>`CASE WHEN ${imports.id} = ${importID ?? null}::uuid AND ${imports.status} <> 'saved' THEN ${imports.draft} ELSE NULL END`,
+          draft: sql<JSONObject | null>`CASE WHEN ${imports.id} = ${importID ?? null}::uuid AND ${imports.status} <> 'saved'
+            AND ${imports.version} IS DISTINCT FROM ${knownDraftVersion ?? null}::integer THEN ${imports.draft} ELSE NULL END`,
         }).from(imports).where(and(eq(imports.userId, owner), eq(imports.subjectId, id))).orderBy(asc(imports.id));
         const jobValues = await tx.select(jobDisplayColumns).from(jobs).where(and(eq(jobs.userId, owner), eq(jobs.subjectId, id))).orderBy(asc(jobs.id));
         const decisionValues = await tx.select({ id: pendingDecisions.id, subjectID: pendingDecisions.subjectId, importID: pendingDecisions.importId, state: pendingDecisions.state, version: pendingDecisions.version }).from(pendingDecisions).where(and(eq(pendingDecisions.userId, owner), eq(pendingDecisions.subjectId, id))).orderBy(asc(pendingDecisions.id));
@@ -129,10 +137,24 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.get("/subjects/:subjectID/history/:revisionID", r => library.revision(userID(r), parseID(r, "subjectID"), parseID(r, "revisionID")));
     app.post("/subjects/:subjectID/history/:revisionID/undo", r => { const b = mutationSchema.extend({ choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}) }).parse(r.body); return library.undo(userID(r), parseID(r, "subjectID"), parseID(r, "revisionID"), b.operationID, b.expectedVersion, b.choices); });
     app.get("/subjects/:subjectID/sources", async r => { const q = pageSchema.parse(r.query), page = await sources.page(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); return { ...page, items: page.items.map(sourceDTO) }; });
+    const uploadFields = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) });
+    const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish() };
+    const uploadImport = uploadFields.extend(importSettings);
     app.post("/subjects/:subjectID/sources", { bodyLimit: 25 * 1024 * 1024 }, async r => {
-      const q = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) }).parse(r.query);
+      const q = uploadFields.parse(r.query);
       if (!Buffer.isBuffer(r.body)) throw new DomainError("INVALID_SOURCE", "Upload source bytes as application/octet-stream.");
       return sources.upload(userID(r), parseID(r, "subjectID"), q.operationID, q.title, q.kind, r.body);
+    });
+    app.post("/subjects/:subjectID/imports/upload", { bodyLimit: 25 * 1024 * 1024 }, async r => {
+      if (!Buffer.isBuffer(r.body)) throw new DomainError("INVALID_SOURCE", "Upload source bytes as application/octet-stream.");
+      // The body stays binary. Keep the UTF-8 title and provider selection out of the URL.
+      const encoded = z.base64().max(6144).parse(r.headers["x-knowledge-import"]);
+      let metadata: unknown;
+      try { metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(encoded, "base64"))); }
+      catch { throw new DomainError("INVALID_REQUEST", "The import settings could not be read."); }
+      const b = uploadImport.parse(metadata);
+      return sources.upload(userID(r), parseID(r, "subjectID"), b.operationID, b.title, b.kind, r.body,
+        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null });
     });
     app.get("/sources/:sourceID", async r => {
       const source = await sources.get(userID(r), parseID(r, "sourceID"));
@@ -143,10 +165,22 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.get("/sources/:sourceID/passages", r => { const q = pageSchema.parse(r.query); return sources.passages(userID(r), parseID(r, "sourceID"), q.cursor ? z.coerce.number().int().min(-1).parse(q.cursor) : -1, q.limit); });
     app.get("/sources/:sourceID/download", async (r, reply) => { const source = await sources.get(userID(r), parseID(r, "sourceID")); reply.header("Content-Type", source.kind === "pdf" ? "application/pdf" : "text/plain; charset=utf-8").header("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(source.title)); return reply.send(files.stream(source.storageKey)); });
     app.get("/subjects/:subjectID/imports", r => { const q = pageSchema.parse(r.query); return importer.list(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
-    app.post("/subjects/:subjectID/imports", r => { const b = z.strictObject({ operationID: uuid, sourceID: uuid, selection: selectionSchema }).parse(r.body); return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID); });
+    app.post("/subjects/:subjectID/imports", r => {
+      const b = z.strictObject({ operationID: uuid, sourceID: uuid, ...importSettings }).parse(r.body);
+      return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID, b.objectiveSelection ?? undefined);
+    });
     app.get("/imports", r => { const q = pageSchema.parse(r.query); return importer.allDrafts(userID(r), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.get("/imports/:importID", r => importer.display(userID(r), parseID(r, "importID")));
-    app.post("/imports/:importID/recheck", r => { const b = mutationSchema.extend({ selection: selectionSchema }).parse(r.body); return importer.recheck(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.selection); });
+    app.get("/imports/:importID/batches/:index", async r => {
+      const owner = userID(r), importID = parseID(r, "importID");
+      const { index } = z.object({ index: z.string().regex(/^(0|[1-9][0-9]*)$/).transform(Number).pipe(z.int().min(0).max(2_147_483_647)) }).parse(r.params);
+      return importBatchPreview(db, owner, importID, await readImportBatch(db, owner, importID, index));
+    });
+    app.post("/imports/:importID/recheck", r => {
+      const b = mutationSchema.extend({ selection: selectionSchema, expectedSelection: selectionSchema.optional(),
+        scope: z.enum(["all", "directions", "unresolvedDirections"]).optional(), connectionIDs: z.array(uuid).min(1).max(1000).optional() }).parse(r.body);
+      return importer.recheck(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.selection, b.expectedSelection, b.scope, b.connectionIDs);
+    });
     app.post("/imports/:importID/passages/:passageID/review", r => { const b = mutationSchema.extend({ reviewed: z.boolean() }).parse(r.body), passageID = z.string().min(1).max(200).parse((r.params as { passageID: string }).passageID); return importer.acknowledgePassage(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, passageID, b.reviewed); });
     app.post("/imports/:importID/changes", r => { const b = mutationSchema.extend({ changes: z.array(draftChangeSchema).min(1).max(100) }).parse(r.body); return importer.changeDraft(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.changes); });
     app.post("/imports/:importID/changes/:changeID/undo", r => { const b = mutationSchema.parse(r.body); return importer.undoDraftChange(userID(r), parseID(r, "importID"), parseID(r, "changeID"), b.operationID, b.expectedVersion); });
@@ -164,10 +198,36 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
     app.patch("/imports/:importID", r => { const b = mutationSchema.extend({ changes: z.array(z.strictObject({ id: uuid, selected: z.boolean().optional(), name: z.string().min(1).max(240).optional(), fields: object.optional(), acceptMerge: z.boolean().optional(), resolutionAction: z.enum(["apply", "undo", "dismiss", "restore"]).optional() })).max(2000) }).parse(r.body); return importer.edit(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.changes); });
-    app.post("/imports/:importID/save", r => { const b = mutationSchema.extend({ choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}), expectedSubjectVersion: z.number().int().positive().nullable().default(null) }).parse(r.body); return importer.save(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.choices, b.expectedSubjectVersion); });
+    app.post("/imports/:importID/save", r => {
+      const b: ImportSaveRequest = mutationSchema.extend({
+        choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}),
+        expectedSubjectVersion: z.number().int().positive().nullable().default(null), decisionID: uuid.nullish(),
+        expectedSelection: selectionSchema.optional(),
+      }).parse(r.body);
+      return importer.save(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.choices, b.expectedSubjectVersion, b.decisionID, b.expectedSelection);
+    });
     app.delete("/imports/:importID", r => { const b = mutationSchema.parse(r.body); return importer.delete(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion); });
     app.get("/subjects/:subjectID/decisions", async (r): Promise<Page<PendingDecision>> => { const subjectID = parseID(r, "subjectID"), q = pageSchema.parse(r.query); await ownedSubject(db, userID(r), subjectID); const rows = await db.select().from(pendingDecisions).where(and(eq(pendingDecisions.userId, userID(r)), eq(pendingDecisions.subjectId, subjectID), q.cursor ? gt(pendingDecisions.id, uuid.parse(q.cursor)) : undefined)).orderBy(asc(pendingDecisions.id)).limit(q.limit + 1); return { items: rows.slice(0, q.limit).map(d => ({ id: d.id, subjectID: d.subjectId, importID: d.importId, state: d.state, version: d.version })), nextCursor: rows.length > q.limit ? rows[q.limit - 1]!.id : null }; });
     app.get("/jobs/:jobID", async r => jobDTO(requireValue((await db.select(jobDisplayColumns).from(jobs).where(and(eq(jobs.userId, userID(r)), eq(jobs.id, parseID(r, "jobID")))))[0])));
+    app.get("/jobs/progress", async r => {
+      // The global draft list needs just the stage. Only send batch previews for
+      // the selected subject. Lifecycle changes use ordinary job invalidations.
+      const { subjectID, knownPlanID, allBatchesChecked } = z.strictObject({
+        subjectID: uuid.optional(), knownPlanID: uuid.optional(), allBatchesChecked: z.literal("true").optional(),
+      }).parse(r.query);
+      // The source plan is fixed for the life of this job. Once the client has
+      // every accepted batch it can also retain those rows through reconciliation.
+      const delta = allBatchesChecked ? sql`${jobs.progress} - 'sourceSections' - 'batches'` : sql`${jobs.progress} - 'sourceSections'`;
+      return db.select({
+        id: jobs.id, subjectID: jobs.subjectId, revisionID: jobSubjects.revisionId, importID: jobs.importId,
+        kind: jobs.kind, status: jobs.status, version: jobs.version, updatedAt: jobs.updatedAt,
+        progress: sql<JSONObject>`CASE WHEN ${jobs.subjectId} IS DISTINCT FROM ${subjectID ?? null}::uuid
+          THEN jsonb_build_object('stage', ${jobs.progress}->'stage')
+          WHEN ${jobs.kind} = 'import' AND ${jobs.id} = ${knownPlanID ?? null}::uuid THEN ${delta}
+          ELSE ${jobs.progress} END`,
+      }).from(jobs).innerJoin(jobSubjects, and(eq(jobSubjects.userId, jobs.userId), eq(jobSubjects.id, jobs.subjectId)))
+        .where(and(eq(jobs.userId, userID(r)), eq(jobs.status, "running"), sql`${jobs.kind} IN ('import', 'prepareCommit', 'prepareObjectives')`));
+    });
     app.get("/subjects/:subjectID/jobs", async r => { const id = parseID(r, "subjectID"), q = pageSchema.parse(r.query); await ownedSubject(db, userID(r), id); const rows = await db.select(jobDisplayColumns).from(jobs).where(and(eq(jobs.userId, userID(r)), eq(jobs.subjectId, id), q.cursor ? gt(jobs.id, uuid.parse(q.cursor)) : undefined)).orderBy(asc(jobs.id)).limit(q.limit + 1); return { items: rows.slice(0, q.limit).map(jobDTO), nextCursor: rows.length > q.limit ? rows[q.limit - 1]!.id : null }; });
     app.post("/jobs/:jobID/control", r => { const b = mutationSchema.extend({ action: z.enum(["pause", "resume", "retry", "cancel"]), selection: selectionSchema.nullable().default(null) }).parse(r.body); return queue.control(userID(r), parseID(r, "jobID"), b.operationID, b.expectedVersion, b.action, b.selection); });
     app.get("/subjects/:subjectID/recall", r => { const q = z.strictObject({ topicID: uuid.optional() }).parse(r.query); return recall.dashboard(userID(r), parseID(r, "subjectID"), q.topicID ?? null); });
@@ -180,6 +240,11 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       try { const result = await service.subject(userID(r), subjectID, b.selection, b.messages, AbortSignal.any([shutdown.signal, controller.signal]), text => emit("delta", { text }), b.voice); emit("completed", result); }
       catch (error) { emit("failed", { code: error instanceof DomainError ? error.code : "CHAT_FAILED", message: error instanceof DomainError ? error.message : "The conversation was interrupted. Retry to continue." }); }
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
+    });
+    app.get("/subjects/:subjectID/objectives", r => objectives.list(userID(r), parseID(r, "subjectID")));
+    app.post("/subjects/:subjectID/objectives/prepare", r => {
+      const b = z.strictObject({ operationID: uuid, selection: selectionSchema, topicID: uuid.nullable().default(null) }).parse(r.body);
+      return objectives.prepare(userID(r), parseID(r, "subjectID"), b.operationID, b.selection, b.topicID);
     });
     app.post("/subjects/:subjectID/recall/prepare", r => { const b = z.strictObject({ operationID: uuid, selection: selectionSchema, regenerateMaterialID: uuid.nullable().default(null) }).parse(r.body); return recall.prepare(userID(r), parseID(r, "subjectID"), b.operationID, b.selection, b.regenerateMaterialID); });
     app.post("/subjects/:subjectID/recall/reset", r => { const b = mutationSchema.parse(r.body); return recall.reset(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion); });

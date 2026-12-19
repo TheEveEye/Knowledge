@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "./database.js";
 import { invalidate, jsonArray, jsonObject, ownedSubject, requireValue } from "./core.js";
 import { extractPassages, FileStore, storePassages } from "./files.js";
@@ -6,10 +6,15 @@ import { batchPlan, extractionProgress, sourceBatches } from "./import-batches.j
 import { entities, imports, jobs, passages, sources } from "./schema.js";
 
 /** Repair coarse development extraction only before any accepted work references its passages. */
-export async function repairPendingImportSource(db: Database, files: FileStore, userId: string, sourceID: string) {
-  const source = requireValue((await db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, sourceID))))[0]);
-  const previous = await db.select().from(passages).where(and(eq(passages.userId, userId), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
-  if (source.status !== "ready" || !previous.some(p => /[\r\n]/.test(p.text) || Array.from(p.text).length > 1800)) return { repaired: false };
+export async function repairPendingImportSource(db: Database, files: FileStore, userId: string, sourceID: string, subjectID?: string) {
+  const source = requireValue((await db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, sourceID),
+    subjectID ? eq(sources.subjectId, subjectID) : undefined)))[0]);
+  if (source.status !== "ready") return { repaired: false };
+  // Avoid transferring every passage twice on a normal import. PostgreSQL's
+  // character count uses the same Unicode code points as Array.from(text).
+  const coarse = await db.select({ id: passages.id }).from(passages).where(and(eq(passages.userId, userId), eq(passages.sourceId, sourceID),
+    sql`(char_length(${passages.text}) > 1800 OR strpos(${passages.text}, chr(10)) > 0 OR strpos(${passages.text}, chr(13)) > 0)`)).limit(1);
+  if (!coarse.length) return { repaired: false };
   const canonical = await extractPassages(await files.bytes(source.storageKey), source.kind), chunks = sourceBatches(canonical);
   return db.transaction(async tx => {
     await ownedSubject(tx, userId, source.subjectId, true);

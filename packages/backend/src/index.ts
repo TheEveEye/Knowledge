@@ -6,6 +6,8 @@ export * from "./files.js";
 export * from "./jobs.js";
 export * from "./ai.js";
 export * from "./imports.js";
+export { readImportBatch } from "./import-results.js";
+export * from "./objectives.js";
 export * from "./recall.js";
 export * from "./recall-voice.js";
 export * from "./structured.js";

@@ -2,23 +2,52 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { AISelection, ImportDraft, ImportDraftSummary, ImportEntryChange, JSONObject, JSONValue, LibraryEntity, Page, SourcePassage } from "@knowledge/contracts";
-import type { Database } from "./database.js";
+import type { Database, Transaction } from "./database.js";
 import { AIService } from "./ai.js";
-import { DomainError, canonical, expected, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
-import { revisionSnapshot, snapshot, validateGraph, writeRevision } from "./library.js";
+import { DomainError, canonical, completedOperation, expected, hash, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
+import { loadGraphEvidence, revisionSnapshot, snapshot, validateGraph, writeRevision } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
 import { imports, jobs, operations, passages, pendingDecisions, preferences, sources } from "./schema.js";
 import { removeUnusedImportSource } from "./source-lifecycle.js";
 import { policies } from "./policies.js";
 import { semanticUpdates } from "./semantic.js";
-import { asJSON, connectionKinds, extractionSchema, factKinds, reconciliationBatchSchema, reconciliationSchema, selectionSchema, structured, topicAssignmentBatchSchema, topicOutlineSchema, type Extraction } from "./structured.js";
-import { batchContext, batchPlan, extractionProgress, plannedBatches, sourceBatches, streamedConcepts } from "./import-batches.js";
+import { asJSON, connectionKinds, extractionSchema, factKinds, selectionSchema, structured, type Extraction } from "./structured.js";
+import { batchContext, batchPlan, extractionProgress, plannedBatches, streamedConcepts } from "./import-batches.js";
+import { enqueueImport, importSettings, sameImportSelection } from "./import-intake.js";
+import { acceptBatch, finishBatches, restoreBatches } from "./import-results.js";
+import { changedDecisions, effectiveTargets, matchImport, matchingPolicy, resolveMerges, reviewedDecisions, updateSignature } from "./import-matching.js";
+import { organizeImport } from "./import-organization.js";
+import { isDirectional, reviewDirections } from "./import-directions.js";
+import { recordDraftCounts, recordFirstSection, recordImportRetry, recordImportReuse, withImportBatch, withImportStage } from "./import-work.js";
+import { enqueueImportObjectives } from "./objectives.js";
 import { repairPendingImportSource } from "./import-source-repair.js";
 import { FileStore } from "./files.js";
-import { affectedEntries, inferenceInput, sourceReviewBatch, type ReviewPassage, type SourceReviewIssue, type SourceReviewVerdict } from "./import-source-review.js";
+import { affectedEntries, inferenceInput, passageIssue, reviewUncitedPassages, sourceIssueInput, sourceIssueKey, sourceReviewRunner, type ReviewPassage, type SourceReviewIssue } from "./import-source-review.js";
 
-export interface DraftEntry { record: LibraryEntity; selected: boolean; reviewReason: string | null; mergeTargetID: string | null; acceptMerge: boolean; original: JSONObject; mergeDecisionLocked?: boolean }
-export interface DraftState { entries: DraftEntry[]; coverage: JSONValue[]; updates: JSONValue[]; reviewNotes: string[]; reviewedPassageIDs?: string[]; existingFactReviews?: JSONValue[] }
+export interface DraftEntry {
+  record: LibraryEntity; selected: boolean; reviewReason: string | null; matchingWarning?: string | null;
+  mergeTargetID: string | null; mergeReason?: string | null; acceptMerge: boolean; original: JSONObject; mergeDecisionLocked?: boolean;
+}
+export interface DraftState {
+  entries: DraftEntry[]; coverage: JSONValue[]; updates: JSONValue[]; reviewNotes: string[];
+  reviewedPassageIDs?: string[]; existingFactReviews?: JSONValue[];
+  changedDecisionIDs?: string[]; previousMergeTargets?: JSONObject;
+}
+function objectiveGrant(value: JSONValue | undefined, selection: AISelection): JSONValue {
+  return value && sameImportSelection(selectionSchema.parse(value), selection) ? value : null;
+}
+async function independent<A, B>(signal: AbortSignal, first: (signal: AbortSignal) => Promise<A>, second: (signal: AbortSignal) => Promise<B>): Promise<[A, B]> {
+  const stop = new AbortController(), combined = AbortSignal.any([signal, stop.signal]);
+  const run = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
+    try { combined.throwIfAborted(); return await work(combined); }
+    catch (error) { if (!stop.signal.aborted) stop.abort(error); throw error; }
+  };
+  const [a, b] = await Promise.allSettled([run(first), run(second)]);
+  combined.throwIfAborted();
+  if (a.status === "rejected") throw a.reason;
+  if (b.status === "rejected") throw b.reason;
+  return [a.value, b.value];
+}
 const draftJSON = (draft: DraftState) => asJSON(draft) as JSONObject;
 // Worker checkpoints never belong in a client response.
 const importDisplayColumns = { id: imports.id, subjectId: imports.subjectId, sourceId: imports.sourceId, baseRevisionId: imports.baseRevisionId,
@@ -29,9 +58,12 @@ const entry = (subjectID: string, kind: LibraryEntity["kind"], id: string, field
 function unique(ids: string[], label: string) { if (new Set(ids).size !== ids.length) throw new DomainError("INVALID_EXTRACTION", `Duplicate ${label} IDs.`); }
 // Reconciliation/review can exclude a prerequisite after extraction selected its
 // dependents. Preserve that exclusion and cascade it through facts and connections.
-function excludeUnavailableDependents(draft: DraftState, saved: LibraryEntity[]): boolean {
+const collapsedLink = "Both ends of this connection now refer to the same concept. Keep the concepts separate to include the connection.";
+function excludeUnavailableDependents(draft: DraftState, saved: LibraryEntity[], settleAliases = true): boolean {
   const available = new Map(saved.filter(r => !r.isRetired).map(r => [r.id, r.kind]));
   const entries = new Map(draft.entries.map(e => [e.record.id, e]));
+  const resolved = settleAliases ? effectiveTargets(draft) : new Map<string, string>();
+  const endpoint = (id: JSONValue | undefined) => resolved.get(stringValue(id)) ?? id;
   const has = (id: JSONValue | undefined, kind: LibraryEntity["kind"]) => {
     if (typeof id !== "string") return false;
     const incoming = entries.get(id);
@@ -43,58 +75,68 @@ function excludeUnavailableDependents(draft: DraftState, saved: LibraryEntity[])
     for (const e of draft.entries) {
       if (!e.selected) continue;
       const { kind, fields } = e.record;
+      if (kind === "connection" && endpoint(fields.fromConceptID) === endpoint(fields.toConceptID)) {
+        e.selected = false;
+        e.reviewReason ??= collapsedLink;
+        if (!draft.reviewNotes.includes(collapsedLink)) draft.reviewNotes.push(collapsedLink);
+        changed = true; pending = true;
+        continue;
+      }
       const unavailable = (kind === "fact" || kind === "placement") ? !has(fields.conceptID, "concept")
         : kind === "connection" && (!has(fields.fromConceptID, "concept") || !has(fields.toConceptID, "concept") || jsonArray(fields.supportingFactIDs).some(id => !has(id, "fact")));
       if (unavailable) { e.selected = false; changed = true; pending = true; }
     }
   }
+  if (settleAliases) for (const e of draft.entries) {
+    const f = e.record.fields;
+    if (e.reviewReason === collapsedLink && endpoint(f.fromConceptID) !== endpoint(f.toConceptID)) e.reviewReason = null;
+  }
+  if (!draft.entries.some(e => e.reviewReason === collapsedLink)) draft.reviewNotes = draft.reviewNotes.filter(note => note !== collapsedLink);
   if (changed) {
     const note = "Entries requiring excluded or unavailable concepts or supporting facts were excluded. Review the selection before saving.";
     if (!draft.reviewNotes.includes(note)) draft.reviewNotes.push(note);
   }
   return changed;
 }
-function reconciliationCoverage(value: z.infer<typeof reconciliationSchema>, conceptIDs: string[]) {
-  const received = value.decisions.map(d => d.conceptID), required = new Set(conceptIDs);
-  const missing = conceptIDs.filter(id => !received.includes(id)), unexpected = received.filter(id => !required.has(id));
-  if (missing.length || unexpected.length || new Set(received).size !== received.length) {
-    throw new DomainError("INVALID_RECONCILIATION", `Return exactly one decisions array entry per batch concept, using its record.id as conceptID. Missing IDs: ${missing.join(", ") || "none"}. Unexpected IDs: ${unexpected.join(", ") || "none"}. Remove duplicate decisions; use mergeWithID=null for concepts kept separate.`);
+/** A user can re-include an explicit link without changing the evidence
+ * fingerprint of a suggestion. Resolve those duplicates without a model. */
+function excludeDuplicateInferences(draft: DraftState, saved: LibraryEntity[]) {
+  const resolved = effectiveTargets(draft), seen = new Set<string>();
+  const endpoint = (id: JSONValue | undefined) => resolved.get(stringValue(id)) ?? stringValue(id);
+  const key = ({ fields }: LibraryEntity) => canonical([endpoint(fields.fromConceptID), endpoint(fields.toConceptID),
+    fields.kind ?? null, stringValue(fields.explanation).normalize("NFC").trim().replace(/\s+/gu, " ")]);
+  for (const r of saved) if (r.kind === "connection" && !r.isRetired) seen.add(key(r));
+  const links = draft.entries.filter(e => e.selected && e.record.kind === "connection");
+  for (const e of links) if (e.record.fields.isInferred !== true) seen.add(key(e.record));
+  for (const e of links) {
+    if (e.record.fields.isInferred !== true) continue;
+    const signature = key(e.record);
+    if (seen.has(signature) && !e.reviewReason && jsonObject(e.record.fields.inferenceReview ?? {}).status === "supported") {
+      e.selected = false;
+      e.reviewReason = "A saved or selected connection already describes this relationship.";
+    }
+    seen.add(signature);
   }
 }
-function reconciliationReferences(value: z.infer<typeof reconciliationSchema>, batch: DraftEntry[], current: LibraryEntity[], draft: DraftEntry[]) {
-  reconciliationCoverage(value, batch.map(e => e.record.id));
-  // Batch concepts are supplied material too. A canonical identity can be in this
-  // same batch, elsewhere in the selected draft, or in the current owned subject.
-  const available = new Set([...current.filter(r => r.kind === "concept" && !r.isRetired).map(r => r.id),
-    ...draft.filter(e => e.selected && e.record.kind === "concept" && !e.record.isRetired).map(e => e.record.id)]);
-  const merges = new Map(draft.filter(e => e.selected && e.record.kind === "concept" && e.acceptMerge && e.mergeTargetID)
-    .map(e => [e.record.id, e.mergeTargetID!]));
-  // Earlier batches may already have made this proposed target an alias of the
-  // current concept. Resolve accepted aliases before overlaying new decisions;
-  // merging back into that alias means retaining the canonical concept, not a cycle.
-  for (const d of value.decisions) {
-    if (!d.mergeWithID || d.mergeWithID === d.conceptID) continue;
-    let target = d.mergeWithID;
-    const seen = new Set<string>();
-    while (merges.has(target)) {
-      if (seen.has(target)) throw new DomainError("INVALID_MERGE", "Previously accepted merge decisions contain a cycle.");
-      seen.add(target); target = merges.get(target)!;
+
+/** Recheck the whole source partition after joining out-of-order results.
+ * The UI must see a warning if a substantive passage is still unrepresented. */
+function finalizeCoverage(draft: DraftState, source: SourcePassage[], sourceID: string) {
+  const coverage = new Map(draft.coverage.map(jsonObject).map(c => [stringValue(c.segmentID), c]));
+  if (coverage.size !== source.length || draft.coverage.length !== source.length || source.some(p => !coverage.has(p.id))) {
+    throw new DomainError("INVALID_EXTRACTION", "The draft must account for each source passage exactly once.");
+  }
+  const cited = new Set<string>();
+  for (const e of draft.entries) if (e.record.kind === "fact") {
+    for (const ref of jsonArray(e.record.fields.evidence).map(jsonObject)) if (ref.sourceID === sourceID) cited.add(stringValue(ref.segmentID));
+  }
+  draft.coverage = source.map(p => {
+    const item = coverage.get(p.id)!;
+    if (item.disposition !== "uncertain" && (item.contextRequest || (item.contentKind === "substantive" && !cited.has(p.id)))) {
+      return { ...item, disposition: "uncertain", reason: stringValue(item.contextRequest) || "This substantive passage still needs a supporting fact." };
     }
-    d.mergeWithID = target === d.conceptID ? null : target;
-  }
-  for (const d of value.decisions) {
-    if (d.mergeWithID === d.conceptID) throw new DomainError("INVALID_MERGE", `Concept ${d.conceptID} cannot merge into itself. Use mergeWithID=null for a canonical concept kept separate.`);
-    if (d.mergeWithID && !available.has(d.mergeWithID)) throw new DomainError("INVALID_MERGE", `Merge target ${d.mergeWithID} is unavailable. Use a supplied live concept from this subject or the selected draft, including this batch, or use mergeWithID=null.`);
-    if (d.mergeWithID && !d.reviewReason) merges.set(d.conceptID, d.mergeWithID); else merges.delete(d.conceptID);
-  }
-  for (const d of value.decisions) {
-    const visited = new Set<string>(); let id = d.conceptID;
-    while (merges.has(id)) {
-      if (visited.has(id)) throw new DomainError("INVALID_MERGE", `Merge decisions form a cycle involving ${[...visited].join(", ")}. Choose one canonical concept with mergeWithID=null and point the other equivalent concepts directly to it.`);
-      visited.add(id); id = merges.get(id)!;
-      if (!available.has(id)) throw new DomainError("INVALID_MERGE", `Merge chain for ${d.conceptID} ends at unavailable material. Keep it separate or choose a supplied live canonical concept.`);
-    }
-  }
+    return item;
+  });
 }
 function convertExtraction(value: Extraction, subjectID: string, sourceID: string, required: SourcePassage[], context: SourcePassage[]): DraftState {
   unique(value.concepts.map(c => c.id), "concept"); unique(value.facts.map(c => c.id), "fact"); unique(value.connections.map(c => c.id), "connection"); unique(value.coverage.map(c => c.segmentID), "coverage");
@@ -118,30 +160,36 @@ function convertExtraction(value: Extraction, subjectID: string, sourceID: strin
     const refs = entries.filter(e => support.includes(e.record.id)).flatMap(e => jsonArray(e.record.fields.evidence));
     entries.push(entry(subjectID, "connection", randomUUID(), { fromConceptID: from, toConceptID: to, sourceID, kind: c.kind, explanation: c.explanation, supportingFactIDs: support, evidence: refs, isInferred: false, original: { kind: c.kind, explanation: c.explanation } }, c.reviewReason));
   }
-  const coverage = value.coverage.map(c => c.disposition === "extracted" && !cited.has(c.segmentID) ? { ...c, disposition: "uncertain", reason: "No saved entry cites this passage." } : c);
+  const coverage = value.coverage.map(c => c.contextRequest ? { ...c, disposition: "uncertain", reason: c.contextRequest }
+    : c.disposition === "extracted" && !cited.has(c.segmentID) ? { ...c, disposition: "uncertain", reason: "No saved entry cites this passage." } : c);
   return { entries, coverage: asJSON(coverage) as JSONValue[], updates: [], reviewNotes: [] };
 }
 function state(value: JSONObject): DraftState {
   const entries = jsonArray(value.entries).map(raw => {
     const e = jsonObject(raw); return { record: jsonObject(e.record) as unknown as LibraryEntity, selected: e.selected === true, reviewReason: typeof e.reviewReason === "string" ? e.reviewReason : null,
+      matchingWarning: typeof e.matchingWarning === "string" ? e.matchingWarning : null, mergeReason: typeof e.mergeReason === "string" ? e.mergeReason : null,
       mergeTargetID: typeof e.mergeTargetID === "string" ? e.mergeTargetID : null, acceptMerge: e.acceptMerge === true, original: jsonObject(e.original), mergeDecisionLocked: e.mergeDecisionLocked === true };
   });
-  return { entries, existingFactReviews: jsonArray(value.existingFactReviews), coverage: jsonArray(value.coverage), updates: jsonArray(value.updates), reviewNotes: jsonArray(value.reviewNotes).filter((s): s is string => typeof s === "string"), reviewedPassageIDs: jsonArray(value.reviewedPassageIDs).filter((s): s is string => typeof s === "string") };
+  return { entries, existingFactReviews: jsonArray(value.existingFactReviews), coverage: jsonArray(value.coverage), updates: jsonArray(value.updates),
+    changedDecisionIDs: jsonArray(value.changedDecisionIDs).map(stringValue).filter(Boolean),
+    previousMergeTargets: jsonObject(value.previousMergeTargets ?? {}),
+    reviewNotes: jsonArray(value.reviewNotes).filter((s): s is string => typeof s === "string"),
+    reviewedPassageIDs: jsonArray(value.reviewedPassageIDs).filter((s): s is string => typeof s === "string") };
 }
-function retainFactReviews(draft: DraftState, reviews: { factID: string; reason: string }[], current: LibraryEntity[]): boolean {
-  let added = false;
-  for (const review of reviews) {
-    const incoming = draft.entries.find(e => e.record.kind === "fact" && e.record.id === review.factID);
-    if (incoming) {
-      if (!incoming.reviewReason) { incoming.reviewReason = review.reason; incoming.selected = false; added = true; }
-    } else if (current.some(e => e.kind === "fact" && e.id === review.factID && !e.isRetired)) {
-      draft.existingFactReviews ??= [];
-      if (!draft.existingFactReviews.some(raw => jsonObject(raw).factID === review.factID)) {
-        draft.existingFactReviews.push({ factID: review.factID, reason: review.reason, reviewed: false }); added = true;
-      }
-    }
+/** Acquire locks in the same order as worker completion. A paused Save
+ * still owns this version until it is resumed or cancelled. */
+async function lockImport(tx: Transaction, userId: string, id: string, version: number, editing = true) {
+  const owned = and(eq(imports.userId, userId), eq(imports.id, id));
+  const initial = requireValue((await tx.select({ subjectId: imports.subjectId }).from(imports).where(owned))[0]);
+  const subject = await ownedSubject(tx, userId, initial.subjectId, true);
+  const row = requireValue((await tx.select().from(imports).where(owned).for("update"))[0]);
+  expected(row.version, version);
+  if (editing) {
+    const [active] = await tx.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.subjectId, subject.id),
+      eq(jobs.importId, id), eq(jobs.kind, "prepareCommit"), inArray(jobs.status, ["queued", "running", "paused", "blocked"]))).limit(1);
+    if (active) throw new DomainError("SAVE_PENDING", "Resume or cancel the pending save before editing this draft.", 409);
   }
-  return added;
+  return { row, subject };
 }
 export class ImportService {
   constructor(readonly db: Database, readonly ai: AIService, readonly queue: JobQueue) {}
@@ -159,44 +207,53 @@ export class ImportService {
     const page = rows.slice(0, limit), ids = page.map(r => r.draft.id);
     const work = ids.length ? await this.db.select({ importId: jobs.importId, status: jobs.status, progress: jobs.progress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
     return { items: page.map(({ draft, title }) => {
-      const job = work.find(j => j.importId === draft.id && !["completed", "cancelled"].includes(j.status));
+      const job = work.find(j => j.importId === draft.id && j.status !== "completed" && (j.status !== "cancelled" || draft.status === "processing"));
       return { id: draft.id, subjectID: draft.subjectId, sourceID: draft.sourceId, version: draft.version, status: draft.status, updatedAt: draft.updatedAt.toISOString(), sourceTitle: title,
         processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null, activity: job ? stringValue(job.progress.stage) || job.status : draft.status };
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
   }
-  async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string) {
+  async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string, objectiveSelection?: AISelection) {
+    const settings = importSettings(selection, objectiveSelection);
+    const input = { action: "createImport", subjectID, sourceID, ...settings };
+    const receipt = await completedOperation(this.db, userId, operationID, input);
+    if (receipt) return receipt;
     // Older development uploads can be repaired only while all their passage references are unused.
-    const source = await this.db.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID)));
-    requireValue(source[0]);
-    await repairPendingImportSource(this.db, new FileStore(), userId, sourceID);
-    return mutation(this.db, userId, operationID, { action: "createImport", subjectID, sourceID, selection }, async tx => {
+    await repairPendingImportSource(this.db, new FileStore(), userId, sourceID, subjectID);
+    return mutation(this.db, userId, operationID, input, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
       const source = requireValue((await tx.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID))))[0]);
+      const [existing] = await tx.select({ id: imports.id }).from(imports).where(and(eq(imports.userId, userId), eq(imports.subjectId, subjectID),
+        eq(imports.sourceId, sourceID), ne(imports.status, "saved"))).limit(1);
+      if (existing) throw new DomainError("DRAFT_EXISTS", "This source already has a draft. Open that draft to continue.", 409);
       if (source.status !== "ready") throw new DomainError("SOURCE_NOT_READY", source.error ?? "Source preparation has not completed.", 409);
-      const segments = (await tx.select().from(passages).where(and(eq(passages.userId, userId), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal))).map(p => ({ id: p.id, page: p.page, section: p.section, text: p.text }));
-      const chunks = sourceBatches(segments), checkpoint = { batchPlan: batchPlan(chunks) };
-      if (!chunks.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable passages.");
-      const row = requireValue((await tx.insert(imports).values({ userId, subjectId: subjectID, sourceId: sourceID, baseRevisionId: subject.revisionId, selection, aiConnectionId: selection.connectionID }).returning())[0]);
-      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: subjectID, importId: row.id, kind: "import", input: { importID: row.id, inputVersion: row.version }, checkpoint, progress: extractionProgress(segments, chunks, checkpoint), selection, aiConnectionId: selection.connectionID }).returning())[0]);
-      await invalidate(tx, userId, "imports", subjectID, row.version); return { importID: row.id, jobID: job.id };
+      const segments = await tx.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text })
+        .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
+      return enqueueImport(tx, subject, sourceID, settings, segments);
     });
   }
-  async recheck(userId: string, id: string, operationID: string, version: number, selection: AISelection) {
-    return mutation(this.db, userId, operationID, { action: "recheckImport", id, version, selection }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+  async recheck(userId: string, id: string, operationID: string, version: number, selection: AISelection, expectedSelection?: AISelection | null,
+    scope: "all" | "directions" | "unresolvedDirections" = "all", connectionIDs?: string[]) {
+    const request = { ...(scope === "all" ? {} : { scope }), ...(connectionIDs ? { connectionIDs } : {}) };
+    return mutation(this.db, userId, operationID, { action: "recheckImport", id, version, selection, ...request, ...(expectedSelection ? { expectedSelection } : {}) }, async tx => {
+      const { row } = await lockImport(tx, userId, id, version, false);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Finish processing before rechecking this import.", 409);
+      if (connectionIDs) {
+        const allowed = new Set(state(row.draft).entries.filter(isDirectional).map(e => e.record.id));
+        if (scope !== "directions" || !connectionIDs.length || connectionIDs.some(id => !allowed.has(id))) {
+          throw new DomainError("INVALID_REVIEW", "Choose directed source connections in this draft.");
+        }
+      }
+      if (expectedSelection && !sameImportSelection(row.selection, expectedSelection)) throw new DomainError("VERSION_CONFLICT", "The import settings changed. Refresh the draft before rechecking.", 409);
       const active = await tx.select().from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.importId, id), inArray(jobs.status, ["queued", "running", "paused", "blocked"])));
       if (active.length) throw new DomainError("JOB_ACTIVE", "Resume or cancel the existing work before starting a source recheck.", 409);
-      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: row.subjectId, importId: id, kind: "import", input: { inputVersion: version + 1, recheck: true }, progress: { stage: "reviewing", completed: 0 }, selection, aiConnectionId: selection.connectionID }).returning())[0]);
-      await tx.update(imports).set({ status: "processing", version: version + 1, selection, aiConnectionId: selection.connectionID, updatedAt: new Date() }).where(and(eq(imports.userId, userId), eq(imports.id, id)));
+      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: row.subjectId, importId: id, kind: "import", input: { inputVersion: version + 1, recheck: true, ...request }, progress: { stage: "reviewing", completed: 0 }, selection, aiConnectionId: selection.connectionID }).returning())[0]);
+      await tx.update(imports).set({ status: "processing", version: version + 1, updatedAt: new Date() }).where(and(eq(imports.userId, userId), eq(imports.id, id)));
       await invalidate(tx, userId, "imports", row.subjectId, version + 1); return { version: version + 1, jobID: job.id };
     });
   }
   async acknowledgePassage(userId: string, id: string, operationID: string, version: number, passageID: string, reviewed: boolean) {
     return mutation(this.db, userId, operationID, { action: "reviewImportPassage", id, version, passageID, reviewed }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Wait for this import to be ready for review.", 409);
       const draft = state(row.draft);
       if (!draft.coverage.some(value => jsonObject(value).segmentID === passageID && jsonObject(value).disposition === "uncertain")) throw new DomainError("PASSAGE_UNAVAILABLE", "Choose an uncertain passage from this import.");
@@ -207,8 +264,7 @@ export class ImportService {
   }
   async acknowledgeExistingFact(userId: string, id: string, operationID: string, version: number, factID: string, reviewed: boolean) {
     return mutation(this.db, userId, operationID, { action: "reviewExistingFact", id, version, factID, reviewed }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Wait for this import to be ready for review.", 409);
       const draft = state(row.draft), reviews = draft.existingFactReviews ?? [];
       if (!reviews.some(raw => jsonObject(raw).factID === factID)) throw new DomainError("NOT_FOUND", "This fact has no warning in this import.", 404);
@@ -219,8 +275,7 @@ export class ImportService {
   }
   async edit(userId: string, id: string, operationID: string, version: number, changes: ImportEntryChange[]) {
     return mutation(this.db, userId, operationID, { action: "editDraft", id, version, changes }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "This import is not available for review.", 409);
       const draft = state(row.draft);
       for (const change of changes) {
@@ -236,8 +291,10 @@ export class ImportService {
             e.record.protectedFields = [...new Set([...e.record.protectedFields, field])];
           }
         }
-        if (change.name !== undefined) { if (!["concept", "topic"].includes(e.record.kind) || !change.name.trim()) throw new DomainError("INVALID_EDIT", "Give this entry a name."); e.record.fields.name = change.name.trim(); e.record.protectedFields = [...new Set([...e.record.protectedFields, "name"])]; }
-        if (change.acceptMerge !== undefined) { e.acceptMerge = change.acceptMerge; e.mergeDecisionLocked = true; }
+        if (change.acceptMerge !== undefined && e.record.kind === "concept") {
+          if (change.acceptMerge && !e.mergeTargetID) throw new DomainError("INVALID_MERGE", "This concept has no matching target.");
+          e.acceptMerge = change.acceptMerge; e.mergeDecisionLocked = true;
+        }
         if (change.resolutionAction && e.record.fields.resolutionSuggestion) {
           const suggestion = jsonObject(e.record.fields.resolutionSuggestion);
           if (change.resolutionAction === "apply" && suggestion.status === "pending") { suggestion.previousName = e.record.fields.name ?? ""; if (typeof suggestion.suggestedName === "string") e.record.fields.name = suggestion.suggestedName; suggestion.status = "applied"; e.record.protectedFields = [...new Set([...e.record.protectedFields, "name"])]; }
@@ -245,9 +302,17 @@ export class ImportService {
           if (change.resolutionAction === "dismiss") suggestion.status = "dismissed";
           if (change.resolutionAction === "restore" && suggestion.status === "dismissed") suggestion.status = "pending";
         }
-        if (change.selected !== undefined) e.selected = change.selected;
+        // A suggestion and a final typed name can be sent together.
+        if (change.name !== undefined) { if (!["concept", "topic"].includes(e.record.kind) || !change.name.trim()) throw new DomainError("INVALID_EDIT", "Give this entry a name."); e.record.fields.name = change.name.trim(); e.record.protectedFields = [...new Set([...e.record.protectedFields, "name"])]; }
+        if (change.selected !== undefined) {
+          e.selected = change.selected;
+          if (e.record.kind === "concept") for (const p of draft.entries) {
+            if (p.record.kind === "placement" && p.record.fields.conceptID === e.record.id) p.selected = e.selected;
+          }
+        }
       }
       // Selecting a dependent entry requires explicit selection of its prerequisites.
+      effectiveTargets(draft);
       const selected = new Set([...draft.entries.filter(e => e.selected).map(e => e.record.id), ...(await snapshot(tx, userId, row.subjectId)).filter(e => !e.isRetired).map(e => e.id)]);
       for (const e of draft.entries) if (e.selected && e.record.kind === "fact" && !selected.has(stringValue(e.record.fields.conceptID))) throw new DomainError("INVALID_SELECTION", "Select the concept before selecting its fact.");
       for (const e of draft.entries) if (e.selected && e.record.kind === "connection" && [e.record.fields.fromConceptID, e.record.fields.toConceptID, ...jsonArray(e.record.fields.supportingFactIDs)].some(id => typeof id !== "string" || !selected.has(id))) throw new DomainError("INVALID_SELECTION", "Select a connection's concepts and supporting facts first.");
@@ -255,40 +320,57 @@ export class ImportService {
       await invalidate(tx, userId, "imports", row.subjectId, version + 1); return { version: version + 1 };
     });
   }
-  async save(userId: string, id: string, operationID: string, version: number, choices: JSONObject = {}, subjectVersion: number | null = null) {
-    return mutation(this.db, userId, operationID, { action: "saveImport", id, version, choices, subjectVersion }, async tx => {
-      const initial = await this.get(userId, id), subject = await ownedSubject(tx, userId, initial.subjectId, true);
-      if (Object.keys(choices).length) {
+  async save(userId: string, id: string, operationID: string, version: number, choices: JSONObject = {}, subjectVersion: number | null = null,
+    decisionID?: string | null, expectedSelection?: AISelection | null) {
+    return mutation(this.db, userId, operationID, { action: "saveImport", id, version, choices, subjectVersion,
+      ...(decisionID ? { decisionID } : {}), ...(expectedSelection ? { expectedSelection } : {}) }, async tx => {
+      const { row, subject } = await lockImport(tx, userId, id, version, false);
+      const approval: JSONObject = {};
+      if (Object.keys(choices).length || decisionID) {
         if (subjectVersion === null) throw new DomainError("VERSION_REQUIRED", "Refresh the conflict review before applying these choices.", 409);
         expected(subject.version, subjectVersion);
+        const [pending] = await tx.select().from(pendingDecisions).where(and(eq(pendingDecisions.userId, userId), eq(pendingDecisions.subjectId, subject.id),
+          eq(pendingDecisions.importId, id), decisionID ? eq(pendingDecisions.id, decisionID) : undefined)).limit(1);
+        const conflicts = jsonArray(pending?.state.conflicts).map(jsonObject);
+        if (!pending || pending.state.importVersion !== version || pending.state.subjectVersion !== subjectVersion || !conflicts.length ||
+            canonical(conflicts.map(c => stringValue(c.id)).sort()) !== canonical(Object.keys(choices).sort())) {
+          throw new DomainError("VERSION_CONFLICT", "The draft or its proposed changes have changed. Refresh and review them again.", 409);
+        }
+        approval.decisionID = pending.id;
+        approval.fields = Object.fromEntries(conflicts.map(c => [stringValue(c.id), hash([c.current ?? null, c.incoming ?? null])]));
       }
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
       if (row.status === "saved") return { saved: true };
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Finish processing before saving.", 409);
-      const active = (await tx.select().from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.importId, id), eq(jobs.kind, "prepareCommit")))).find(j => ["queued", "running", "paused", "blocked"].includes(j.status));
+      if (expectedSelection && !sameImportSelection(row.selection, expectedSelection)) throw new DomainError("VERSION_CONFLICT", "The import settings changed. Refresh the draft before saving.", 409);
+      const saves = and(eq(jobs.userId, userId), eq(jobs.subjectId, row.subjectId), eq(jobs.importId, id), eq(jobs.kind, "prepareCommit"));
+      const [active] = await tx.select({ id: jobs.id }).from(jobs).where(and(saves, inArray(jobs.status, ["queued", "running", "paused", "blocked"]))).limit(1);
       if (active) throw new DomainError("SAVE_PENDING", "Resume or cancel the pending save before saving again.", 409);
       const draft = state(row.draft);
       if (excludeUnavailableDependents(draft, await snapshot(tx, userId, row.subjectId))) {
+        draft.changedDecisionIDs = changedDecisions(state(row.draft), draft);
         await tx.update(imports).set({ draft: draftJSON(draft), version: row.version + 1, updatedAt: new Date() }).where(eq(imports.id, id));
+        await tx.delete(pendingDecisions).where(and(eq(pendingDecisions.userId, userId), eq(pendingDecisions.importId, id)));
         await invalidate(tx, userId, "imports", row.subjectId, row.version + 1);
         return { requiresReview: true, version: row.version + 1 };
       }
-      for (const entry of state(row.draft).entries.filter(e => e.selected)) {
+      for (const entry of draft.entries.filter(e => e.selected)) {
         const fields = entry.record.fields, kind = entry.record.kind;
         if ((kind === "concept" || kind === "topic") && !stringValue(fields.name).trim()) throw new DomainError("INVALID_EDIT", "Give each included concept and topic a name before saving.");
         if (kind === "concept" && !stringValue(fields.explanation).trim() || kind === "fact" && !stringValue(fields.statement).trim() || kind === "connection" && !stringValue(fields.explanation).trim()) throw new DomainError("INVALID_EDIT", "Complete the wording of each included entry before saving, or exclude that entry.");
       }
-      if (!state(row.draft).entries.some(e => e.selected && ["concept", "fact", "connection"].includes(e.record.kind))) throw new DomainError("EMPTY_SELECTION", "Select study material before saving this import.");
-      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: row.subjectId, importId: id, kind: "prepareCommit", input: { importID: id, operationID, inputVersion: version, choices, subjectVersion }, progress: { stage: "preparingCommit", completed: 0 }, selection: row.selection, aiConnectionId: row.aiConnectionId }).returning())[0]);
+      if (!draft.entries.some(e => e.selected && ["concept", "fact", "connection"].includes(e.record.kind))) throw new DomainError("EMPTY_SELECTION", "Select study material before saving this import.");
+      await tx.update(jobs).set({ status: "cancelled", checkpoint: {}, version: sql`${jobs.version}+1`, updatedAt: new Date() }).where(and(saves, eq(jobs.status, "failed")));
+      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: row.subjectId, importId: id, kind: "prepareCommit",
+        input: { importID: id, operationID, inputVersion: version, choices, subjectVersion, approval }, progress: { stage: "preparingCommit", completed: 0 },
+        selection: row.selection, aiConnectionId: row.aiConnectionId }).returning({ id: jobs.id }))[0]);
       await invalidate(tx, userId, "jobs", row.subjectId, 1); return { jobID: job.id };
     });
   }
   async changeDraft(userId: string, id: string, operationID: string, version: number, changes: { operation: "include" | "exclude" | "rename_concept" | "rename_topic" | "move_concept"; entryID: string; value: string | null; topicID: string | null }[]) {
     return mutation(this.db, userId, operationID, { action: "draftChanges", id, version, changes }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Wait for this import to be ready for review.", 409);
-      const draft = state(row.draft), saved = await snapshot(tx, userId, row.subjectId);
+      const original = state(row.draft), draft = structuredClone(original), saved = await snapshot(tx, userId, row.subjectId);
       for (const change of changes) {
         const target = requireValue(draft.entries.find(e => e.record.id === change.entryID));
         if (change.operation === "include" || change.operation === "exclude") {
@@ -298,6 +380,9 @@ export class ImportService {
             const entry = draft.entries.find(e => e.record.id === next); if (!entry) { if (include && !saved.some(e => e.id === next && !e.isRetired)) throw new DomainError("INVALID_SELECTION", "A required entry is unavailable."); continue; }
             if (include && !entry.selected && entry.reviewReason) throw new DomainError("REVIEW_REQUIRED", "This entry or a required dependency has a source review flag. Include it manually after checking its evidence.");
             entry.selected = include;
+            if (entry.record.kind === "concept") for (const p of draft.entries) {
+              if (p.record.kind === "placement" && p.record.fields.conceptID === next) p.selected = include;
+            }
             if (include) pending.push(...[entry.record.fields.conceptID, entry.record.fields.fromConceptID, entry.record.fields.toConceptID, ...jsonArray(entry.record.fields.supportingFactIDs)].filter((v): v is string => typeof v === "string"));
             else for (const dependent of draft.entries) if ([dependent.record.fields.conceptID, dependent.record.fields.fromConceptID, dependent.record.fields.toConceptID, ...jsonArray(dependent.record.fields.supportingFactIDs)].includes(next)) pending.push(dependent.record.id);
           }
@@ -312,7 +397,7 @@ export class ImportService {
           placement.record.fields.topicID = change.topicID; placement.record.fields.isLocked = true; placement.record.protectedFields = ["topicID", "isLocked"]; placement.selected = target.selected;
         }
       }
-      if (canonical(draftJSON(draft)) === canonical(row.draft)) return { version, undoID: null, summary: "The draft already matches these changes." };
+      if (canonical(draft) === canonical(original)) return { version, undoID: null, summary: "The draft already matches these changes." };
       const undoID = randomUUID();
       await tx.update(imports).set({ draft: draftJSON(draft), checkpoint: { ...row.checkpoint, draftEditUndo: { id: undoID, before: row.draft, appliedVersion: version + 1 } }, version: version + 1, updatedAt: new Date() }).where(eq(imports.id, id));
       await invalidate(tx, userId, "imports", row.subjectId, version + 1); return { version: version + 1, undoID, summary: "Updated the draft. Saved library records are unchanged." };
@@ -320,8 +405,7 @@ export class ImportService {
   }
   async undoDraftChange(userId: string, id: string, changeID: string, operationID: string, version: number) {
     return mutation(this.db, userId, operationID, { action: "undoDraftChange", id, changeID, version }, async tx => {
-      const initial = await this.get(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
-      const row = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, userId), eq(imports.id, id))).for("update"))[0]); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version);
       const undo = jsonObject(row.checkpoint.draftEditUndo ?? {});
       if (row.status !== "review" || undo.id !== changeID || Number(undo.appliedVersion) !== version) throw new DomainError("UNDO_UNAVAILABLE", "Later draft changes prevent undoing this batch.", 409);
       await tx.update(imports).set({ draft: jsonObject(undo.before), checkpoint: { ...row.checkpoint, draftEditUndo: null }, version: version + 1, updatedAt: new Date() }).where(eq(imports.id, id));
@@ -330,7 +414,7 @@ export class ImportService {
   }
   async delete(userId: string, id: string, operationID: string, version: number) {
     return mutation(this.db, userId, operationID, { action: "deleteImport", id, version }, async tx => {
-      const row = await this.get(userId, id); await ownedSubject(tx, userId, row.subjectId, true); expected(row.version, version);
+      const { row } = await lockImport(tx, userId, id, version, false);
       if (row.status === "saved") throw new DomainError("IMPORT_SAVED", "Use History to undo a saved import.", 409);
       await tx.delete(pendingDecisions).where(and(eq(pendingDecisions.userId, userId), eq(pendingDecisions.importId, id)));
       await tx.delete(jobs).where(and(eq(jobs.userId, userId), eq(jobs.importId, id)));
@@ -346,17 +430,41 @@ export class ImportService {
     if (row.status === "saved") { await this.queue.complete(job, async () => {}); return; }
     const allPassages = (await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal))).map(p => ({ id: p.id, page: p.page, section: p.section, text: p.text }));
     if (job.input.recheck === true) {
-      const checkpoint = structuredClone(job.checkpoint), reviewed = await this.reviewSource(job, row, state(row.draft), allPassages, signal, checkpoint);
+      const checkpoint = structuredClone(job.checkpoint), original = state(row.draft);
+      const unresolved = job.input.scope === "unresolvedDirections";
+      const onlyDirections = job.input.scope === "directions" || unresolved;
+      const reviewed = onlyDirections ? structuredClone(original) :
+        await this.reviewSource(job, row, structuredClone(original), allPassages, signal, checkpoint);
+      const directions = await reviewDirections(this.ai, this.queue, job, reviewed, allPassages, row.sourceId, checkpoint, signal, unresolved ? "unresolved" : "all");
+      if (!onlyDirections) finalizeCoverage(reviewed, allPassages, row.sourceId);
+      const before = new Map(original.entries.map(e => [e.record.id, e]));
+      const changed = new Set(changedDecisions(original, reviewed));
+      const visible = (e?: DraftEntry) => {
+        if (!e) return null;
+        const { directionReview: _proof, ...fields } = e.record.fields;
+        return { ...e.record, fields };
+      };
+      for (const e of reviewed.entries) if (canonical(visible(before.get(e.record.id))) !== canonical(visible(e))) changed.add(e.record.id);
+      reviewed.changedDecisionIDs = [...changed];
+      reviewed.previousMergeTargets = {};
       await this.queue.complete(job, async tx => {
         const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, job.userId), eq(imports.id, row.id))).for("update"))[0]); expected(latest.version, Number(job.input.inputVersion));
-        await tx.update(imports).set({ draft: draftJSON(reviewed), checkpoint, status: "review", version: latest.version + 1, updatedAt: new Date() }).where(and(eq(imports.userId, job.userId), eq(imports.id, row.id)));
+        // Keep the original decision inputs so a source repair invalidates any
+        // affected identity on Save. A source recheck is not a new identity check.
+        const metadata = { ...latest.checkpoint };
+        metadata.objectiveSelection = objectiveGrant(metadata.objectiveSelection, selection);
+        await tx.update(imports).set({ draft: draftJSON(reviewed), checkpoint: metadata, selection, aiConnectionId: selection.connectionID,
+          status: "review", version: latest.version + 1, updatedAt: new Date() }).where(and(eq(imports.userId, job.userId), eq(imports.id, row.id)));
+        await tx.update(jobs).set({ checkpoint: {}, progress: { stage: "review", directions } }).where(eq(jobs.id, job.id));
         await invalidate(tx, job.userId, "imports", row.subjectId, latest.version + 1);
       });
       return;
     }
-    const checkpoint = structuredClone(job.checkpoint), batches = jsonObject(checkpoint.batches ?? {});
+    const checkpoint = structuredClone(job.checkpoint);
     const chunks = plannedBatches(allPassages, checkpoint);
     if (!chunks.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable passages.");
+    const batches = await restoreBatches(this.db, job, chunks);
+    recordImportReuse("extraction", Object.keys(batches).length);
     checkpoint.batchPlan = batchPlan(chunks);
     const pending = chunks.filter(b => !batches[String(b.index)]), live = new Map<number, JSONObject>();
     for (const batch of pending) live.set(batch.index, { state: "active", activity: "processing", attempt: 1, receivedCharacters: 0, previewConcepts: [] });
@@ -367,34 +475,51 @@ export class ImportService {
     const publish = (accepted?: { index: number; draft: DraftState }) => {
       const write = writes.then(async () => {
         if (accepted) {
-          const nextBatches = { ...batches, [String(accepted.index)]: draftJSON(accepted.draft) };
-          const nextCheckpoint = structuredClone({ ...checkpoint, batches: nextBatches }), nextLive = new Map(live);
+          const data = draftJSON(accepted.draft);
+          const nextBatches = { ...batches, [String(accepted.index)]: data }, nextLive = new Map(live);
           nextLive.set(accepted.index, { ...live.get(accepted.index), state: "checked", activity: "saved", previewConcepts: [] });
-          await this.queue.checkpoint(job, nextCheckpoint, extractionProgress(allPassages, chunks, nextCheckpoint, nextLive));
-          batches[String(accepted.index)] = nextBatches[String(accepted.index)]!; checkpoint.batches = batches;
+          await withImportBatch(accepted.index, () => acceptBatch(this.queue, job, chunks[accepted.index]!, data, checkpoint,
+            extractionProgress(allPassages, chunks, { batches: nextBatches }, nextLive)));
+          if (!Object.keys(batches).length) recordFirstSection(job);
+          batches[String(accepted.index)] = data;
           live.set(accepted.index, nextLive.get(accepted.index)!);
         } else {
-          await this.queue.report(job, extractionProgress(allPassages, chunks, checkpoint, live));
+          await this.queue.report(job, extractionProgress(allPassages, chunks, { batches }, live));
         }
       });
       writes = write.catch(() => {});
       return write;
     };
-    await this.queue.checkpoint(job, checkpoint, extractionProgress(allPassages, chunks, checkpoint, live));
+    if (pending.length) await this.queue.checkpoint(job, checkpoint, extractionProgress(allPassages, chunks, { batches }, live));
+    // At most one preview write can be queued. A slow progress reader must
+    // never apply backpressure to a provider's stream or drop accepted work.
+    let previewPending = false;
+    const preview = () => {
+      if (previewPending || Date.now() - reportedAt < 2000) return;
+      reportedAt = Date.now(); previewPending = true;
+      void publish().catch(error => controller.abort(error)).finally(() => { previewPending = false; });
+    };
     const results = await Promise.allSettled(pending.map(async batch => {
       const i = batch.index;
       try {
         extractionSignal.throwIfAborted();
-        const required = batch.required, first = allPassages.findIndex(p => p.id === required[0]!.id);
+        const required = batch.required;
         let converted: DraftState | null = null, issue = "";
+        let previousCoverage: JSONValue[] = [];
+        const contextSizes = [4_000, 12_000, 36_000];
+        const priorFactCounts = new Map<string, number>();
         for (let attempt = 0; attempt < 3; attempt++) {
           converted = null;
-          const window = batchContext(batch, allPassages, [4_000, 12_000, 36_000][attempt]!);
+          const window = batchContext(batch, allPassages, contextSizes[attempt]!);
           live.set(i, { state: "active", activity: "processing", attempt: attempt + 1, receivedCharacters: 0, previewConcepts: [] });
           if (attempt) await publish();
           let streamed = "", parsedAt = 0;
           try {
-            const extracted = await structured(this.ai, job.userId, selection, "extraction", policies.import_extractionInstructions, { requiredSegmentIDs: required.map(p => p.id), segments: asJSON(window), hasEarlierSource: first > 0, hasLaterSource: first + required.length < allPassages.length, previousCoverage: [], validationIssues: [issue] }, extractionSchema, extractionSignal, true, 1, async piece => {
+            const extracted = await withImportBatch(i, () => structured(this.ai, job.userId, selection, "extraction", policies.import_extractionInstructions, {
+              requiredSegmentIDs: required.map(p => p.id), segments: asJSON(window),
+              hasEarlierSource: window[0]?.id !== allPassages[0]?.id, hasLaterSource: window.at(-1)?.id !== allPassages.at(-1)?.id,
+              previousCoverage, validationIssues: [issue]
+            }, extractionSchema, extractionSignal, true, 1, async piece => {
               streamed += piece;
               live.set(i, { ...live.get(i), activity: "receiving", receivedCharacters: streamed.length });
               if (Date.now() - parsedAt >= 2000) {
@@ -403,17 +528,43 @@ export class ImportService {
                   segmentIDs: jsonArray(c.evidence).map(e => stringValue(jsonObject(e).segmentID)).filter(id => window.some(p => p.id === id)), checked: false, reviewReason: null }));
                 live.set(i, { ...live.get(i), previewConcepts });
               }
-              if (Date.now() - reportedAt < 2000) return;
-              reportedAt = Date.now();
-              await publish();
-            });
+              preview();
+            }), attempt + 1);
+            extractionSignal.throwIfAborted();
             live.set(i, { ...live.get(i), activity: "validating" });
-            await publish();
             converted = convertExtraction(extracted, row.subjectId, row.sourceId, required, window);
-            if (attempt < 2 && extracted.coverage.some(c => c.contextRequest)) { issue = "Resolve the requested source context with the expanded passages."; continue; }
+            // A replacement may correct an earlier interpretation, but a
+            // reduction in fact coverage deserves an independent source check.
+            for (const raw of converted.coverage) {
+              const coverage = jsonObject(raw), id = stringValue(coverage.segmentID);
+              const count = extracted.facts.filter(f => f.evidence.some(e => e.segmentID === id)).length;
+              if (count < (priorFactCounts.get(id) ?? 0)) {
+                coverage.disposition = "uncertain";
+                coverage.reason = "An earlier extraction identified more facts here. Check every claim and qualification against the passage.";
+              } else if (!count && coverage.contentKind === "substantive" && coverage.disposition === "extracted") {
+                coverage.disposition = "uncertain";
+                coverage.reason = "This passage was marked as substantive but has no individual fact. Check for missing claims.";
+              }
+              priorFactCounts.set(id, Math.max(count, priorFactCounts.get(id) ?? 0));
+            }
+            const requests = extracted.coverage.filter(c => c.contextRequest);
+            if (attempt < 2 && requests.length) {
+              // If the complete source is already supplied, the unresolved
+              // passages proceed to source review, never a repeated prompt.
+              const next = batchContext(batch, allPassages, contextSizes[attempt + 1]!);
+              if (next.length === window.length && next[0]?.id === window[0]?.id) break;
+              recordImportRetry("extraction", "context", i);
+              previousCoverage = requests.map(asJSON);
+              issue = "Use the expanded source to resolve context. Return the complete extraction again, including every supported concept, fact and explicit connection, and full coverage for every required segment.";
+              continue;
+            }
             break;
           }
-          catch (error) { if (!(error instanceof DomainError) || !["INVALID_EXTRACTION", "INVALID_EVIDENCE", "INVALID_AI_RESPONSE"].includes(error.code)) throw error; issue = error.message; }
+          catch (error) {
+            if (!(error instanceof DomainError) || !["INVALID_EXTRACTION", "INVALID_EVIDENCE", "INVALID_AI_RESPONSE"].includes(error.code)) throw error;
+            if (attempt < 2) recordImportRetry("extraction", "validation", i);
+            issue = error.message;
+          }
         }
         if (!converted) throw new DomainError("INVALID_EXTRACTION", issue);
         await publish({ index: i, draft: converted });
@@ -430,76 +581,112 @@ export class ImportService {
     if (failures.length) throw (failures.find(result => result.reason instanceof DomainError && ["AI_UNAUTHORIZED", "AI_LIMIT", "AI_DISCONNECTED"].includes(result.reason.code)) ?? failures[0])!.reason;
     let draft: DraftState = { entries: [], coverage: [], updates: [], reviewNotes: [] };
     for (let i = 0; i < chunks.length; i++) { const part = state(jsonObject(batches[String(i)])); draft.entries.push(...part.entries); draft.coverage.push(...part.coverage); }
+    recordDraftCounts("extracted", draft);
     const current = await revisionSnapshot(this.db, job.userId, row.subjectId, row.baseRevisionId);
-    if (checkpoint.reconciled) draft = state(jsonObject(checkpoint.reconciled));
-    else {
-      if (checkpoint.reconciliationDraft) draft = state(jsonObject(checkpoint.reconciliationDraft));
-      // Batch candidates by meaning-bearing context; a name match alone is never an automatic identity merge.
-      const concepts = draft.entries.filter(e => e.record.kind === "concept");
-      for (let offset = Number(checkpoint.reconciliationOffset ?? 0); offset < concepts.length; offset += 25) {
-        const batch = concepts.slice(offset, offset + 25), candidates = [...current.filter(e => e.kind === "concept" && !e.isRetired), ...concepts.filter(e => !batch.includes(e)).map(e => e.record)];
-        await this.queue.report(job, { stage: "reconciling", completed: offset, total: concepts.length });
-        const decision = await structured(this.ai, job.userId, selection, "reconciliation", policies.import_reconciliationInstructions,
-          { batchConcepts: asJSON(batch.map(e => e.record)), candidates: asJSON(candidates), existingMergeDecisions: asJSON(draft.entries.filter(e => e.acceptMerge && e.mergeTargetID).map(e => ({ conceptID: e.record.id, canonicalID: e.mergeTargetID }))), facts: asJSON([...current.filter(e => e.kind === "fact"), ...draft.entries.filter(e => e.record.kind === "fact").map(e => e.record)]), connections: asJSON(current.filter(e => e.kind === "connection")) }, reconciliationBatchSchema(batch.map(e => e.record.id)), signal, true, 3, undefined, value => reconciliationReferences(value, batch, current, draft.entries));
-        unique(decision.decisions.map(d => d.conceptID), "reconciliation");
-        if (canonical(decision.decisions.map(d => d.conceptID).sort()) !== canonical(batch.map(e => e.record.id).sort())) throw new DomainError("INVALID_RECONCILIATION", "Every supplied concept requires one identity decision.");
-        for (const d of decision.decisions) {
-          const e = requireValue(batch.find(e => e.record.id === d.conceptID));
-          if (d.mergeWithID && ![...current, ...draft.entries.map(e => e.record)].some(c => c.kind === "concept" && c.id === d.mergeWithID && c.id !== e.record.id)) throw new DomainError("INVALID_RECONCILIATION", "An identity decision references an unknown concept.");
-          e.mergeTargetID = d.mergeWithID; e.acceptMerge = d.mergeWithID !== null && !d.reviewReason;
-          if (d.reviewReason) { e.reviewReason = d.reviewReason; e.selected = false; }
+    const context = { current, job, queue: this.queue, ai: this.ai, checkpoint, signal, revisionID: row.baseRevisionId };
+    const legacy = checkpoint.organized ?? checkpoint.organizationDraft ?? checkpoint.named ?? checkpoint.namingProgress ?? checkpoint.reviewed;
+    if (legacy) {
+      // Older jobs already ran both kinds of source review. Keep their verified
+      // content and offsets, but let Save verify identities once as before.
+      draft = state(jsonObject(legacy));
+      if (!checkpoint.organized) draft = await organizeImport({ ...context, row, draft, db: this.db, passages: allPassages });
+    } else {
+      if (checkpoint.verifiedIdentities) draft = state(jsonObject(checkpoint.verifiedIdentities));
+      else {
+        if (checkpoint.reconciled) draft = state(structuredClone(jsonObject(checkpoint.reconciled)));
+        else {
+          if (checkpoint.reconciliationDraft) draft = state(jsonObject(checkpoint.reconciliationDraft));
+          const extracted = draft;
+          draft = structuredClone(extracted);
+          const [matches] = await independent(signal,
+            active => withImportStage("initialMatching", () => matchImport({ ...context, signal: active, draft }, "initial", { offset: Number(checkpoint.reconciliationOffset ?? 0) })),
+            async active => {
+              if (!checkpoint.reconciliationDraft) await withImportStage("earlyPassageReview", () =>
+                reviewUncitedPassages(this.ai, this.queue, job, extracted, row.sourceId, allPassages, current, checkpoint, active));
+            });
+          const known = new Map([...current, ...draft.entries.map(e => e.record)].filter(r => !r.isRetired).map(r => [r.id, r]));
+          const proposals = new Set<string>();
+          for (const c of matches.connections) {
+            if (c.fromConceptID === c.toConceptID || known.get(c.fromConceptID)?.kind !== "concept" || known.get(c.toConceptID)?.kind !== "concept" ||
+                c.supportingFactIDs.some(id => known.get(id)?.kind !== "fact")) throw new DomainError("INVALID_RECONCILIATION", "A suggested connection has unavailable support.");
+            const key = canonical({ ...c, supportingFactIDs: [...c.supportingFactIDs].sort() });
+            if (proposals.has(key)) continue;
+            proposals.add(key);
+            // Never promote a suggested relationship on the proposing model's authority.
+            const evidence = c.supportingFactIDs.flatMap(id => jsonArray(known.get(id)!.fields.evidence));
+            const suggestion = entry(row.subjectId, "connection", randomUUID(), { ...c, sourceID: row.sourceId, evidence, isInferred: true });
+            suggestion.selected = false;
+            draft.entries.push(suggestion);
+          }
+          delete checkpoint.reconciliationDraft;
+          delete checkpoint.reconciliationOffset;
+          delete checkpoint.matchWork;
+          checkpoint.reconciled = draftJSON(draft);
+          await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
         }
-        retainFactReviews(draft, decision.factReviews, current);
-        draft.updates.push(...asJSON(decision.updates) as JSONValue[]);
-        // Independent source review decides which suggestions can be selected.
-        for (const c of decision.connections) {
-          const known = [...current, ...draft.entries.map(e => e.record)];
-          if (c.fromConceptID === c.toConceptID || !known.some(e => e.kind === "concept" && e.id === c.fromConceptID) || !known.some(e => e.kind === "concept" && e.id === c.toConceptID) || c.supportingFactIDs.some(id => !known.some(e => e.kind === "fact" && e.id === id))) continue;
-          const e = entry(row.subjectId, "connection", randomUUID(), { ...c, sourceID: row.sourceId, evidence: known.filter(e => c.supportingFactIDs.includes(e.id)).flatMap(e => jsonArray(e.fields.evidence)), isInferred: true }); e.selected = false; draft.entries.push(e);
+        if (checkpoint.beforeFollowup) draft = state(structuredClone(jsonObject(checkpoint.beforeFollowup)));
+        else {
+          draft = await withImportStage("sourceChecks", () => this.reviewSource(job, row, draft, allPassages, signal, checkpoint, "source", current));
+          await reviewDirections(this.ai, this.queue, job, draft, allPassages, row.sourceId, checkpoint, signal);
+          resolveMerges(draft, current);
+          const original = state(jsonObject(checkpoint.reconciled));
+          const verified = await withImportStage("verifyMatching", () => matchImport({ ...context, draft }, "verify", { original }));
+          resolveMerges(draft, current);
+          excludeUnavailableDependents(draft, current);
+          // Sign the exact premises that were checked. If follow-up source
+          // repair changes one of them, Save must revisit the affected group.
+          checkpoint.reviewedDecisions = reviewedDecisions(current, draft, row.baseRevisionId, checkpoint);
+          if (verified.addedWarnings) {
+            checkpoint.beforeFollowup = draftJSON(draft);
+            await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+          }
         }
-        checkpoint.reconciliationDraft = draftJSON(draft); checkpoint.reconciliationOffset = offset + 25;
-        await this.queue.checkpoint(job, checkpoint, { stage: "reconciling", completed: Math.min(offset + 25, concepts.length), total: concepts.length });
+        if (checkpoint.beforeFollowup) {
+          draft = await this.reviewSource(job, row, draft, allPassages, signal, checkpoint, "sourceFollowup", current);
+          await reviewDirections(this.ai, this.queue, job, draft, allPassages, row.sourceId, checkpoint, signal);
+          resolveMerges(draft, current);
+        }
+        for (const key of ["reconciled", "beforeFollowup", "earlyPassages", "reviewProgress", "reviewCompleted", "reviewSignatures", "sourceFollowupProgress",
+          "sourceFollowupCompleted", "sourceFollowupSignatures", "matchWork", "matchDependencies", "matchProofs", "directionAnswers"]) delete checkpoint[key];
+        checkpoint.verifiedIdentities = draftJSON(draft);
+        await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
       }
-      checkpoint.reconciled = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "organizing" });
-    }
-    if (checkpoint.reviewed) draft = state(jsonObject(checkpoint.reviewed));
-    else {
-      draft = await this.reviewSource(job, row, draft, allPassages, signal, checkpoint);
-      checkpoint.reviewed = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "reviewing" });
-    }
-    if (checkpoint.named) draft = state(jsonObject(checkpoint.named));
-    else {
-      draft = await this.suggestNames(job, row, draft, allPassages, signal, checkpoint);
-      checkpoint.named = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "organizing" });
-    }
-    if (checkpoint.organized) draft = state(jsonObject(checkpoint.organized));
-    else {
-      if (checkpoint.organizationDraft) draft = state(jsonObject(checkpoint.organizationDraft));
-      const concepts = draft.entries.filter(e => e.record.kind === "concept");
-      const existingTopics = current.filter(e => e.kind === "topic" && !e.isRetired);
-      if (!checkpoint.organizationDraft) {
-        const outline = await structured(this.ai, job.userId, selection, "topic_outline", policies.topics_outlineInstructions, { concepts: asJSON(concepts.map(e => e.record)), topics: asJSON(existingTopics) }, topicOutlineSchema, signal);
-        const topicIDs = new Map(outline.topics.map(t => [t.id, randomUUID()]));
-        for (const t of outline.topics) draft.entries.push(entry(row.subjectId, "topic", topicIDs.get(t.id)!, { name: t.name, parentID: t.parentTopicID ? topicIDs.get(t.parentTopicID) ?? t.parentTopicID : null, sortOrder: draft.entries.length }));
-        draft.updates.push(...asJSON(outline.updates) as JSONValue[]);
-        checkpoint.organizationDraft = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "organizing", completed: 0, total: concepts.length });
+
+      // These stages read one settled draft and have disjoint outputs. Both
+      // checkpoint through the same lease and shared object. The subject lock
+      // serializes each write, even if a different group finishes first.
+      let checking = draft.entries.some(e => e.record.fields.isInferred === true);
+      const [verified, organized] = await independent(signal, async active => {
+        const result = await withImportStage("inferenceChecks", () => this.reviewSource(job, row, structuredClone(draft), allPassages, active, checkpoint, "inferences", current));
+        checking = false;
+        return result;
+      }, active => withImportStage("organization", () => organizeImport({ ...context, db: this.db, row, draft, passages: allPassages, signal: active,
+        publish: async (patch, progress) => {
+          Object.assign(checkpoint, patch);
+          await this.queue.checkpoint(job, checkpoint, checking ? { organizing: progress } : progress);
+        } })));
+      const resolved = new Map(verified.entries.map(e => [e.record.id, e]));
+      for (const entry of organized.entries) {
+        const target = resolved.get(entry.record.id);
+        if (!target) verified.entries.push(entry);
+        else if (entry.record.fields.resolutionSuggestion) target.record.fields.resolutionSuggestion = entry.record.fields.resolutionSuggestion;
       }
-      const topics = [...existingTopics, ...draft.entries.filter(e => e.record.kind === "topic").map(e => e.record)];
-      for (let offset = Number(checkpoint.organizationOffset ?? 0); offset < concepts.length; offset += 25) {
-        const batch = concepts.slice(offset, offset + 25);
-        const assignments = await structured(this.ai, job.userId, selection, "topic_assignments", policies.topics_assignmentInstructions + "\nReturn placements keyed by every supplied concept record.id. Use only supplied topic record.id values, or null for Unsorted.", { concepts: asJSON(batch.map(e => e.record)), topics: asJSON(topics) }, topicAssignmentBatchSchema(batch.map(e => e.record.id), topics.map(t => t.id)), signal);
-        unique(assignments.placements.map(p => p.conceptID), "placement");
-        if (canonical(assignments.placements.map(p => p.conceptID).sort()) !== canonical(batch.map(e => e.record.id).sort())) throw new DomainError("INVALID_ORGANIZATION", "Every concept requires a placement decision.");
-        for (const p of assignments.placements) { if (p.topicID && !topics.some(t => t.id === p.topicID)) throw new DomainError("INVALID_ORGANIZATION", "A placement references an unknown topic."); draft.entries.push(entry(row.subjectId, "placement", randomUUID(), { conceptID: p.conceptID, topicID: p.topicID, isLocked: false, reason: p.reviewReason })); }
-        checkpoint.organizationDraft = draftJSON(draft); checkpoint.organizationOffset = offset + 25;
-        await this.queue.checkpoint(job, checkpoint, { stage: "organizing", completed: Math.min(offset + 25, concepts.length), total: concepts.length });
-      }
-      checkpoint.organized = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "review" });
+      draft = { ...verified, updates: organized.updates };
     }
+    finalizeCoverage(draft, allPassages, row.sourceId);
     await this.queue.complete(job, async tx => {
-      const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]); expected(latest.version, Number(job.input.inputVersion));
-      excludeUnavailableDependents(draft, await snapshot(tx, job.userId, row.subjectId));
-      await tx.update(imports).set({ draft: draftJSON(draft), checkpoint, status: "review", version: row.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
+      const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]);
+      expected(latest.version, Number(job.input.inputVersion));
+      const saved = await snapshot(tx, job.userId, row.subjectId);
+      resolveMerges(draft, saved);
+      excludeUnavailableDependents(draft, saved);
+      excludeDuplicateInferences(draft, saved);
+      recordDraftCounts("review", draft);
+      const metadata: JSONObject = { objectiveSelection: objectiveGrant(job.input.objectiveSelection, selection) };
+      if (checkpoint.reviewedDecisions) metadata.reviewedDecisions = checkpoint.reviewedDecisions;
+      await tx.update(imports).set({ draft: draftJSON(draft), checkpoint: metadata, selection, aiConnectionId: selection.connectionID,
+        status: "review", version: row.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
+      await finishBatches(tx, job);
       await invalidate(tx, job.userId, "imports", row.subjectId, row.version + 1);
     });
   }
@@ -507,57 +694,102 @@ export class ImportService {
     const row = await this.get(job.userId, requireValue(job.importId));
     if (row.status === "saved") { await this.queue.complete(job, async () => {}); return; }
     expected(row.version, Number(job.input.inputVersion));
-    // Also repair already queued/failed saves before reusing their AI checkpoint.
-    const selectionDraft = state(row.draft);
-    if (excludeUnavailableDependents(selectionDraft, await snapshot(this.db, job.userId, row.subjectId))) {
+    const head = await ownedSubject(this.db, job.userId, row.subjectId);
+    if (Object.keys(jsonObject(job.input.choices ?? {})).length) expected(head.version, Number(job.input.subjectVersion));
+    const resume = job.checkpoint.commitHeadID === head.revisionId && job.checkpoint.commitImportVersion === row.version;
+    // A changed head invalidates the old claim's review and semantic results.
+    const checkpoint: JSONObject = resume ? structuredClone(job.checkpoint) : { commitHeadID: head.revisionId, commitImportVersion: row.version };
+    const beforeReview = state(row.draft);
+    recordDraftCounts("submitted", beforeReview);
+    let prepared = state(structuredClone(checkpoint.commitPrepared ? jsonObject(checkpoint.commitPrepared) : row.draft));
+    const current = await revisionSnapshot(this.db, job.userId, row.subjectId, head.revisionId);
+    const previous = jsonObject(row.checkpoint.reviewedDecisions ?? {});
+    const returnForReview = async (message: string, metadata: JSONObject) => {
+      prepared.changedDecisionIDs = changedDecisions(beforeReview, prepared);
+      const old = effectiveTargets(beforeReview);
+      prepared.previousMergeTargets = Object.fromEntries(prepared.changedDecisionIDs.map(id => [id, old.get(id) ?? null]));
+      if (!prepared.reviewNotes.includes(message)) prepared.reviewNotes.push(message);
       await this.queue.complete(job, async tx => {
-        const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]); expected(latest.version, row.version);
-        await tx.update(imports).set({ draft: draftJSON(selectionDraft), version: latest.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
-        await tx.update(jobs).set({ progress: { stage: "review", message: "Selection dependencies were repaired. Review the draft before saving." } }).where(eq(jobs.id, job.id));
+        const subject = await ownedSubject(tx, job.userId, row.subjectId, true);
+        if (subject.revisionId !== head.revisionId) throw new DomainError("HEAD_CHANGED", "This subject changed during review. Retry with the latest revision.", 409);
+        const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, job.userId), eq(imports.id, row.id))).for("update"))[0]);
+        expected(latest.version, row.version);
+        await tx.update(imports).set({ draft: draftJSON(prepared), checkpoint: { objectiveSelection: latest.checkpoint.objectiveSelection ?? null, ...metadata },
+          version: latest.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
+        await tx.delete(pendingDecisions).where(and(eq(pendingDecisions.userId, job.userId), eq(pendingDecisions.importId, row.id)));
+        await tx.update(jobs).set({ checkpoint: {}, progress: { stage: "review", message } }).where(eq(jobs.id, job.id));
         await invalidate(tx, job.userId, "imports", row.subjectId, latest.version + 1);
       });
+    };
+    if (excludeUnavailableDependents(prepared, current)) {
+      await returnForReview("Selection dependencies changed. Review the affected entries before saving.", row.checkpoint);
       return;
     }
-    const head = await ownedSubject(this.db, job.userId, row.subjectId), checkpoint = structuredClone(job.checkpoint);
-    if (Object.keys(jsonObject(job.input.choices ?? {})).length) expected(head.version, Number(job.input.subjectVersion));
-    const resume = checkpoint.commitHeadID === head.revisionId && checkpoint.commitImportVersion === row.version;
-    const prepared = resume && checkpoint.commitPrepared ? state(jsonObject(checkpoint.commitPrepared)) : state(row.draft);
-    const base = await revisionSnapshot(this.db, job.userId, row.subjectId, row.baseRevisionId), baseByID = new Map(base.map(r => [r.id, r]));
-    {
-      const current = await snapshot(this.db, job.userId, row.subjectId);
-      const batch = prepared.entries.filter(e => e.record.kind === "concept" && e.selected && !e.mergeDecisionLocked);
-      if (batch.length) {
-        for (let offset = resume ? Number(checkpoint.commitOffset ?? 0) : 0; offset < batch.length; offset += 25) {
-          const values = batch.slice(offset, offset + 25);
-          const candidates = [...current.filter(r => r.kind === "concept" && !r.isRetired), ...prepared.entries.filter(e => e.record.kind === "concept" && e.selected && !values.includes(e)).map(e => e.record)];
-          await this.queue.report(job, { stage: "preparingCommit", completed: offset, total: batch.length });
-          const decision = await structured(this.ai, job.userId, requireValue(job.selection), "commit_reconciliation", policies.import_reconciliationInstructions,
-            { batchConcepts: asJSON(values.map(e => e.record)), candidates: asJSON(candidates), existingMergeDecisions: asJSON(prepared.entries.filter(e => e.acceptMerge && e.mergeTargetID).map(e => ({ conceptID: e.record.id, canonicalID: e.mergeTargetID }))), facts: asJSON([...current.filter(r => r.kind === "fact"), ...prepared.entries.filter(e => e.record.kind === "fact").map(e => e.record)]), connections: asJSON(current.filter(r => r.kind === "connection")) }, reconciliationBatchSchema(values.map(e => e.record.id)), signal, true, 3, undefined, value => reconciliationReferences(value, values, current, prepared.entries));
-          unique(decision.decisions.map(d => d.conceptID), "commit reconciliation");
-          if (canonical(decision.decisions.map(d => d.conceptID).sort()) !== canonical(values.map(e => e.record.id).sort())) throw new DomainError("INVALID_RECONCILIATION", "Every concept requires one identity decision.");
-          for (const d of decision.decisions) {
-            const e = requireValue(values.find(e => e.record.id === d.conceptID));
-            if (d.reviewReason && d.mergeWithID) throw new DomainError("MERGE_REVIEW_REQUIRED", "An identity match requires review. Reopen the draft before saving.", 409);
-            e.mergeTargetID = d.mergeWithID; e.acceptMerge = !!d.mergeWithID;
-          }
-          const needsFactReview = retainFactReviews(prepared, decision.factReviews, current);
-          prepared.updates.push(...asJSON(decision.updates) as JSONValue[]);
-          if (needsFactReview) {
-            await this.queue.complete(job, async tx => {
-              const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.userId, job.userId), eq(imports.id, row.id))).for("update"))[0]); expected(latest.version, row.version);
-              await tx.update(imports).set({ draft: draftJSON(prepared), version: latest.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
-              await tx.update(jobs).set({ progress: { stage: "review", message: "New source warnings need review before saving." } }).where(eq(jobs.id, job.id));
-              await invalidate(tx, job.userId, "imports", row.subjectId, latest.version + 1);
-            });
-            return;
-          }
-          checkpoint.commitHeadID = head.revisionId; checkpoint.commitImportVersion = row.version; checkpoint.commitPrepared = draftJSON(prepared); checkpoint.commitOffset = offset + 25;
-          await this.queue.checkpoint(job, checkpoint, { stage: "preparingCommit", completed: Math.min(offset + 25, batch.length), total: batch.length });
-        }
+    resolveMerges(prepared, current);
+    if (!checkpoint.identitiesChecked) {
+      // Re-read directions if an edit can have changed their meaning. The
+      // per-link signatures skip unaffected and already checked evidence.
+      if (prepared.entries.some(e => e.record.protectedFields.length && ["concept", "fact", "connection"].includes(e.record.kind)) &&
+          prepared.entries.some(e => e.selected && e.record.kind === "connection" && !e.record.fields.isInferred)) {
+        const source = await this.db.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text }).from(passages)
+          .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal));
+        await reviewDirections(this.ai, this.queue, job, prepared, source, row.sourceId, checkpoint, signal);
+      }
+      // Old interrupted commits can retain their previously completed prefix.
+      // Modern jobs persist every completed group against its complete input.
+      await withImportStage("saveMatching", () => matchImport({ job, ai: this.ai, queue: this.queue, draft: prepared, current, checkpoint, signal, revisionID: head.revisionId },
+        "commit", { previous, offset: Number(checkpoint.commitOffset ?? 0) }));
+      resolveMerges(prepared, current);
+      excludeUnavailableDependents(prepared, current);
+      delete checkpoint.commitOffset;
+      checkpoint.identitiesChecked = true;
+      checkpoint.commitPrepared = draftJSON(prepared);
+    }
+    const base = head.revisionId === row.baseRevisionId ? current : await revisionSnapshot(this.db, job.userId, row.subjectId, row.baseRevisionId);
+    const baseByID = new Map(base.map(r => [r.id, r]));
+    const approvalKey = hash(["commit-proposals-v1", row.version, head.version, head.revisionId, matchingPolicy]);
+    const plan = jsonObject(row.checkpoint.approval ?? {});
+    const reusable = plan.key === approvalKey && previous.policy === matchingPolicy;
+    if (reusable) {
+      // Only a private plan bound to this exact draft and subject can restore
+      // proposals shown by the conflict sheet. No provider resampling.
+      const checks = jsonObject(plan.inferenceReviews ?? {});
+      for (const e of prepared.entries) {
+        const check = checks[e.record.id];
+        if (check && e.record.fields.isInferred === true) e.record.fields.inferenceReview = check;
       }
     }
-    const semantic = head.revisionId !== row.baseRevisionId ? await semanticUpdates(this.ai, this.queue, job, head.name, base, await snapshot(this.db, job.userId, row.subjectId), prepared.entries.filter(e => e.selected && !e.reviewReason && !(e.record.kind === "concept" && (e.acceptMerge || e.mergeDecisionLocked))).map(e => e.record), checkpoint, signal) : { merges: [], updates: [] };
-    prepared.updates.push(...semantic.updates);
+    const selectedLinks = prepared.entries.filter(e => e.selected && e.record.fields.isInferred === true);
+    const changedLinks = selectedLinks.filter(e => jsonObject(e.record.fields.inferenceReview ?? {}).inputSignature !== inferenceInput(e, prepared.entries, current, prepared.existingFactReviews));
+    recordImportReuse("inference", selectedLinks.length - changedLinks.length);
+    if (changedLinks.length) {
+      const originals = await this.db.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text }).from(passages)
+        .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal));
+      prepared = await this.reviewSource(job, row, prepared, originals, signal, checkpoint, "changedInferences", current);
+    }
+    excludeUnavailableDependents(prepared, current);
+    excludeDuplicateInferences(prepared, current);
+    const newWarnings = canonical(beforeReview.existingFactReviews ?? []) !== canonical(prepared.existingFactReviews ?? []);
+    if (newWarnings || changedDecisions(beforeReview, prepared).length) {
+      const reviewed = reviewedDecisions(current, prepared, head.revisionId, checkpoint);
+      await returnForReview("Some matches, source warnings or selections changed. Review the changes before saving.", { reviewedDecisions: reviewed });
+      return;
+    }
+    // Only the evidence-backed matcher can decide concept identity, including
+    // candidates added by a concurrent import. Other kinds still receive the
+    // existing subject-change comparison against the committed base.
+    let merges: Awaited<ReturnType<typeof semanticUpdates>>["merges"] = [];
+    if (reusable) {
+      prepared.updates = jsonArray(plan.updates);
+      merges = z.array(z.strictObject({ incomingID: z.string(), existingID: z.string(), reason: z.string() })).parse(plan.merges);
+      recordImportReuse("subject_updates");
+    } else if (head.revisionId !== row.baseRevisionId) {
+      const semantic = await semanticUpdates(this.ai, this.queue, job, head.name, base, current,
+        prepared.entries.filter(e => e.selected && !e.reviewReason).map(e => e.record), checkpoint, signal);
+      prepared.updates.push(...semantic.updates);
+      merges = semantic.merges;
+    }
+    signal.throwIfAborted();
     await this.queue.complete(job, async tx => {
       const subject = await ownedSubject(tx, job.userId, row.subjectId, true), currentImport = requireValue((await tx.select().from(imports).where(eq(imports.id, row.id)).for("update"))[0]);
       if (subject.revisionId !== head.revisionId) throw new DomainError("HEAD_CHANGED", "This subject changed during reconciliation. Retry to use the latest revision.", 409);
@@ -569,11 +801,21 @@ export class ImportService {
       const selected = draft.entries.filter(e => e.selected && (e.record.kind !== "placement" || selectedConcepts.has(stringValue(e.record.fields.conceptID)) || before.some(r => r.kind === "concept" && !r.isRetired && r.id === e.record.fields.conceptID))), remap = new Map<string, string>();
       for (const e of selected) if (e.acceptMerge && e.mergeTargetID) remap.set(e.record.id, e.mergeTargetID);
       const resolveID = (id: string) => { const visited = new Set<string>(); while (remap.has(id)) { if (visited.has(id)) throw new DomainError("INVALID_MERGE", "Identity decisions contain a cycle."); visited.add(id); id = remap.get(id)!; } return id; };
-      const supplied = [...before, ...selected.map(e => e.record)];
-      for (const merge of semantic.merges.sort((a, b) => (supplied.find(r => r.id === a.incomingID)?.kind === "concept" ? 0 : 1) - (supplied.find(r => r.id === b.incomingID)?.kind === "concept" ? 0 : 1))) {
-        const a = supplied.find(r => r.id === merge.incomingID), b = supplied.find(r => r.id === merge.existingID); if (!a || !b || a.kind !== b.kind) continue;
-        if (a.kind === "fact" && (resolveID(stringValue(a.fields.conceptID)) !== resolveID(stringValue(b.fields.conceptID)) || a.fields.kind !== b.fields.kind || normalizeName(stringValue(a.fields.qualifications)) !== normalizeName(stringValue(b.fields.qualifications)))) continue;
-        if (a.kind === "connection" && (a.fields.kind !== b.fields.kind || ["fromConceptID", "toConceptID"].some(field => resolveID(stringValue(a.fields[field])) !== resolveID(stringValue(b.fields[field]))))) continue;
+      const selectedByID = new Map(selected.map(e => [e.record.id, e]));
+      const supplied = new Map([...before, ...selected.map(e => e.record)].map(r => [r.id, r]));
+      const verifiedInputs = new Set(selectedLinks.flatMap(e => [e.record.id, e.record.fields.fromConceptID, e.record.fields.toConceptID, ...jsonArray(e.record.fields.supportingFactIDs)])
+        .filter((id): id is string => typeof id === "string").map(resolveID));
+      for (const id of verifiedInputs) {
+        const owner = supplied.get(id)?.fields.conceptID;
+        if (typeof owner === "string") verifiedInputs.add(resolveID(owner));
+      }
+      for (const merge of merges) {
+        const a = selectedByID.get(merge.incomingID)?.record, b = map.get(merge.existingID);
+        if (!a || !b || a.kind !== b.kind || a.kind === "concept" || a.fields.keepSeparate || b.fields.keepSeparate ||
+            a.isRetired || b.isRetired || verifiedInputs.has(a.id) || b.fields.reviewNote) continue;
+        if (a.kind === "fact" && (resolveID(stringValue(a.fields.conceptID)) !== resolveID(stringValue(b.fields.conceptID)) || a.fields.kind !== b.fields.kind || (a.fields.qualifications ?? "") !== (b.fields.qualifications ?? ""))) continue;
+        if (a.kind === "connection" && (a.fields.kind !== b.fields.kind || !!a.fields.isInferred !== !!b.fields.isInferred ||
+            ["fromConceptID", "toConceptID"].some(field => resolveID(stringValue(a.fields[field])) !== resolveID(stringValue(b.fields[field]))))) continue;
         remap.set(a.id, b.id);
       }
       // Normalize exact duplicates without another provider request, preserving saved identities.
@@ -581,14 +823,29 @@ export class ImportService {
         const seen = new Map<string, LibraryEntity>();
         for (const record of [...before.filter(r => !r.isRetired), ...selected.map(e => e.record)].filter(r => r.kind === kind && !r.fields.keepSeparate)) {
           const parent = (field: string) => typeof record.fields[field] === "string" ? resolveID(record.fields[field] as string) : "root";
-          const signature = kind === "topic" ? parent("parentID") + "/" + normalizeName(stringValue(record.fields.name)) : kind === "fact" ? [parent("conceptID"), record.fields.kind, normalizeName(stringValue(record.fields.statement)), normalizeName(stringValue(record.fields.qualifications))].join("/") : [parent("fromConceptID"), parent("toConceptID"), record.fields.kind, normalizeName(stringValue(record.fields.explanation))].join("/");
-          const previous = seen.get(signature), incoming = selected.find(e => e.record.id === record.id);
-          if (previous && incoming && !incoming.reviewReason && record.id !== previous.id && record.protectedFields.every(field => canonical(record.fields[field] ?? null) === canonical(previous.fields[field] ?? null))) remap.set(record.id, resolveID(previous.id));
+          const signature = kind === "topic" ? parent("parentID") + "/" + normalizeName(stringValue(record.fields.name))
+            : kind === "fact" ? canonical([parent("conceptID"), record.fields.kind ?? "", record.fields.statement ?? "", record.fields.qualifications ?? ""])
+            : canonical([parent("fromConceptID"), parent("toConceptID"), record.fields.kind ?? "", !!record.fields.isInferred, record.fields.explanation ?? ""]);
+          const previous = seen.get(signature), incoming = selectedByID.get(record.id);
+          if (previous && incoming && !incoming.reviewReason && !previous.fields.reviewNote && !selectedByID.get(previous.id)?.reviewReason &&
+              record.id !== previous.id && record.protectedFields.every(field => canonical(record.fields[field] ?? null) === canonical(previous.fields[field] ?? null))) remap.set(record.id, resolveID(previous.id));
           else if (!previous) seen.set(signature, record);
         }
       }
+      for (const id of verifiedInputs) verifiedInputs.add(resolveID(id));
+      const unreviewed = new Set(draft.coverage.map(jsonObject).filter(c => c.disposition === "uncertain" &&
+        !(draft.reviewedPassageIDs ?? []).includes(stringValue(c.segmentID))).map(c => stringValue(c.segmentID)));
+      const notes = (...values: unknown[]) => [...new Set(values.filter((v): v is string => typeof v === "string" && !!v.trim()))].join("\n") || null;
+      const warnings = new Map<string, string>();
+      const warn = (id: string, value: unknown) => {
+        const text = notes(warnings.get(id), value);
+        if (text) warnings.set(id, text);
+      };
       const incoming = selected.map(e => {
         const record = structuredClone(e.record);
+        // The review proof identifies draft endpoints. The saved graph can
+        // remap them to existing identities, so retain it only in the draft.
+        if (record.kind === "connection") delete record.fields.directionReview;
         if (record.kind === "concept") {
           const suggestion = jsonObject(record.fields.resolutionSuggestion ?? {});
           record.fields.wordings = jsonArray(record.fields.wordings).map(raw => {
@@ -598,7 +855,10 @@ export class ImportService {
               ...(suggestion.status ? { resolutionSuggestion: { ...suggestion, changedLibraryName: !remap.has(record.id) && suggestion.status === "applied" && record.fields.name === suggestion.suggestedName } } : {}) };
           });
         }
-        if (["concept", "fact", "connection"].includes(record.kind)) record.fields.reviewNote = e.reviewReason ?? record.fields.reviewNote ?? null;
+        if (["concept", "fact", "connection"].includes(record.kind)) {
+          const uncertain = jsonArray(record.fields.evidence).map(jsonObject).some(ref => ref.sourceID === row.sourceId && unreviewed.has(stringValue(ref.segmentID)));
+          record.fields.reviewNote = notes(e.reviewReason, record.fields.reviewNote, uncertain ? "A cited source passage still needs review." : null);
+        }
         for (const field of ["conceptID", "fromConceptID", "toConceptID"]) if (typeof record.fields[field] === "string") record.fields[field] = resolveID(record.fields[field] as string);
         return record;
       });
@@ -611,6 +871,7 @@ export class ImportService {
           if (!target || target.kind !== record.kind) throw new DomainError("INVALID_MERGE", "Select a matching identity target in this subject first.");
           const merged = structuredClone(target);
           merged.protectedFields = [...new Set([...merged.protectedFields, ...record.protectedFields])];
+          if (record.fields.reviewNote) warn(targetID, record.fields.reviewNote);
           merged.fields.sourceIDs = [...new Set([...jsonArray(merged.fields.sourceIDs), row.sourceId])];
           merged.fields.wordings = [...jsonArray(merged.fields.wordings), ...jsonArray(record.fields.wordings)];
           merged.fields.evidence = [...new Map([...jsonArray(merged.fields.evidence), ...jsonArray(record.fields.evidence)].map(e => [canonical(e), e])).values()];
@@ -620,7 +881,9 @@ export class ImportService {
           if (record.fields.topicID && ![...map.values(), ...selected.map(e => e.record)].some(r => r.kind === "topic" && !r.isRetired && r.id === record.fields.topicID)) record.fields.topicID = null;
           const existing = [...map.values()].find(r => r.kind === "placement" && !r.isRetired && r.fields.conceptID === record.fields.conceptID);
           if (!existing) map.set(record.id, record);
-        } else if (record.kind !== "connection" || record.fields.fromConceptID !== record.fields.toConceptID) {
+        } else {
+          if (record.kind === "connection" && record.fields.fromConceptID === record.fields.toConceptID)
+            throw new DomainError("INVALID_CONNECTION", "Review the connection's endpoints before saving.", 409);
           if (!map.has(record.id)) map.set(record.id, record);
         }
       }
@@ -637,26 +900,74 @@ export class ImportService {
       const selectedIDs = new Set(selected.map(e => resolveID(e.record.id)));
       for (const record of map.values()) if (record.kind === "placement" && selectedIDs.has(stringValue(record.fields.conceptID))) selectedIDs.add(record.id);
       const choices = jsonObject(job.input.choices ?? {}), conflicts: JSONObject[] = [], updatedFields = new Set<string>();
+      const approval = jsonObject(job.input.approval ?? {}), approved = jsonObject(approval.fields ?? {});
+      const reviewedKeys = new Set<string>();
+      if (Object.keys(choices).length) {
+        const [decision] = await tx.select({ id: pendingDecisions.id }).from(pendingDecisions)
+          .where(and(eq(pendingDecisions.userId, job.userId), eq(pendingDecisions.subjectId, row.subjectId), eq(pendingDecisions.importId, row.id))).limit(1);
+        if (!decision || decision.id !== approval.decisionID) throw new DomainError("VERSION_CONFLICT", "The proposed changes are out of date. Review the current draft.", 409);
+      }
+      const accept = (target: LibraryEntity, field: string, value: JSONValue, reason: JSONValue) => {
+        const key = target.id + "/" + field, current = target.fields[field] ?? null;
+        reviewedKeys.add(key);
+        if (approved[key] === hash([current, value]) && (choices[key] === "current" || choices[key] === "incoming")) {
+          return choices[key] === "incoming";
+        }
+        conflicts.push({ id: key, entityID: target.id, field, current, incoming: value, reason });
+        return false;
+      };
+      for (const warning of (draft.existingFactReviews ?? []).map(jsonObject)) {
+        const target = map.get(stringValue(warning.factID));
+        if (warning.reviewed !== true && target?.kind === "fact" && !target.isRetired) warn(target.id, warning.reason);
+      }
+      for (const [id, message] of warnings) {
+        const target = requireValue(map.get(id)), proposed = notes(target.fields.reviewNote, message);
+        if (target.fields.reviewNote === proposed) continue;
+        if (target.protectedFields.includes("reviewNote") && !accept(target, "reviewNote", proposed, message)) continue;
+        target.fields.reviewNote = proposed;
+      }
+      const evidence = await loadGraphEvidence(tx, job.userId, row.subjectId);
       for (const raw of draft.updates) {
         const update = jsonObject(raw), id = resolveID(stringValue(update.entityID)), field = stringValue(update.field), target = map.get(id);
+        if (update.signature && update.signature !== updateSignature(update, before, draft)) continue;
         const allowed: Record<string, string[]> = { concept: ["name", "explanation"], fact: ["statement", "qualifications", "kind"], connection: ["explanation", "kind"], topic: ["name", "parentID"], placement: ["topicID"] };
-        if (!target || !selectedIDs.has(id) || !allowed[target.kind]?.includes(field) || jsonArray(update.supportingFactIDs).some(raw => typeof raw !== "string" || map.get(resolveID(raw))?.kind !== "fact")) continue;
+        if (!target || !selectedIDs.has(id) || !allowed[target.kind]?.includes(field) || target.fields.reviewNote || verifiedInputs.has(id) ||
+            jsonArray(update.supportingFactIDs).some(raw => typeof raw !== "string" || map.get(resolveID(raw))?.kind !== "fact" || map.get(resolveID(raw))?.fields.reviewNote)) continue;
         const key = id + "/" + field, value = ["parentID", "topicID"].includes(field) && update.value === "" ? null : update.value ?? null;
         if (["parentID", "topicID"].includes(field) ? value !== null && (typeof value !== "string" || !map.has(value)) : typeof value !== "string") continue;
         if (field === "kind" && !(target.kind === "fact" ? factKinds : connectionKinds).some(kind => kind === value)) continue;
         if (["name", "statement", "explanation"].includes(field) && typeof value === "string" && !value.trim()) continue;
         if (canonical(target.fields[field] ?? null) === canonical(value)) continue;
-        if (updatedFields.has(key)) continue; updatedFields.add(key);
-        const baseline = baseByID.get(id)?.fields[field] ?? null;
-        if (target.protectedFields.includes(field) || target.fields.isLocked === true || canonical(baseline) !== canonical(target.fields[field] ?? null)) {
-          if (choices[key] !== "incoming" && choices[key] !== "current") { conflicts.push({ id: key, entityID: id, field, current: target.fields[field] ?? null, incoming: value, reason: update.reason ?? "" }); continue; }
-          if (choices[key] === "current") continue;
+        if (updatedFields.has(key)) continue;
+        const baseline = baseByID.get(id)?.fields[field] ?? null, previousValue = target.fields[field];
+        const restore = () => { if (previousValue === undefined) delete target.fields[field]; else target.fields[field] = previousValue; };
+        // Check the proposed graph before offering an invalid choice. If two
+        // approved proposals conflict with one another, never discard either
+        // one behind a successful Save response.
+        target.fields[field] = value;
+        try { await validateGraph(tx, job.userId, row.subjectId, [...map.values()], evidence); }
+        catch (error) {
+          restore();
+          if (!(error instanceof DomainError)) throw error;
+          if (choices[key] === "incoming") throw new DomainError("INVALID_UPDATE", "These changes cannot be applied together. Review your choices and keep the current value for one of them.", 409);
+          continue;
         }
-        const previous = target.fields[field]; target.fields[field] = value;
-        try { await validateGraph(tx, job.userId, row.subjectId, [...map.values()]); }
-        catch (error) { if (!(error instanceof DomainError)) throw error; if (previous === undefined) delete target.fields[field]; else target.fields[field] = previous; }
+        updatedFields.add(key);
+        if (target.protectedFields.includes(field) || target.fields.isLocked === true || canonical(baseline) !== canonical(previousValue ?? null)) {
+          restore();
+          if (accept(target, field, value, update.reason ?? "")) target.fields[field] = value;
+        }
       }
+      if (Object.keys(choices).some(key => !reviewedKeys.has(key))) throw new DomainError("VERSION_CONFLICT", "The proposed changes are different. Refresh and review the current draft.", 409);
       if (conflicts.length) {
+        const inferenceReviews = Object.fromEntries(prepared.entries.filter(e => e.record.fields.isInferred === true && e.record.fields.inferenceReview)
+          .map(e => [e.record.id, e.record.fields.inferenceReview!]));
+        await tx.update(imports).set({ checkpoint: {
+          objectiveSelection: currentImport.checkpoint.objectiveSelection ?? null,
+          reviewedDecisions: reviewedDecisions(current, prepared, head.revisionId, checkpoint),
+          approval: { key: approvalKey, updates: prepared.updates, merges, inferenceReviews }
+        } }).where(eq(imports.id, row.id));
+        await tx.update(jobs).set({ checkpoint: {} }).where(eq(jobs.id, job.id));
         await tx.delete(pendingDecisions).where(and(eq(pendingDecisions.userId, job.userId), eq(pendingDecisions.importId, row.id)));
         await tx.insert(pendingDecisions).values({ userId: job.userId, subjectId: row.subjectId, importId: row.id, state: { jobID: job.id, importVersion: currentImport.version, subjectVersion: subject.version, conflicts } });
         await invalidate(tx, job.userId, "decisions", row.subjectId, subject.version); return;
@@ -666,56 +977,135 @@ export class ImportService {
         const id = randomUUID(); map.set(id, { id, subjectID: row.subjectId, kind: "contribution", isRetired: false, redirectID: null, protectedFields: [],
           fields: { entityID: resolveID(e.record.id), entityKind: e.record.kind, sourceID: row.sourceId, original: e.original, evidence: e.record.fields.evidence ?? [], reviewNote: e.reviewReason, importID: row.id } });
       }
-      await validateGraph(tx, job.userId, row.subjectId, [...map.values()]);
-      const result = await writeRevision(tx, job.userId, subject, stringValue(job.input.operationID), before, [...map.values()], "import", "Imported source");
-      await tx.update(imports).set({ status: "saved", version: currentImport.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
+      // The revision writer performs the final full validation with the same
+      // transaction-scoped index, after every merge, update and contribution.
+      const result = await writeRevision(tx, job.userId, subject, stringValue(job.input.operationID), before, [...map.values()], "import", "Imported source", null, evidence);
+      await tx.update(imports).set({ status: "saved", draft: draftJSON(prepared), checkpoint: {}, version: currentImport.version + 1, updatedAt: new Date() }).where(eq(imports.id, row.id));
+      await tx.update(jobs).set({ checkpoint: {} }).where(eq(jobs.id, job.id));
       await tx.delete(pendingDecisions).where(and(eq(pendingDecisions.userId, job.userId), eq(pendingDecisions.importId, row.id)));
       const prefs = (await tx.select().from(preferences).where(eq(preferences.userId, job.userId)))[0];
       const preparation = prefs?.values.preparationSelection ? selectionSchema.parse(prefs.values.preparationSelection) : { ...(prefs?.values.aiSelection ? selectionSchema.parse(prefs.values.aiSelection) : { funding: "chatgpt" as const, connectionID: null, model: "gpt-6-luna" }), reasoning: "medium" };
       await tx.insert(jobs).values({ userId: job.userId, subjectId: row.subjectId, kind: "prepareRecall", input: { revisionID: result.revisionID }, selection: preparation, aiConnectionId: preparation.connectionID });
+      if (currentImport.checkpoint.objectiveSelection) {
+        await enqueueImportObjectives(tx, job.userId, row.subjectId, result.revisionID, selectionSchema.parse(currentImport.checkpoint.objectiveSelection));
+      }
       await invalidate(tx, job.userId, "imports", row.subjectId, currentImport.version + 1);
     });
   }
 
-  private async reviewSource(job: ClaimedJob, row: typeof imports.$inferSelect, draft: DraftState, source: SourcePassage[], signal: AbortSignal, checkpoint: JSONObject): Promise<DraftState> {
-    if (checkpoint.reviewProgress) draft = state(jsonObject(checkpoint.reviewProgress));
-    const completed = new Set(jsonArray(checkpoint.reviewCompleted).filter((s): s is string => typeof s === "string"));
-    const saved = await snapshot(this.db, job.userId, row.subjectId);
-    const inferred = draft.entries.filter(e => e.record.kind === "connection" && e.record.fields.isInferred === true);
-    const issues: SourceReviewIssue[] = draft.entries.filter(e => e.reviewReason && !inferred.includes(e)).map(e => ({ id: randomUUID(), entryID: e.record.id, passageID: null, reason: e.reviewReason! }));
-    for (const raw of draft.coverage) {
-      const c = jsonObject(raw), citedByFact = draft.entries.some(e => e.record.kind === "fact" && jsonArray(e.record.fields.evidence).some(raw => jsonObject(raw).segmentID === c.segmentID));
-      if (c.disposition === "uncertain" || (c.contentKind === "substantive" && !citedByFact)) issues.push({ id: randomUUID(), entryID: null, passageID: stringValue(c.segmentID), reason: stringValue(c.reason) || "Check that every teachable claim is represented as an individual fact." });
+  private async reviewSource(job: ClaimedJob, row: typeof imports.$inferSelect, draft: DraftState, source: SourcePassage[], signal: AbortSignal, checkpoint: JSONObject,
+    phase: "source" | "sourceFollowup" | "inferences" | "changedInferences" | "all" = "all", records?: LibraryEntity[]): Promise<DraftState> {
+    const onlyInferences = phase === "inferences" || phase === "changedInferences";
+    const prefix = onlyInferences ? "inference" : phase === "sourceFollowup" ? "sourceFollowup" : "review";
+    // The phase input is already durable on the draft or in its preceding
+    // checkpoint. Only write the rows touched by source review a second time.
+    const prior = jsonObject(checkpoint[prefix + "Progress"] ?? {});
+    const changedEntries = new Set<string>(), changedPassages = new Set<string>();
+    const originalCount = draft.entries.length;
+    if (prior.delta === true) {
+      const patch = state(prior);
+      const positions = new Map(draft.entries.map((e, i) => [e.record.id, i]));
+      for (const e of patch.entries) {
+        const index = positions.get(e.record.id);
+        if (index === undefined) draft.entries.push(e); else draft.entries[index] = e;
+        changedEntries.add(e.record.id);
+      }
+      const coverage = new Map(patch.coverage.map(jsonObject).map(c => [stringValue(c.segmentID), c]));
+      for (const id of coverage.keys()) changedPassages.add(id);
+      draft.coverage = draft.coverage.map(c => coverage.get(stringValue(jsonObject(c).segmentID)) ?? c);
+      draft.reviewNotes = patch.reviewNotes;
+    } else if (prior.entries) {
+      // Older jobs persisted the whole review after each issue.
+      draft = state(prior);
+      for (const e of draft.entries) changedEntries.add(e.record.id);
+      for (const c of draft.coverage) changedPassages.add(stringValue(jsonObject(c).segmentID));
     }
-    for (const e of inferred) issues.push({ id: randomUUID(), entryID: e.record.id, passageID: null, inferred: true, reason: "Independently verify the complete inferred relationship against original source evidence." });
+    const completed = new Set(jsonArray(checkpoint[prefix + "Completed"]).filter((s): s is string => typeof s === "string"));
+    const signatures = jsonObject(checkpoint[prefix + "Signatures"] ?? {});
+    const priorSignatures: JSONObject = phase === "sourceFollowup" ? jsonObject(checkpoint.reviewSignatures ?? {}) : {};
+    const saved = records ?? await snapshot(this.db, job.userId, row.subjectId);
+    const inferenceSignature = (e: DraftEntry) => inferenceInput(e, draft.entries, saved, draft.existingFactReviews);
+    const issueSignature = (issue: SourceReviewIssue) => sourceIssueInput(issue, draft.entries, saved, row.sourceId, draft.existingFactReviews);
+    const issues: SourceReviewIssue[] = [];
+    let reused = 0;
+    if (!onlyInferences) {
+      const enqueue = (issue: SourceReviewIssue) => {
+        const key = sourceIssueKey(issue);
+        if (completed.has(key) || priorSignatures[key]) {
+          const previous = signatures[key] ?? priorSignatures[key];
+          // Legacy completed checkpoints predate per-issue signatures.
+          if (!previous || previous === issueSignature(issue)) { reused++; return; }
+          completed.delete(key);
+        }
+        issues.push(issue);
+      };
+      const cited = new Set<string>();
+      for (const e of draft.entries) {
+        if (e.reviewReason && e.record.fields.isInferred !== true) enqueue({ id: randomUUID(), entryID: e.record.id, passageID: null, reason: e.reviewReason });
+        if (e.record.kind === "fact") for (const raw of jsonArray(e.record.fields.evidence)) {
+          const ref = jsonObject(raw);
+          if (ref.sourceID === row.sourceId) cited.add(stringValue(ref.segmentID));
+        }
+      }
+      for (const raw of draft.coverage) {
+        const c = jsonObject(raw), issue = passageIssue(c, cited.has(stringValue(c.segmentID)));
+        if (issue) enqueue(issue);
+      }
+    }
+    const pendingSource = issues.length > 0;
+    const inferred = onlyInferences || phase === "all" ? draft.entries.filter(e => e.record.kind === "connection" && e.record.fields.isInferred === true) : [];
+    const supportIDs = new Set<JSONValue>(), reviewedLinks = new Set<string>();
+    for (const e of inferred) {
+      if (phase === "changedInferences" && !e.selected) continue;
+      const issue = { id: randomUUID(), entryID: e.record.id, passageID: null, inferred: true, reason: "Independently verify the complete inferred relationship against original source evidence." };
+      const key = sourceIssueKey(issue), review = jsonObject(e.record.fields.inferenceReview ?? {});
+      // Recheck explicitly asks for a fresh judgment. Save only needs to
+      // revisit changed premises, retaining a user's exact prior decision.
+      const reusable = phase === "changedInferences" || review.status === "supported" || review.status === "needsReview";
+      if (!pendingSource && (onlyInferences || completed.has(key)) && reusable && review.inputSignature === inferenceSignature(e)) {
+        if (phase !== "changedInferences" || completed.has(key)) reused++;
+        continue;
+      }
+      completed.delete(key);
+      issues.push(issue);
+      reviewedLinks.add(e.record.id);
+      for (const id of jsonArray(e.record.fields.supportingFactIDs)) supportIDs.add(id);
+    }
+    recordImportReuse("source_review", reused);
     // Include original passages from saved supporting facts, scoped to this owner
     // and subject. A saved paraphrase alone cannot certify an inference.
-    const supportIDs = new Set(inferred.flatMap(e => jsonArray(e.record.fields.supportingFactIDs)));
     const extraSources = [...new Set(saved.filter(r => supportIDs.has(r.id)).flatMap(r => jsonArray(r.fields.evidence).map(raw => stringValue(jsonObject(raw).sourceID))))].filter(id => id && id !== row.sourceId);
     const originals: ReviewPassage[] = source.map(p => ({ ...p, sourceID: row.sourceId }));
     if (extraSources.length) originals.push(...(await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), inArray(passages.sourceId, extraSources))).orderBy(asc(passages.sourceId), asc(passages.ordinal))).map(p => ({ id: p.id, sourceID: p.sourceId, text: p.text, page: p.page, section: p.section })));
-    const firstPassage = (issue: SourceReviewIssue) => {
-      if (issue.passageID) return source.findIndex(p => p.id === issue.passageID);
-      const refs = affectedEntries(issue, draft.entries, row.sourceId).flatMap(e => jsonArray(e.record.fields.evidence).map(raw => jsonObject(raw)));
-      const index = source.findIndex(p => refs.some(r => r.sourceID === row.sourceId && r.segmentID === p.id));
-      return index < 0 ? source.length : index;
-    };
-    issues.sort((a, b) => firstPassage(a) - firstPassage(b) || Number(!!a.inferred) - Number(!!b.inferred));
+    const positions = new Map(source.map((p, index) => [p.id, index]));
+    const firstPassage = new Map<string, number>();
+    for (const issue of issues) {
+      let first = issue.passageID ? positions.get(issue.passageID) ?? source.length : source.length;
+      if (issue.entryID) for (const e of affectedEntries(issue, draft.entries, row.sourceId)) for (const raw of jsonArray(e.record.fields.evidence)) {
+        const ref = jsonObject(raw);
+        if (ref.sourceID === row.sourceId) first = Math.min(first, positions.get(stringValue(ref.segmentID)) ?? source.length);
+      }
+      firstPassage.set(issue.id, first);
+    }
+    // Finish ordinary repairs before verifying any links that rely on them.
+    issues.sort((a, b) => Number(!!a.inferred) - Number(!!b.inferred) || firstPassage.get(a.id)! - firstPassage.get(b.id)!);
+    const obtain = sourceReviewRunner(this.ai, job, row.sourceId, issues, saved, originals, signal, draft.existingFactReviews,
+      phase === "source" ? jsonObject(checkpoint.earlyPassages ?? {}) : {});
+    const total = completed.size + issues.length;
     const passageMap = new Map(source.map(p => [p.id, p.text]));
     const references = (values: { sourceID: string; segmentID: string; quote: string }[]) => values.map(e => {
       const original = passageMap.get(e.segmentID), normalize = (s: string) => s.normalize("NFKC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
       if (e.sourceID !== row.sourceId || !original || !normalize(e.quote) || !normalize(original).includes(normalize(e.quote))) throw new DomainError("INVALID_REVIEW", "Source review returned an invalid quotation.");
       return { ...e, sourceID: row.sourceId };
     });
-    const cached = new Map<string, { verdict: SourceReviewVerdict; input: string }>();
-    const issueInput = (issue: SourceReviewIssue) => issue.inferred ? inferenceInput(requireValue(draft.entries.find(e => e.record.id === issue.entryID)), draft.entries, saved) : canonical(affectedEntries(issue, draft.entries, row.sourceId));
+    const savedByID = new Map(saved.map(r => [r.id, r]));
     const canSelect = (entry: DraftEntry) => {
-      const records = new Map([...saved, ...draft.entries.map(e => e.record)].map(r => [r.id, r]));
+      const incoming = new Map(draft.entries.map(e => [e.record.id, e]));
       const resolve = (value: JSONValue | undefined): string | null => {
         if (typeof value !== "string") return null;
         const seen = new Set<string>(); let id = value;
         while (!seen.has(id)) {
-          seen.add(id); const e = draft.entries.find(e => e.record.id === id), record = records.get(id);
+          seen.add(id); const e = incoming.get(id), record = e?.record ?? savedByID.get(id);
           const next = e?.acceptMerge ? e.mergeTargetID : record?.redirectID;
           if (!next) return record?.kind === "concept" && !record.isRetired ? id : null;
           id = next;
@@ -724,110 +1114,141 @@ export class ImportService {
       };
       const has = (id: JSONValue | undefined, kind: LibraryEntity["kind"]) => {
         if (typeof id !== "string") return false;
-        const e = draft.entries.find(e => e.record.id === id), record = records.get(id);
-        return record?.kind === kind && !record.isRetired && (!e || (e.selected && !e.reviewReason)) && !(draft.existingFactReviews ?? []).some(raw => { const warning = jsonObject(raw); return warning.factID === id && warning.reviewed !== true; });
+        const e = incoming.get(id), record = e?.record ?? savedByID.get(id);
+        return record?.kind === kind && !record.isRetired && !stringValue(record.fields.reviewNote).trim() && (!e || (e.selected && !e.reviewReason && !e.matchingWarning)) && !(draft.existingFactReviews ?? []).some(raw => { const warning = jsonObject(raw); return warning.factID === id && warning.reviewed !== true; });
       };
       const f = entry.record.fields, from = resolve(f.fromConceptID), to = resolve(f.toConceptID);
       if (!from || !to || from === to || !has(from, "concept") || !has(to, "concept") || !has(f.fromConceptID, "concept") || !has(f.toConceptID, "concept") || !jsonArray(f.supportingFactIDs).length || jsonArray(f.supportingFactIDs).some(id => !has(id, "fact"))) return false;
-      return ![...saved.filter(r => !r.isRetired), ...draft.entries.filter(e => e.selected).map(e => e.record)].some(r => r.id !== entry.record.id && r.kind === "connection" && resolve(r.fields.fromConceptID) === from && resolve(r.fields.toConceptID) === to && r.fields.kind === f.kind && normalizeName(stringValue(r.fields.explanation)) === normalizeName(stringValue(f.explanation)));
+      const explanation = normalizeName(stringValue(f.explanation));
+      const duplicate = (r: LibraryEntity) => r.id !== entry.record.id && r.kind === "connection" && r.fields.kind === f.kind && resolve(r.fields.fromConceptID) === from && resolve(r.fields.toConceptID) === to && normalizeName(stringValue(r.fields.explanation)) === explanation;
+      return !saved.some(r => !r.isRetired && duplicate(r)) && !draft.entries.some(e => e.selected && duplicate(e.record));
     };
-    for (const issue of issues) {
-      const issueKey = issue.inferred ? "inferred:" + issue.entryID : issue.entryID ?? issue.passageID ?? issue.id;
-      if (completed.has(issueKey)) continue;
-      const saveProgress = async () => { completed.add(issueKey); checkpoint.reviewCompleted = [...completed]; checkpoint.reviewProgress = draftJSON(draft); await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: completed.size, total: issues.length }); };
-      signal.throwIfAborted(); const before = structuredClone(draft), affected = affectedEntries(issue, draft.entries, row.sourceId);
+    const recordInference = (target: DraftEntry, supported: boolean, reason: string, evidence: JSONValue) => {
+      const review: JSONObject = { status: supported ? "supported" : "needsReview", reason, evidence };
+      target.record.fields.inferenceReview = review;
+      review.inputSignature = inferenceSignature(target);
+      target.reviewReason = target.matchingWarning ?? (supported ? null : reason);
+    };
+    for (const [index, issue] of issues.entries()) {
+      const flagPassage = (reason: string) => {
+        if (!issue.passageID) return;
+        const coverage = draft.coverage.map(jsonObject).find(c => c.segmentID === issue.passageID);
+        if (!coverage) return;
+        coverage.disposition = "uncertain";
+        coverage.reason = issue.reason = reason;
+      };
+      const saveProgress = async () => {
+        signal.throwIfAborted();
+        const key = sourceIssueKey(issue);
+        completed.add(key);
+        signatures[key] = issueSignature(issue);
+        checkpoint[prefix + "Signatures"] = signatures;
+        checkpoint[prefix + "Completed"] = [...completed];
+        for (const e of affected) changedEntries.add(e.record.id);
+        if (issue.passageID) changedPassages.add(issue.passageID);
+        checkpoint[prefix + "Progress"] = asJSON({ delta: true,
+          entries: draft.entries.filter((e,i) => i >= originalCount || changedEntries.has(e.record.id)),
+          coverage: draft.coverage.filter(c => changedPassages.has(stringValue(jsonObject(c).segmentID))),
+          reviewNotes: draft.reviewNotes });
+        await this.queue.checkpoint(job, checkpoint, { stage: phase === "changedInferences" ? "preparingCommit" : "reviewing", completed: completed.size, total });
+      };
+      signal.throwIfAborted();
+      const affected = affectedEntries(issue, draft.entries, row.sourceId);
+      let before: DraftState | undefined;
       const citedIDs = new Set(affected.flatMap(e => jsonArray(e.record.fields.evidence).map(raw => stringValue(jsonObject(raw).segmentID)))); if (issue.passageID) citedIDs.add(issue.passageID);
       try {
-        if (cached.get(issue.id)?.input !== issueInput(issue)) {
-          let batch = issues.slice(issues.indexOf(issue)).filter(i => !completed.has(i.inferred ? "inferred:" + i.entryID : i.entryID ?? i.passageID ?? i.id)).slice(0, 4);
-          const inputs = new Map(batch.map(i => [i.id, issueInput(i)]));
-          let results: Map<string, SourceReviewVerdict>;
-          try { results = await sourceReviewBatch(this.ai, job, row.sourceId, batch, draft.entries, saved, originals, signal); }
-          catch (error) {
-            if (!(error instanceof DomainError) || error.code !== "INVALID_REVIEW_CONTEXT" || batch.length === 1) throw error;
-            batch = [issue]; results = await sourceReviewBatch(this.ai, job, row.sourceId, batch, draft.entries, saved, originals, signal);
-          }
-          for (const i of batch) cached.set(i.id, { input: inputs.get(i.id)!, verdict: results.get(i.id) ?? { disposition: "needsReview", reason: "Source review still needs broader context. Review the entry against the original source.", evidence: [], repairs: {}, missingFacts: [], passageAssessment: null, needsMoreContext: true } });
-        }
-        const verdict = requireValue(cached.get(issue.id)).verdict;
+        const verdict = await obtain(index, draft.entries);
         if (issue.inferred) {
           const target = requireValue(affected[0]);
+          const canInclude = target.selected || (job.input.recheck !== true && phase !== "changedInferences" &&
+            !target.record.fields.inferenceReview && !target.mergeDecisionLocked && !target.record.protectedFields.length);
           target.selected = false;
-          target.record.fields.inferenceReview = { status: verdict.disposition === "supported" && !verdict.needsMoreContext ? "supported" : "needsReview", reason: verdict.reason, evidence: asJSON(verdict.evidence), inputSignature: issueInput(issue) };
-          if (verdict.disposition === "supported" && !verdict.needsMoreContext) {
-            target.reviewReason = null;
-            // Explicit rechecks preserve the user's excluded selections.
-            target.selected = (job.input.recheck !== true || before.entries.find(e => e.record.id === target.record.id)?.selected === true) && canSelect(target);
-          } else target.reviewReason = verdict.reason;
+          const supported = verdict.disposition === "supported" && !verdict.needsMoreContext;
+          recordInference(target, supported, verdict.reason, asJSON(verdict.evidence));
+          const eligible = supported && !target.matchingWarning && canSelect(target);
+          target.selected = eligible && canInclude;
+          if (supported && !eligible) target.reviewReason ??= "Review this connection’s supporting facts and endpoints or keep the existing connection.";
           await saveProgress(); continue;
         }
-        if (verdict.needsMoreContext) { draft.reviewNotes.push(verdict.reason); await saveProgress(); continue; }
-        if (verdict.disposition === "needsReview") { await saveProgress(); continue; }
+        if (verdict.needsMoreContext || verdict.disposition === "needsReview") {
+          flagPassage(verdict.reason);
+          if (verdict.needsMoreContext && !draft.reviewNotes.includes(verdict.reason)) draft.reviewNotes.push(verdict.reason);
+          await saveProgress(); continue;
+        }
         if (!verdict.evidence.length) throw new DomainError("INVALID_REVIEW", "Source review requires original evidence.");
-        references(verdict.evidence);
+        const verified = references(verdict.evidence);
         const hasRepairs = Object.values(verdict.repairs).some(fields => Object.values(fields as Record<string, unknown>).some(v => v !== null));
         if (verdict.disposition === "supported" && (hasRepairs || verdict.missingFacts.length)) throw new DomainError("INVALID_REVIEW", "A supported verdict cannot silently repair wording or add facts.");
         const anchors = issue.passageID ? new Set([issue.passageID]) : citedIDs;
         if (issue.passageID && (!verdict.passageAssessment || !verdict.evidence.some(e => e.segmentID === issue.passageID))) throw new DomainError("INVALID_REVIEW", "Assess and cite the actual reviewed passage explicitly.");
         for (const f of verdict.missingFacts) if (!f.evidence.some(e => anchors.has(e.segmentID))) throw new DomainError("INVALID_REVIEW", "A recovered fact must cite the passage or material under review.");
+        if (verdict.disposition === "repair") before = structuredClone(draft);
         for (const [id, fields] of Object.entries(verdict.repairs)) {
           const target = requireValue(draft.entries.find(e => e.record.id === id));
+          let changed = false;
           for (const [field, raw] of Object.entries(fields as Record<string, unknown>)) if (raw !== null) {
             const values = z.array(z.string()).parse(raw);
             if (verdict.disposition !== "repair" || (field !== "aliases" && values.length !== 1) || target.record.protectedFields.includes(field)) throw new DomainError("INVALID_REVIEW", "Source review attempted an unsupported repair.");
             if (field === "kind" && !(target.record.kind === "fact" ? factKinds : connectionKinds).some(k => k === values[0])) throw new DomainError("INVALID_REVIEW", "Source review returned an invalid relationship or fact kind.");
             if (["fromConceptID", "toConceptID"].includes(field) && !draft.entries.some(e => e.record.id === values[0] && e.record.kind === "concept")) throw new DomainError("INVALID_REVIEW", "A source repair referenced an unknown concept.");
             target.record.fields[field] = field === "aliases" ? values : values[0]!;
-            target.record.fields.evidence = [...jsonArray(target.record.fields.evidence), ...references(verdict.evidence)];
+            changed = true;
           }
+          if (changed) target.record.fields.evidence = [...new Map([...jsonArray(target.record.fields.evidence), ...verified].map(ref => [canonical(ref), ref])).values()];
         }
         for (const f of verdict.missingFacts) {
           if (verdict.disposition !== "repair" || !draft.entries.some(e => e.record.id === f.conceptID && e.record.kind === "concept") || !f.evidence.length) throw new DomainError("INVALID_REVIEW", "A recovered fact requires a source-grounded concept and evidence.");
-          if (!draft.entries.some(e => e.record.kind === "fact" && e.record.fields.statement === f.statement && e.record.fields.conceptID === f.conceptID && e.record.fields.kind === f.kind && e.record.fields.qualifications === f.qualifications)) draft.entries.push(entry(row.subjectId, "fact", randomUUID(), { conceptID: f.conceptID, sourceID: row.sourceId, statement: f.statement, kind: f.kind, qualifications: f.qualifications, evidence: references(f.evidence), original: { statement: f.statement, kind: f.kind, qualifications: f.qualifications } }));
+          const existing = draft.entries.find(e => e.record.kind === "fact" && e.record.fields.statement === f.statement && e.record.fields.conceptID === f.conceptID && e.record.fields.kind === f.kind && e.record.fields.qualifications === f.qualifications);
+          const citations = references(f.evidence);
+          if (existing) {
+            changedEntries.add(existing.record.id);
+            existing.record.fields.evidence = [...new Map([...jsonArray(existing.record.fields.evidence), ...citations].map(ref => [canonical(ref), ref])).values()];
+          } else draft.entries.push(entry(row.subjectId, "fact", randomUUID(), { conceptID: f.conceptID, sourceID: row.sourceId, statement: f.statement, kind: f.kind, qualifications: f.qualifications, evidence: citations, original: { statement: f.statement, kind: f.kind, qualifications: f.qualifications } }));
         }
-        if (issue.passageID && verdict.passageAssessment === "substantive" && !draft.entries.some(e => e.record.kind === "fact" && jsonArray(e.record.fields.evidence).some(ref => jsonObject(ref).segmentID === issue.passageID))) throw new DomainError("INVALID_REVIEW", "A substantive passage needs an individual recovered or existing draft fact citing it before coverage can be cleared.");
-        for (const e of affected) e.reviewReason = null;
+        if (issue.passageID && verdict.passageAssessment === "substantive" && !draft.entries.some(e => e.record.kind === "fact" && jsonArray(e.record.fields.evidence).some(ref => jsonObject(ref).sourceID === row.sourceId && jsonObject(ref).segmentID === issue.passageID))) throw new DomainError("INVALID_REVIEW", "A substantive passage needs an individual recovered or existing draft fact citing it before coverage can be cleared.");
+        // Passage coverage cannot settle a separate entry check. Even a
+        // faithful entry may still conflict with a saved claim or identity.
+        if (issue.entryID) {
+          const target = requireValue(affected[0]);
+          if (target.reviewReason === issue.reason) target.reviewReason = target.matchingWarning ?? null;
+        }
         if (issue.passageID) {
           const coverage = draft.coverage.map(jsonObject).find(c => c.segmentID === issue.passageID);
-          if (coverage) { coverage.disposition = verdict.passageAssessment === "structural" ? "excluded" : "extracted"; coverage.reason = verdict.reason; coverage.contextRequest = null; }
+          if (coverage?.contentKind === "substantive" && verdict.passageAssessment === "structural") {
+            // A second reading cannot silently discard a passage that the
+            // original extraction considered teaching material.
+            flagPassage("The extraction and review disagree on whether this passage contains study material. Check the original passage.");
+          } else if (coverage) {
+            coverage.contentKind = verdict.passageAssessment;
+            coverage.disposition = verdict.passageAssessment === "structural" ? "excluded" : "extracted";
+            coverage.reason = verdict.reason;
+            coverage.contextRequest = null;
+          }
         }
       } catch (error) {
         if (!(error instanceof DomainError) || !["INVALID_AI_RESPONSE", "INVALID_REVIEW", "INVALID_REVIEW_CONTEXT"].includes(error.code)) throw error;
-        draft = before; draft.reviewNotes.push(error.message);
+        if (before) draft = before;
+        flagPassage(error.message);
+        draft.reviewNotes.push(error.message);
         if (issue.inferred) {
           const target = requireValue(draft.entries.find(e => e.record.id === issue.entryID));
-          target.selected = false; target.reviewReason = "This inferred connection could not be verified. Review its original evidence before including it.";
-          target.record.fields.inferenceReview = { status: "needsReview", reason: target.reviewReason, evidence: [], inputSignature: issueInput(issue) };
+          target.selected = false;
+          recordInference(target, false, "This inferred connection could not be verified. Review its original evidence before including it.", []);
         }
       }
       await saveProgress();
     }
-    for (const target of draft.entries.filter(e => e.record.kind === "connection" && e.record.fields.isInferred === true)) {
+    if (onlyInferences || phase === "all") for (const target of draft.entries.filter(e => e.record.kind === "connection" && e.record.fields.isInferred === true)) {
+      if (phase === "changedInferences" && (!target.selected || !reviewedLinks.has(target.record.id))) continue;
       const review = jsonObject(target.record.fields.inferenceReview ?? {});
-      if (review.status === "supported" && review.inputSignature !== inferenceInput(target, draft.entries, saved)) {
+      if (review.status === "supported" && review.inputSignature !== inferenceSignature(target)) {
         target.selected = false; target.reviewReason = "Supporting material changed during source review. Review this inferred connection before including it.";
         target.record.fields.inferenceReview = { ...review, status: "needsReview", reason: target.reviewReason };
       } else if (target.selected && !canSelect(target)) target.selected = false;
     }
-    excludeUnavailableDependents(draft, saved);
-    return draft;
-  }
-  private async suggestNames(job: ClaimedJob, row: typeof imports.$inferSelect, draft: DraftState, passages: SourcePassage[], signal: AbortSignal, checkpoint: JSONObject): Promise<DraftState> {
-    if (checkpoint.namingProgress) draft = state(jsonObject(checkpoint.namingProgress));
-    const candidates = draft.entries.filter(e => e.record.kind === "concept" && (e.reviewReason || draft.entries.some(f => f.record.kind === "fact" && f.record.fields.conceptID === e.record.id && f.reviewReason)));
-    const schema = z.strictObject({ decisions: z.array(z.strictObject({ conceptID: z.string(), disposition: z.enum(["suggest", "unchanged"]), suggestedName: z.string().nullable(), classification: z.string().nullable(), basis: z.enum(["sourceContext", "generalKnowledge"]), rationale: z.string(), evidence: z.array(z.strictObject({ segmentID: z.string(), quote: z.string() })) })) });
-    for (let offset = Number(checkpoint.namingOffset ?? 0); offset < candidates.length; offset += 4) {
-      const batch = candidates.slice(offset, offset + 4), refs = new Set(batch.flatMap(e => jsonArray(e.record.fields.evidence).map(raw => stringValue(jsonObject(raw).segmentID))));
-      const result = await structured(this.ai, job.userId, requireValue(job.selection), "naming_suggestions", policies.naming_instructions, { subject: (await ownedSubject(this.db, job.userId, row.subjectId)).name,
-        concepts: asJSON(batch.map(e => ({ ...e.record.fields, id: e.record.id, reviewReason: e.reviewReason, facts: draft.entries.filter(f => f.record.fields.conceptID === e.record.id).map(f => f.record.fields), passages: passages.filter(p => refs.has(p.id)) }))) }, schema, signal);
-      for (const d of result.decisions) {
-        const target = batch.find(e => e.record.id === d.conceptID);
-        if (!target || d.disposition !== "suggest" || (!d.suggestedName && !d.classification) || d.rationale.length > 2000 || d.evidence.some(e => !passages.some(p => p.id === e.segmentID && p.text.includes(e.quote)))) continue;
-        target.record.fields.resolutionSuggestion = { ...d, model: requireValue(job.selection).model, status: "pending", previousName: null, evidence: d.evidence.map(e => ({ ...e, sourceID: row.sourceId })) };
-      }
-      checkpoint.namingProgress = draftJSON(draft); checkpoint.namingOffset = offset + 4;
-      await this.queue.checkpoint(job, checkpoint, { stage: "naming", completed: Math.min(offset + 4, candidates.length), total: candidates.length });
-    }
+    // The first pass has only provisional merge proposals. A later identity
+    // check can still keep the endpoints separate.
+    excludeUnavailableDependents(draft, saved, phase !== "source");
     return draft;
   }
 }

@@ -38,8 +38,8 @@ Return updates [] when no supported improvement is needed. validationIssues desc
 errors to repair, not evidence that any source claim is wrong.`;
 export async function semanticUpdates(ai: AIService, queue: JobQueue, job: ClaimedJob, subject: string, base: LibraryEntity[], current: LibraryEntity[], incoming: LibraryEntity[], checkpoint: JSONObject, signal: AbortSignal) {
   const baseMap = new Map(base.map(r => [r.id, r])), kinds = ["concept", "fact", "connection", "topic"];
-  const changed = current.filter(r => !r.isRetired && kinds.includes(r.kind) && canonical(baseMap.get(r.id) ?? null) !== canonical(r));
-  const all = [...current, ...incoming], groups = incoming.filter(r => kinds.includes(r.kind) && !r.isRetired && !r.fields.keepSeparate && !r.protectedFields.length).sort((a, b) => key(a).localeCompare(key(b))).flatMap(record => {
+  const changed = current.filter(r => !r.isRetired && !r.fields.keepSeparate && !r.fields.reviewNote && kinds.includes(r.kind) && canonical(baseMap.get(r.id) ?? null) !== canonical(r));
+  const all = [...current, ...incoming], groups = incoming.filter(r => r.kind !== "concept" && kinds.includes(r.kind) && !r.isRetired && !r.fields.keepSeparate && !r.protectedFields.length).sort((a, b) => key(a).localeCompare(key(b))).flatMap(record => {
     const tokens = terms(record, all), candidates = changed.filter(c => c.kind === record.kind && c.id !== record.id).map(c => ({ record: c, score: [...terms(c, current)].filter(t => tokens.has(t)).length })).filter(c => c.score > 0).sort((a, b) => b.score - a.score || key(a.record).localeCompare(key(b.record))).slice(0, 6).map(c => c.record);
     return candidates.length ? [{ incoming: record, candidates }] : [];
   });
