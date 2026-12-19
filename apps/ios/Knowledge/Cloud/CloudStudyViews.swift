@@ -24,9 +24,9 @@ struct CloudSubjectRecallPreparationSection: View {
     var body: some View {
         if let job = library.currentJob(kind: "prepareRecall") {
             Section {
-                if job.text("status") == "running" { HStack { ProgressView(); Text("Preparing Recall questions…") } }
+                if job.text("status") == "running" { ActionProgressLabel(title: "Preparing Recall questions…", isBusy: true) }
                 else { Label(job.text("status") == "queued" ? "Recall preparation queued" : "Recall preparation paused", systemImage: "brain.head.profile") }
-                if let message = job.value("error").string { Text(message).font(.callout).foregroundStyle(.secondary) }
+                if let message = job.value("error").string { InlineErrorMessage(message: message) }
                 CloudActionButton(["running", "queued"].contains(job.text("status")) ? "Pause preparation" : "Prepare Recall", key: "recall-preparation-" + job.text("id")) {
                     try await library.controlJob(job.text("id"), action: ["running", "queued"].contains(job.text("status")) ? "pause" : "retry", expectedSelection: job.value("selection"))
                 }
@@ -111,7 +111,7 @@ struct CloudConceptTopicSection: View {
                     library.perform(key) {
                         _ = try await library.mutate("/api/v1/subjects/\(concept.subjectID.uuidString.lowercased())/placements/\(concept.id.uuidString.lowercased())", method: "PUT", fields: ["expectedVersion": .number(version), "topicID": placement.fields["topicID"] ?? .null, "locked": .bool(locked)])
                     }
-                })) { HStack { if library.busyActions.contains(key) { ProgressView() }; Text("Lock placement") } }
+                })) { ActionProgressLabel(title: "Lock placement", isBusy: library.busyActions.contains(key)) }
                     .disabled(library.busyActions.contains(key))
                 if let reason = placement.fields["reason"]?.string { Text(reason).font(.callout).foregroundStyle(.secondary) }
             }

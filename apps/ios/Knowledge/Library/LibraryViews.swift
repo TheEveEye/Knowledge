@@ -168,7 +168,7 @@ struct SubjectSettingsView: View {
                         .submitLabel(.done)
                         .onSubmit(save)
                 } header: { Text("Subject name") }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error { Section { InlineErrorMessage(message: error) } }
                 if let current = library.subjects.first(where: { $0.id == subjectID }), current.name != capturedName {
                     Section {
                         LabeledContent("Current saved name", value: current.name)
@@ -182,10 +182,18 @@ struct SubjectSettingsView: View {
                     Button(role: .destructive) {
                         showResetConfirmation = true
                     } label: {
-                        HStack { if updating == "reset" { ProgressView() }; Label(updating == "reset" ? "Resetting learning progress…" : "Reset learning progress", systemImage: "arrow.counterclockwise") }
+                        ActionProgressLabel(
+                            title: updating == "reset" ? "Resetting learning progress…" : "Reset learning progress",
+                            systemImage: "arrow.counterclockwise",
+                            isBusy: updating == "reset"
+                        )
                     }
                     Button(role: .destructive) { showDeleteConfirmation = true } label: {
-                        HStack { if updating == "delete" { ProgressView() }; Label(updating == "delete" ? "Deleting subject…" : "Delete subject", systemImage: "trash") }
+                        ActionProgressLabel(
+                            title: updating == "delete" ? "Deleting subject…" : "Delete subject",
+                            systemImage: "trash",
+                            isBusy: updating == "delete"
+                        )
                     }
                 }
             }
@@ -195,7 +203,7 @@ struct SubjectSettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(updating != nil) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: save) { if updating == "save" { ProgressView() } else { Text("Save") } }.accessibilityLabel("Save").disabled(!canSave || updating != nil)
+                    Button(action: save) { ActionProgressLabel(title: "Save", isBusy: updating == "save", style: .toolbar) }.accessibilityLabel("Save").disabled(!canSave || updating != nil)
                 }
             }
         }
@@ -280,7 +288,7 @@ struct EvidenceView: View {
                         } else { Text("This original passage is unavailable.").foregroundStyle(.secondary) }
                     } header: { Text(sources[reference.sourceID]?.title ?? "Source") }
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { InlineErrorMessage(message: error) }
             }
             .navigationTitle("Supporting passages")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }

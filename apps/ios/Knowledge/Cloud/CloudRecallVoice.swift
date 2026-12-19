@@ -238,7 +238,7 @@ struct CloudRecallVoiceScreen: View {
     @State private var textMode = false
     @State private var switching = false
     @State private var captions = false
-    @State private var confirmsFinish = false
+    @State private var sessionToFinish: CloudRecallVoiceController?
     @State private var finishing = false
     var body: some View {
         Group {
@@ -289,11 +289,11 @@ struct CloudRecallVoiceScreen: View {
                     TextField("Your answer", text: Binding(get: { controller.draft }, set: controller.setDraft), axis: .vertical)
                         .disabled(controller.busy || controller.awaitingPresentation || controller.paused)
                     Button { controller.command("submit") } label: {
-                        HStack {
-                            if controller.awaitingPresentation { ProgressView(); Text("Preparing") }
-                            else if controller.busy, controller.commandAction == nil || controller.commandAction == "submit" || controller.commandAction == "retry" { ProgressView(); Text("Checking answer") }
-                            else { Label(controller.snapshot.value("thinking").flag ? "Finish thinking and submit" : "Finish answer", systemImage: "checkmark") }
-                        }
+                        ActionProgressLabel(
+                            title: controller.snapshot.value("thinking").flag ? "Finish thinking and submit" : "Finish answer", systemImage: "checkmark",
+                            isBusy: controller.awaitingPresentation || (controller.busy && (controller.commandAction == nil || controller.commandAction == "submit" || controller.commandAction == "retry")),
+                            busyTitle: controller.awaitingPresentation ? "Preparing" : "Checking answer"
+                        )
                     }.disabled(controller.busy || controller.awaitingPresentation || controller.speaking || controller.paused || controller.snapshot.value("transcriptRepair") != .null || controller.snapshot.value("transcribing").flag || (controller.draft.trimmed.isEmpty && controller.response == nil))
                     Button { controller.command("hint") } label: { action("Hint", icon: "lightbulb", command: "hint", controller: controller) }.disabled(controller.busy || controller.awaitingPresentation || controller.paused)
                     if controller.snapshot.value("turnCount").int == 0 {
@@ -324,7 +324,7 @@ struct CloudRecallVoiceScreen: View {
             }
             if let error = controller.displayError {
                 Section {
-                    Text(error).foregroundStyle(.red)
+                    InlineErrorMessage(message: error)
                     if controller.active { Button { controller.retry() } label: { action("Retry", icon: "arrow.clockwise", command: "retry", controller: controller) }.disabled(controller.busy) }
                 }
             }
@@ -340,12 +340,13 @@ struct CloudRecallVoiceScreen: View {
                         Task { textMode = await controller.prepareTextContinuation(); switching = false }
                     }.disabled(controller.stopping)
                     Button("Transcript", systemImage: "text.bubble") { captions = true }
-                    Button("Finish session", systemImage: "checkmark.circle") { confirmsFinish = true }
+                    Button("Finish session", systemImage: "checkmark.circle") { sessionToFinish = controller }
                         .disabled(controller.finished || controller.stopping)
                 } label: {
                     HStack(spacing: 8) {
-                        if finishing { ProgressView(); Text("Finishing session") }
-                        else if switching { ProgressView(); Text("Opening text") }
+                        if finishing || switching {
+                            ActionProgressLabel(title: finishing ? "Finishing session" : "Opening text", isBusy: true)
+                        }
                         else { Label("Session options", systemImage: "ellipsis").labelStyle(.iconOnly) }
                     }
                 }
@@ -353,19 +354,14 @@ struct CloudRecallVoiceScreen: View {
             }
         }
         .sheet(isPresented: $captions) { transcriptSheet(controller) }
-        .alert("Finish this session?", isPresented: $confirmsFinish) {
-            Button("Finish session") {
-                finishing = true
-                Task {
-                    let completed = await controller.finishSession()
-                    finishing = false
-                    if completed { dismiss() }
-                }
+        .modifier(FinishSessionConfirmation(selection: $sessionToFinish) { session in
+            finishing = true
+            Task {
+                let completed = await session.finishSession()
+                finishing = false
+                if completed { dismiss() }
             }
-            Button("Keep practising", role: .cancel) { }
-        } message: {
-            Text("Completed results and any fully graded answer are kept. Unfinished answers won't be graded, and remaining targets can appear in future sessions.")
-        }
+        })
         .safeAreaInset(edge: .bottom, spacing: 0) {
             voiceControls(controller)
                 .disabled(finishing)
@@ -417,8 +413,9 @@ struct CloudRecallVoiceScreen: View {
                     if controller.active { controller.stop() } else { controller.start() }
                 } label: {
                     HStack(spacing: 8) {
-                        if controller.stopping { ProgressView(); Text("Ending voice") }
-                        else if controller.connecting { ProgressView(); Text("Connecting voice") }
+                        if transitioning {
+                            ActionProgressLabel(title: controller.stopping ? "Ending voice" : "Connecting voice", isBusy: true)
+                        }
                         else {
                             Label(controller.active ? "End voice" : "Start voice again", systemImage: controller.active ? "stop.fill" : "waveform")
                                 .labelStyle(.iconOnly)
@@ -473,10 +470,11 @@ struct CloudRecallVoiceScreen: View {
         }
     }
     private func action(_ title: String, icon: String, command: String, controller: CloudRecallVoiceController) -> some View {
-        HStack {
-            if controller.commandAction == command || controller.snapshot.text("action") == command { ProgressView(); Text(title == "Next question" ? "Saving progress" : title == "Review assessment" ? "Reviewing assessment" : title == "Retry" ? "Retrying" : "Preparing") }
-            else { Label(title, systemImage: icon) }
-        }
+        ActionProgressLabel(
+            title: title, systemImage: icon,
+            isBusy: controller.commandAction == command || controller.snapshot.text("action") == command,
+            busyTitle: title == "Next question" ? "Saving progress" : title == "Review assessment" ? "Reviewing assessment" : title == "Retry" ? "Retrying" : "Preparing"
+        )
     }
     private func tutorVisual(_ visual: CloudJSON) -> some View {
         Section(visual.text("title")) {

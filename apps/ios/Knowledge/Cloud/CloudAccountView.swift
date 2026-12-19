@@ -110,7 +110,7 @@ struct CloudChatGPTAccountView: View {
                         Picker(selection: Binding(get: { settings.funding }, set: { settings.setFunding($0, library: library) })) {
                             Text("ChatGPT plan").tag("chatgpt")
                             Text("Server API allowance").tag("api")
-                        } label: { HStack { if settings.savingControl == "funding" { ProgressView() }; Text("Use") } }.disabled(busy)
+                        } label: { ActionProgressLabel(title: "Use", isBusy: settings.savingControl == "funding") }.disabled(busy)
                     }
                 }
                 Section("ChatGPT connections") {
@@ -135,21 +135,21 @@ struct CloudChatGPTAccountView: View {
                     }
                     if library.selfHostedEnabled {
                         Button(action: connect) {
-                            HStack(spacing: 12) {
-                                if connecting { ProgressView() }
-                                Text(connecting ? "Connecting to ChatGPT…" : pendingConnection != nil ? "Retry connecting to ChatGPT" : (library.connections.contains { $0.text("status") == "active" } ? "Add another ChatGPT connection" : "Connect ChatGPT"))
-                                    .lineLimit(connecting ? 1 : nil)
-                            }
+                            ActionProgressLabel(
+                                title: connecting ? "Connecting to ChatGPT…" : pendingConnection != nil ? "Retry connecting to ChatGPT" : (library.connections.contains { $0.text("status") == "active" } ? "Add another ChatGPT connection" : "Connect ChatGPT"),
+                                isBusy: connecting
+                            )
+                            .lineLimit(connecting ? 1 : nil)
                         }.disabled(busy)
                     }
                 }
                 if let message = error ?? settings.error {
                     Section {
-                        Text(message).font(.callout).foregroundStyle(.primary)
+                        InlineErrorMessage(message: message)
                         if settings.requiresReview { Button("Reload saved settings") { settings.reloadSaved(library) }.disabled(busy) }
                         else if settings.error != nil {
                             Button { settings.save(library) } label: {
-                                HStack { if settings.savingControl == "retry" { ProgressView() }; Text("Retry saving settings") }
+                                ActionProgressLabel(title: "Retry saving settings", isBusy: settings.savingControl == "retry")
                             }.disabled(busy)
                         }
                     }
@@ -180,33 +180,36 @@ struct CloudChatGPTAccountView: View {
     private var modelSettings: some View {
         Section("Default models") {
             Toggle(isOn: Binding(get: { settings.useDefaultModels }, set: { settings.setDefaults($0, library: library) })) {
-                HStack { if settings.savingControl == "defaults" { ProgressView() }; Text("Use default models") }
+                ActionProgressLabel(title: "Use default models", isBusy: settings.savingControl == "defaults")
             }.disabled(busy)
             Group {
                 modelPicker("Importing", role: "import")
                 modelPicker("Chat", role: "chat")
-                modelPicker("Question generation model", role: "preparation")
+                modelPicker("Question generation", role: "preparation")
                 reasoningPicker("Generation reasoning", role: "preparation")
                 modelPicker("Recall assessment", role: "assessment")
                 reasoningPicker("Assessment reasoning", role: "assessment")
-                Button {
-                    Task { do { try await settings.reloadModels(library); error = nil } catch { self.error = error.localizedDescription } }
-                } label: {
-                    HStack(spacing: 12) { if settings.loadingModels { ProgressView() }; Text(settings.loadingModels ? "Loading your models…" : "Reload models") }
+                ReloadModelsButton(isLoading: settings.loadingModels) {
+                    do { try await settings.reloadModels(library); error = nil }
+                    catch { self.error = error.localizedDescription }
                 }
             }.disabled(settings.useDefaultModels || busy)
         }
     }
     private func modelPicker(_ title: String, role: String) -> some View {
-        Picker(selection: Binding(get: { settings.selection(role).model }, set: { settings.setModel($0, role: role, library: library) })) {
-            if !library.models.contains(where: { $0.text("id") == settings.selection(role).model }) { Text(settings.selection(role).model).tag(settings.selection(role).model) }
-            ForEach(library.models, id: \.cloudID) { Text($0.text("name")).tag($0.text("id")) }
-        } label: { HStack { if settings.savingControl == role { ProgressView() }; Text(title) } }
+        ModelPicker(
+            title: title,
+            selection: Binding(
+                get: { settings.selection(role).model },
+                set: { settings.setModel($0, role: role, library: library) }
+            ),
+            isSaving: settings.savingControl == role
+        )
     }
     private func reasoningPicker(_ title: String, role: String) -> some View {
         Picker(selection: Binding(get: { settings.selection(role).reasoning }, set: { settings.setReasoning($0, role: role, library: library) })) {
             ForEach(RecallPreparationReasoning.options(for: settings.selection(role).model), id: \.self) { Text($0.title).tag($0.rawValue) }
-        } label: { HStack { if settings.savingControl == role + "Reasoning" { ProgressView() }; Text(title) } }
+        } label: { ActionProgressLabel(title: title, isBusy: settings.savingControl == role + "Reasoning") }
     }
     private func connectionRow(_ connection: CloudJSON) -> some View {
         let name = connection.value("identity").text("name"), email = connection.value("identity").value("email").string

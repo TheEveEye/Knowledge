@@ -73,16 +73,13 @@ struct CloudJobRow: View {
                 VStack(alignment: .leading) {
                     Text(title)
                         .font(.body.weight(.medium))
-                    HStack {
-                        if status == "running" || isCancelling {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: statusSymbol)
-                                .symbolRenderingMode(.hierarchical)
-                        }
-                        Text(isCancelling ? "Cancelling…" : status.capitalized)
-                    }
+                    ActionProgressLabel(
+                        title: isCancelling ? "Cancelling…" : status.capitalized,
+                        systemImage: statusSymbol,
+                        isBusy: status == "running" || isCancelling
+                    )
+                    .controlSize(.small)
+                    .symbolRenderingMode(.hierarchical)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -106,9 +103,7 @@ struct CloudJobRow: View {
             }
 
             if !job.text("error").isEmpty {
-                Text(job.text("error"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                InlineErrorMessage(message: job.text("error"))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

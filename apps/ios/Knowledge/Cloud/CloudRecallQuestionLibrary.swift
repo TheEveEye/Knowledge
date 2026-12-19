@@ -68,10 +68,9 @@ private struct QuestionBankContent: View {
             List {
                 if let error {
                     Section {
-                        Text(error).foregroundStyle(.red)
+                        InlineErrorMessage(message: error)
                         Button { retry += 1 } label: {
-                            if loading { HStack { ProgressView(); Text("Loading questions…") } }
-                            else { Text("Retry") }
+                            ActionProgressLabel(title: "Retry", isBusy: loading, busyTitle: "Loading questions…")
                         }.disabled(loading)
                     }
                 }
@@ -188,8 +187,8 @@ private struct CloudRecallQuestionBankRow: View {
                     }.tint(.indigo)
                 }
                 .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
-                .alert("Recall", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("OK", role: .cancel) { error = nil } } message: { Text(error ?? "") }
-            case .failure(let error): Text(error.localizedDescription).foregroundStyle(.secondary)
+                .errorAlert("Recall", message: $error)
+            case .failure(let error): InlineErrorMessage(message: error.localizedDescription)
             }
         } else {
             Text("No verified questions are available for this material.").foregroundStyle(.secondary)

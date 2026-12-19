@@ -57,7 +57,7 @@ struct NewImportView: View {
                     }
                 } header: { Text("Your notes") }
                 CloudImportModelPicker(selection: $cloudSelection)
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error { Section { InlineErrorMessage(message: error) } }
             }
             .disabled(isPreparing)
             .scrollDismissesKeyboard(.interactively)
@@ -88,10 +88,7 @@ struct NewImportView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: prepare) {
-                        HStack {
-                            if isPreparing { ProgressView() }
-                            else { Label("Extract concepts", systemImage: "sparkles") }
-                        }
+                        ActionProgressLabel(title: "Extract concepts", systemImage: "sparkles", isBusy: isPreparing, style: .toolbar)
                     }
                         .accessibilityLabel("Extract concepts")
                         .labelStyle(.iconOnly)
@@ -165,7 +162,7 @@ struct ImportDraftLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
-            ImportActivityLabel(title: status, isActive: isActive)
+            ActionProgressLabel(title: status, isBusy: isActive, style: .status)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -182,14 +179,10 @@ struct ImportDraftActionsMenu: View {
         Menu {
             Button("Discard Draft", systemImage: "trash", role: .destructive) { confirmingDiscard = true }
         } label: {
-            HStack { if isDiscarding { ProgressView() } else { Label("Draft actions", systemImage: "ellipsis") } }
+            ActionProgressLabel(title: "Draft actions", systemImage: "ellipsis", isBusy: isDiscarding, style: .toolbar)
         }
         .accessibilityLabel("Draft actions")
         .labelStyle(.iconOnly)
-        .confirmationDialog("Discard this draft?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
-            Button("Discard Draft", role: .destructive, action: onDiscard)
-        } message: {
-            Text("The draft and any unused source will be deleted. This can’t be undone.")
-        }
+        .modifier(DiscardDraftConfirmation(isPresented: $confirmingDiscard, onDiscard: onDiscard))
     }
 }

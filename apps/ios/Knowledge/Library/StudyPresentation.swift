@@ -66,7 +66,11 @@ struct SourceDetailContent: View {
             Section {
                 if let importedAt { Text("Imported \(importedAt.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary) }
                 Button(action: onOpenOriginal) {
-                    HStack { if isOpening { ProgressView() }; Label(isOpening ? "Opening original file…" : "Open original file", systemImage: "doc") }
+                    ActionProgressLabel(
+                        title: isOpening ? "Opening original file…" : "Open original file",
+                        systemImage: "doc",
+                        isBusy: isOpening
+                    )
                 }.disabled(!isReady || isOpening)
             }
             if !segments.isEmpty {
@@ -80,7 +84,7 @@ struct SourceDetailContent: View {
                 }
             }
             if !reviewNotes.isEmpty { Section("Review notes") { ForEach(reviewNotes, id: \.self) { ReviewFlag(text: $0) } } }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { InlineErrorMessage(message: error) }
         }.navigationTitle(title)
     }
 }

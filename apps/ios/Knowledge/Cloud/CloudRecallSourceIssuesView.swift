@@ -11,7 +11,7 @@ struct CloudRecallSourceIssuesView: View {
     var body: some View {
         List {
             if let error {
-                Text(error).foregroundStyle(.red)
+                InlineErrorMessage(message: error)
             }
             if library.activeSubjectID == subjectID, library.loadedSubjectID == subjectID {
                 let entries = library.entries.filter { $0.subjectID == subjectID && !$0.isRetired }

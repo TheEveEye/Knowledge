@@ -27,9 +27,10 @@ struct ConceptReviewFields: View {
             Text("Merging keeps the existing name and explanation and adds this source’s facts and wording.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        if value.isUserEdited {
-            DisclosureGroup("Original extracted wording") { Text(value.original.name + ": " + value.original.explanation).textSelection(.enabled) }
-        }
+        OriginalContentDisclosure(
+            isEdited: value.isUserEdited,
+            original: value.original.name + ": " + value.original.explanation
+        )
         Button("View source", action: onEvidence)
     }
 }
@@ -51,12 +52,11 @@ struct FactReviewFields: View {
             .buttonStyle(.borderless)
             TextField("Qualifications or conditions", text: $value.qualifications, axis: .vertical)
             if let reason = value.reviewReason { ReviewFlag(text: reason) }
-            if value.isUserEdited {
-                DisclosureGroup("Original extracted wording") {
-                    Text(value.original.statement).textSelection(.enabled)
-                    if !value.original.qualifications.isEmpty { Text(value.original.qualifications) }
-                }
-            }
+            OriginalContentDisclosure(
+                isEdited: value.isUserEdited,
+                original: value.original.statement,
+                qualifications: value.original.qualifications
+            )
             Button("View source", action: onEvidence)
                 .buttonStyle(.borderless)
         }.padding(.vertical, 6)
@@ -83,7 +83,11 @@ struct ConnectionReviewFields: View {
             .buttonStyle(.borderless)
             TextField("Connection explanation", text: $value.explanation, axis: .vertical)
             if let reason = value.reviewReason { ReviewFlag(text: reason) }
-            if value.isUserEdited { DisclosureGroup("Original explanation") { Text(value.original.explanation).textSelection(.enabled) } }
+            OriginalContentDisclosure(
+                isEdited: value.isUserEdited,
+                original: value.original.explanation,
+                title: "Original explanation"
+            )
             Button("View supporting passages", action: onEvidence)
                 .buttonStyle(.borderless)
         }.padding(.vertical, 6)

@@ -51,10 +51,7 @@ struct KnowledgeAccountView: View {
                 if displayedUser != nil {
                     Section {
                         if signingOutUser != nil {
-                            HStack(spacing: 12) {
-                                ProgressView()
-                                Text("Signing out…")
-                            }
+                            ActionProgressLabel(title: "Signing out…", isBusy: true)
                         } else {
                             Button("Sign out of Knowledge", role: .destructive) { confirmSignOut = true }
                         }
@@ -96,6 +93,7 @@ struct KnowledgeAccountView: View {
 struct KnowledgeEmailSignInView: View {
     @Environment(KnowledgeAccountStore.self) private var account
     @State private var draft = KnowledgeCredentialDraft()
+    @State private var requestingCode = false
     @State private var code = ""
     @FocusState private var codeFocused: Bool
 
@@ -208,7 +206,6 @@ struct KnowledgeEmailSignInView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                if isSubmitting { ProgressView("Connecting…") }
                 primaryAction
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -331,7 +328,11 @@ struct KnowledgeEmailSignInView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextAttempt.timeIntervalSince(context.date))))
             Button { Task { await action() } } label: {
-                Text(delay > 0 ? "Try again in \(delay)s" : title)
+                ActionProgressLabel(
+                    title: delay > 0 ? "Try again in \(delay)s" : title,
+                    isBusy: isSubmitting && !requestingCode,
+                    busyTitle: "Connecting…"
+                )
                     .frame(maxWidth: .infinity)
             }
             .disabled(disabled || isSubmitting || delay > 0)
@@ -341,9 +342,18 @@ struct KnowledgeEmailSignInView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextCodeRequest.timeIntervalSince(context.date))))
             Button {
-                Task { code = ""; await account.requestCode(email: email, reset: reset) }
+                requestingCode = true
+                Task {
+                    defer { requestingCode = false }
+                    code = ""
+                    await account.requestCode(email: email, reset: reset)
+                }
             } label: {
-                Text(delay > 0 ? "Send code in \(delay)s" : title)
+                ActionProgressLabel(
+                    title: delay > 0 ? "Send code in \(delay)s" : title,
+                    isBusy: requestingCode,
+                    busyTitle: "Connecting…"
+                )
                     .frame(maxWidth: .infinity)
             }
             .disabled(disabled || isSubmitting || delay > 0)

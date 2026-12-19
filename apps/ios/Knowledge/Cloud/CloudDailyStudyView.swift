@@ -27,8 +27,8 @@ struct CloudDailyStudyView: View {
                         ? AnyLayout(VStackLayout(spacing: cardSpacing))
                         : AnyLayout(HStackLayout(spacing: cardSpacing))
                     layout {
-                        metric(due, "Due for review")
-                        metric(fresh, "New items")
+                        StatisticCard(title: "Due for review", value: due)
+                        StatisticCard(title: "New items", value: fresh)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowInsets(EdgeInsets())
@@ -89,17 +89,6 @@ struct CloudDailyStudyView: View {
                 }
             }
         }
-    }
-
-    private func metric(_ value: Int, _ title: LocalizedStringKey) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(value, format: .number).font(.largeTitle.bold()).monospacedDigit()
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        .accessibilityElement(children: .combine)
     }
 
     private func start(_ subject: CloudSubject) {

@@ -42,7 +42,11 @@ struct CloudImportReviewSections: View {
                 Text("\(editor.draft.concepts.filter(\.selected).count) concepts · \(editor.draft.facts.filter(\.selected).count) facts · \(editor.draft.connections.filter(\.selected).count) connections").font(.subheadline).foregroundStyle(.secondary)
                 if issues > 0 { ReviewFlag(text: issues == 1 ? "1 issue needs review." : "\(issues) issues need review.") }
                 Button(action: onRecheck) {
-                    HStack { if isRechecking { ProgressView() }; Label(isRechecking ? "Rechecking source…" : "Recheck with source", systemImage: "text.magnifyingglass") }
+                    ActionProgressLabel(
+                        title: isRechecking ? "Rechecking source…" : "Recheck with source",
+                        systemImage: "text.magnifyingglass",
+                        isBusy: isRechecking
+                    )
                 }.disabled(isRechecking)
             }
             if issues > 0 {

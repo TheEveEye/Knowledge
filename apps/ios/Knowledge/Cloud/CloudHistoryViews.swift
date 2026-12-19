@@ -8,7 +8,7 @@ struct CloudHistoryView: View {
     @State private var error: String?
     var body: some View {
         List {
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { InlineErrorMessage(message: error) }
             if revisions.isEmpty, error == nil { ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Saved imports and changes to this subject appear here.")) }
             ForEach(revisions, id: \.cloudID) { revision in
                 NavigationLink { CloudRevisionView(subjectID: subjectID, revisionID: revision.text("id")) } label: {
@@ -45,14 +45,14 @@ struct CloudRevisionView: View {
                     Button {
                         library.perform(undoKey) { try await library.controlJob(undoJob.text("id"), action: "resume", expectedSelection: .null); try await refreshRevision() }
                     } label: {
-                        HStack {
-                            if ["queued", "running"].contains(undoJob.text("status")) || library.busyActions.contains(undoKey) { ProgressView() }
-                            Text(["paused", "blocked"].contains(undoJob.text("status")) ? "Resume undo" : "Preparing undo…")
-                        }
+                        ActionProgressLabel(
+                            title: ["paused", "blocked"].contains(undoJob.text("status")) ? "Resume undo" : "Preparing undo…",
+                            isBusy: ["queued", "running"].contains(undoJob.text("status")) || library.busyActions.contains(undoKey)
+                        )
                     }.disabled(!["paused", "blocked"].contains(undoJob.text("status")) || library.busyActions.contains(undoKey))
                 }
                 else if revision.text("origin") == "import" {
-                    Button(role: .destructive) { confirmUndo = true } label: { HStack { if library.busyActions.contains(undoKey) { ProgressView() }; Text("Undo import") } }
+                    Button(role: .destructive) { confirmUndo = true } label: { ActionProgressLabel(title: "Undo import", isBusy: library.busyActions.contains(undoKey)) }
                         .disabled(library.busyActions.contains(undoKey) || (!conflicts.isEmpty && conflicts.contains { choices[$0.text("id")] == nil }))
                 }
             }
@@ -86,7 +86,7 @@ struct CloudRevisionView: View {
             if !conflicts.isEmpty, reviewVersion.int != library.activeSubject?.version {
                 CloudActionButton("Review latest changes", key: "reviewUndo") { try await library.refresh(); choices = [:]; try await refreshRevision() }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { InlineErrorMessage(message: error) }
         }.navigationTitle(revision.text("title"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }

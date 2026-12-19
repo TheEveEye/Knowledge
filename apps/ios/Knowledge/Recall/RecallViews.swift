@@ -5,7 +5,6 @@ struct RecallOverviewCards: View {
     let overview: RecallOverview
     let onSelect: (RecallOverviewCategory) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var displayedCounts: Counts
     @State private var isVisible = false
 
@@ -25,17 +24,17 @@ struct RecallOverviewCards: View {
         _displayedCounts = State(initialValue: Counts(overview))
     }
 
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: dynamicTypeSize.isAccessibilitySize ? 1 : 3)
-    }
-
     var body: some View {
+        let layout = dynamicTypeSize >= .xxxLarge
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            layout {
                 statistic("Due", value: displayedCounts.due, detail: "for review", category: .due)
                 statistic("New", value: displayedCounts.new, detail: "targets", category: .new)
                 statistic("Assessed", value: displayedCounts.assessed, detail: "of \(overview.prepared) prepared", category: .assessed)
             }
+            .fixedSize(horizontal: false, vertical: true)
             if overview.due == 0, let due = overview.nextDueAt {
                 HStack(spacing: 4) {
                     Text("Next review in")
@@ -61,20 +60,7 @@ struct RecallOverviewCards: View {
 
     private func statistic(_ title: String, value: Int, detail: String, category: RecallOverviewCategory) -> some View {
         Button { onSelect(category) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.subheadline).foregroundStyle(.secondary)
-                Text(value.formatted())
-                    .font(.title.weight(.semibold)).monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(value)))
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: value)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-            .padding(16)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(value.formatted()), \(detail)")
+            StatisticCard(title: title, value: value, detail: detail)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Shows matching learning targets")
@@ -108,17 +94,18 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
             else { summary }
             if !isHistory, let error = controller.error {
                 Section {
-                    Text(error).foregroundStyle(.red)
+                    InlineErrorMessage(message: error)
                     if controller.hasStaleInput {
-                        Button { controller.reloadSession() } label: { HStack { if controller.isRequesting { ProgressView() }; Text("Discard draft and reload") } }.disabled(controller.isRequesting)
+                        Button { controller.reloadSession() } label: { ActionProgressLabel(title: "Discard draft and reload", isBusy: controller.isRequesting) }.disabled(controller.isRequesting)
                     }
                     if controller.usageLimited { Link("Manage ChatGPT usage", destination: ChatGPTAccountLinks.usage) }
                     if controller.canRetryRequest && !controller.canEditPendingAnswer {
                         Button { controller.retry() } label: {
-                            HStack {
-                                if controller.isRequesting { ProgressView(); Text(controller.requestLabel) }
-                                else { Label(controller.retryLabel, systemImage: "arrow.clockwise") }
-                            }
+                            ActionProgressLabel(
+                                title: controller.retryLabel, systemImage: "arrow.clockwise",
+                                isBusy: controller.isRequesting,
+                                busyTitle: controller.requestLabel
+                            )
                         }.disabled(controller.isRequesting)
                     }
                 }.disabled(revealingSource || editingAnswer)
@@ -126,10 +113,11 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
             if !isHistory, controller.state.lastReviewEventID != nil {
                 Section {
                     Button { controller.undoLastReview() } label: {
-                        HStack {
-                            if controller.isRequesting, controller.requestAction == "/undo" { ProgressView(); Text(controller.requestLabel) }
-                            else { Label("Undo last result", systemImage: "arrow.uturn.backward") }
-                        }
+                        ActionProgressLabel(
+                            title: "Undo last result", systemImage: "arrow.uturn.backward",
+                            isBusy: controller.isRequesting && controller.requestAction == "/undo",
+                            busyTitle: controller.requestLabel
+                        )
                     }.disabled(controller.isRequesting || controller.canRetryRequest)
                 }
             }
@@ -140,14 +128,11 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isHistory, controller.state.episode?.phase == "feedback" {
-                Button { controller.next() } label: {
-                    HStack {
-                        if controller.isRequesting, controller.requestAction == "/advance" || controller.requestAction == "/unknown" {
-                            ProgressView(); Text(controller.requestLabel)
-                        } else { Label("Next question", systemImage: "arrow.right") }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                }
+                RecallActionButton(
+                    title: "Next question", systemImage: "arrow.right",
+                    isBusy: controller.isRequesting && (controller.requestAction == "/advance" || controller.requestAction == "/unknown"),
+                    busyTitle: controller.requestLabel
+                ) { controller.next() }
                 .buttonStyle(.glass(.regular.tint(.accentColor)))
                 .disabled(revealingSource || editingAnswer || controller.isRequesting || controller.canRetryRequest)
                 .padding(.horizontal, 20)
@@ -254,25 +239,13 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
                         .id(episode.targetID.uuidString + String(episode.turns.count))
                 }
                 HStack(spacing: 16) {
-                    Button { answerFocused = false; controller.submit() } label: {
-                        HStack {
-                            if controller.isRequesting { ProgressView(); Text(controller.requestLabel) }
-                            else {
-                                Label {
-                                    Text("Submit")
-                                } icon: {
-                                    Image(systemName: "arrow.up")
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                    }
+                    RecallActionButton(
+                        title: "Submit", systemImage: "arrow.up",
+                        isBusy: controller.isRequesting, busyTitle: controller.requestLabel
+                    ) { answerFocused = false; controller.submit() }
                     .buttonStyle(.borderedProminent)
                     .disabled(episode.draft.trimmed.isEmpty || controller.hasStaleInput || controller.isRequesting || controller.canRetryRequest)
-                    Button { answerFocused = false; controller.dontKnow() } label: {
-                        Text("I don't know")
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                    }
+                    RecallActionButton(title: "I don't know") { answerFocused = false; controller.dontKnow() }
                     .buttonStyle(.bordered)
                     .disabled(controller.hasStaleInput || controller.isRequesting || controller.canRetryRequest)
                 }
@@ -289,7 +262,9 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
                 Button {
                     answerFocused = false; revealingSource = true
                     Task { defer { revealingSource = false }; if await controller.revealSourceConfirmed() { showsSource = true } }
-                } label: { HStack { if revealingSource { ProgressView() }; Label("View source", systemImage: "doc.text.magnifyingglass") } }.disabled(revealingSource)
+                } label: {
+                    ActionProgressLabel(title: "View source", systemImage: "doc.text.magnifyingglass", isBusy: revealingSource)
+                }.disabled(revealingSource)
             }
         }
     }
@@ -297,39 +272,28 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
     private var explanationActions: some View {
         HStack(spacing: 16) {
             if controller.isRequesting || controller.error == nil {
-                Button { controller.retry() } label: {
-                    HStack {
-                        if controller.isRequesting { ProgressView() }
-                        Text(controller.isRequesting ? "Preparing" : "Retry explanation")
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                }
+                RecallActionButton(
+                    title: "Retry explanation",
+                    isBusy: controller.isRequesting, busyTitle: "Preparing"
+                ) { controller.retry() }
                 .buttonStyle(.borderedProminent)
-                .disabled(controller.isRequesting)
                 .accessibilityLabel(controller.isRequesting ? "Preparing an explanation" : "Retry explanation")
             }
-            Button { controller.stopExplanation() } label: {
-                Text(controller.isRequesting ? "Stop" : "Back to feedback")
-                    .frame(maxWidth: .infinity, minHeight: 32)
-            }
+            RecallActionButton(title: controller.isRequesting ? "Stop" : "Back to feedback") { controller.stopExplanation() }
             .buttonStyle(.bordered)
         }
     }
 
     private var gradingActions: some View {
         HStack(spacing: 16) {
-            Button { controller.retry() } label: {
-                HStack {
-                    if controller.isRequesting {
-                        ProgressView()
-                        Text(controller.requestLabel)
-                    } else { Text(controller.retryLabel) }
-                }
-                .frame(maxWidth: .infinity, minHeight: 32)
-            }
+            RecallActionButton(
+                title: controller.retryLabel,
+                isBusy: controller.isRequesting,
+                busyTitle: controller.requestLabel
+            ) { controller.retry() }
             .buttonStyle(.borderedProminent)
-            .disabled(controller.isRequesting || editingAnswer)
-            Button {
+            .disabled(editingAnswer)
+            RecallActionButton(title: "Stop grading", isBusy: editingAnswer) {
                 editingAnswer = true
                 Task {
                     defer { editingAnswer = false }
@@ -337,15 +301,9 @@ struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
                         answerFocused = controller.state.episode?.nextInput.kind == .text
                     }
                 }
-            } label: {
-                HStack {
-                    if editingAnswer { ProgressView() }
-                    Text("Stop grading")
-                }
-                .frame(maxWidth: .infinity, minHeight: 32)
             }
             .buttonStyle(.bordered)
-            .disabled(editingAnswer || !controller.canEditPendingAnswer)
+            .disabled(!controller.canEditPendingAnswer)
         }
     }
 

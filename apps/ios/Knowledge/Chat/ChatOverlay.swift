@@ -129,14 +129,9 @@ struct ChatOverlay<Session: ChatSessionPresenting>: View {
 
     private var actionButton: some View {
         Button(action: performAction) {
-            HStack(spacing: 4) {
-                if session.voiceConnecting {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label(actionLabel, systemImage: actionSymbol)
-                        .labelStyle(.iconOnly)
-                }
-            }
+            ActionProgressLabel(title: actionLabel, systemImage: actionSymbol, isBusy: session.voiceConnecting, style: .toolbar)
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
                 .font(.title3.weight(.semibold))
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.offUp))
                 .frame(width: actionSize, height: actionSize)

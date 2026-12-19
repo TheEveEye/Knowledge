@@ -306,9 +306,7 @@ struct CloudSubjectChatOverlay: View {
                         .cloudConnectionGate()
                 }
             }
-            .alert("Source unavailable", isPresented: Binding(get: { citationError != nil }, set: { if !$0 { citationError = nil } })) {
-                Button("OK", role: .cancel) { citationError = nil }
-            } message: { Text(citationError ?? "") }
+            .errorAlert("Source unavailable", message: $citationError)
     }
 }
 private struct CloudChatCitation: Identifiable {

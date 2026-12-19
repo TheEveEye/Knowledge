@@ -25,18 +25,13 @@ struct CloudImportModelPicker: View {
     var body: some View {
         Section(selection.funding == "chatgpt" ? "ChatGPT model" : "AI model") {
             if connected {
-                Picker("Model", selection: $selection.model) {
-                    if !library.models.contains(where: { $0.text("id") == selection.model }) { Text(selection.model).tag(selection.model) }
-                    ForEach(library.models, id: \.cloudID) { Text($0.text("name")).tag($0.text("id")) }
-                }
-                Button { Task { await reload() } } label: {
-                    HStack { if loading { ProgressView() }; Text(loading ? "Loading your models…" : "Reload models") }
-                }.disabled(loading)
+                ModelPicker(title: "Model", selection: $selection.model)
+                ReloadModelsButton(isLoading: loading) { await reload() }
             } else {
                 Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
                 Button("Account settings") { showAccount = true }
             }
-            if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
+            if let error { InlineErrorMessage(message: error) }
         }
         .task(id: key) { if connected { await reload() } }
         .sheet(isPresented: $showAccount) { KnowledgeAccountView() }

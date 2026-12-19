@@ -69,15 +69,12 @@ struct CloudRecallView: View {
                 if overview.prepared > 0,
                    preparationJob != nil || overview.materialPending > 0 || overview.materialBlocked > 0 || needsQuestionBankUpdate {
                     NavigationLink(value: Destination.preparation) {
-                        HStack {
-                            if isPreparing { ProgressView() }
-                            Label(preparationTitle, systemImage: "sparkles")
-                        }
+                        ActionProgressLabel(title: preparationTitle, systemImage: "sparkles", isBusy: isPreparing)
                     }
                 }
             }
             if overview.prepared == 0 { preparation(detailed: false) }
-            if let error { Section { Text(error).foregroundStyle(.red) } }
+            if let error { Section { InlineErrorMessage(message: error) } }
         }
         .navigationTitle("Recall")
         .toolbar {
@@ -103,15 +100,12 @@ struct CloudRecallView: View {
         .sheet(isPresented: $questions) { CloudRecallQuestionLibrary(subjectID: subjectID, topicID: topicID) }
         .sheet(item: $category) { category in CloudRecallQuestionLibrary(subjectID: subjectID, topicID: topicID, category: category) }
         .sheet(isPresented: $account) { CloudChatGPTAccountView() }
-        .alert("Finish this session?", isPresented: Binding(get: { sessionToFinish != nil }, set: { if !$0 { sessionToFinish = nil } })) {
-            Button("Finish session") {
-                guard let session = sessionToFinish else { return }
-                library.perform("finish-session-" + session.text("id")) {
-                    _ = try await library.mutate("/api/v1/recall/sessions/\(session.text("id"))/finish", fields: ["expectedVersion": session.value("version")]); sessionToFinish = nil; try await refresh()
-                }
+        .modifier(FinishSessionConfirmation(selection: $sessionToFinish) { session in
+            library.perform("finish-session-" + session.text("id")) {
+                _ = try await library.mutate("/api/v1/recall/sessions/" + session.text("id") + "/finish", fields: ["expectedVersion": session.value("version")])
+                try await refresh()
             }
-            Button("Keep practising", role: .cancel) { sessionToFinish = nil }
-        } message: { Text("Completed results and any fully graded answer are kept. Unfinished answers won't be graded, and remaining targets can appear in future sessions.") }
+        })
         .task(id: library.invalidationID(for: subjectID)) { do { try await refresh() } catch is CancellationError { } catch { self.error = error.localizedDescription } }
         .refreshable { do { try await library.refresh(); try await refresh() } catch { self.error = error.localizedDescription } }
     }

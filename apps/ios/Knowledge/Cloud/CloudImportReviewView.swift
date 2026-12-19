@@ -33,7 +33,7 @@ struct CloudImportReviewView: View {
                     CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking, evidence: $evidence).disabled(committing || rechecking || editor.chatEditing)
                     if let message = editor.error ?? error {
                         Section {
-                            Text(message).foregroundStyle(.red)
+                            InlineErrorMessage(message: message)
                             if editor.requiresReview {
                                 DisclosureGroup("Current saved draft") {
                                     ForEach(draft.value("draft").value("entries").array.filter { ["concept", "fact", "connection", "topic"].contains($0.value("record").text("kind")) }, id: \.cloudID) { entry in
@@ -44,7 +44,7 @@ struct CloudImportReviewView: View {
                                 Button("Reload saved draft") { do { try editor.reloadSaved() } catch { self.error = error.localizedDescription } }
                             } else {
                                 Button { Task { do { try await editor.flush() } catch is CancellationError { } catch { self.error = error.localizedDescription } } } label: {
-                                    HStack { if editor.saving { ProgressView() }; Text("Retry saving changes") }
+                                    ActionProgressLabel(title: "Retry saving changes", isBusy: editor.saving)
                                 }.disabled(editor.saving)
                             }
                         }
@@ -81,7 +81,7 @@ struct CloudImportReviewView: View {
             if draft.text("status") == "review" {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: save) {
-                        HStack { if committing { ProgressView() } else { Label("Save", systemImage: "checkmark").labelStyle(.iconOnly) } }
+                        ActionProgressLabel(title: "Save", systemImage: "checkmark", isBusy: committing, style: .toolbar).labelStyle(.iconOnly)
                     }.accessibilityLabel("Save").buttonStyle(.borderedProminent).disabled(committing || rechecking || editor == nil || editor?.requiresReview == true || editor?.chatEditing == true)
                 }
             }
@@ -110,9 +110,9 @@ struct CloudImportReviewView: View {
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
     }
     private func discard() {
-        let version = draft.value("version")
-        library.perform("deleteDraft-" + importID) {
-            _ = try await library.mutate("/api/v1/imports/" + importID, method: "DELETE", fields: ["expectedVersion": version]); editor?.close(); dismiss()
+        library.discardDraft(importID, version: draft.value("version")) {
+            editor?.close()
+            dismiss()
         }
     }
     private func loadEditor() {

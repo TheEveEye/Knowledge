@@ -15,7 +15,7 @@ struct ImportProgressView: View {
             VStack(alignment: .leading, spacing: 24) {
                 if typeSize.isAccessibilitySize { summaryContent }
                 if let error {
-                    Text(error).font(.callout).foregroundStyle(.secondary)
+                    InlineErrorMessage(message: error)
                 } else if progress.batches.contains(where: { $0.state == .failed }) {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Some notes need another attempt. Finished work is saved.", systemImage: "exclamationmark.circle")
@@ -70,7 +70,7 @@ struct ImportProgressView: View {
                     Text(displayTitle).font(.subheadline.weight(.semibold))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .accessibilityAddTraits(.isHeader)
-                    ImportActivityLabel(title: stageTitle, isActive: isRunning && error == nil)
+                    ActionProgressLabel(title: stageTitle, isBusy: isRunning && error == nil, style: .status)
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -171,7 +171,7 @@ private struct ImportSourceSectionCard: View {
 
     @ViewBuilder private var status: some View {
         if section.status == .reading || section.status == .checking {
-            ImportActivityLabel(title: section.status.rawValue)
+            ActionProgressLabel(title: section.status.rawValue, isBusy: true, style: .status)
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             Label(section.status.rawValue, systemImage: section.status.symbol)
@@ -196,7 +196,7 @@ private struct ImportProgressDetailsView: View {
                 Section("Import") {
                     LabeledContent("Model", value: model)
                     LabeledContent("Status") {
-                        ImportActivityLabel(title: stage, isActive: isRunning && error == nil)
+                        ActionProgressLabel(title: stage, isBusy: isRunning && error == nil, style: .status)
                     }
                     if isRunning {
                         TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -216,7 +216,7 @@ private struct ImportProgressDetailsView: View {
                         LabeledContent("Connection batches checked", value: "\(progress.reconciliationCompleted) of \(progress.reconciliationTotal)")
                     }
                     if let label = progress.organizationLabel {
-                        ImportActivityLabel(title: label, isActive: isRunning && error == nil)
+                        ActionProgressLabel(title: label, isBusy: isRunning && error == nil, style: .status)
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     if progress.isResolving {
@@ -230,11 +230,10 @@ private struct ImportProgressDetailsView: View {
                     Section("Batch activity") {
                         ForEach(progress.batches) { batch in
                             VStack(alignment: .leading, spacing: 4) {
-                                ImportActivityLabel(title: "Batch \(batch.index + 1) · \(batch.label)",
-                                    isActive: isRunning && error == nil && batch.state == .active)
+                                ActionProgressLabel(title: "Batch \(batch.index + 1) · \(batch.label)", isBusy: isRunning && error == nil && batch.state == .active, style: .status)
                                     .font(.subheadline)
                                 if let location = batch.location { Text(location).font(.caption).foregroundStyle(.secondary) }
-                                if let error = batch.error { Text(error).font(.callout).foregroundStyle(.secondary) }
+                                if let error = batch.error { InlineErrorMessage(message: error) }
                             }.padding(.vertical, 4).accessibilityElement(children: .combine)
                         }
                     }

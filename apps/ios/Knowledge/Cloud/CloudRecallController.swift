@@ -328,19 +328,20 @@ struct CloudRecallSessionScreen: View {
                 actions: {
                     if controller.canReloadUnavailableSession {
                         Button { controller.reloadUnavailableSession() } label: {
-                            HStack {
-                                if controller.isRequesting { ProgressView(); Text(controller.requestLabel) }
-                                else { Text("Reload session") }
-                            }
+                            ActionProgressLabel(
+                                title: "Reload session",
+                                isBusy: controller.isRequesting,
+                                busyTitle: controller.requestLabel
+                            )
                         }.disabled(controller.isRequesting)
                     }
                     if let version = controller.unavailableFinishVersion {
                         Button { finishVersion = version } label: {
-                            HStack {
-                                if controller.isRequesting && controller.requestAction == "/finish" {
-                                    ProgressView(); Text("Finishing session…")
-                                } else { Text("Finish session") }
-                            }
+                            ActionProgressLabel(
+                                title: "Finish session",
+                                isBusy: controller.isRequesting && controller.requestAction == "/finish",
+                                busyTitle: "Finishing session…"
+                            )
                         }.disabled(controller.isRequesting)
                     }
                 }
@@ -351,12 +352,9 @@ struct CloudRecallSessionScreen: View {
         }
         .navigationTitle(isHistory ? "Session summary" : "Recall")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Finish this session?", isPresented: Binding(get: { finishVersion != nil }, set: { if !$0 { finishVersion = nil } }), presenting: finishVersion) { version in
-            Button("Finish session", role: .destructive) { controller?.finishUnavailableSession(expectedVersion: version) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Finishing ends this session and keeps saved answers and completed results. Unfinished answers won’t be graded.")
-        }
+        .modifier(FinishSessionConfirmation(selection: $finishVersion, unavailable: true) { version in
+            controller?.finishUnavailableSession(expectedVersion: version)
+        })
         .task(id: library.invalidationID(for: library.activeSubjectID)) {
             do {
                 let current = library.recallController(for: sessionID)

@@ -17,12 +17,12 @@ struct CloudAuthenticationRootView: View {
                     actions: { Button("Try again") { openLibrary(user.id) } }
                 } else { ProgressView("Opening library…") }
             } else if account.needsSessionValidation {
-                ContentUnavailableView { Label("Reconnect to Knowledge", systemImage: "wifi.exclamationmark") }
-                description: { Text(account.message ?? "Connect to restore your Knowledge session.") }
-                actions: {
-                    Button { Task { await account.refresh() } } label: { HStack { if account.isBusy { ProgressView() }; Text(account.isBusy ? "Connecting…" : "Try again") } }.disabled(account.isBusy)
-                    Button("Sign in with another account") { Task { await account.signOut() } }
-                }
+                ReconnectView(
+                    message: account.message ?? "Connect to restore your Knowledge session.",
+                    isConnecting: account.isBusy,
+                    retry: { Task { await account.refresh() } },
+                    switchAccount: { Task { await account.signOut() } }
+                )
             } else { KnowledgeWelcomeView() }
         }
         .task { await account.restore() }
@@ -57,17 +57,8 @@ struct CloudConnectionOverlay: View {
             case .ready: EmptyView()
             case .loading: ProgressView("Loading library…").frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
             case .unavailable(let message):
-                ContentUnavailableView { Label("Reconnect to Knowledge", systemImage: "wifi.exclamationmark") }
-                description: { Text(message) }
-                actions: {
-                    Button { library.start() } label: {
-                        HStack {
-                            if library.isConnecting { ProgressView() }
-                            Text(library.isConnecting ? "Connecting…" : "Try again")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(library.isConnecting)
+                ReconnectView(message: message, isConnecting: library.isConnecting) {
+                    library.start()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
             case .closed: Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
@@ -99,6 +90,7 @@ struct CloudLibraryView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     var body: some View {
+        @Bindable var library = library
         NavigationSplitView {
             List(selection: $selection) {
                 if let study = library.study, !library.subjects.isEmpty {
@@ -211,7 +203,7 @@ struct CloudLibraryView: View {
         .modifier(ImportChatHost())
         .sheet(isPresented: $account) { KnowledgeAccountView() }
         .sheet(isPresented: $newSubject) { NewSubjectView().cloudConnectionGate() }
-        .alert("Knowledge", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) { Button("OK", role: .cancel) { library.message = nil } } message: { Text(library.message ?? "") }
+        .errorAlert("Knowledge", message: $library.message)
     }
 }
 struct CloudSubjectView: View {
@@ -551,25 +543,13 @@ struct CloudActionButton: View {
     init(_ title: String, key: String, role: ButtonRole? = nil, systemImage: String? = nil, toolbarProgress: Bool = false, action: @escaping @MainActor @Sendable () async throws -> Void) { self.title = title; self.key = key; self.role = role; self.systemImage = systemImage; self.toolbarProgress = toolbarProgress; self.action = action }
     var body: some View {
         Button(role: role) { library.perform(key, reportError: { failure = $0 }) { try await action() } } label: {
-            HStack {
-                if toolbarProgress && library.busyActions.contains(key) {
-                    ProgressView()
-                } else if let systemImage {
-                    Label {
-                        Text(title)
-                    } icon: {
-                        if library.busyActions.contains(key) {
-                            ProgressView()
-                        } else {
-                            Image(systemName: systemImage)
-                        }
-                    }
-                } else {
-                    if library.busyActions.contains(key) { ProgressView() }
-                    Text(title)
-                }
-            }
+            ActionProgressLabel(
+                title: title,
+                systemImage: systemImage,
+                isBusy: library.busyActions.contains(key),
+                style: toolbarProgress ? .toolbar : .inline
+            )
         }.accessibilityLabel(title).disabled(library.busyActions.contains(key))
-            .alert("Knowledge", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) { Button("OK", role: .cancel) { failure = nil } } message: { Text(failure ?? "") }
+            .errorAlert("Knowledge", message: $failure)
     }
 }

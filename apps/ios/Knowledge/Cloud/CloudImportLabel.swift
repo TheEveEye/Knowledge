@@ -29,6 +29,15 @@ struct CloudImportLabel: View {
     var body: some View { ImportDraftLabel(title: title, status: isDiscarding ? "Discarding draft…" : status, isActive: isDiscarding || summary.value("processing").flag) }
 }
 
+extension CloudLibraryStore {
+    func discardDraft(_ id: String, version: CloudJSON, onDiscard: @escaping @MainActor @Sendable () -> Void) {
+        perform("deleteDraft-" + id) {
+            _ = try await self.mutate("/api/v1/imports/" + id, method: "DELETE", fields: ["expectedVersion": version])
+            onDiscard()
+        }
+    }
+}
+
 extension View {
     func cloudDraftDiscard(_ draft: CloudJSON, onDiscard: @escaping @MainActor @Sendable () -> Void = {}) -> some View {
         modifier(CloudDraftDiscardModifier(draft: draft, onDiscard: onDiscard))
@@ -47,17 +56,9 @@ private struct CloudDraftDiscardModifier: ViewModifier {
             .swipeActions(edge: .leading, allowsFullSwipe: false) { discardButton }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) { discardButton }
             .disabled(library.busyActions.contains(key))
-            .alert("Discard this draft?", isPresented: $confirming) {
-                Button("Discard Draft", role: .destructive) {
-                    library.perform(key) {
-                        _ = try await library.mutate("/api/v1/imports/" + draft.text("id"), method: "DELETE", fields: ["expectedVersion": draft.value("version")])
-                        onDiscard()
-                    }
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("This deletes the draft and its import progress. Any active processing will stop. This can’t be undone.")
-            }
+            .modifier(DiscardDraftConfirmation(isPresented: $confirming) {
+                library.discardDraft(draft.text("id"), version: draft.value("version")) { onDiscard() }
+            })
     }
 
     private var discardButton: some View {

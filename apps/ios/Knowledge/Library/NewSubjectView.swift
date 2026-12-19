@@ -10,14 +10,14 @@ struct NewSubjectView: View {
         NavigationStack {
             Form {
                 Section { TextField("Subject name", text: $name).autocorrectionDisabled() }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { InlineErrorMessage(message: error) }
             }
             .disabled(creating)
             .navigationTitle("New subject")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(creating) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: create) { if creating { ProgressView() } else { Text("Create") } }.accessibilityLabel("Create subject").disabled(creating || name.trimmed.isEmpty)
+                    Button(action: create) { ActionProgressLabel(title: "Create", isBusy: creating, style: .toolbar) }.accessibilityLabel("Create subject").disabled(creating || name.trimmed.isEmpty)
                 }
             }
         }.interactiveDismissDisabled(creating)
