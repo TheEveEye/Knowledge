@@ -67,8 +67,8 @@ struct RecallOverviewCards: View {
     }
 }
 
-struct RecallSessionContent<Controller: RecallSessionPresenting>: View {
-    let controller: Controller
+struct RecallSessionContent: View {
+    let controller: CloudRecallController
     var isHistory = false
     @Environment(\.dismiss) private var dismiss
     @State private var showsSource = false

@@ -5,7 +5,7 @@ import type { Question } from "./recall-contracts.js";
 
 // Change the version whenever the executable preparation contract changes, not just its prose.
 export const designVersion = "recall-design-v14";
-export type DesignUnit = { key: string; materialID: string; entity: LibraryEntity; signature: string; snapshot: JSONObject };
+type DesignUnit = { key: string; materialID: string; entity: LibraryEntity; signature: string; snapshot: JSONObject };
 export const evidenceID = (key: string, evidence: JSONValue) => `${key}-e${hash(evidence).slice(0, 20)}`;
 export const bounded = (text: string, maximum: number) => text.trim().length > 0 && text.length <= maximum;
 const normalize = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();

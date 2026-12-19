@@ -34,7 +34,7 @@ struct CloudConceptIndex {
 }
 
 /// Server-confirmed data for navigation. Files, history and Recall question banks load separately.
-nonisolated struct CloudSubjectSnapshot: Decodable, Sendable {
+nonisolated struct CloudSubjectSnapshot: Sendable {
     let subject: CloudSubject
     let entries: [CloudEntity]
     let sources: [CloudJSON]

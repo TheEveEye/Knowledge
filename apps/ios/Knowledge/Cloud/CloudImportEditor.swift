@@ -111,14 +111,14 @@ import Observation
         var result = ImportDraft(sourceID: sourceID, concepts: [], facts: [], connections: [], coverage: [])
         result.coverage = row.value("draft").value("coverage").array.compactMap {
             guard let disposition = CoverageDisposition(rawValue: $0.text("disposition")) else { return nil }
-            return CoverageDecision(segmentID: $0.text("segmentID"), disposition: disposition, reason: $0.text("reason"), contextRequest: $0.value("contextRequest").string)
+            return CoverageDecision(segmentID: $0.text("segmentID"), disposition: disposition, reason: $0.text("reason"))
         }
         result.processingNotes = row.value("draft").value("reviewNotes").array.compactMap(\.string)
         result.reviewedPassageIDs = row.value("draft").value("reviewedPassageIDs").array.compactMap(\.string)
         for entry in entries {
             let record = entry.value("record"), fields = record.value("fields"), original = entry.value("original")
             guard let id = UUID(uuidString: record.text("id")) else { throw KnowledgeAccountError.invalidResponse }
-            let evidence = references(fields.value("evidence")), reason = entry.value("reviewReason").string
+            let evidence = fields.value("evidence").evidenceReferences, reason = entry.value("reviewReason").string
             switch record.text("kind") {
             case "concept":
                 var value = DraftConcept(id: id, name: fields.text("name"), aliases: fields.value("aliases").array.compactMap(\.string), explanation: fields.text("explanation"), evidence: evidence,
@@ -139,9 +139,6 @@ import Observation
             }
         }
         return result
-    }
-    private static func references(_ values: CloudJSON) -> [EvidenceReference] {
-        values.array.compactMap { guard let id = UUID(uuidString: $0.text("sourceID")) else { return nil }; return .init(sourceID: id, segmentID: $0.text("segmentID"), quote: $0.text("quote")) }
     }
     private func requestChanges() -> [CloudJSON] {
         var changes = Self.changes(from: baseline, to: draft)

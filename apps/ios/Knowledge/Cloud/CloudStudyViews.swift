@@ -78,10 +78,7 @@ struct CloudSavedInterpretationsSection: View {
 
 extension CloudEntity {
     var evidencePresentation: EvidencePresentation {
-        .init(references: (fields["evidence"]?.array ?? []).compactMap {
-            guard let sourceID = UUID(uuidString: $0.text("sourceID")) else { return nil }
-            return EvidenceReference(sourceID: sourceID, segmentID: $0.text("segmentID"), quote: $0.text("quote"))
-        })
+        .init(references: fields["evidence"]?.evidenceReferences ?? [])
     }
     var displayAliases: [String] {
         func key(_ name: String) -> String { name.normalizedWhitespace.normalizedName.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'") }

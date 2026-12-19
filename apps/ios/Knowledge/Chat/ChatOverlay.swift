@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct ChatOverlay<Session: ChatSessionPresenting>: View {
-    let session: Session
+struct ChatOverlay: View {
+    let session: CloudChatSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -247,8 +247,8 @@ private struct ChatWelcomeView: View {
     }
 }
 
-private struct ChatConversation<Session: ChatSessionPresenting>: View {
-    let session: Session
+private struct ChatConversation: View {
+    let session: CloudChatSession
     let onBackgroundTap: () -> Void
     let onMessageTap: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

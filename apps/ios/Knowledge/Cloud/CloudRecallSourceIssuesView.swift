@@ -79,10 +79,7 @@ struct CloudRecallSourceIssuesView: View {
         let snapshot = material.value("snapshot")
         let statement = snapshot.text("statement")
         let reasons = recordedReasons(material)
-        let references = snapshot.value("evidence").array.compactMap { item -> EvidenceReference? in
-            guard let sourceID = UUID(uuidString: item.text("sourceID")) else { return nil }
-            return EvidenceReference(sourceID: sourceID, segmentID: item.text("segmentID"), quote: item.text("quote"))
-        }
+        let references = snapshot.value("evidence").evidenceReferences
         return Section {
             VStack(alignment: .leading, spacing: 6) {
                 if !snapshot.text("conceptName").isEmpty {

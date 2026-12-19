@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated enum ConceptResolutionBasis: String, Codable, Sendable {
+nonisolated enum ConceptResolutionBasis: String, Sendable {
     case sourceContext, generalKnowledge
 
     var label: String {
@@ -11,8 +11,8 @@ nonisolated enum ConceptResolutionBasis: String, Codable, Sendable {
     }
 }
 
-nonisolated struct ConceptResolutionSuggestion: Codable, Sendable, Equatable {
-    enum Status: String, Codable, Sendable { case pending, applied, dismissed }
+nonisolated struct ConceptResolutionSuggestion: Sendable, Equatable {
+    enum Status: String, Sendable { case pending, applied, dismissed }
     let suggestedName: String?
     let classification: String?
     let basis: ConceptResolutionBasis

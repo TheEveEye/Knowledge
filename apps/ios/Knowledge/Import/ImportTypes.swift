@@ -1,7 +1,7 @@
 import Foundation
 
-nonisolated enum FactKind: String, Codable, CaseIterable, Sendable { case definition, claim, theory, example }
-nonisolated enum ConnectionKind: String, Codable, CaseIterable, Sendable {
+nonisolated enum FactKind: String, CaseIterable, Sendable { case definition, claim, theory, example }
+nonisolated enum ConnectionKind: String, CaseIterable, Sendable {
     case isA, partOf, contributesTo, regulates, influences, contrastsWith, associatedWith
     var label: String {
         switch self {
@@ -15,35 +15,33 @@ nonisolated enum ConnectionKind: String, Codable, CaseIterable, Sendable {
         }
     }
 }
-nonisolated enum CoverageDisposition: String, Codable, Sendable { case extracted, excluded, uncertain }
+nonisolated enum CoverageDisposition: String, Sendable { case extracted, excluded, uncertain }
 
-nonisolated struct SourceSegment: Codable, Sendable, Equatable, Identifiable {
+nonisolated struct SourceSegment: Sendable, Equatable, Identifiable {
     let id: String
     let page: Int?
     let section: String?
     let text: String
 }
 
-nonisolated struct EvidenceReference: Codable, Sendable, Equatable {
+nonisolated struct EvidenceReference: Decodable, Sendable, Equatable {
     let sourceID: UUID
     let segmentID: String
     let quote: String
 }
 
-nonisolated struct CoverageDecision: Codable, Sendable, Equatable {
+nonisolated struct CoverageDecision: Sendable, Equatable {
     let segmentID: String
     let disposition: CoverageDisposition
     let reason: String
-    /// Non-nil when resolving this passage requires more source context, rather than exclusion.
-    var contextRequest: String? = nil
 }
 
-nonisolated struct ConceptWording: Codable, Sendable, Equatable {
+nonisolated struct ConceptWording: Sendable, Equatable {
     var name: String
     var aliases: [String]
     var explanation: String
 }
-nonisolated struct DraftConcept: Codable, Sendable, Identifiable {
+nonisolated struct DraftConcept: Sendable, Identifiable {
     let id: UUID
     var name: String
     var aliases: [String]
@@ -58,12 +56,12 @@ nonisolated struct DraftConcept: Codable, Sendable, Identifiable {
     var resolutionSuggestion: ConceptResolutionSuggestion? = nil
     var isUserEdited: Bool { original != ConceptWording(name: name, aliases: aliases, explanation: explanation) }
 }
-nonisolated struct FactWording: Codable, Sendable, Equatable {
+nonisolated struct FactWording: Sendable, Equatable {
     let statement: String
     let kind: FactKind
     let qualifications: String
 }
-nonisolated struct DraftFact: Codable, Sendable, Identifiable {
+nonisolated struct DraftFact: Sendable, Identifiable {
     let id: UUID
     var conceptID: UUID
     var statement: String
@@ -75,11 +73,11 @@ nonisolated struct DraftFact: Codable, Sendable, Identifiable {
     var selected: Bool
     var isUserEdited: Bool { original != FactWording(statement: statement, kind: kind, qualifications: qualifications) }
 }
-nonisolated struct ConnectionWording: Codable, Sendable, Equatable {
+nonisolated struct ConnectionWording: Sendable, Equatable {
     let kind: ConnectionKind
     let explanation: String
 }
-nonisolated struct DraftConnection: Codable, Sendable, Identifiable {
+nonisolated struct DraftConnection: Sendable, Identifiable {
     let id: UUID
     var fromConceptID: UUID
     var toConceptID: UUID
@@ -94,7 +92,7 @@ nonisolated struct DraftConnection: Codable, Sendable, Identifiable {
     var isUserEdited: Bool { original != ConnectionWording(kind: kind, explanation: explanation) }
 }
 
-nonisolated struct ImportDraft: Codable, Sendable {
+nonisolated struct ImportDraft: Sendable {
     let sourceID: UUID
     var concepts: [DraftConcept]
     var facts: [DraftFact]

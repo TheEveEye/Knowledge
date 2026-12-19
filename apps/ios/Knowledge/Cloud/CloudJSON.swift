@@ -1,7 +1,7 @@
 import Foundation
 
 /// Dynamic JSON values used by the cloud API and its display adapters.
-nonisolated indirect enum CloudJSON: Codable, Sendable, Equatable {
+nonisolated indirect enum CloudJSON: Codable, Sendable, Hashable {
     case object([String: CloudJSON]), array([CloudJSON]), string(String), number(Double), bool(Bool), null
 
     init(from decoder: any Decoder) throws {
@@ -31,21 +31,6 @@ nonisolated indirect enum CloudJSON: Codable, Sendable, Equatable {
         return value[key]
     }
     var string: String? { if case .string(let value) = self { value } else { nil } }
-}
-
-extension CloudJSON: Hashable {
-    nonisolated func hash(into hasher: inout Hasher) {
-        switch self {
-        case .null: hasher.combine(0)
-        case .bool(let value): hasher.combine(1); hasher.combine(value)
-        case .number(let value): hasher.combine(2); hasher.combine(value)
-        case .string(let value): hasher.combine(3); hasher.combine(value)
-        case .array(let value): hasher.combine(4); hasher.combine(value)
-        case .object(let value):
-            hasher.combine(5)
-            for key in value.keys.sorted() { hasher.combine(key); hasher.combine(value[key]) }
-        }
-    }
 }
 
 extension CloudJSON {

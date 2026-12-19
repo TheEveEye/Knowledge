@@ -8,7 +8,7 @@ function word(value: string) {
   return value;
 }
 const words = (value: string) => (value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(word);
-export function candidateTerms(value: string) { return new Set(words(value).filter(w => !stop.has(w) && (w.length > 2 || /^\d+$/u.test(w)))); }
+function candidateTerms(value: string) { return new Set(words(value).filter(w => !stop.has(w) && (w.length > 2 || /^\d+$/u.test(w)))); }
 export function candidateQuantities(value: string) {
   const matches = value.matchAll(/(?<![\p{L}\d.])([0-9]+(?:[.,][0-9]+)?)\s*[-‐‑–—]?\s*(milliseconds?|ms|minutes?|mins?|hours?|hrs?|h|seconds?|secs?|s)\b/giu), result = new Set<string>();
   for (const match of matches) {

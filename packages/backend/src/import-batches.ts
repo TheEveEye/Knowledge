@@ -1,7 +1,7 @@
 import type { JSONObject, JSONValue, SourcePassage } from "@knowledge/contracts";
 import { DomainError, jsonArray, jsonObject, stringValue } from "./core.js";
 
-export interface SourceBatch { index: number; required: SourcePassage[]; segments: SourcePassage[] }
+interface SourceBatch { index: number; required: SourcePassage[]; segments: SourcePassage[] }
 
 /** Preserve the production native 4,000-character / 24-passage budget, including preceding context. */
 export function sourceBatches(passages: SourcePassage[], legacy = false): SourceBatch[] {
@@ -58,7 +58,7 @@ export function extractionProgress(passages: SourcePassage[], batches: SourceBat
   };
 }
 
-export function batchLocation(batch: SourceBatch) {
+function batchLocation(batch: SourceBatch) {
   const sections = batch.required.map(p => p.section).filter((s): s is string => !!s);
   const pages = batch.required.map(p => p.page).filter((p): p is number => p !== null);
   const parts: string[] = [];
@@ -84,7 +84,7 @@ export function batchContext(batch: SourceBatch, passages: SourcePassage[], char
   return passages.slice(lower, upper);
 }
 
-export function sourceSections(passages: SourcePassage[], batches: SourceBatch[]): JSONValue[] {
+function sourceSections(passages: SourcePassage[], batches: SourceBatch[]): JSONValue[] {
   const headings = passages.some(p => p.section?.trim()), pages = [...new Set(passages.flatMap(p => p.page === null ? [] : [p.page]))].sort((a, b) => a - b);
   const sections = new Map<string, { id: string; title: string; segmentIDs: string[]; batchIndices: number[] }>();
   const owners = new Map(batches.flatMap(b => b.required.map(p => [p.id, b.index] as const)));

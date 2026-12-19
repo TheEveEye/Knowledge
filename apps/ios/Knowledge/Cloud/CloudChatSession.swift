@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// Account-owned, session-only presentation state. Closing the overlay does not stop a reply.
-@MainActor @Observable final class CloudChatSession: ChatSessionPresenting {
+@MainActor @Observable final class CloudChatSession {
     let subjectID: UUID
     let importID: String?
     let presentation: ChatPresentation

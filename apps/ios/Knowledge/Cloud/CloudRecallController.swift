@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// The native Recall screen issues server commands through this account-scoped adapter.
-@MainActor @Observable final class CloudRecallController: RecallSessionPresenting {
+@MainActor @Observable final class CloudRecallController {
     let sessionID: String
     private(set) var state = RecallSessionState(episode: nil)
     private(set) var isRequesting = false

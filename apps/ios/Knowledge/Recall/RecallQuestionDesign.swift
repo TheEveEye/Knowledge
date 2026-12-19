@@ -5,15 +5,15 @@ nonisolated struct RecallPrecisionNote: Sendable, Identifiable {
     let text: String
 }
 
-nonisolated enum RecallInputKind: String, Codable, Sendable, CaseIterable { case text, choice, number, slider, ordering, matching }
+nonisolated enum RecallInputKind: String, Decodable, Sendable { case text, choice, number, slider, ordering, matching }
 
-nonisolated struct RecallOption: Codable, Sendable, Equatable, Identifiable {
+nonisolated struct RecallOption: Decodable, Sendable, Equatable, Identifiable {
     let id: String
     let text: String
 }
 
 /// Answer keys stay in saved question data, never in the learner's answer controls.
-nonisolated struct RecallInput: Codable, Sendable, Equatable {
+nonisolated struct RecallInput: Decodable, Sendable, Equatable {
     var kind: RecallInputKind
     var reason: String
     var options: [RecallOption]
@@ -29,12 +29,12 @@ nonisolated struct RecallInput: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case kind, reason, options, correctOptionID, unit, minimum, maximum, step, expectedValue, tolerance, correctOrder, matches
     }
-    init(kind: RecallInputKind, reason: String = "", options: [RecallOption] = [], correctOptionID: String? = nil,
-         unit: String? = nil, minimum: Double? = nil, maximum: Double? = nil, step: Double? = nil,
-         expectedValue: Double? = nil, tolerance: Double? = nil, correctOrder: [String] = [], matches: [RecallMatch] = []) {
-        self.kind = kind; self.reason = reason; self.options = options; self.correctOptionID = correctOptionID
-        self.unit = unit; self.minimum = minimum; self.maximum = maximum; self.step = step
-        self.expectedValue = expectedValue; self.tolerance = tolerance; self.correctOrder = correctOrder; self.matches = matches
+    private init() {
+        kind = .text
+        reason = "Explain in your own words."
+        options = []
+        correctOrder = []
+        matches = []
     }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,10 +51,10 @@ nonisolated struct RecallInput: Codable, Sendable, Equatable {
         correctOrder = try values.decodeIfPresent([String].self, forKey: .correctOrder) ?? []
         matches = try values.decodeIfPresent([RecallMatch].self, forKey: .matches) ?? []
     }
-    static var text: Self { .init(kind: .text, reason: "Explain in your own words.", options: [], correctOrder: [], matches: []) }
+    static let text = Self()
     var isRecognition: Bool { [.choice, .slider, .ordering, .matching].contains(kind) }
 }
-nonisolated struct RecallMatch: Codable, Sendable, Equatable { let leftID: String; let rightID: String; var criterionID: String = "" }
+nonisolated struct RecallMatch: Decodable, Sendable, Equatable { let leftID: String; let rightID: String; var criterionID: String = "" }
 
 nonisolated struct RecallQuestionBinding: Sendable {
     let materialID: String
@@ -86,7 +86,7 @@ extension RecallEpisode {
     var nextInput: RecallInput { turns.isEmpty ? question.answerInput : (lastAssessment?.followUpInput ?? .text) }
 }
 
-nonisolated struct RecallResponse: Codable, Sendable, Equatable {
+nonisolated struct RecallResponse: Sendable, Equatable {
     var optionID: String? = nil
     var number: Double? = nil
     var order: [String]? = nil

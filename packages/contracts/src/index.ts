@@ -1,5 +1,4 @@
 /** Version 1 wire types. Dates are ISO 8601 strings; UUIDs are lowercase strings. */
-export const contractVersion = 1;
 export const maximumSourceBytes = 25 * 1024 * 1024;
 export const maximumSourceCharacters = 300_000;
 export type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };

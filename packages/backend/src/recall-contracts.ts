@@ -10,7 +10,7 @@ export const answerInputSchema = z.union([
   z.strictObject({ kind: z.literal("ordering"), options: z.array(option).min(3).max(6), correctOrder: z.array(text).min(3).max(6) }),
   z.strictObject({ kind: z.literal("matching"), options: z.array(option).min(4).max(10), matches: z.array(z.strictObject({ leftID: text, rightID: text, criterionID: text })).min(2).max(5) }),
 ]);
-export const criterionSchema = z.strictObject({ id: text, unitKey: text, point: text, givenQuote: z.string(), requiredMeaning: text, requestedPart: text, evidenceIDs: z.array(text).min(1).max(6), acceptedExamples: z.array(text).min(1).max(3), essentialReason: z.string().optional(), promptGivens: z.array(z.string()).optional() });
+const criterionSchema = z.strictObject({ id: text, unitKey: text, point: text, givenQuote: z.string(), requiredMeaning: text, requestedPart: text, evidenceIDs: z.array(text).min(1).max(6), acceptedExamples: z.array(text).min(1).max(3), essentialReason: z.string().optional(), promptGivens: z.array(z.string()).optional() });
 export const questionSchema = z.strictObject({
   goal: z.enum(["definition", "explanation", "scalarQuantity", "distinction", "sequence", "association"]), practiceValue: z.enum(["substantive", "organizational"]),
   kind: z.enum(["focused", "integrated", "connection"]), facet: text, prompt: text, givenContext: z.string(), expectedAnswer: text,
@@ -19,7 +19,7 @@ export const questionSchema = z.strictObject({
 });
 export type Question = z.infer<typeof questionSchema> & { id: string; verified: boolean; verification?: Record<string, unknown>; designVersion?: string; preparationModel?: string; evidenceCatalog?: Record<string, unknown>; targetSignatures?: Record<string, string>;
   voicePrompts?: { version: string; criteria: Record<string, { prompt: string; clarification: string }[]> } };
-export const bankSchema = z.strictObject({ questions: z.array(questionSchema).max(6), blocked: z.array(z.strictObject({ key: text, reason: text })) });
+const bankSchema = z.strictObject({ questions: z.array(questionSchema).max(6), blocked: z.array(z.strictObject({ key: text, reason: text })) });
 export const learningPlanSchema = z.strictObject({ disposition: z.enum(["practice", "context", "duplicate", "sourceIssue"]), objective: z.string(), essentialMeanings: z.array(text).max(6), contextualMeanings: z.array(text).max(4), optionalPrecision: z.array(text).max(4), reason: text, evidenceQuotes: z.array(text).min(1).max(3), equivalentKey: nullable });
 export function keyed<T extends z.ZodType>(keys: string[], value: T) { return z.strictObject(Object.fromEntries(keys.map(key => [key, value]))); }
 export function verificationSchema(question: Question, unitKeys: string[]) {
@@ -39,7 +39,7 @@ export function verificationSchema(question: Question, unitKeys: string[]) {
     coverage: keyed(unitKeys, z.strictObject({ status: z.enum(["complete", "partial", "none"]), missingParts: z.array(text), reason: text })), creditSubjects: keyed(unitKeys, z.array(text).min(1).max(4)),
   });
 }
-export const judgmentDecision = z.strictObject({ status: z.enum(["met", "partial", "missing"]), evidenceQuotes: z.array(text).max(3), missingMeaning: nullable, completionTurn: z.number().int().nonnegative().nullable() });
+const judgmentDecision = z.strictObject({ status: z.enum(["met", "partial", "missing"]), evidenceQuotes: z.array(text).max(3), missingMeaning: nullable, completionTurn: z.number().int().nonnegative().nullable() });
 // Canonical assessment assembled from compact Mini judgments or selected-model
 // verification. Original answers and evidence indices remain app-owned.
 export const voiceJudgmentSchema = z.strictObject({
