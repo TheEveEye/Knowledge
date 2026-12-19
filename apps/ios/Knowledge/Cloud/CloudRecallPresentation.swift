@@ -2,16 +2,51 @@ import Foundation
 
 /// Explicitly maps the v1 JSON contract into the existing, presentation-only Recall values.
 @MainActor enum CloudRecallPresentation {
-    static func upcoming(_ value: CloudJSON, library: CloudLibraryStore, sessionID: String) throws -> [RecallSessionState] {
+    // Review commits invalidate the dashboard and its schedule data. Retain
+    // only source references for the small session queue, never target state.
+    @MainActor struct SessionSources {
+        private var revision: UUID?
+        private var rows: [String: CloudJSON] = [:]
+
+        mutating func update(from value: CloudJSON, library: CloudLibraryStore) {
+            let session = value.value("session")
+            guard !session.value("finished").flag, let subject = library.activeSubject,
+                  subject.id == library.loadedSubjectID, subject.id == UUID(uuidString: session.text("subjectID")) else {
+                self = SessionSources()
+                return
+            }
+            if revision != subject.revisionID { rows.removeAll(); revision = subject.revisionID }
+            let materials = library.recall.value("materials").array
+            guard !materials.isEmpty else { return }
+            let queue = Set(session.value("state").value("queue").array.compactMap(\.string))
+            rows.removeAll(keepingCapacity: true)
+            for row in materials where queue.contains(row.text("id")) && row.value("current").flag {
+                rows[row.text("id")] = .object([
+                    "id": row.value("id"), "entityID": row.value("entityID"), "signature": row.value("signature"),
+                    "snapshot": .object(["evidence": row.value("snapshot").value("evidence")])
+                ])
+            }
+        }
+
+        func sources(for question: CloudJSON, target: String, library: CloudLibraryStore) -> [CloudJSON]? {
+            guard let revision, revision == library.activeSubject?.revisionID else { return nil }
+            let signatures = question.value("targetSignatures")
+            let keys = Set(question.value("criteria").array.map { $0.text("unitKey") }).union([target])
+            guard keys.allSatisfy({ !signatures.text($0).isEmpty && rows[$0]?.text("signature") == signatures.text($0) }) else { return nil }
+            return keys.compactMap { rows[$0] }
+        }
+    }
+
+    static func upcoming(_ value: CloudJSON, library: CloudLibraryStore, sessionID: String, sources: SessionSources) throws -> [RecallSessionState] {
         try value.value("upcoming").array.map { item in
             var wire = value.object, session = value.value("session").object, raw = session["state"]?.object ?? [:]
             raw["index"] = item.value("index"); raw["episode"] = item.value("episode"); raw["lastEventID"] = .null
             session["state"] = .object(raw); session["finished"] = .bool(false)
             wire["session"] = .object(session); wire["question"] = item.value("episode").value("question")
-            return try state(.object(wire), library: library, sessionID: sessionID)
+            return try state(.object(wire), library: library, sessionID: sessionID, sources: sources)
         }
     }
-    static func state(_ value: CloudJSON, library: CloudLibraryStore, sessionID: String) throws -> RecallSessionState {
+    static func state(_ value: CloudJSON, library: CloudLibraryStore, sessionID: String, sources: SessionSources) throws -> RecallSessionState {
         let session = value.value("session"), raw = session.value("state"), summary = value.value("summary")
         var result = RecallSessionState(episode: nil)
         result.completed = summary.value("completed").int; result.independent = summary.value("independent").int
@@ -31,7 +66,9 @@ import Foundation
            queue.indices.contains(index), UUID(uuidString: queue[index].string ?? "") == targetID {
             result.targetPosition = (index + 1, queue.count)
         }
-        let question = try question(wireQuestion, targetID: targetID.uuidString.lowercased(), library: library)
+        let key = targetID.uuidString.lowercased()
+        let question = try question(wireQuestion, targetID: key, library: library,
+                                    bank: sources.sources(for: wireQuestion, target: key, library: library))
         var current = RecallEpisode(targetID: targetID, question: question, isRelearning: episode.value("isRelearning").flag)
         let assessments = episode.value("assessments").array, turns = episode.value("turns").array
         current.turns = try turns.enumerated().map { index, turn in
@@ -117,6 +154,7 @@ import Foundation
             feedback: value.text("feedback"), followUp: followUp.value("prompt").string,
             followUpKind: .init(rawValue: followUp.text("kind")), sourceConcern: value.value("sourceConcern").string)
         result.partialCriterionIDs = ids("partial")
+        result.usesAnswerKey = ["server:self-reported-unknown", "server:structured-answer-v1"].contains(value.text("model"))
         if followUp != .null { result.followUpInput = try input(followUp.value("input")) }
         result.ambiguousCriterionIDs = value.value("ambiguities").object.filter { !$0.value.array.isEmpty }.map(\.key)
         result.creditRetractions = value.value("creditRetractions").array.map { .init(criterionID: $0.text("criterionID"), reason: $0.text("reason")) }

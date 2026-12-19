@@ -77,13 +77,15 @@ struct RecallSessionContent: View {
     @State private var reason = ""
     @State private var revealingSource = false
     @State private var editingAnswer = false
+    @State private var finishSelection: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var answerFocused: Bool
     private enum Challenge: String, Identifiable {
         case assessment, question
         var id: String { rawValue }
     }
 
-    var body: some View {
+    private var sessionList: some View {
         List {
             if isHistory { summary }
             else if let episode = controller.state.episode {
@@ -99,7 +101,7 @@ struct RecallSessionContent: View {
                         Button { controller.reloadSession() } label: { ActionProgressLabel(title: "Discard draft and reload", isBusy: controller.isRequesting) }.disabled(controller.isRequesting)
                     }
                     if controller.usageLimited { Link("Manage ChatGPT usage", destination: ChatGPTAccountLinks.usage) }
-                    if controller.canRetryRequest && !controller.canEditPendingAnswer {
+                    if controller.canRetryRequest && controller.state.episode?.phase != "awaiting" && controller.state.episode?.phase != "awaitingExplanation" {
                         Button { controller.retry() } label: {
                             ActionProgressLabel(
                                 title: controller.retryLabel, systemImage: "arrow.clockwise",
@@ -110,7 +112,7 @@ struct RecallSessionContent: View {
                     }
                 }.disabled(revealingSource || editingAnswer)
             }
-            if !isHistory, controller.state.lastReviewEventID != nil {
+            if !isHistory, controller.state.episode == nil, controller.state.lastReviewEventID != nil {
                 Section {
                     Button { controller.undoLastReview() } label: {
                         ActionProgressLabel(
@@ -126,19 +128,29 @@ struct RecallSessionContent: View {
             controller.state.episode?.phase == "answer" && controller.state.episode?.nextInput.kind == .ordering
                 ? .active : .inactive))
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !isHistory, controller.state.episode?.phase == "feedback" {
-                RecallActionButton(
-                    title: "Next question", systemImage: "arrow.right",
-                    isBusy: controller.isRequesting && (controller.requestAction == "/advance" || controller.requestAction == "/unknown"),
-                    busyTitle: controller.requestLabel
-                ) { controller.next() }
-                .buttonStyle(.glass(.regular.tint(.accentColor)))
-                .disabled(revealingSource || editingAnswer || controller.isRequesting || controller.canRetryRequest)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+        .listSectionSpacing(16)
+        .contentMargins(.top, 6, for: .scrollContent)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { reader in
+                sessionList
+                    .id(controller.state.episode?.targetID)
+                    .onChange(of: controller.state.episode?.phase) { _, phase in
+                        if phase == "feedback" { reader.scrollTo("recall-result") }
+                        if phase == "answer", controller.state.episode?.turns.isEmpty == false {
+                            reader.scrollTo("recall-follow-up")
+                        }
+                    }
+            }
+            if !isHistory, let episode = controller.state.episode {
+                sessionActions(episode)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
             }
         }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea(.container, edges: .bottom))
         .toolbar {
             if !isHistory, controller.state.episode != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -148,10 +160,20 @@ struct RecallSessionContent: View {
                             .disabled(controller.isRequesting || controller.canRetryRequest)
                         Button("Question has a problem", systemImage: "flag") { reason = ""; challenge = .question }
                             .disabled(controller.isRequesting || controller.canRetryRequest)
+                        if controller.state.lastReviewEventID != nil {
+                            Button("Undo last result", systemImage: "arrow.uturn.backward") { controller.undoLastReview() }
+                                .disabled(controller.isRequesting || controller.canRetryRequest)
+                        }
+                        Divider()
+                        Button("Finish session", systemImage: "checkmark.circle") {
+                            answerFocused = false
+                            finishSelection = controller.sessionID
+                        }.disabled(controller.isRequesting || controller.canRetryRequest)
                     }.disabled(revealingSource || editingAnswer)
                 }
             }
         }
+        .modifier(FinishSessionConfirmation(selection: $finishSelection) { _ in controller.finishSession() })
         .sheet(isPresented: $showsSource) {
             if let episode = controller.state.episode {
                 EvidenceView(presentation: .init(references: episode.question.sourceEvidence))
@@ -193,16 +215,63 @@ struct RecallSessionContent: View {
         }
     }
 
+    private var actionLayout: AnyLayout {
+        typeSize >= .xxxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+    }
+
+    @ViewBuilder private func sessionActions(_ episode: RecallEpisode) -> some View {
+        switch episode.phase {
+        case "answer":
+            actionLayout {
+                RecallActionButton(title: "I don't know") { answerFocused = false; controller.dontKnow() }
+                    .buttonStyle(.bordered).tint(.primary)
+                RecallActionButton(title: "Submit", systemImage: "arrow.up", isBusy: controller.isRequesting, busyTitle: controller.requestLabel) {
+                    answerFocused = false
+                    controller.submit()
+                }
+                .primaryAction()
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(episode.draft.trimmed.isEmpty)
+            }
+            .disabled(controller.hasStaleInput || controller.isRequesting || controller.canRetryRequest)
+        case "feedback":
+            let last = controller.state.targetPosition.map { $0.current == $0.total } == true
+            RecallActionButton(
+                title: last ? "Complete session" : "Next question", systemImage: last ? "checkmark" : "arrow.right",
+                isBusy: controller.isRequesting && ["/advance", "/unknown", "/finish"].contains(controller.requestAction),
+                busyTitle: controller.requestLabel
+            ) { controller.next() }
+            .primaryAction()
+            .disabled(revealingSource || editingAnswer || controller.isRequesting || controller.canRetryRequest)
+        default:
+            if episode.pendingOperation == "explain" { explanationActions }
+            else { gradingActions }
+        }
+    }
+
     @ViewBuilder private func questionSections(_ episode: RecallEpisode) -> some View {
         Section {
-            HStack {
+            VStack(alignment: .leading, spacing: 16) {
                 if let position = controller.state.targetPosition {
-                    Text("Target \(position.current) of \(position.total)").font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Text("\(position.current) of \(position.total)")
+                            .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            ForEach(0..<position.total, id: \.self) { index in
+                                Capsule().fill(index < position.current ? Color.accentColor : Color.secondary.opacity(0.2))
+                                    .frame(height: 5)
+                            }
+                        }.accessibilityHidden(true)
+                        if episode.isRelearning { Text("Revisit").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                Spacer()
-                if episode.isRelearning { Text("Revisit").font(.caption).foregroundStyle(.secondary) }
+                RecallText(source: episode.question.prompt)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
-            RecallText(source: episode.question.prompt).font(.title3.weight(.semibold))
+            .listRowInsets(EdgeInsets(top: 12, leading: 8, bottom: 12, trailing: 8))
+            .listRowBackground(Color.clear)
         } footer: {
             if !episode.question.hasCompleteCoverage {
                 Text("This saved question predates coverage verification. You can finish this session, but it won't change your review schedule. Update the question bank afterward; your history is kept.")
@@ -212,69 +281,40 @@ struct RecallSessionContent: View {
             Section(turn.kind == .initial ? "Your answer" : "Follow-up") {
                 if turn.kind != .initial { RecallText(source: turn.prompt).font(.headline) }
                 Text(turn.answer).textSelection(.enabled)
-                if let assessment = turn.assessment {
-                    // The final assessment lives with the result, rather than
-                    // repeating the reference answer beneath the user's answer.
-                    if episode.phase != "feedback" || turn.id != episode.turns.last?.id {
-                        RecallText(source: assessment.feedback).foregroundStyle(.secondary)
-                    }
-                }
-                if episode.phase == "awaiting", episode.pendingOperation == "assess", turn.id == episode.turns.last?.id {
-                    gradingActions
-                }
-                if episode.phase.hasPrefix("awaiting"), episode.pendingOperation == "explain", turn.id == episode.turns.last?.id {
-                    explanationActions
-                }
             }
         }
         if episode.phase == "answer" {
-            Section(episode.turns.isEmpty ? (episode.nextInput.kind == .text ? "Recall in your own words" : "Your answer") : "One more question") {
-                if !episode.turns.isEmpty { RecallText(source: episode.nextPrompt).font(.headline) }
+            Section {
+                if !episode.turns.isEmpty {
+                    RecallText(source: episode.nextPrompt).font(.headline).id("recall-follow-up")
+                }
                 if episode.nextInput.kind == .text {
                     TextField("Type your answer…", text: Binding(get: { controller.state.episode?.draft ?? "" }, set: controller.setDraft), axis: .vertical)
-                        .lineLimit(3...8).focused($answerFocused).accessibilityLabel("Recall answer")
+                        .lineLimit(4...9).autocorrectionDisabled()
+                        .focused($answerFocused).accessibilityLabel("Recall answer")
                 } else {
                     RecallAnswerInputView(input: episode.nextInput, response: episode.response,
                         seed: episode.targetID.uuidString + String(episode.turns.count), update: controller.setResponse)
                         .id(episode.targetID.uuidString + String(episode.turns.count))
                 }
-                HStack(spacing: 16) {
-                    RecallActionButton(
-                        title: "Submit", systemImage: "arrow.up",
-                        isBusy: controller.isRequesting, busyTitle: controller.requestLabel
-                    ) { answerFocused = false; controller.submit() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(episode.draft.trimmed.isEmpty || controller.hasStaleInput || controller.isRequesting || controller.canRetryRequest)
-                    RecallActionButton(title: "I don't know") { answerFocused = false; controller.dontKnow() }
-                    .buttonStyle(.bordered)
-                    .disabled(controller.hasStaleInput || controller.isRequesting || controller.canRetryRequest)
-                }
+            } header: {
+                if !episode.turns.isEmpty { Text("Follow-up") }
+                else if episode.nextInput.kind != .text { Text("Your answer") }
             }
-        } else if episode.phase.hasPrefix("awaiting"), episode.pendingOperation == "explain" {
-            if episode.turns.isEmpty {
-                Section { explanationActions }
-            }
-        } else if episode.phase == "feedback" {
-            feedbackSections(episode)
         }
+        // Earlier feedback can contain the very answer a follow-up asks for.
+        // Show the cumulative judgment only after the exchange ends.
         if episode.phase == "feedback" {
-            Section {
-                Button {
-                    answerFocused = false; revealingSource = true
-                    Task { defer { revealingSource = false }; if await controller.revealSourceConfirmed() { showsSource = true } }
-                } label: {
-                    ActionProgressLabel(title: "View source", systemImage: "doc.text.magnifyingglass", isBusy: revealingSource)
-                }.disabled(revealingSource)
-            }
+            feedbackSections(episode)
         }
     }
 
     private var explanationActions: some View {
-        HStack(spacing: 16) {
+        actionLayout {
             if controller.isRequesting || controller.error == nil {
                 RecallActionButton(
                     title: "Retry explanation",
-                    isBusy: controller.isRequesting, busyTitle: "Preparing"
+                    isBusy: controller.isRequesting, busyTitle: "Preparing…"
                 ) { controller.retry() }
                 .buttonStyle(.borderedProminent)
                 .accessibilityLabel(controller.isRequesting ? "Preparing an explanation" : "Retry explanation")
@@ -285,15 +325,8 @@ struct RecallSessionContent: View {
     }
 
     private var gradingActions: some View {
-        HStack(spacing: 16) {
-            RecallActionButton(
-                title: controller.retryLabel,
-                isBusy: controller.isRequesting,
-                busyTitle: controller.requestLabel
-            ) { controller.retry() }
-            .buttonStyle(.borderedProminent)
-            .disabled(editingAnswer)
-            RecallActionButton(title: "Stop grading", isBusy: editingAnswer) {
+        actionLayout {
+            RecallActionButton(title: "Edit answer", isBusy: editingAnswer, busyTitle: "Opening…") {
                 editingAnswer = true
                 Task {
                     defer { editingAnswer = false }
@@ -302,20 +335,45 @@ struct RecallSessionContent: View {
                     }
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.bordered).tint(.primary)
             .disabled(!controller.canEditPendingAnswer)
+            RecallActionButton(
+                title: controller.retryLabel,
+                isBusy: controller.isRequesting,
+                busyTitle: controller.requestLabel
+            ) { controller.retry() }
+            .primaryAction()
+            .disabled(editingAnswer)
         }
     }
 
     @ViewBuilder private func feedbackSections(_ episode: RecallEpisode) -> some View {
         let assessment = episode.feedbackAssessment
-        Section(assessment?.outcome.label ?? "Feedback") {
-            assessmentCriteria(episode, assessment: assessment)
-            DisclosureGroup("Answer details") {
-                RecallText(source: episode.question.expectedAnswer)
-                if let assessment { RecallText(source: assessment.feedback).foregroundStyle(.secondary) }
+        let credits = episode.disputed || episode.initialSourceRevealed ? [] :
+            (episode.initialAssessment?.additionalRecall ?? []).filter {
+                RecallAssessmentPolicy.verifiedVersions.contains($0.verificationPolicy ?? "") && $0.evidenceByCriterion != nil
             }
-            .id(episode.turns.last?.id)
+        let showReference = assessment?.usesAnswerKey == true || assessment?.outcome == .correct || assessment?.feedback.isEmpty != false
+        let hasBreakdown = episode.question.criteria.count > 1
+        let hasComment = assessment?.usesAnswerKey == false && assessment?.feedback.isEmpty == false && assessment?.feedback != episode.question.expectedAnswer
+        Section {
+            RecallGrade(
+                outcome: assessment?.outcome,
+                message: showReference ? episode.question.expectedAnswer : assessment?.feedback ?? "",
+                credits: credits
+            )
+            .id("recall-result")
+            if hasBreakdown || hasComment {
+                DisclosureGroup("Answer details") {
+                    if hasBreakdown { assessmentCriteria(episode, assessment: assessment) }
+                    if showReference, hasComment, let assessment {
+                        RecallText(source: assessment.feedback).foregroundStyle(.secondary)
+                    } else if !showReference, !episode.question.criteria.contains(where: { hasBreakdown && $0.point == episode.question.expectedAnswer }) {
+                        RecallText(source: episode.question.expectedAnswer)
+                    }
+                }
+                .id(episode.turns.last?.id)
+            }
             if let concern = assessment?.sourceConcern {
                 Label("Question or source concern", systemImage: "exclamationmark.bubble")
                 Text(concern)
@@ -326,13 +384,6 @@ struct RecallSessionContent: View {
                 Text("This assessment won't count as a recall failure or change your review schedule.").foregroundStyle(.secondary)
             } else if episode.initialAssessment?.outcome != .correct && episode.lastAssessment?.outcome == .correct {
                 Text("You reached the answer after follow-up. The initial recall and supported result are recorded separately.").foregroundStyle(.secondary)
-            }
-            if !episode.disputed, let credits = episode.initialAssessment?.additionalRecall?.filter({
-                $0.verificationPolicy == RecallAssessmentPolicy.version && $0.evidenceByCriterion != nil
-            }), !credits.isEmpty {
-                Text("Also recalled").font(.headline)
-                ForEach(credits) { credit in Label(credit.label, systemImage: "checkmark.circle") }
-                Text("Additional credit is saved when you continue.").font(.caption).foregroundStyle(.secondary)
             }
             if let retractions = assessment?.creditRetractions {
                 ForEach(retractions, id: \.criterionID) { Text($0.reason).font(.footnote).foregroundStyle(.secondary) }
@@ -358,24 +409,34 @@ struct RecallSessionContent: View {
             }
         }
         if episode.canAdjustReviewEffort {
-            Section("How did it feel?") {
+            Section("Effort (optional)") {
                 RecallEffortButtons(selection: episode.effort, select: controller.setEffort)
             }
         }
         Section {
             Button("Explain more", systemImage: "text.bubble") { controller.explainMore() }
+            Button {
+                answerFocused = false; revealingSource = true
+                Task { defer { revealingSource = false }; if await controller.revealSourceConfirmed() { showsSource = true } }
+            } label: {
+                ActionProgressLabel(title: "View source", systemImage: "doc.text.magnifyingglass", isBusy: revealingSource)
+            }
             Button("Disagree with assessment", systemImage: "hand.raised") { reason = ""; reconsiderationScope = episode.turns.count > 1 ? .conversation : .initial; challenge = .assessment }
-        }.disabled(revealingSource || editingAnswer || controller.isRequesting)
+        }
+        .tint(.primary)
+        .disabled(revealingSource || editingAnswer || controller.isRequesting)
     }
 
     @ViewBuilder private func assessmentCriteria(_ episode: RecallEpisode, assessment: RecallAssessment?) -> some View {
         ForEach(episode.question.criteria) { criterion in
-            Label {
-                RecallText(source: criterion.point)
-            } icon: {
-                Image(systemName: assessment?.metCriterionIDs.contains(criterion.id) == true ? "checkmark.circle"
-                    : (assessment?.partialCriterionIDs?.contains(criterion.id) == true ? "minus.circle" : "circle"))
+            let met = assessment?.metCriterionIDs.contains(criterion.id) == true
+            let partial = assessment?.partialCriterionIDs?.contains(criterion.id) == true
+            Label { RecallText(source: criterion.point) } icon: {
+                Image(systemName: met ? "checkmark.circle.fill" : partial ? "circle.lefthalf.filled" : "circle")
+                    .foregroundStyle(met ? Color.green : partial ? Color.orange : Color.secondary)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(met ? "Recalled" : partial ? "Partly recalled" : "Missing")
         }
     }
 
@@ -388,10 +449,14 @@ struct RecallSessionContent: View {
             if let additional = controller.state.additionalRecalled, additional > 0 {
                 LabeledContent("Additional facts recalled", value: additional.formatted())
             }
-            LabeledContent("Succeeded after support / revisits", value: controller.state.supported.formatted())
+            if controller.state.supported > 0 {
+                LabeledContent("With help or on a revisit", value: controller.state.supported.formatted())
+            }
             LabeledContent("Need another review", value: controller.state.needsPractice.formatted())
-            LabeledContent("Skipped or unassessed", value: controller.state.skipped.formatted())
-        } footer: { Text("Future reviews follow your recorded recall and difficulty. Helped answers and immediate revisits are kept separate from independent recall.") }
+            if controller.state.skipped > 0 {
+                LabeledContent("Skipped or unassessed", value: controller.state.skipped.formatted())
+            }
+        }
         if !isHistory {
             Section {
                 Button("Done") { dismiss() }
@@ -402,20 +467,21 @@ struct RecallSessionContent: View {
     @ViewBuilder private func sessionDistribution(needsPractice: Int) -> some View {
         let segments: [(title: String, count: Int, color: Color)] = [
             ("Independent recall", controller.state.independent, .accentColor),
-            ("Succeeded after support / revisits", controller.state.supported, RecallProficiencyColor.color(for: 0.5)),
+            ("With help or on a revisit", controller.state.supported, RecallProficiencyColor.color(for: 0.5)),
             ("Need another review", needsPractice, RecallProficiencyColor.color(for: 0)),
             ("Skipped or unassessed", controller.state.skipped, .gray)
         ]
-        if segments.contains(where: { $0.count > 0 }) {
+        let visible = segments.filter { $0.count > 0 }
+        if !visible.isEmpty {
             Chart {
-                ForEach(segments.filter { $0.count > 0 }, id: \.title) { segment in
+                ForEach(visible, id: \.title) { segment in
                     BarMark(x: .value("Questions", segment.count), y: .value("Session", "Results"), stacking: .standard)
                         .foregroundStyle(by: .value("Outcome", segment.title))
                         .accessibilityLabel(segment.title)
                         .accessibilityValue("\(segment.count) questions")
                 }
             }
-            .chartForegroundStyleScale(domain: segments.map(\.title), range: segments.map(\.color))
+            .chartForegroundStyleScale(domain: visible.map(\.title), range: visible.map(\.color))
             .chartXAxis(.hidden)
             .chartYAxis(.hidden)
             .chartLegend(position: .bottom, alignment: .leading)
@@ -425,51 +491,103 @@ struct RecallSessionContent: View {
     }
 }
 
+private struct RecallGrade: View {
+    let outcome: RecallOutcome?
+    let message: String
+    let credits: [RecallAdditionalCredit]
+    @State private var showsCredits = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let outcome {
+                let layout = typeSize >= .xxxLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Label {
+                        Text(outcome.label).font(.headline)
+                    } icon: {
+                        switch outcome {
+                        case .correct: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        case .partial: Image(systemName: "circle.lefthalf.filled").foregroundStyle(.orange)
+                        case .incorrect: Image(systemName: "arrow.counterclockwise.circle.fill").foregroundStyle(.orange)
+                        case .uncertain: Image(systemName: "questionmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !credits.isEmpty { creditButton }
+                }
+                // Keep the tap height stable when verification finishes.
+                .frame(minHeight: 44)
+            }
+            RecallText(source: message).padding(.bottom, 4)
+            if showsCredits, !credits.isEmpty {
+                Divider().padding(.vertical, 8)
+                Text("Also recalled").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(credits) { credit in
+                    Label {
+                        Text(credit.label)
+                    } icon: {
+                        Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                    }
+                    .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private var creditButton: some View {
+        Button { showsCredits.toggle() } label: {
+            HStack(spacing: 5) {
+                Text(credits.count == 1 ? "1 extra fact" : "\(credits.count) extra facts")
+                Image(systemName: showsCredits ? "chevron.up" : "chevron.down")
+                    .imageScale(.small).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(showsCredits ? "Expanded" : "Collapsed")
+    }
+}
+
 private struct RecallEffortButtons: View {
     let selection: RecallEffort?
     let select: (RecallEffort?) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Optional. Helps plan your next review.")
-                .font(.subheadline).foregroundStyle(.secondary)
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                ForEach([RecallEffort.veryDifficult, .easy], id: \.self) { effort in
-                    effortButton(effort)
-                }
+        let layout = dynamicTypeSize >= .xxxLarge
+            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            ForEach([RecallEffort.veryDifficult, .easy], id: \.self) { effort in
+                effortButton(effort)
             }
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("How did it feel? Optional.")
     }
 
     @ViewBuilder private func effortButton(_ effort: RecallEffort) -> some View {
         let selected = selection == effort
-        let color: Color = switch effort {
-        case .easy: .green
-        case .someEffort: .orange
-        case .veryDifficult: .red
-        }
-        let label = effort == .easy ? "Very easy" : "That was difficult"
+        let label = effort == .easy ? "Very easy" : "Difficult"
         let button = Button { select(selected ? nil : effort) } label: {
-            Text(label)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
+                if selected { Image(systemName: "checkmark") }
+                Text(label)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 32)
         }
-        .tint(color)
+        .tint(selected ? Color.accentColor : Color.primary)
         .controlSize(.regular)
         .buttonBorderShape(.capsule)
         .accessibilityLabel(label)
         .accessibilityHint(selected ? "Tap again to clear your choice." : "Helps plan your next review. Optional.")
         .accessibilityAddTraits(selected ? .isSelected : [])
 
-        if selected { button.buttonStyle(.borderedProminent) }
+        if selected { button.buttonStyle(.borderedProminent).foregroundStyle(.black) }
         else { button.buttonStyle(.bordered) }
     }
 }

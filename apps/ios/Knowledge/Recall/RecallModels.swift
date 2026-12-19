@@ -70,6 +70,7 @@ nonisolated struct RecallAssessment: Sendable {
     var followUpInput: RecallInput? = nil
     /// Learner wording has materially different plausible readings; no assumed repair earns credit.
     var ambiguousCriterionIDs: [String]? = nil
+    var usesAnswerKey = false
 }
 
 nonisolated struct RecallTurn: Sendable, Identifiable {

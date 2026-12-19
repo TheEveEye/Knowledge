@@ -452,17 +452,37 @@ import Observation
         catch is CancellationError { }
         catch { if !Task.isCancelled, generation == run, isForeground, activeSubjectID == selected { state = .unavailable(error.localizedDescription) } }
     }
-    func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false) async throws -> CloudJSON {
-        let run = generation
+    private func mutationKey(_ path: String, method: String, fields: [String: CloudJSON]) throws -> String {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let fingerprint = digest(Data((path + ":" + method + ":").utf8) + (try encoder.encode(CloudJSON.object(fields))))
+        return digest(Data((path + ":" + method + ":").utf8) + (try encoder.encode(CloudJSON.object(fields))))
+    }
+    func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false,
+                submission: [String: CloudJSON]? = nil, onSaved: ((Int) -> Void)? = nil) async throws -> CloudJSON {
+        let run = generation
+        let fingerprint = try mutationKey(path, method: method, fields: fields)
         let id = try operationID(for: fingerprint)
         var body = fields; body["operationID"] = .string(id.uuidString.lowercased())
+        // The assessment key is identical on a grade-only retry. Keep the
+        // answer key separately until the server confirms its commit.
+        var answerKey: String?
+        if var submission {
+            guard streaming, path.hasSuffix("/assess"), onSaved != nil else { throw KnowledgeAccountError.invalidResponse }
+            let key = try mutationKey(String(path.dropLast("/assess".count)) + "/answer", method: method, fields: submission)
+            submission["operationID"] = .string(try operationID(for: key).uuidString.lowercased())
+            body["submission"] = .object(submission)
+            answerKey = key
+        }
         let response: CloudJSON
         do {
             if streaming {
                 var confirmed: CloudJSON?
                 try await client.events(path, method: method, body: .object(body)) { event, value in
+                    if event == "saved", let key = answerKey {
+                        guard generation == run else { throw CancellationError() }
+                        guard value.value("version") == fields["expectedVersion"] else { throw KnowledgeAccountError.invalidResponse }
+                        finishOperation(key); answerKey = nil
+                        onSaved?(value.value("version").int)
+                    }
                     if event == "completed" { confirmed = value }
                     if event == "failed" { throw CloudFailure(code: value.text("code"), message: value.text("message")) }
                 }

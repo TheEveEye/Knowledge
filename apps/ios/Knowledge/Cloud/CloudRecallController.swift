@@ -18,6 +18,8 @@ import SwiftUI
     private var generation = UUID()
     @ObservationIgnored private unowned let library: CloudLibraryStore
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var sources = CloudRecallPresentation.SessionSources()
     private var pending: Pending?
     private var commandPath: String?
     private enum Pending {
@@ -56,11 +58,11 @@ import SwiftUI
 
     var requestLabel: String {
         switch pending {
-        case .answer: "Saving your answer…"
-        case .assessment: "Checking your answer…"
+        case .answer: "Saving…"
+        case .assessment: "Checking…"
         case .explanation: "Preparing an explanation…"
         case .command, .refresh:
-            commandPath == "/advance" ? "Saving progress…" : commandPath == "/unknown" ? "Saving your answer…" : commandPath == "/undo" ? "Undoing result…" : "Updating session…"
+            commandPath == "/advance" || commandPath == "/unknown" ? "Saving…" : commandPath == "/undo" ? "Undoing…" : commandPath == "/finish" ? "Finishing…" : "Updating…"
         case nil: "Refreshing session…"
         }
     }
@@ -74,7 +76,12 @@ import SwiftUI
     }
     var requestAction: String? { commandPath }
     private var sessionUsesAPI: Bool { presentation.value("session").value("state").value("selection").text("funding") == "api" }
-    var canEditPendingAnswer: Bool { state.episode?.phase == "awaiting" && state.episode?.pendingOperation == "assess" && presentation.value("session").value("state").value("episode").value("assessmentPending").flag }
+    var canEditPendingAnswer: Bool {
+        guard state.episode?.phase == "awaiting", state.episode?.pendingOperation == "assess" else { return false }
+        // A streamed save receipt is authoritative even before the full presentation arrives.
+        if case .assessment(_, nil, _) = pending { return true }
+        return presentation.value("session").value("state").value("episode").value("assessmentPending").flag
+    }
 
     func refresh(duringRequest: Bool = false) async throws {
         guard !closed else { throw CancellationError() }
@@ -91,12 +98,17 @@ import SwiftUI
         try await applyPresentation(value, run: run)
     }
     private func applyPresentation(_ value: CloudJSON, run: UUID) async throws {
-        // Session-only changes do not require downloading the whole question bank
-        // again when the confirmed question can use the displayed material.
-        if value.value("question") != .null,
-           ((try? CloudRecallPresentation.state(value, library: library, sessionID: sessionID)) == nil ||
-            (try? CloudRecallPresentation.upcoming(value, library: library, sessionID: sessionID)) == nil),
-           let subjectID = UUID(uuidString: value.value("session").text("subjectID")) {
+        guard !closed, generation == run, value.value("session").value("version").int >= version else { return }
+        func decode() throws -> (RecallSessionState, [RecallSessionState]) {
+            sources.update(from: value, library: library)
+            return try (CloudRecallPresentation.state(value, library: library, sessionID: sessionID, sources: sources),
+                        CloudRecallPresentation.upcoming(value, library: library, sessionID: sessionID, sources: sources))
+        }
+        var (updated, previews): (RecallSessionState, [RecallSessionState])
+        do {
+            (updated, previews) = try decode()
+        } catch let failure as CloudFailure where failure.code == "MATERIAL_CHANGED" {
+            guard let subjectID = UUID(uuidString: value.value("session").text("subjectID")) else { throw failure }
             // An invalidation may supersede the shared material read. Retry the
             // read without treating cancellation of that cache task as grading failure.
             for attempt in 0..<3 {
@@ -106,11 +118,13 @@ import SwiftUI
                     guard !closed, generation == run, attempt < 2 else { throw CancellationError() }
                 }
             }
+            try Task.checkCancellation()
+            guard !closed, generation == run, value.value("session").value("version").int >= version else { return }
+            (updated, previews) = try decode()
         }
         try Task.checkCancellation()
         guard !closed, generation == run else { throw CancellationError() }
         guard value.value("session").value("version").int >= version else { return }
-        var updated = try CloudRecallPresentation.state(value, library: library, sessionID: sessionID)
         if formDirty, let previous = state.episode {
             guard updated.episode?.targetID == previous.targetID, updated.episode?.turns.count == previous.turns.count,
                   updated.episode?.question.designID == previous.question.designID,
@@ -120,11 +134,34 @@ import SwiftUI
                 return
             }
             updated.episode?.draft = previous.draft; updated.episode?.response = previous.response; updated.episode?.effort = previous.effort
+        } else if let previous = state.episode, let first = previous.turns.first,
+                  previous.targetID == updated.episode?.targetID, first.id == updated.episode?.turns.first?.id,
+                  previous.canAdjustReviewEffort, updated.episode?.canAdjustReviewEffort == true {
+            // Verified extras can arrive while the learner is choosing effort.
+            // That choice remains local until they advance.
+            updated.episode?.effort = previous.effort
         }
-        upcoming = try CloudRecallPresentation.upcoming(value, library: library, sessionID: sessionID)
+        upcoming = previews
         presentation = value; state = updated; isPresentingPreloadedQuestion = false
+        previewTask?.cancel(); previewTask = nil
+        if value.value("deferredUpcoming").flag, updated.episode?.phase == "feedback" {
+            preloadNext(run: run, expectedVersion: version)
+        }
         if isRequesting, case .explanation = pending { state.episode?.phase = "awaitingExplanation"; state.episode?.pendingOperation = "explain" }
         if !value.value("issue").text("message").isEmpty { error = value.value("issue").text("message") }
+    }
+    private func preloadNext(run: UUID, expectedVersion: Int) {
+        // A missing preview only means Next will wait for the confirmed advance.
+        // Never let an old read replace a newer session, draft or grade.
+        previewTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, !closed, generation == run else { return }
+            guard let result = try? await library.client.json(prefix + "/upcoming?version=\(expectedVersion)"),
+                  !Task.isCancelled, !closed, generation == run, version == expectedVersion,
+                  result.value("version").int == expectedVersion else { return }
+            var wire = presentation.object
+            wire["upcoming"] = result.value("upcoming")
+            upcoming = (try? CloudRecallPresentation.upcoming(.object(wire), library: library, sessionID: sessionID, sources: sources)) ?? []
+        }
     }
     func setDraft(_ value: String) {
         guard (!isRequesting || isPresentingPreloadedQuestion), !hasStaleInput, state.episode?.phase == "answer" else { return }
@@ -157,7 +194,7 @@ import SwiftUI
         if episode.turns.isEmpty {
             var turn = RecallTurn(id: UUID(), prompt: episode.question.prompt, kind: .initial, answer: "I don't know.", input: .text)
             turn.assessment = RecallAssessment(outcome: .incorrect, metCriterionIDs: [],
-                feedback: "Review the answer below, then practise it again later.", followUp: nil, followUpKind: nil, sourceConcern: nil)
+                feedback: "", followUp: nil, followUpKind: nil, sourceConcern: nil, usesAnswerKey: true)
             episode.turns = [turn]
         }
         episode.phase = "feedback"; episode.draft = ""; episode.response = nil
@@ -176,6 +213,8 @@ import SwiftUI
     }
     func close() {
         closed = true; generation = UUID(); task?.cancel(); task = nil; pending = nil; commandPath = nil
+        previewTask?.cancel(); previewTask = nil
+        sources = .init()
         state = .init(episode: nil); presentation = .null; upcoming = []; isPresentingPreloadedQuestion = false
         error = nil; isRequesting = false; formDirty = false; hasStaleInput = false
     }
@@ -230,8 +269,26 @@ import SwiftUI
         var fields = fields; fields["expectedVersion"] = .number(version)
         start(.command(path: path, fields: fields))
     }
+    private func assess(version: Int, dispute: String?, scope: String, submission: [String: CloudJSON]? = nil, run: UUID) async throws {
+        var fields: [String: CloudJSON] = ["expectedVersion": .number(version), "dispute": dispute.map { .string($0) } ?? .null, "disputeScope": .string(scope)]
+        if presentation.value("inlineAssessment").flag { fields["deferUpcoming"] = .bool(true) }
+        let result = try await library.mutate(prefix + "/assess", fields: fields, streaming: true, submission: submission) { [weak self] savedVersion in
+            guard let self, generation == run, !closed else { return }
+            formDirty = false
+            pending = .assessment(version: savedVersion, dispute: nil, scope: "initial")
+        }
+        guard generation == run, !closed else { throw CancellationError() }
+        // Once grading is confirmed only retry the read, never the provider call.
+        pending = .refresh; formDirty = false
+        if result.value("presentation") != .null {
+            try await applyPresentation(result.value("presentation"), run: run)
+            guard generation == run else { throw CancellationError() }
+            pending = nil; commandPath = nil
+        }
+    }
     private func start(_ operation: Pending) {
         guard !isRequesting, !closed, library.ready, library.isForeground else { return }
+        previewTask?.cancel(); previewTask = nil
         pending = operation; isRequesting = true; error = nil; usageLimited = false
         if case .command(let path, _) = operation { commandPath = path }
         else if case .refresh = operation { /* Keep the initiating action during a read retry. */ }
@@ -259,7 +316,12 @@ import SwiftUI
                     try Task.checkCancellation(); guard generation == run, !closed else { throw CancellationError() }
                     switch operation {
                     case .answer(let version, let answer, let value):
-                        let result = try await library.mutate(prefix + "/answer", fields: ["expectedVersion": .number(version), "answer": .string(answer), "inputValue": value])
+                        let submission: [String: CloudJSON] = ["expectedVersion": .number(version), "answer": .string(answer), "inputValue": value]
+                        if presentation.value("inlineAssessment").flag {
+                            try await assess(version: version + 1, dispute: nil, scope: "initial", submission: submission, run: run)
+                            continue
+                        }
+                        let result = try await library.mutate(prefix + "/answer", fields: submission)
                         guard generation == run else { return }
                         formDirty = false; pending = .assessment(version: result.value("version").int, dispute: nil, scope: "initial")
                         if result.value("presentation") != .null {
@@ -269,13 +331,7 @@ import SwiftUI
                             try await refresh(duringRequest: true)
                         }
                     case .assessment(let version, let dispute, let scope):
-                        let result = try await library.mutate(prefix + "/assess", fields: ["expectedVersion": .number(version), "dispute": dispute.map { .string($0) } ?? .null, "disputeScope": .string(scope)], streaming: true)
-                        guard generation == run else { return }; pending = .refresh; formDirty = false
-                        if result.value("presentation") != .null {
-                            // Keep read-only recovery if applying a confirmed result fails.
-                            try await applyPresentation(result.value("presentation"), run: run)
-                            guard generation == run else { return }; pending = nil; commandPath = nil
-                        }
+                        try await assess(version: version, dispute: dispute, scope: scope, run: run)
                     case .explanation(let version):
                         _ = try await library.mutate(prefix + "/explain", fields: ["expectedVersion": .number(version)], streaming: true)
                         guard generation == run else { return }; pending = .refresh
