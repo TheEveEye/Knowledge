@@ -59,6 +59,15 @@ export const imports = k.table("imports", {
   foreignKey({ columns: [t.userId, t.subjectId, t.sourceId], foreignColumns: [sources.userId, sources.subjectId, sources.id] }),
   foreignKey({ columns: [t.userId, t.subjectId, t.baseRevisionId], foreignColumns: [revisions.userId, revisions.subjectId, revisions.id] }),
   foreignKey({ columns: [t.userId, t.aiConnectionId], foreignColumns: [aiConnections.userId, aiConnections.id] }), index("imports_subject").on(t.userId, t.subjectId)]);
+// Accepted extraction output is immutable during processing. Mutable job
+// checkpoints carry only its batch index and digest, not a second full draft.
+export const importBatchResults = k.table("import_batch_results", {
+  userId: owner(), subjectId: uuid("subject_id").notNull(), importId: uuid("import_id").notNull(),
+  batchIndex: integer("batch_index").notNull(), signature: text("signature").notNull(),
+  data: jsonb("data").$type<JSONObject>().notNull(),
+}, t => [primaryKey({ name: "import_batch_results_pk", columns: [t.userId, t.subjectId, t.importId, t.batchIndex] }),
+  foreignKey({ name: "batch_result_import", columns: [t.userId, t.subjectId, t.importId], foreignColumns: [imports.userId, imports.subjectId, imports.id] }).onDelete("cascade"),
+  check("batch_result_index", sql`${t.batchIndex} >= 0`)]);
 export const jobs = k.table("processing_jobs", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), importId: uuid("import_id"), kind: text("kind").notNull(),
   status: text("status").default("queued").notNull(), version: integer("version").default(1).notNull(), input: jsonb("input").$type<JSONObject>().notNull(),
@@ -69,7 +78,14 @@ export const jobs = k.table("processing_jobs", {
   foreignKey({ columns: [t.userId, t.subjectId, t.importId], foreignColumns: [imports.userId, imports.subjectId, imports.id] }).onDelete("cascade"),
   foreignKey({ columns: [t.userId, t.aiConnectionId], foreignColumns: [aiConnections.userId, aiConnections.id] }), index("jobs_claim").on(t.status, t.availableAt), index("jobs_subject").on(t.userId, t.subjectId),
   check("job_status", sql`${t.status} IN ('queued','running','paused','blocked','failed','completed','cancelled')`),
-  check("job_kind", sql`${t.kind} IN ('extract','import','prepareRecall','prepareCommit','prepareUndo')`)]);
+  check("job_kind", sql`${t.kind} IN ('extract','import','prepareRecall','prepareCommit','prepareUndo','prepareObjectives')`)]);
+export const objectiveGroups = k.table("objective_groups", {
+  userId: owner(), subjectId: uuid("subject_id").notNull(), conceptId: uuid("concept_id").notNull(),
+  signature: text("signature").notNull(), status: text("status").notNull(),
+  data: jsonb("data").$type<JSONObject>().default({}).notNull(), updatedAt: date("updated_at"),
+}, t => [primaryKey({ columns: [t.userId, t.subjectId, t.conceptId] }),
+  foreignKey({ name: "objective_group_concept", columns: [t.userId, t.subjectId, t.conceptId], foreignColumns: [entities.userId, entities.subjectId, entities.id] }).onDelete("cascade"),
+  check("objective_group_status", sql`${t.status} IN ('ready','needsReview','stale','empty')`)]);
 export const pendingDecisions = k.table("pending_library_decisions", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), importId: uuid("import_id"),
   version: integer("version").default(1).notNull(), state: jsonb("state").$type<JSONObject>().notNull(),
