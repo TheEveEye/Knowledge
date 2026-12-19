@@ -6,6 +6,7 @@ struct CloudDailyStudyView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var starting: CloudSubject?
+    private let cardSpacing: CGFloat = 12
 
     private func recommendation(_ counts: [CloudDailyStudy.Count]) -> CloudSubject? {
         let active = Set(study.sessions.filter { $0.topicID == nil }.map(\.subjectID))
@@ -19,32 +20,55 @@ struct CloudDailyStudyView: View {
         let due = counts.reduce(0) { $0 + $1.due }
         let fresh = counts.reduce(0) { $0 + $1.new }
         if !counts.isEmpty || !study.sessions.isEmpty {
+            let suggestedSubject = starting ?? recommendation(counts)
             Section("Today") {
-                VStack(alignment: .leading, spacing: 16) {
-                    if due + fresh > 0 {
-                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                        layout {
-                            metric(due, "Due for review", "clock", .orange)
-                            metric(fresh, "New items", "sparkles", .blue)
-                        }
-                    } else {
+                if due + fresh > 0 {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: cardSpacing))
+                        : AnyLayout(HStackLayout(spacing: cardSpacing))
+                    layout {
+                        metric(due, "Due for review")
+                        metric(fresh, "New items")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
                         Label("No reviews due", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.secondary, .green)
                         if let next = study.nextChangeAt.flatMap(CloudDates.date) {
                             Text("Next review \(next, style: .relative) from now").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    if let subject = starting ?? recommendation(counts) {
-                        Button { start(subject) } label: {
-                            HStack {
-                                if starting != nil { ProgressView() } else { Image(systemName: "play.fill") }
-                                Text(starting == nil ? "Start studying · \(subject.name)" : "Starting · \(subject.name)")
-                            }.frame(maxWidth: .infinity)
+                }
+            }
+            .listSectionMargins(.bottom, suggestedSubject == nil ? nil : 0)
+            if let subject = suggestedSubject {
+                Section {
+                    Button { start(subject) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(starting == nil ? "Start studying" : "Starting…")
+                                    .bold()
+                                    .foregroundStyle(.tint)
+                                Text(subject.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } icon: {
+                            if starting != nil {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "brain.head.profile")
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(starting != nil)
                     }
-                }.padding(.vertical, 6)
+                    .disabled(starting != nil)
+                }
+                .listSectionMargins(.top, cardSpacing)
             }
         }
         if !study.sessions.isEmpty {
@@ -67,12 +91,15 @@ struct CloudDailyStudyView: View {
         }
     }
 
-    private func metric(_ value: Int, _ title: LocalizedStringKey, _ symbol: String, _ color: Color) -> some View {
+    private func metric(_ value: Int, _ title: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value, format: .number).font(.largeTitle.bold()).monospacedDigit()
-            Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(color) }
-                .font(.subheadline).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
     }
 
     private func start(_ subject: CloudSubject) {
