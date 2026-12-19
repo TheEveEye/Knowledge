@@ -41,7 +41,26 @@ private nonisolated struct CloudSubjectSnapshotResponse: Decodable, Sendable {
     let recall: CloudJSON
 }
 
+nonisolated struct CloudDailyStudy: Decodable, Sendable {
+    struct Count: Decodable, Sendable {
+        let subjectID: UUID
+        let due, new, availableDue, availableNew: Int
+    }
+    struct Session: Decodable, Identifiable, Hashable, Sendable {
+        let id: String
+        let subjectID: UUID
+        let topicID: UUID?
+        let topicName: String?
+        let voice: Bool
+        let remaining: Int
+    }
+    let subjects: [Count]
+    let sessions: [Session]
+    let nextChangeAt: String?
+}
+
 nonisolated struct CloudLibraryBootstrap: Decodable, Sendable {
+    let study: CloudDailyStudy?
     let subjects: [CloudSubject]
     let drafts: [CloudJSON]
     let preferences: CloudJSON

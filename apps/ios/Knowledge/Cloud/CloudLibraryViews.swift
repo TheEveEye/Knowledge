@@ -90,6 +90,7 @@ struct CloudLibraryView: View {
     @State private var chatExpanded = false
     private enum Selection: Hashable { case subject(UUID), importJob(UUID, subjectID: UUID) }
     @State private var selection: Selection?
+    @State private var pendingSession: CloudDailyStudy.Session?
     private var selectedSubjectID: UUID? {
         switch selection { case .subject(let id), .importJob(_, let id): id; case nil: nil }
     }
@@ -100,13 +101,33 @@ struct CloudLibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
+                if let study = library.study, !library.subjects.isEmpty {
+                    CloudDailyStudyView(study: study) { session in
+                        pendingSession = session
+                        selection = .subject(session.subjectID)
+                    }
+                }
                 Section("Subjects") {
                     if library.subjects.isEmpty {
                         ContentUnavailableView("Build your knowledge", systemImage: "books.vertical",
                             description: Text("Create a subject, then import notes to turn them into concepts and connections."))
                         Button("Create a subject", systemImage: "plus") { newSubject = true }
                     }
-                    ForEach(library.subjects) { subject in NavigationLink(value: Selection.subject(subject.id)) { Label(subject.name, systemImage: "book.closed") } }
+                    ForEach(library.subjects) { subject in
+                        NavigationLink(value: Selection.subject(subject.id)) {
+                            LabeledContent {
+                                if let count = library.study?.subjects.first(where: { $0.subjectID == subject.id }) {
+                                    Group {
+                                        if count.due > 0 && count.new > 0 { Text("\(count.due) due · \(count.new) new") }
+                                        else if count.due > 0 { Text("\(count.due) due") }
+                                        else if count.new > 0 { Text("\(count.new) new") }
+                                        else { Text("Up to date") }
+                                    }
+                                    .foregroundStyle(.secondary)
+                                }
+                            } label: { Label(subject.name, systemImage: "book.closed") }
+                        }
+                    }
                 }
                 if !library.allDrafts.isEmpty {
                     Section("Draft imports") {
@@ -122,6 +143,18 @@ struct CloudLibraryView: View {
                 }
             }
             .navigationTitle("Knowledge")
+            .refreshable {
+                do { try await library.refresh(forceSubject: false) }
+                catch is CancellationError { }
+                catch { library.message = error.localizedDescription }
+            }
+            .task(id: library.study?.nextChangeAt) {
+                guard let next = library.study?.nextChangeAt.flatMap(CloudDates.date) else { return }
+                do {
+                    try await Task.sleep(for: .seconds(max(2, next.timeIntervalSinceNow + 1)))
+                    library.scheduleRefresh()
+                } catch { }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Account", systemImage: "person.crop.circle") { account = true } }
                 ToolbarItem(placement: .primaryAction) { Button("New subject", systemImage: "plus") { newSubject = true } }
@@ -130,7 +163,7 @@ struct CloudLibraryView: View {
             Group {
                 switch selection {
                 case .subject(let id):
-                    if library.activeSubjectID == id, library.loadedSubjectID == id, let subject = library.subjects.first(where: { $0.id == id }) { CloudSubjectView(subject: subject, search: $search) }
+                    if library.activeSubjectID == id, library.loadedSubjectID == id, let subject = library.subjects.first(where: { $0.id == id }) { CloudSubjectView(subject: subject, search: $search, pendingSession: $pendingSession) }
                     else { ProgressView("Loading subject…").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 case .importJob(let id, let subjectID):
                     if library.activeSubjectID == subjectID { NavigationStack { CloudImportReviewView(importID: id.uuidString.lowercased()) } }
@@ -166,6 +199,7 @@ struct CloudLibraryView: View {
             }
         }
         .onChange(of: selection) {
+            if pendingSession?.subjectID != selectedSubjectID { pendingSession = nil }
             chatExpanded = false; search = ""
             if case .importJob = selection {
                 if library.activeSubjectID != selectedSubjectID { library.select(selectedSubjectID, loadSnapshot: false) }
@@ -187,6 +221,7 @@ struct CloudSubjectView: View {
 
     let subject: CloudSubject
     @Binding var search: String
+    @Binding var pendingSession: CloudDailyStudy.Session?
     @Environment(CloudLibraryStore.self) private var library
     @State private var importing = false
     @State private var settings = false
@@ -293,6 +328,15 @@ struct CloudSubjectView: View {
             .navigationDestination(for: ImportDestination.self) { destination in
                 CloudImportReviewView(importID: destination.id)
             }
+            .navigationDestination(for: CloudDailyStudy.Session.self) { session in
+                if session.voice { CloudRecallVoiceScreen(sessionID: session.id) }
+                else { CloudRecallSessionScreen(sessionID: session.id) }
+            }
+        }
+        .onChange(of: pendingSession, initial: true) { _, session in
+            guard let session, session.subjectID == subject.id else { return }
+            path = NavigationPath([session])
+            pendingSession = nil
         }
         .onAppear {
             expandedTopics = Set((UserDefaults.standard.string(forKey: expansionKey) ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) })

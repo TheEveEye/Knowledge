@@ -8,6 +8,7 @@ import Observation
     private(set) var hasLoaded = false
     private(set) var isConnecting = false
     private(set) var subjects: [CloudSubject] = []
+    private(set) var study: CloudDailyStudy?
     private(set) var entries: [CloudEntity] = []
     private(set) var sources: [CloudJSON] = []
     private(set) var drafts: [CloudJSON] = []
@@ -186,6 +187,7 @@ import Observation
         recallControllers = [:]
         importEditors = [:]
         chatSessions = [:]
+        study = nil
         subjects = []; entries = []; sources = []; drafts = []; allDrafts = []; jobs = []; decisions = []; connections = []; models = []; preferences = .null; recall = .null; operationIDs = [:]; hasLoaded = false; state = .closed
         do { try FileManager.default.removeItem(at: folder) }
         catch { message = "The account cache could not be fully removed." }
@@ -279,6 +281,7 @@ import Observation
             invalidateSubjectSnapshots(id); subjectSnapshots[id] = nil; snapshotReviewIDs[id] = nil; recallMaterials[id] = nil; questionMaterialIDs.remove(id)
         }
         subjects = all.sorted { $0.createdAt < $1.createdAt }
+        study = bootstrap.study
         allDrafts = allDraftValues.sorted { $0.text("updatedAt") > $1.text("updatedAt") }
         preferences = prefs; connections = configuration.value("items").array
         selfHostedEnabled = configuration.value("selfHostedEnabled").flag; apiEnabled = configuration.value("apiEnabled").flag

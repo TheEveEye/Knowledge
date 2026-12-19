@@ -28,6 +28,8 @@ Sign-out cancels URLSession requests and event streams, clears displayed account
 
 ## Native flows
 
+The library's Today section uses the optional `study` summary in `GET /api/v1/library`. Counts include ready items due now and new items, including those held by unfinished sessions. The server applies exposure cooldowns and returns the next availability time. Start studying opens one text session in the subject with the most unreserved due items, breaking ties by available new items. Subjects with a whole-subject session already open are skipped. Continue studying resumes text or voice sessions, including topic sessions. Remaining items count learning targets, since one question can cover several targets. Older servers omit the summary and the app retains its subject list.
+
 The cloud client reuses the native account sheet, floating subject/import chat, study cards, topic hierarchy, evidence sheets, file preview, import fields, and Recall session presentation. Account-scoped adapters in `Knowledge/Cloud` issue asynchronous server commands; shared presentation views do not execute device-owned import, assessment, or scheduling work. Draft text stays separate from confirmed data, and conflicts retain input for explicit review.
 
 The library uses a navigation split view with subjects, topics, concepts, facts, connections, evidence, source reading, history, and subject settings. Wording and placement changes are versioned server commands. Manual wording is protected from later import proposals. Import and undo conflicts present explicit current/proposed choices.
