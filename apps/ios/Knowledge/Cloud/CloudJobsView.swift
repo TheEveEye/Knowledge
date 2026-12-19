@@ -102,7 +102,7 @@ struct CloudJobRow: View {
                 }
             }
 
-            if !job.text("error").isEmpty {
+            if !isFinished, !job.text("error").isEmpty {
                 InlineErrorMessage(message: job.text("error"))
                     .fixedSize(horizontal: false, vertical: true)
             }

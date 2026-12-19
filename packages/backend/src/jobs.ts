@@ -60,7 +60,7 @@ export class JobQueue {
   async complete(job: ClaimedJob, work: (tx: Transaction) => Promise<void>) {
     await this.fenced(job, async (tx, current) => {
       await work(tx);
-      await tx.update(jobs).set({ status: "completed", leaseId: null, leaseExpiresAt: null, updatedAt: new Date(), version: current.version + 1 }).where(eq(jobs.id, job.id));
+      await tx.update(jobs).set({ status: "completed", error: null, leaseId: null, leaseExpiresAt: null, updatedAt: new Date(), version: current.version + 1 }).where(eq(jobs.id, job.id));
       await invalidate(tx, job.userId, "jobs", job.subjectId, current.version + 1);
     });
   }
