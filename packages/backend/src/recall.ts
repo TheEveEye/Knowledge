@@ -8,7 +8,7 @@ import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, heartbeatOperation, invalidate, jsonArray, jsonObject, mutation, ownedSubject, releaseOperation, requireValue, reserveOperation, stringValue } from "./core.js";
 import { snapshot } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
-import { entities, jobs, learningEvents, recallMaterials, recallSessions, recallTargets, passages } from "./schema.js";
+import { entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages } from "./schema.js";
 import { asJSON, selectionSchema, structured } from "./structured.js";
 import { designBankSchema, extraDecisionSchema, judgmentSchema, keyed, learningPlanSchema, questionSchema, verificationSchema, voiceJudgmentSchema, type Question } from "./recall-contracts.js";
 import { policies } from "./policies.js";
@@ -32,7 +32,10 @@ function extraEvidence(value: JSONValue | undefined, candidate: ExtraCandidate, 
     return part.status === "met" && part.completionTurn === 0 && part.missingMeaning === null && quotes.length > 0 && quotes.length <= 3 && quotes.every(q => typeof q === "string" && q.trim().length > 0 && q.length <= 400 && answer.includes(q));
   });
 }
-const sessionDTO = (s: Pick<Session, "id" | "subjectId" | "version" | "finished" | "state" | "updatedAt">): RecallSession => ({ id: s.id, subjectID: s.subjectId, version: s.version, finished: s.finished, state: s.state, updatedAt: s.updatedAt.toISOString() });
+const sessionDTO = (s: Pick<Session, "id" | "subjectId" | "version" | "finished" | "state" | "updatedAt">): RecallSession => {
+  const { textOperationID: _internal, ...state } = s.state;
+  return { id: s.id, subjectID: s.subjectId, version: s.version, finished: s.finished, state, updatedAt: s.updatedAt.toISOString() };
+};
 function card(memory: JSONObject | null, now: Date): CardInput { return memory ? { ...memory, due: new Date(stringValue(memory.due)), ...(memory.last_review ? { last_review: new Date(stringValue(memory.last_review)) } : {}) } as unknown as CardInput : createEmptyCard(now); }
 function verifiedQuestions(target: Target): Question[] { return jsonArray(target.data.questions).map(q => jsonObject(q) as unknown as Question).filter(q => q.verified); }
 function normalizedAnswer(answer: string) { return answer.trim().replace(/[?？]+$/u, "").trim(); }
@@ -658,6 +661,31 @@ export class RecallService {
       await invalidate(tx, userId, "recall", session.subjectId, version + 1); return { version: version + 1 };
     });
   }
+  // Text answer and assessment requests lock the session row briefly. The operation lease,
+  // not a database transaction, spans the provider call. Released or expired
+  // leases leave an inert pointer that can be replaced by the next request.
+  private async checkTextOperation(tx: Transaction, session: Session, startingID: string) {
+    const previous = stringValue(session.state.textOperationID);
+    if (!previous || previous === startingID) return;
+    const [active] = await tx.select({ id: operations.id }).from(operations).where(and(
+      eq(operations.userId, session.userId), eq(operations.id, previous), eq(operations.subjectId, session.subjectId),
+      isNull(operations.response), gt(operations.leaseExpiresAt, sql`clock_timestamp()`)));
+    if (active) throw new DomainError("RECALL_AI_BUSY", "A request is already in progress for this session. Wait for it to finish before trying again.", 409);
+  }
+  private async beginTextOperation(userId: string, id: string, version: number, operationID: string, leaseID: string) {
+    await this.db.transaction(async tx => {
+      const session = requireValue((await tx.select().from(recallSessions).where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id))).for("update"))[0]);
+      expected(session.version, version);
+      if (session.finished) throw new DomainError("INVALID_SESSION", "This session is finished.", 409);
+      await this.checkTextOperation(tx, session, operationID);
+      const [lease] = await tx.select({ id: operations.id }).from(operations).where(and(
+        eq(operations.userId, userId), eq(operations.id, operationID), eq(operations.leaseId, leaseID),
+        gt(operations.leaseExpiresAt, sql`clock_timestamp()`)));
+      if (!lease) throw new DomainError("OPERATION_LEASE_LOST", "Operation ownership changed. Your answer was kept.", 409);
+      await tx.update(recallSessions).set({ state: { ...session.state, textOperationID: operationID } })
+        .where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id)));
+    });
+  }
   async editPendingAnswer(userId: string, id: string, operationID: string, version: number) {
     return mutation(this.db, userId, operationID, { action: "editPendingAnswer", id, version }, async tx => {
       const initial = await this.session(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
@@ -728,6 +756,7 @@ export class RecallService {
       void heartbeatOperation(this.db, userId, operationID, leaseID).then(async () => { const current = await this.session(userId, id); if (current.finished || current.version !== version) controller.abort(); }).catch(() => controller.abort()).finally(() => { beating = false; });
     }, 10_000);
     try {
+      if (initial.state.mode !== "voice") await this.beginTextOperation(userId, id, version, operationID, leaseID);
       expected(initial.version, version); await this.current(this.db, initial);
       const episode = jsonObject(initial.state.episode), question = episode.question as unknown as Question;
       if (!jsonArray(episode.assessments).length || episode.assessmentPending) throw new DomainError("ASSESSMENT_PENDING", "Complete the assessment before requesting an explanation.", 409);
@@ -835,7 +864,10 @@ export class RecallService {
     if (reserved.completed) return reserved.completed;
     const leaseID = requireValue(reserved.leaseID), controller = new AbortController(); let beating = false;
     const heartbeat = setInterval(() => { if (beating) return; beating = true; void heartbeatOperation(this.db, userId, operationID, leaseID).then(async () => { const current = await this.session(userId, id); if (current.finished || current.version !== version) controller.abort(); }).catch(() => controller.abort()).finally(() => { beating = false; }); }, 15_000);
-    try { return await this.assessReserved(userId, id, operationID, version, AbortSignal.any([signal, controller.signal]), dispute, disputeScope, leaseID); }
+    try {
+      if (initial.state.mode !== "voice") await this.beginTextOperation(userId, id, version, operationID, leaseID);
+      return await this.assessReserved(userId, id, operationID, version, AbortSignal.any([signal, controller.signal]), dispute, disputeScope, leaseID);
+    }
     finally { clearInterval(heartbeat); await releaseOperation(this.db, userId, operationID, leaseID); }
   }
   async gradeVoiceAnswer(userId: string, id: string, operationID: string, version: number, signal: AbortSignal, proposal?: unknown) {
@@ -1139,6 +1171,14 @@ export class RecallService {
     return mutation(this.db, userId, operationID, { action: "recallUndo", id, version }, async tx => {
       const session = await this.session(userId, id); await ownedSubject(tx, userId, session.subjectId, true);
       const latest = requireValue((await tx.select().from(recallSessions).where(and(eq(recallSessions.id, id), eq(recallSessions.userId, userId))).for("update"))[0]); expected(latest.version, version);
+      // Manual Finish can retain an answer. Undo would overwrite that episode
+      // with the previous review. Normal queue exhaustion leaves episode null.
+      if (latest.finished && latest.state.mode !== "voice") {
+        const current = jsonObject(latest.state.episode ?? {});
+        if (current.assessmentPending || jsonArray(current.turns).length || current.draft != null) {
+          throw new DomainError("UNDO_UNAVAILABLE", "Undo would replace a saved answer in this finished session.", 409);
+        }
+      }
       const eventID = stringValue(latest.state.lastEventID), event = requireValue((await tx.select().from(learningEvents).where(and(eq(learningEvents.userId, userId), eq(learningEvents.id, eventID))))[0]);
       const undone = await tx.select().from(learningEvents).where(and(eq(learningEvents.userId, userId), eq(learningEvents.relatedEventId, eventID), eq(learningEvents.kind, "undo")));
       if (undone.length) throw new DomainError("UNDO_UNAVAILABLE", "This result was already undone.", 409);
