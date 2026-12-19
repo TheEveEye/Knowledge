@@ -9,7 +9,7 @@ import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, heartbeatOperation, invalidate, jsonArray, jsonObject, mutation, ownedSubject, releaseOperation, requireValue, reserveOperation, stringValue } from "./core.js";
 import { snapshot } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
-import { entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages, subjects } from "./schema.js";
+import { aiConnections, entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages, subjects } from "./schema.js";
 import type { DailyStudy } from "@knowledge/contracts";
 import { asJSON, selectionSchema, structured } from "./structured.js";
 import { designBankSchema, extraDecisionSchema, initialJudgmentSchema, judgmentSchema, keyed, learningPlanSchema, questionSchema, verificationSchema, voiceJudgmentSchema, type Question } from "./recall-contracts.js";
@@ -753,7 +753,7 @@ export class RecallService {
   // Text answer and assessment requests lock the session row briefly. The operation lease,
   // not a database transaction, spans the provider call. Released or expired
   // leases leave an inert pointer that can be replaced by the next request.
-  private async checkTextOperation(tx: Transaction, session: Session, startingID: string) {
+  private async checkTextOperation(tx: Transaction, session: Session, startingID?: string) {
     const previous = stringValue(session.state.textOperationID);
     if (!previous || previous === startingID) return;
     const [active] = await tx.select({ id: operations.id }).from(operations).where(and(
@@ -773,6 +773,24 @@ export class RecallService {
       if (!lease) throw new DomainError("OPERATION_LEASE_LOST", "Operation ownership changed. Your answer was kept.", 409);
       await tx.update(recallSessions).set({ state: { ...session.state, textOperationID: operationID } })
         .where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id)));
+    });
+  }
+  async useChatGPT(userId: string, id: string, operationID: string, version: number, connectionID: string) {
+    return mutation(this.db, userId, operationID, { action: "recallUseChatGPT", id, version, connectionID }, async tx => {
+      if (process.env.CHATGPT_SELF_HOSTED_ENABLED !== "true") throw new DomainError("CHATGPT_DISABLED", "ChatGPT access is disabled for this deployment.", 403);
+      const connection = requireValue((await tx.select({ status: aiConnections.status }).from(aiConnections)
+        .where(and(eq(aiConnections.userId, userId), eq(aiConnections.id, connectionID))).for("share"))[0]);
+      if (connection.status !== "active") throw new DomainError("AI_DISCONNECTED", "This ChatGPT connection was disconnected.", 403);
+      const session = requireValue((await tx.select().from(recallSessions).where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id))).for("update"))[0]);
+      expected(session.version, version);
+      if (session.finished || session.state.mode === "voice") throw new DomainError("INVALID_SESSION", "Choose an open text session.", 409);
+      await this.checkTextOperation(tx, session);
+      const selection = { ...selectionSchema.parse(session.state.selection), funding: "chatgpt", connectionID };
+      // Changing funding never grades, resubmits or removes a saved turn.
+      await tx.update(recallSessions).set({ state: { ...session.state, selection: asJSON(selection) }, version: version + 1, updatedAt: new Date() })
+        .where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id)));
+      await invalidate(tx, userId, "recallSessions", session.subjectId, version + 1);
+      return { version: version + 1 };
     });
   }
   async editPendingAnswer(userId: string, id: string, operationID: string, version: number) {

@@ -92,7 +92,7 @@ export interface DailyStudy {
 export interface LibraryBootstrap {
   study: DailyStudy;
   subjects: Subject[]; drafts: ImportDraftSummary[]; preferences: AccountPreferences;
-  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean };
+  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean; recallChatGPTSwitchV1?: boolean };
 }
 /** Navigation includes a draft body only for the import currently under review. */
 export interface SubjectImport extends Omit<ImportDraft, "draft"> { draft: JSONObject | null }

@@ -87,7 +87,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         recall.dailyStudy(owner),
       ]);
       return { subjects, drafts, study, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
-        configuration: { items: connections, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
+        configuration: { items: connections, recallChatGPTSwitchV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
       const owner = userID(r), id = parseID(r, "subjectID");
@@ -243,6 +243,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       try { emit("completed", await explain()); }
       catch (error) { emit("failed", { code: error instanceof DomainError ? error.code : "EXPLANATION_FAILED", message: error instanceof DomainError ? error.message : "The explanation was interrupted. Retry to continue." }); }
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
+    });
+    app.post("/recall/sessions/:sessionID/chatgpt", r => {
+      const b = mutationSchema.extend({ connectionID: uuid }).parse(r.body);
+      return recall.useChatGPT(userID(r), parseID(r, "sessionID"), b.operationID, b.expectedVersion, b.connectionID);
     });
     app.post("/recall/sessions/:sessionID/assess", async (r, reply) => {
       const b = mutationSchema.extend({
