@@ -20,7 +20,7 @@ final class ChatGPTAPIClient {
     }
 
     func exchange(_ authorization: OAuthAuthorization) async throws -> ChatGPTCredentials {
-        guard validClientID(authorization.clientID), !authorization.code.isEmpty,
+        guard ChatGPTConfiguration.validClientID(authorization.clientID), !authorization.code.isEmpty,
               !authorization.verifier.isEmpty else { throw AuthenticationError.incompleteRegistration }
         let data = try await postForm(to: discovery().tokenEndpoint, fields: [
             "grant_type": "authorization_code",
@@ -34,7 +34,7 @@ final class ChatGPTAPIClient {
     }
 
     func verifyIdentity(idToken: String, clientID: String, nonce: String?) async throws -> ChatGPTIdentity {
-        guard validClientID(clientID), idToken.utf8.count <= 65_536,
+        guard ChatGPTConfiguration.validClientID(clientID), idToken.utf8.count <= 65_536,
               let header = try? tokenHeader(idToken), header.alg == "RS256",
               header.crit?.isEmpty != false, header.b64 != false,
               let kid = header.kid, !kid.isEmpty else { throw AuthenticationError.invalidIdentity }
@@ -177,10 +177,6 @@ final class ChatGPTAPIClient {
     private func trustedEndpoint(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "auth.openai.com" && (url.port == nil || url.port == 443) &&
         url.user == nil && url.password == nil && url.fragment == nil
-    }
-
-    private func validClientID(_ value: String) -> Bool {
-        value != "dynamic_agent_client" && value.range(of: "^[a-zA-Z0-9_-]{1,200}$", options: .regularExpression) != nil
     }
 
     private func formComponent(_ string: String) -> String {

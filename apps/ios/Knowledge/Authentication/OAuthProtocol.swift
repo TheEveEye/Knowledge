@@ -7,11 +7,9 @@ nonisolated struct OAuthAttempt: Sendable {
     let nonce: String
     let verifier: String
     let bridgeID: String
-    let existingClientID: String?
 
-    static func make(existingClientID: String?) throws -> Self {
-        try Self(state: randomValue(), nonce: randomValue(), verifier: randomValue(),
-                 bridgeID: randomValue(), existingClientID: existingClientID)
+    static func make() throws -> Self {
+        try Self(state: randomValue(), nonce: randomValue(), verifier: randomValue(), bridgeID: randomValue())
     }
 
     private static func randomValue() throws -> String {
@@ -49,8 +47,8 @@ nonisolated enum OAuthProtocol {
               components.scheme == "https", components.host == "auth.openai.com",
               components.user == nil, components.password == nil, components.fragment == nil,
               components.query == nil else { throw AuthenticationError.invalidResponse }
-        var items = [
-            URLQueryItem(name: "client_id", value: attempt.existingClientID ?? "dynamic_agent_client"),
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: "dynamic_agent_client"),
             URLQueryItem(name: "ext_agent_host_id", value: request.hostID),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "redirect_uri", value: redirectURI.absoluteString),
@@ -59,20 +57,9 @@ nonisolated enum OAuthProtocol {
             URLQueryItem(name: "state", value: attempt.state),
             URLQueryItem(name: "nonce", value: attempt.nonce),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "code_challenge", value: challenge(for: attempt.verifier))
+            URLQueryItem(name: "code_challenge", value: challenge(for: attempt.verifier)),
+            URLQueryItem(name: "agent_name_hint", value: "Knowledge")
         ]
-        if attempt.existingClientID == nil {
-            items.append(URLQueryItem(name: "agent_name_hint", value: "Knowledge"))
-        } else if let account = request.account {
-            if let idToken = account.credentials?.idToken {
-                items.append(URLQueryItem(name: "id_token_hint", value: idToken))
-            }
-            if let email = account.identity.email {
-                items.append(URLQueryItem(name: "login_hint", value: email))
-            }
-        }
-        if request.requestConsent { items.append(URLQueryItem(name: "prompt", value: "consent")) }
-        components.queryItems = items
         guard let url = components.url else { throw AuthenticationError.invalidResponse }
         return url
     }
@@ -92,17 +79,8 @@ nonisolated enum OAuthProtocol {
         guard query["error"] == nil, let code = query["code"], !code.isEmpty else {
             throw AuthenticationError.invalidCallback
         }
-        let clientID: String
-        if let existing = attempt.existingClientID {
-            guard query["client_id"] == nil || query["client_id"] == existing else {
-                throw AuthenticationError.invalidCallback
-            }
-            clientID = existing
-        } else {
-            guard let issued = query["client_id"], !issued.isEmpty, issued != "dynamic_agent_client" else {
-                throw AuthenticationError.incompleteRegistration
-            }
-            clientID = issued
+        guard let clientID = query["client_id"], ChatGPTConfiguration.validClientID(clientID) else {
+            throw AuthenticationError.incompleteRegistration
         }
         return .authorization(code: code, clientID: clientID)
     }

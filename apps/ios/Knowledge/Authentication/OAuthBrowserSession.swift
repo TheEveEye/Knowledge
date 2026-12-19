@@ -17,7 +17,7 @@ import SwiftUI
             return try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
                 do {
-                    let attempt = try OAuthAttempt.make(existingClientID: request.account?.clientID ?? request.registrationClientID)
+                    let attempt = try OAuthAttempt.make()
                     let listener = LoopbackCallbackListener(attempt: attempt)
                     self.listener = listener
                     listener.onFailure = { [weak self] error in self?.finish(.failure(error)) }

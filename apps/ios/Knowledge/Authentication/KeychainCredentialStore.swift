@@ -20,32 +20,17 @@ final class KeychainCredentialStore {
     }
 
     func saveAccount(_ account: StoredChatGPTAccount) throws {
-        guard validClientID(account.clientID) else { throw AuthenticationError.storage(errSecParam) }
+        guard ChatGPTConfiguration.validClientID(account.clientID) else { throw AuthenticationError.storage(errSecParam) }
         guard let data = try? JSONEncoder().encode(account) else { throw AuthenticationError.storage(errSecParam) }
         try write(data, account: accountPrefix + account.clientID)
     }
 
-    func setActiveAccountID(_ clientID: String?) throws { try writeClientID(clientID, account: "active-account") }
+    func clearLegacyActiveAccountID() throws { try remove("active-account") }
+    func clearLegacyRegistrationID() throws { try remove("pending-registration") }
 
-    func pendingRegistrationClientID() throws -> String? { try readClientID("pending-registration") }
-    func setPendingRegistrationClientID(_ clientID: String?) throws { try writeClientID(clientID, account: "pending-registration") }
-
-    private func readClientID(_ key: String) throws -> String? {
-        guard let data = try read(key) else { return nil }
-        guard let value = String(data: data, encoding: .utf8), validClientID(value) else {
-            throw AuthenticationError.storage(errSecDecode)
-        }
-        return value
-    }
-
-    private func writeClientID(_ clientID: String?, account: String) throws {
-        if let clientID {
-            guard validClientID(clientID) else { throw AuthenticationError.storage(errSecParam) }
-            try write(Data(clientID.utf8), account: account)
-        } else {
-            let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw AuthenticationError.storage(status) }
-        }
+    private func remove(_ account: String) throws {
+        let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw AuthenticationError.storage(status) }
     }
 
     private func read(_ account: String) throws -> Data? {
@@ -77,18 +62,13 @@ final class KeychainCredentialStore {
         guard status == errSecSuccess else { throw AuthenticationError.storage(status) }
     }
 
-    private func baseQuery(account: String? = nil) -> [String: Any] {
-        var query: [String: Any] = [
+    private func baseQuery(account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
             kSecUseDataProtectionKeychain as String: true
         ]
-        if let account { query[kSecAttrAccount as String] = account }
-        return query
-    }
-
-    private func validClientID(_ value: String) -> Bool {
-        value != "dynamic_agent_client" && value.range(of: "^[a-zA-Z0-9_-]{1,200}$", options: .regularExpression) != nil
     }
 }

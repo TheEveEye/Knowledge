@@ -170,7 +170,8 @@ struct CloudChatGPTAccountView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
             .task {
-                authentication.setWebAuthenticationSession(webSession); authentication.prepareCloudConnection(); settings.load(library)
+                authentication.setWebAuthenticationSession(webSession)
+                settings.load(library)
                 if active != nil || settings.funding == "api" {
                     do { try await settings.reloadModels(library) } catch { self.error = error.localizedDescription }
                 }
@@ -220,9 +221,7 @@ struct CloudChatGPTAccountView: View {
         Task {
             defer { connecting = false }
             if pendingConnection == nil {
-                authentication.prepareCloudConnection()
-                await authentication.signIn(startNewRegistration: true)
-                pendingConnection = authentication.activeAccount
+                pendingConnection = await authentication.signIn()
             }
             guard let connection = pendingConnection, let credentials = connection.credentials,
                   let access = credentials.accessToken, let refresh = credentials.refreshToken, let identity = credentials.idToken,

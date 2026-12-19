@@ -6,24 +6,26 @@ nonisolated enum ChatGPTConfiguration {
     static let scopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
     static let callbackScheme = "dev.kiwiapps.knowledge.auth"
     static let planScope = "chatgpt.tokens.use.direct"
+
+    static func validClientID(_ value: String) -> Bool {
+        value != "dynamic_agent_client" && value.range(of: "^[a-zA-Z0-9_-]{1,200}$", options: .regularExpression) != nil
+    }
 }
 
 nonisolated enum AuthenticationError: Error, LocalizedError, Equatable {
-    case canceled, timedOut, backgrounded, invalidCallback, incompleteRegistration
-    case invalidIdentity, invalidResponse, browserUnavailable, sessionExpired, storage(Int32)
+    case canceled, timedOut, invalidCallback, incompleteRegistration
+    case invalidIdentity, invalidResponse, browserUnavailable, storage(Int32)
     case oauth(String), http(Int, String?)
 
     var errorDescription: String? {
         switch self {
         case .canceled: "Sign-in was canceled."
         case .timedOut: "Sign-in timed out. Please try again."
-        case .backgrounded: "Sign-in was interrupted. Keep Knowledge open and try again."
         case .invalidCallback: "The sign-in response could not be verified. Please try again."
         case .incompleteRegistration: "ChatGPT did not finish registering this connection. Please try again."
         case .invalidIdentity: "The ChatGPT account could not be verified. Please sign in again."
         case .invalidResponse: "ChatGPT returned an incomplete response. Please try again."
         case .browserUnavailable: "The sign-in browser could not open. Please try again."
-        case .sessionExpired: "Your ChatGPT connection has expired. Please sign in again."
         case .storage: "Your connection could not be saved securely. Please try again."
         case .oauth("access_denied"): "Sign-in was not authorized. You can try again."
         case .oauth("invalid_client"): "This ChatGPT connection is no longer available."
@@ -65,9 +67,6 @@ nonisolated struct StoredChatGPTAccount: Codable, Sendable, Equatable, Identifia
 nonisolated struct OAuthBrowserRequest: Sendable {
     let authorizationEndpoint: URL
     let hostID: String
-    let account: StoredChatGPTAccount?
-    let requestConsent: Bool
-    var registrationClientID: String? = nil
 }
 
 nonisolated struct OAuthAuthorization: Sendable {
