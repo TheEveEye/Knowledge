@@ -186,7 +186,7 @@ struct CloudChatGPTAccountView: View {
             Group {
                 modelPicker("Importing", role: "import")
                 modelPicker("Chat", role: "chat")
-                modelPicker("Question generation", role: "preparation")
+                modelPicker("Questions and on-demand objectives", role: "preparation")
                 reasoningPicker("Generation reasoning", role: "preparation")
                 modelPicker("Recall assessment", role: "assessment")
                 reasoningPicker("Assessment reasoning", role: "assessment")

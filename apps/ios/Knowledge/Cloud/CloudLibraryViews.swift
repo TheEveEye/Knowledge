@@ -211,6 +211,9 @@ struct CloudSubjectView: View {
     private struct ImportDestination: Hashable {
         let id: String
     }
+    private struct MapDestination: Hashable {
+        let subjectID: UUID
+    }
 
     let subject: CloudSubject
     @Binding var search: String
@@ -231,7 +234,7 @@ struct CloudSubjectView: View {
         NavigationStack(path: $path) {
             List {
                 if !concepts.isEmpty {
-                    Section("Practice") {
+                    Section("Study") {
                         NavigationLink(value: RecallDestination(subjectID: subject.id, topicID: nil)) {
                             Label {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -247,6 +250,9 @@ struct CloudSubjectView: View {
                             } icon: {
                                 Image(systemName: "brain.head.profile").font(.title2).foregroundStyle(.orange)
                             }
+                        }
+                        NavigationLink(value: MapDestination(subjectID: subject.id)) {
+                            CloudConceptMapLabel()
                         }
                     }
                 }
@@ -321,6 +327,9 @@ struct CloudSubjectView: View {
             .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subject.id, name: subject.name).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
             .navigationDestination(for: RecallDestination.self) { destination in
                 CloudRecallView(subjectID: destination.subjectID, topicID: destination.topicID)
+            }
+            .navigationDestination(for: MapDestination.self) { destination in
+                CloudConceptMapView(subjectID: destination.subjectID)
             }
             .navigationDestination(for: ImportDestination.self) { destination in
                 CloudImportReviewView(importID: destination.id)
@@ -474,6 +483,15 @@ struct CloudEntryView: View {
         List {
             if saved.kind == "concept" {
                 ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases) { evidence = saved.evidencePresentation }
+                if !saved.isRetired {
+                    Section {
+                        NavigationLink {
+                            CloudConceptMapView(subjectID: saved.subjectID, initialConceptID: saved.id)
+                        } label: {
+                            Label("Concept map and objectives", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                    }
+                }
                 CloudConceptTopicSection(concept: saved)
                 CloudConceptRecallSection(concept: saved)
                 CloudSavedInterpretationsSection(concept: saved, evidence: $evidence)
