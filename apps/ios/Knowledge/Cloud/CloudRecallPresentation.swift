@@ -78,10 +78,11 @@ import Foundation
         case .matching: return .init(pairs: value.object.compactMap { key, value in value.string.map { .init(leftID: key, rightID: $0) } })
         }
     }
-    static func question(_ value: CloudJSON, targetID: String, library: CloudLibraryStore) throws -> RecallQuestion {
+    static func question(_ value: CloudJSON, targetID: String, library: CloudLibraryStore, bank: [CloudJSON]? = nil) throws -> RecallQuestion {
+        let rows = bank ?? library.recall.value("materials").array
         let keys = Array(Set(value.value("criteria").array.map { $0.text("unitKey") })).sorted()
-        let units = try Dictionary(uniqueKeysWithValues: keys.map { ($0, try material($0, library: library)) })
-        let root = try units[targetID] ?? material(targetID, library: library)
+        let units = try Dictionary(uniqueKeysWithValues: keys.map { ($0, try material($0, rows: rows, library: library)) })
+        let root = try units[targetID] ?? material(targetID, rows: rows, library: library)
         let criteria = value.value("criteria").array.map { RecallCriterion(id: $0.text("id"), point: $0.text("point")) }
         var question = RecallQuestion(prompt: value.text("prompt"), expectedAnswer: value.text("expectedAnswer"), criteria: criteria, material: root)
         question.designID = UUID(uuidString: value.text("id")); question.input = try input(value.value("input"))
@@ -95,8 +96,8 @@ import Foundation
         question.precisionNotes = value.value("precisionNotes").array.map { .init(id: $0.text("id"), text: $0.text("text")) }
         return question
     }
-    private static func material(_ id: String, library: CloudLibraryStore) throws -> RecallMaterialSnapshot {
-        guard let row = library.recall.value("materials").array.first(where: { $0.text("id").lowercased() == id.lowercased() }),
+    private static func material(_ id: String, rows: [CloudJSON], library: CloudLibraryStore) throws -> RecallMaterialSnapshot {
+        guard let row = rows.first(where: { $0.text("id").lowercased() == id.lowercased() }),
               let entity = library.entries.first(where: { $0.id.uuidString.lowercased() == row.text("entityID").lowercased() }),
               let conceptID = UUID(uuidString: entity.kind == "connection" ? entity.text("fromConceptID") : entity.text("conceptID")) else {
             throw CloudFailure(code: "MATERIAL_CHANGED", message: "This question's saved material is unavailable. Refresh the subject before continuing.")

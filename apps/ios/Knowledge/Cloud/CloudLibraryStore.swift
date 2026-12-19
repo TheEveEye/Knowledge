@@ -46,7 +46,8 @@ import Observation
     @ObservationIgnored private var importReview: (id: String, subjectID: UUID)?
     @ObservationIgnored private var materialReads: [UUID: (id: UUID, includeQuestions: Bool, task: Task<[CloudJSON], Error>)] = [:]
     @ObservationIgnored private var recallMaterials: [UUID: [CloudJSON]] = [:]
-    @ObservationIgnored private var materialEpochs: [UUID: UUID] = [:]
+    // Both local mutations and server events invalidate the question sheet's read.
+    private(set) var materialEpochs: [UUID: UUID] = [:]
     @ObservationIgnored private var questionMaterialIDs: Set<UUID> = []
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var bootstrapRead: (id: UUID, task: Task<CloudLibraryBootstrap, Error>)?
@@ -372,6 +373,14 @@ import Observation
         return try await task.value
     }
     /// Large question banks are fetched only once a Recall surface needs them.
+    func questionBank(for id: UUID) async throws -> [CloudJSON] {
+        guard activeSubjectID == id, loadedSubjectID == id else { throw CancellationError() }
+        try await loadRecallMaterials(for: id, includeQuestions: true)
+        try Task.checkCancellation()
+        guard activeSubjectID == id, loadedSubjectID == id,
+              questionMaterialIDs.contains(id), let bank = recallMaterials[id] else { throw CancellationError() }
+        return bank
+    }
     func loadRecallMaterials(for id: UUID, force: Bool = false, includeQuestions: Bool = false) async throws {
         if case .closed = state { throw CancellationError() }
         guard isForeground else { throw CancellationError() }
@@ -381,8 +390,7 @@ import Observation
             try Task.checkCancellation()
             return try await loadRecallMaterials(for: id, includeQuestions: true)
         }
-        let run = generation, token = UUID(), epoch = materialEpochs[id] ?? UUID()
-        materialEpochs[id] = epoch
+        let run = generation, token = UUID(), epoch = materialEpochs[id]
         let task: Task<[CloudJSON], Error>
         if let read = materialReads[id] { task = read.task }
         else {

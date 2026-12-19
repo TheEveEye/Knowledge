@@ -5,9 +5,36 @@ struct CloudRecallQuestionLibrary: View {
     var topicID: UUID? = nil
     var category: RecallOverviewCategory? = nil
     @Environment(CloudLibraryStore.self) private var library
+    var body: some View {
+        if library.activeSubjectID == subjectID, library.loadedSubjectID == subjectID {
+            QuestionBankContent(subjectID: subjectID, topicID: topicID, category: category)
+                .id(subjectID)
+                .id(ObjectIdentifier(library))
+        } else {
+            ProgressView("Loading questions…").cloudConnectionGate()
+        }
+    }
+}
+
+private struct QuestionBankContent: View {
+    let subjectID: UUID
+    let topicID: UUID?
+    let category: RecallOverviewCategory?
+    @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
+    private struct ReadID: Equatable {
+        let epoch: UUID?
+        let ready: Bool
+        let retry: Int
+    }
+    @State private var retry = 0
+    @State private var bank: [CloudJSON]?
+    @State private var expanded: [String: Set<String>] = [:]
     @State private var loading = true
     @State private var error: String?
+    private var readID: ReadID {
+        ReadID(epoch: library.materialEpochs[subjectID], ready: library.ready, retry: retry)
+    }
     private var conceptIDs: Set<String>? {
         guard let topicID else { return nil }
         var ids: Set<String> = [topicID.uuidString.lowercased()], changed = true
@@ -20,8 +47,9 @@ struct CloudRecallQuestionLibrary: View {
         return Set(library.entries.filter { $0.kind == "placement" && !$0.isRetired && ids.contains($0.text("topicID").lowercased()) }.map { $0.text("conceptID").lowercased() })
     }
     private var scoped: [CloudJSON] {
-        library.recall.value("materials").array.filter { material in
-            guard let conceptIDs else { return true }
+        guard let bank else { return [] }
+        guard let conceptIDs else { return bank }
+        return bank.filter { material in
             let snapshot = material.value("snapshot")
             return conceptIDs.contains(snapshot.text("conceptID").lowercased()) || snapshot.value("relatedConceptIDs").array.contains { conceptIDs.contains($0.string?.lowercased() ?? "") }
         }
@@ -38,10 +66,21 @@ struct CloudRecallQuestionLibrary: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error { Section { Text(error).foregroundStyle(.red) } }
-                ForEach(visible, id: \.cloudID) { material in CloudRecallQuestionBankRow(subjectID: subjectID, material: material, showConcept: category != nil) }
+                if let error {
+                    Section {
+                        Text(error).foregroundStyle(.red)
+                        Button { retry += 1 } label: {
+                            if loading { HStack { ProgressView(); Text("Loading questions…") } }
+                            else { Text("Retry") }
+                        }.disabled(loading)
+                    }
+                }
+                ForEach(visible, id: \.cloudID) { material in
+                    CloudRecallQuestionBankRow(subjectID: subjectID, material: material, bank: bank ?? [],
+                                               expanded: $expanded, showConcept: category != nil)
+                }
                 if category == nil {
-                    let other = scoped.filter { $0.text("status") != "ready" || !$0.value("bank").text("issue").isEmpty }
+                    let other = scoped.filter { $0.text("status") != "ready" || !$0.value("current").flag || $0.value("target") == .null || !$0.value("bank").text("issue").isEmpty }
                     if !other.isEmpty {
                         Section("Other saved material") {
                             materialGroup("Background information", items: other.filter { $0.text("status") == "context" })
@@ -50,18 +89,28 @@ struct CloudRecallQuestionLibrary: View {
                         }
                     }
                 }
-                if !loading, visible.isEmpty, let category { ContentUnavailableView("No \(category.title.lowercased())", systemImage: "list.bullet.rectangle", description: Text("There are no matching learning targets in this subject or topic.")) }
-                else if !loading, scoped.isEmpty { Text("Prepare Recall to create questions from your saved facts.").foregroundStyle(.secondary) }
+                if !loading, error == nil, bank != nil, visible.isEmpty {
+                    if let category { ContentUnavailableView("No \(category.title.lowercased())", systemImage: "list.bullet.rectangle", description: Text("There are no matching learning targets in this subject or topic.")) }
+                    else if scoped.isEmpty { Text("Prepare Recall to create questions from your saved facts.").foregroundStyle(.secondary) }
+                }
             }
-            .overlay { if loading, scoped.isEmpty { ProgressView("Loading questions…") } }
+            .overlay { if loading, error == nil, visible.isEmpty, category != nil || scoped.isEmpty { ProgressView("Loading questions…") } }
             .navigationTitle(category?.title ?? "Recall questions")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
-        .task(id: library.invalidationID(for: subjectID)) {
-            defer { loading = false }
-            do { try await library.loadRecallMaterials(for: subjectID, includeQuestions: true); error = nil }
-            catch is CancellationError { }
-            catch { self.error = error.localizedDescription }
+        .task(id: readID) { [request = readID] in
+            guard request.ready, request == readID, !Task.isCancelled else { return }
+            loading = true
+            do {
+                let result = try await library.questionBank(for: subjectID)
+                guard request == readID, !Task.isCancelled else { return }
+                bank = result
+                error = nil
+            } catch {
+                guard request == readID, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+            loading = false
         }
         .cloudConnectionGate()
     }
@@ -86,29 +135,31 @@ struct CloudRecallQuestionLibrary: View {
 private struct CloudRecallQuestionBankRow: View {
     let subjectID: UUID
     let material: CloudJSON
+    let bank: [CloudJSON]
+    @Binding var expanded: [String: Set<String>]
     var showConcept = false
     @Environment(CloudLibraryStore.self) private var library
-    @State private var expanded = false
     @State private var busy = false
     @State private var evidence: EvidencePresentation?
     @State private var error: String?
     @State private var pendingExposures: [String: Int] = [:]
-    private var current: CloudJSON { library.recall.value("materials").array.first { $0.text("id") == material.text("id") } ?? material }
-    private var questions: [CloudJSON] { current.value("bank").value("questions").array.filter { $0.value("verified").flag } }
-    private var target: CloudJSON { current.value("target") }
+    private var questions: [CloudJSON] { material.value("bank").value("questions").array.filter { $0.value("verified").flag } }
+    private var target: CloudJSON { material.value("target") }
     private var path: String { "/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/targets/\(target.text("id"))" }
     var body: some View {
         if let first = questions.first {
-            switch Result(catching: { try CloudRecallPresentation.question(first, targetID: material.text("id"), library: library) }) {
+            switch Result(catching: { try CloudRecallPresentation.question(first, targetID: material.text("id"), library: library, bank: bank) }) {
             case .success(let question):
-                DisclosureGroup(isExpanded: Binding(get: { expanded }, set: { value in
-                    if !value { expanded = false }
-                    else { run { try await expose(); withAnimation { expanded = true } } }
+                // A regenerated bank must record exposure before revealing new variants.
+                let variants = Set(questions.map(\.cloudID))
+                DisclosureGroup(isExpanded: Binding(get: { expanded[material.cloudID] == variants }, set: { value in
+                    if !value { expanded[material.cloudID] = nil }
+                    else { run { try await expose(); withAnimation { expanded[material.cloudID] = variants } } }
                 })) {
                     VStack(alignment: .leading, spacing: 8) {
                         answerDetails(question)
                         ForEach(questions.dropFirst(), id: \.cloudID) { value in
-                            if let variant = try? CloudRecallPresentation.question(value, targetID: material.text("id"), library: library) {
+                            if let variant = try? CloudRecallPresentation.question(value, targetID: material.text("id"), library: library, bank: bank) {
                                 Divider(); RecallText(source: variant.prompt).font(.subheadline.weight(.semibold)); answerDetails(variant)
                             }
                         }
@@ -133,13 +184,15 @@ private struct CloudRecallQuestionBankRow: View {
                         run { _ = try await library.mutate(path, method: "PATCH", fields: ["expectedVersion": target.value("version"), "excluded": .bool(!target.value("excluded").flag)]); try await library.refresh() }
                     }.tint(.orange)
                     Button("Regenerate", systemImage: "sparkles") {
-                        run { _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/prepare", fields: ["selection": library.selection(for: "preparation").json, "regenerateMaterialID": current.value("id")]); try await library.refresh() }
+                        run { _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/prepare", fields: ["selection": library.selection(for: "preparation").json, "regenerateMaterialID": material.value("id")]); try await library.refresh() }
                     }.tint(.indigo)
                 }
                 .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
                 .alert("Recall", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("OK", role: .cancel) { error = nil } } message: { Text(error ?? "") }
             case .failure(let error): Text(error.localizedDescription).foregroundStyle(.secondary)
             }
+        } else {
+            Text("No verified questions are available for this material.").foregroundStyle(.secondary)
         }
     }
     private func answerDetails(_ question: RecallQuestion) -> some View {
@@ -153,7 +206,7 @@ private struct CloudRecallQuestionBankRow: View {
         if pendingExposures.isEmpty {
             let ids = Set(questions.flatMap { $0.value("criteria").array.map { $0.text("unitKey") } })
             for id in ids {
-                guard let material = library.recall.value("materials").array.first(where: { $0.text("id") == id }) else { throw KnowledgeAccountError.invalidResponse }
+                guard let material = bank.first(where: { $0.text("id") == id }) else { throw KnowledgeAccountError.invalidResponse }
                 pendingExposures[id] = material.value("target").value("version").int
             }
         }
@@ -162,7 +215,9 @@ private struct CloudRecallQuestionBankRow: View {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/targets/\(id)/exposure", fields: ["expectedVersion": .number(version)])
             pendingExposures[id] = nil
         }
-        try await library.refresh()
+        // Each confirmed mutation changes materialEpochs, restarting the full
+        // bank read independently of the dashboard refresh.
+        library.scheduleRefresh()
     }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }; busy = true; error = nil
