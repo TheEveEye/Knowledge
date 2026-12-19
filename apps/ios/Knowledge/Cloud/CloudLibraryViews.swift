@@ -231,20 +231,15 @@ struct CloudSubjectView: View {
     private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subject.id.uuidString.lowercased() }
     @State private var practiceTopic: TopicRecord?
     @State private var pendingPractice: PracticeDestination?
-    private var concepts: [CloudEntity] { library.entries.filter { $0.kind == "concept" && !$0.isRetired }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
-    private var topics: [CloudEntity] { library.entries.filter { $0.kind == "topic" && !$0.isRetired }.sorted { ($0.fields["sortOrder"]?.int ?? 0) < ($1.fields["sortOrder"]?.int ?? 0) } }
-    private var hierarchy: TopicLibraryIndex {
-        TopicLibraryIndex(conceptIDs: concepts.map(\.id), topics: topics.map {
-            TopicRecord(id: $0.id, parentTopicID: UUID(uuidString: $0.text("parentID")), name: $0.title, sortOrder: $0.fields["sortOrder"]?.int ?? 0)
-        }, placements: library.entries.filter { $0.kind == "placement" && !$0.isRetired }.compactMap {
-            guard let id = UUID(uuidString: $0.text("conceptID")) else { return nil }
-            return ConceptPlacementRecord(conceptID: id, topicID: UUID(uuidString: $0.text("topicID")), reason: $0.fields["reason"]?.string)
-        })
-    }
     var body: some View {
+        let index = library.conceptIndex
+        let concepts = index.concepts
+        let hierarchy = index.hierarchy
+        let topics = hierarchy.topics
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         NavigationStack(path: $path) {
             List {
-                if library.entries.contains(where: { $0.kind == "concept" && !$0.isRetired }) {
+                if !concepts.isEmpty {
                     Section("Practice") {
                         LearningMethodGrid { method in path.append(PracticeDestination(method: method, subjectID: subject.id, topicID: nil)) }
                     }
@@ -260,11 +255,11 @@ struct CloudSubjectView: View {
                         }
                     }
                 }
-                if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let matches = concepts.filter { ($0.title + " " + ($0.fields["aliases"]?.array.compactMap(\.string).joined(separator: " ") ?? "") + " " + hierarchy.path(for: $0.id)).localizedCaseInsensitiveContains(search.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                if !query.isEmpty {
+                    let matches = index.rows.filter { $0.searchText.localizedCaseInsensitiveContains(query) }
                     Section("Concepts · \(matches.count)") {
                         if matches.isEmpty { ContentUnavailableView.search(text: search) }
-                        ForEach(matches) { concept in CloudConceptRow(concept: concept, path: hierarchy.path(for: concept.id)) }
+                        ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
                     }
                 } else {
                     if !hierarchy.roots.isEmpty {

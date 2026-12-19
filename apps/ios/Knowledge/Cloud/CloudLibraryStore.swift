@@ -9,7 +9,10 @@ import Observation
     private(set) var isConnecting = false
     private(set) var subjects: [CloudSubject] = []
     private(set) var study: CloudDailyStudy?
-    private(set) var entries: [CloudEntity] = []
+    private(set) var entries: [CloudEntity] = [] {
+        didSet { conceptIndex = CloudConceptIndex(entries: entries) }
+    }
+    private(set) var conceptIndex = CloudConceptIndex(entries: [])
     private(set) var sources: [CloudJSON] = []
     private(set) var drafts: [CloudJSON] = []
     private(set) var allDrafts: [CloudJSON] = []
