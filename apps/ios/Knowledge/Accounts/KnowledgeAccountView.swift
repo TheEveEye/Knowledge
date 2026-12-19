@@ -328,12 +328,19 @@ struct KnowledgeEmailSignInView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextAttempt.timeIntervalSince(context.date))))
             Button { Task { await action() } } label: {
-                ActionProgressLabel(
-                    title: delay > 0 ? "Try again in \(delay)s" : title,
-                    isBusy: isSubmitting && !requestingCode,
-                    busyTitle: "Connecting…"
-                )
-                    .frame(maxWidth: .infinity)
+                let connecting = isSubmitting && !requestingCode
+                ZStack {
+                    Text(delay > 0 ? "Try again in \(delay)s" : title)
+                        .opacity(connecting ? 0 : 1)
+                        .accessibilityHidden(connecting)
+                    HStack {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text("Connecting…")
+                    }
+                    .opacity(connecting ? 1 : 0)
+                    .accessibilityHidden(!connecting)
+                }
+                .frame(maxWidth: .infinity)
             }
             .disabled(disabled || isSubmitting || delay > 0)
         }
