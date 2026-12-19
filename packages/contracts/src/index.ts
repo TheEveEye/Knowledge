@@ -82,7 +82,13 @@ export interface RecallDashboard {
   subjectID: string; due: number; total: number; unassessed: number; proficiency: Record<string, number | null>;
   proficiencyByConcept: Record<string, RecallProficiency>; proficiencyByTopic: Record<string, RecallProficiency>; overview: RecallOverview;
 }
+export interface DailyStudy {
+  subjects: { subjectID: string; due: number; new: number; availableDue: number; availableNew: number }[];
+  sessions: { id: string; subjectID: string; topicID: string | null; topicName: string | null; voice: boolean; remaining: number }[];
+  nextChangeAt: string | null;
+}
 export interface LibraryBootstrap {
+  study: DailyStudy;
   subjects: Subject[]; drafts: ImportDraftSummary[]; preferences: AccountPreferences;
   configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean };
 }

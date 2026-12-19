@@ -8,7 +8,8 @@ import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, heartbeatOperation, invalidate, jsonArray, jsonObject, mutation, ownedSubject, releaseOperation, requireValue, reserveOperation, stringValue } from "./core.js";
 import { snapshot } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
-import { entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages } from "./schema.js";
+import { entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages, subjects } from "./schema.js";
+import type { DailyStudy } from "@knowledge/contracts";
 import { asJSON, selectionSchema, structured } from "./structured.js";
 import { designBankSchema, extraDecisionSchema, judgmentSchema, keyed, learningPlanSchema, questionSchema, verificationSchema, voiceJudgmentSchema, type Question } from "./recall-contracts.js";
 import { policies } from "./policies.js";
@@ -359,6 +360,49 @@ export class RecallService {
     while (changed) { changed = false; for (const r of records) if (r.kind === "topic" && !r.isRetired && typeof r.fields.parentID === "string" && included.has(r.fields.parentID) && !included.has(r.id)) { included.add(r.id); changed = true; } }
     return new Set(records.filter(r => r.kind === "placement" && !r.isRetired && typeof r.fields.topicID === "string" && included.has(r.fields.topicID)).map(r => stringValue(r.fields.conceptID)));
   }
+  async dailyStudy(userId: string): Promise<DailyStudy> {
+    return this.db.transaction(async tx => {
+      const open = await tx.select({
+        id: recallSessions.id, subjectID: recallSessions.subjectId,
+        topicID: sql<string | null>`${recallSessions.state}->>'topicID'`,
+        topicName: sql<string | null>`${entities.record}->'fields'->>'name'`,
+        mode: sql<string>`${recallSessions.state}->>'mode'`,
+        queue: sql<string[]>`${recallSessions.state}->'queue'`,
+        index: sql<number>`coalesce((${recallSessions.state}->>'index')::int, 0)`,
+      }).from(recallSessions).leftJoin(entities, and(eq(entities.userId, recallSessions.userId),
+        eq(entities.subjectId, recallSessions.subjectId), eq(entities.kind, "topic"),
+        sql`${entities.id} = (${recallSessions.state}->>'topicID')::uuid`))
+        .where(and(eq(recallSessions.userId, userId), eq(recallSessions.finished, false)))
+        .orderBy(desc(recallSessions.updatedAt));
+      const reserved: Record<string, boolean> = {};
+      const sessions = open.map(({ id, subjectID, topicID, topicName, mode, queue, index }) => {
+        const remaining = queue.slice(index);
+        for (const target of remaining) reserved[subjectID + ":" + target] = true;
+        return { id, subjectID, topicID, topicName, voice: mode === "voice", remaining: remaining.length };
+      });
+      // Aggregate in PostgreSQL so bootstrap size depends on subjects, not the number of cards.
+      const t = recallTargets, m = recallMaterials;
+      const readyAt = sql`greatest(${t.dueAt}, ${t.exposedAt} + interval '10 minutes')`;
+      const ready = sql`(${readyAt} is null or ${readyAt} <= now())`;
+      const available = open.length
+        ? sql`not (${JSON.stringify(reserved)}::jsonb ? (${t.subjectId}::text || ':' || ${t.id}::text))`
+        : sql`true`;
+      const rows = await tx.select({
+        subjectID: t.subjectId,
+        due: sql<number>`count(*) filter (where ${ready} and ${t.memory} is not null)::int`,
+        new: sql<number>`count(*) filter (where ${ready} and ${t.memory} is null)::int`,
+        availableDue: sql<number>`count(*) filter (where ${ready} and ${available} and ${t.memory} is not null)::int`,
+        availableNew: sql<number>`count(*) filter (where ${ready} and ${available} and ${t.memory} is null)::int`,
+        next: sql<number | null>`extract(epoch from min(${readyAt}) filter (where ${readyAt} > now()))::double precision`,
+      }).from(t).innerJoin(m, and(eq(t.userId, m.userId), eq(t.subjectId, m.subjectId), eq(t.materialId, m.id)))
+        .innerJoin(subjects, and(eq(subjects.userId, t.userId), eq(subjects.id, t.subjectId), eq(subjects.revisionId, m.revisionId)))
+        .where(and(eq(t.userId, userId), eq(t.retired, false), eq(t.excluded, false), eq(m.status, "ready"), eq(t.signature, m.signature)))
+        .groupBy(t.subjectId);
+      const next = rows.reduce((time, row) => Math.min(time, row.next ?? Infinity), Infinity);
+      return { subjects: rows.map(({ next, ...counts }) => counts), sessions,
+        nextChangeAt: Number.isFinite(next) ? new Date(next * 1000).toISOString() : null };
+    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+  }
   async dashboard(userId: string, subjectID: string, topicID: string | null = null, read: Database | Transaction = this.db, subjectRecords?: LibraryEntity[], confirmedSubject?: Awaited<ReturnType<typeof ownedSubject>>): Promise<RecallDashboard> {
     const subject = confirmedSubject ?? await ownedSubject(read, userId, subjectID), materials = await read.select({ id: recallMaterials.id, entityId: recallMaterials.entityId, revisionId: recallMaterials.revisionId, status: recallMaterials.status,
       snapshot: sql<JSONObject>`jsonb_build_object('conceptID', ${recallMaterials.snapshot}->'conceptID', 'relatedConceptIDs', ${recallMaterials.snapshot}->'relatedConceptIDs',
@@ -477,7 +521,9 @@ export class RecallService {
       const eligible = [...due.slice(0, 8 - fresh.length), ...fresh];
       const state: JSONObject = { queue: eligible.map(c => c.target.id), index: 0, selection: asJSON(selection), episode: null, topicID, mode, policyVersion: recallPolicyVersion, schedulerVersion };
       const row = requireValue((await tx.insert(recallSessions).values({ userId, subjectId: subjectID, state, finished: !eligible.length }).returning())[0]);
-      return { session: asJSON(sessionDTO(await this.initializeEpisode(tx, row))) };
+      const session = await this.initializeEpisode(tx, row);
+      if (!session.finished) await invalidate(tx, userId, "recall", subjectID, session.version);
+      return { session: asJSON(sessionDTO(session)) };
     });
   }
   async session(userId: string, id: string) { return requireValue((await this.db.select().from(recallSessions).where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id))))[0]); }
@@ -1210,7 +1256,7 @@ export class RecallService {
       const initial = await this.session(userId, id); await ownedSubject(tx, userId, initial.subjectId, true);
       const session = requireValue((await tx.select().from(recallSessions).where(and(eq(recallSessions.userId, userId), eq(recallSessions.id, id))).for("update"))[0]); expected(session.version, version);
       await tx.update(recallSessions).set({ finished: true, version: version + 1, updatedAt: new Date() }).where(eq(recallSessions.id, id));
-      await invalidate(tx, userId, "recallSessions", session.subjectId, version + 1); return { version: version + 1, finished: true };
+      await invalidate(tx, userId, "recall", session.subjectId, version + 1); return { version: version + 1, finished: true };
     });
   }
   async expose(userId: string, subjectID: string, targetID: string, operationID: string, version: number) {

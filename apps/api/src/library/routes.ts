@@ -78,13 +78,14 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.get("/library", async (r): Promise<LibraryBootstrap> => {
       const owner = userID(r);
-      const [subjects, drafts, prefs, connections] = await Promise.all([
+      const [subjects, drafts, prefs, connections, study] = await Promise.all([
         collectPages(cursor => library.list(owner, cursor, 100)),
         collectPages(cursor => importer.allDrafts(owner, cursor, 100)),
         db.select().from(preferences).where(eq(preferences.userId, owner)),
         ai.connections(owner),
+        recall.dailyStudy(owner),
       ]);
-      return { subjects, drafts, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
+      return { subjects, drafts, study, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
         configuration: { items: connections, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
