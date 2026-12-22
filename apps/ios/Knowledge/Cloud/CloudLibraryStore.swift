@@ -28,6 +28,7 @@ import Observation
     private(set) var invalidationEpoch = 0
     private var subjectInvalidations: [UUID: Int] = [:]
     private var objectiveInvalidations: [UUID: Int] = [:]
+    private var tutorInvalidations: [UUID: Int] = [:]
     private(set) var busyActions: Set<String> = []
     var message: String?
     private(set) var isForeground = true
@@ -36,6 +37,17 @@ import Observation
     private var recallControllers: [String: CloudRecallController] = [:]
     private var recallVoiceControllers: [String: CloudRecallVoiceController] = [:]
     let client: CloudClient
+    // Board-video consent is local to this installation, server and account.
+    // Teaching defaults and diagnostic capture never enable it.
+    @ObservationIgnored private let boardSharingKey: String
+    var automaticallyShareTutorBoards: Bool {
+        didSet { UserDefaults.standard.set(automaticallyShareTutorBoards, forKey: boardSharingKey) }
+    }
+    // This local preference only selects the version for a new session.
+    @ObservationIgnored private let tutorVersionKey: String
+    var tutorVoiceVersion: TutorVoiceVersion {
+        didSet { UserDefaults.standard.set(tutorVoiceVersion.rawValue, forKey: tutorVersionKey) }
+    }
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let operationFile: URL
     @ObservationIgnored private var eventTask: Task<Void, Never>?
@@ -67,6 +79,14 @@ import Observation
         guard credentials.user.id == userID else { throw KnowledgeAccountError.unauthorized }
         client = CloudClient(account: account, userID: userID, origin: credentials.origin)
         let originKey = SHA256.hash(data: Data(credentials.origin.utf8)).map { String(format: "%02x", $0) }.joined()
+        let sharingKey = "Knowledge.tutor.boardVideo.\(originKey).\(userID.uuidString.lowercased())"
+        boardSharingKey = sharingKey
+        automaticallyShareTutorBoards = UserDefaults.standard.bool(forKey: sharingKey)
+        // Start new lessons on the restored teacher once. Keep the previous
+        // comparison preference intact for builds using the old picker.
+        let versionKey = "Knowledge.tutor.voiceVersion.v2.\(originKey).\(userID.uuidString.lowercased())"
+        tutorVersionKey = versionKey
+        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .c21
         let files = FileManager.default
         func accountDirectory(in location: FileManager.SearchPathDirectory) throws -> URL {
             let root = try files.url(for: location, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -99,6 +119,9 @@ import Observation
     }
     func objectiveInvalidationID(for subjectID: UUID?) -> Int {
         invalidationEpoch &+ (subjectID.flatMap { objectiveInvalidations[$0] } ?? 0)
+    }
+    func tutorInvalidationID(for subjectID: UUID) -> Int {
+        invalidationEpoch &+ (tutorInvalidations[subjectID] ?? 0)
     }
     func canRetryCancelledImport(_ job: CloudJSON) -> Bool {
         guard job.text("kind") == "import", job.text("status") == "cancelled", !job.value("isRecheck").flag else { return false }
@@ -155,6 +178,14 @@ import Observation
                         if event == "reconnect" { throw URLError(.networkConnectionLost) }
                         if event == "invalidate" {
                             let resource = value.text("resource")
+                            // Keep personal activity independent of curriculum
+                            // reads. Only an open activity view needs a refresh.
+                            if resource == "tutorSessions" {
+                                if let id = UUID(uuidString: value.text("subjectID")) {
+                                    tutorInvalidations[id, default: 0] &+= 1
+                                }
+                                return
+                            }
                             if let id = UUID(uuidString: value.text("subjectID")) {
                                 if resource == "importProgress" || resource == "objectiveProgress" {
                                     pendingProgressSubjects.insert(id)
@@ -230,7 +261,7 @@ import Observation
         isConnecting = false
         generation = UUID(); refreshGeneration = UUID(); eventTask?.cancel(); refreshTask?.cancel(); cancelSubjectReads(); client.close()
         bootstrapRead?.task.cancel(); bootstrapRead = nil
-        pendingProgressSubjects.removeAll(); objectiveInvalidations.removeAll()
+        pendingProgressSubjects.removeAll(); objectiveInvalidations.removeAll(); tutorInvalidations.removeAll()
         subjectSnapshots = [:]; subjectEpochs = [:]; snapshotEpochs = [:]; snapshotReviewIDs = [:]; importReview = nil; recallMaterials = [:]; materialEpochs = [:]; questionMaterialIDs = []; subjectInvalidations = [:]; loadedSubjectID = nil
         for session in chatSessions.values { session.close() }
         for editor in importEditors.values { editor.close() }
@@ -636,7 +667,12 @@ import Observation
     func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false,
                 submission: [String: CloudJSON]? = nil, onSaved: ((Int) -> Void)? = nil) async throws -> CloudJSON {
         let run = generation
-        let fingerprint = try mutationKey(path, method: method, fields: fields)
+        // Asking for the confirmed Tutor screen changes only the response.
+        // Preserve the request key if a compact receipt is retried after an update.
+        let viewSuffix = "?view=session"
+        let operationPath = path.contains("/tutor/sessions") && path.hasSuffix(viewSuffix) ?
+            String(path.dropLast(viewSuffix.count)) : path
+        let fingerprint = try mutationKey(operationPath, method: method, fields: fields)
         let id = try operationID(for: fingerprint)
         var body = fields; body["operationID"] = .string(id.uuidString.lowercased())
         // The assessment key is identical on a grade-only retry. Keep the
@@ -668,7 +704,8 @@ import Observation
         }
         catch let failure as CloudFailure { if failure.code == "VERSION_CONFLICT" { try? await refresh() }; throw failure }
         guard generation == run else { throw CancellationError() }; finishOperation(fingerprint)
-        let sessionOnly = path.hasPrefix("/api/v1/recall/sessions/") && ["/answer", "/answer/edit", "/assess", "/explain", "/unknown", "/finish"].contains { path.hasSuffix($0) }
+        let sessionOnly = operationPath.hasPrefix("/api/v1/tutor/sessions/") || operationPath.hasSuffix("/tutor/sessions")
+            || path.hasPrefix("/api/v1/recall/sessions/") && ["/answer", "/answer/edit", "/assess", "/explain", "/unknown", "/finish"].contains { path.hasSuffix($0) }
         if !sessionOnly, !path.hasPrefix("/api/v1/ai/"), path != "/api/v1/preferences" {
             let components = path.split(separator: "/")
             let subjectID = components.count > 3 && components[2] == "subjects" ? UUID(uuidString: String(components[3])) : activeSubjectID
@@ -721,7 +758,7 @@ import Observation
         guard title.utf16.count <= 240 else { throw CloudFailure(code: "TITLE_TOO_LONG", message: "Choose a title of at most 240 characters.") }
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
-                                          "objectiveSelection": prepareObjectives ? selection.json : .null]
+                                          "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
         var identity = fields
         identity["digest"] = .string(await CloudSourceReader.digest(data))
         try Task.checkCancellation()

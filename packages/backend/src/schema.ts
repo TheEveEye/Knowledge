@@ -86,6 +86,52 @@ export const objectiveGroups = k.table("objective_groups", {
 }, t => [primaryKey({ columns: [t.userId, t.subjectId, t.conceptId] }),
   foreignKey({ name: "objective_group_concept", columns: [t.userId, t.subjectId, t.conceptId], foreignColumns: [entities.userId, entities.subjectId, entities.id] }).onDelete("cascade"),
   check("objective_group_status", sql`${t.status} IN ('ready','needsReview','stale','empty')`)]);
+// Objectives are regenerated inside objective groups. Keep historical Tutor
+// evidence tied to the exact version the learner saw, even after a refresh.
+export const tutorSessions = k.table("tutor_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  objectiveId: text("objective_id").notNull(), objectiveVersion: text("objective_version").notNull(),
+  diagnosticCaptureId: uuid("diagnostic_capture_id"), diagnosticUntil: timestamp("diagnostic_until", { withTimezone: true }),
+  version: integer("version").default(1).notNull(), finished: boolean("finished").default(false).notNull(),
+  state: jsonb("state").$type<JSONObject>().notNull(), createdAt: date("created_at"), updatedAt: date("updated_at"),
+}, t => [unique("tutor_sessions_owner_subject_id").on(t.userId, t.subjectId, t.id),
+  foreignKey({ name: "tutor_session_subject", columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"),
+  index("tutor_sessions_subject").on(t.userId, t.subjectId, t.finished, t.updatedAt)]);
+export const tutorTurns = k.table("tutor_turns", {
+  id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  sessionId: uuid("session_id").notNull(), version: integer("version").notNull(),
+  objectiveId: text("objective_id").notNull(), objectiveVersion: text("objective_version").notNull(),
+  boardId: uuid("board_id").notNull(), action: text("action").notNull(), payload: jsonb("payload").$type<JSONObject>().notNull(),
+  observations: jsonb("observations").$type<JSONObject[]>().default([]).notNull(), createdAt: date("created_at"),
+}, t => [unique("tutor_turns_session_version").on(t.userId, t.subjectId, t.sessionId, t.version),
+  unique("tutor_turns_owned_version_id").on(t.userId, t.subjectId, t.sessionId, t.version, t.id),
+  foreignKey({ name: "tutor_turn_session", columns: [t.userId, t.subjectId, t.sessionId], foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  index("tutor_turns_objective").on(t.userId, t.subjectId, t.objectiveId, t.objectiveVersion, t.createdAt)]);
+// The review belongs to one immutable turn. A late result cannot be
+// attached to a different owner, session or revision of the conversation.
+export const tutorLiveReviews = k.table("tutor_live_reviews", {
+  turnId: uuid("turn_id").primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  sessionId: uuid("session_id").notNull(), version: integer("version").notNull(),
+  status: text("status").notNull(), input: jsonb("input").$type<JSONObject>().notNull(), result: jsonb("result").$type<JSONObject>(),
+  leaseId: uuid("lease_id"), leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  attempts: integer("attempts").default(0).notNull(), createdAt: date("created_at"), updatedAt: date("updated_at"),
+}, t => [
+  unique("tutor_live_reviews_session_version").on(t.userId, t.subjectId, t.sessionId, t.version),
+  foreignKey({ name: "tutor_live_reviews_turn", columns: [t.userId, t.subjectId, t.sessionId, t.version, t.turnId],
+    foreignColumns: [tutorTurns.userId, tutorTurns.subjectId, tutorTurns.sessionId, tutorTurns.version, tutorTurns.id] }).onDelete("cascade"),
+  index("tutor_live_reviews_claim").on(t.status, t.createdAt),
+  check("tutor_live_reviews_status", sql`${t.status} IN ('queued','running','complete','unresolved','replaced','withdrawn','ignored')`),
+]);
+export const tutorDiagnosticBatches = k.table("tutor_diagnostic_batches", {
+  id: uuid("id").primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), sessionId: uuid("session_id").notNull(),
+  captureId: uuid("capture_id").notNull(), sealed: text("sealed").notNull(), createdAt: date("created_at"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, t => [
+  foreignKey({ name: "tutor_diagnostic_session", columns: [t.userId, t.subjectId, t.sessionId],
+    foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  index("tutor_diagnostic_owner").on(t.userId, t.subjectId, t.sessionId, t.createdAt),
+  index("tutor_diagnostic_expiry").on(t.expiresAt),
+]);
 export const pendingDecisions = k.table("pending_library_decisions", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), importId: uuid("import_id"),
   version: integer("version").default(1).notNull(), state: jsonb("state").$type<JSONObject>().notNull(),

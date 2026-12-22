@@ -13,6 +13,8 @@ import { authHeaders, forwardHeaders } from "../auth/routes.js";
 import type { Config } from "../config.js";
 import { RecallVoiceService, voiceCommandSchema, voicePresentedSchema } from "@knowledge/backend";
 import { ObjectiveService } from "@knowledge/backend";
+import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tutorDiagnosticBatch, tutorDiagnosticChange,
+  tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema } from "@knowledge/backend";
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -49,6 +51,14 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
   const shutdown = new AbortController(); parent.addHook("preClose", async () => { shutdown.abort(); await recall.close(); });
   const recallVoice = new RecallVoiceService(recall, ai);
   const objectives = new ObjectiveService(db, ai, queue);
+  const tutor = new TutorService(db, ai);
+  const pruneTutorDiagnostics = () => { void tutor.diagnostics.prune().catch(() => {
+    parent.log.warn("Unable to prune expired Tutor diagnostics");
+  }); };
+  const pruneTimer = setInterval(pruneTutorDiagnostics, 3_600_000);
+  pruneTimer.unref();
+  parent.addHook("onReady", async () => { pruneTutorDiagnostics(); });
+  parent.addHook("preClose", async () => { clearInterval(pruneTimer); });
   const voiceDiagnostics = new VoiceDiagnostics();
   parent.addHook("preClose", async () => { await voiceDiagnostics.close(); });
   parent.addHook("preClose", async () => { await recallVoice.close(); });
@@ -241,10 +251,121 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       catch (error) { emit("failed", { code: error instanceof DomainError ? error.code : "CHAT_FAILED", message: error instanceof DomainError ? error.message : "The conversation was interrupted. Retry to continue." }); }
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
+    // Keep requests alive while the text model works. Never send an unchecked
+    // draft, partial assessment or voice handshake over this progress stream.
+    async function tutorCommand(r: FastifyRequest, reply: FastifyReply,
+      work: (signal: AbortSignal) => ReturnType<TutorService["turn"]>, canIncludeView = true) {
+      const { view } = z.object({ view: z.literal("session").optional() }).parse(r.query);
+      const owner = userID(r);
+      reply.header("Cache-Control", "no-store");
+      const controller = new AbortController();
+      const signal = AbortSignal.any([shutdown.signal, controller.signal]);
+      async function complete() {
+        const receipt = await work(signal);
+        if (!canIncludeView || view !== "session" || signal.aborted || typeof receipt.sessionID !== "string") return receipt;
+        // The operation retains only its receipt. A compact, confirmed view
+        // saves another trip to the Pi at start and on each subsequent turn.
+        // A read failure must never turn a committed lesson into a failed POST.
+        try {
+          const session = await tutor.presentation(owner, receipt.sessionID);
+          if (session.version === receipt.version && Buffer.byteLength(JSON.stringify(session)) < 384_000) {
+            return { ...receipt, session };
+          }
+        } catch { /* The client can retrieve the session with its existing GET. */ }
+        return receipt;
+      }
+      const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
+      reply.raw.once("close", disconnect);
+      try {
+        if (!r.headers.accept?.includes("text/event-stream")) return await complete();
+        const emit = stream(reply);
+        try { emit("completed", await complete()); }
+        catch (error) {
+          emit("failed", error instanceof DomainError ? { code: error.code, message: error.message }
+            : { code: "TUTOR_INTERRUPTED", message: "Tutor was interrupted. Retry to pick up your work." });
+        } finally { if (!reply.raw.destroyed) reply.raw.end(); }
+      } finally { reply.raw.off("close", disconnect); }
+    }
+    app.post("/subjects/:subjectID/tutor/catalog", r => tutor.catalog(userID(r), parseID(r, "subjectID"), tutorCatalogSchema.parse(r.body)));
+    app.get("/subjects/:subjectID/tutor/activity", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return tutor.mapActivity(userID(r), parseID(r, "subjectID"));
+    });
+    app.post("/subjects/:subjectID/tutor/sessions", { bodyLimit: 1_500_000 }, (r, reply) => {
+      const input = tutorStartSchema.parse(r.body), subjectID = parseID(r, "subjectID");
+      return tutorCommand(r, reply, signal => tutor.start(userID(r), subjectID, input, signal));
+    });
+    app.get("/tutor/sessions/:sessionID", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return tutor.presentation(userID(r), parseID(r, "sessionID"));
+    });
+    app.get("/tutor/sessions/:sessionID/examples/:version", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { version } = z.object({ version: z.coerce.number().int().positive().max(2147483647) }).parse(r.params);
+      return tutor.example(userID(r), parseID(r, "sessionID"), version);
+    });
+    app.get("/tutor/sessions/:sessionID/diagnostics", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return tutor.diagnostics.read(userID(r), parseID(r, "sessionID"));
+    });
+    app.post("/tutor/sessions/:sessionID/diagnostics", { bodyLimit: 110_000 }, r =>
+      tutor.diagnostics.append(userID(r), parseID(r, "sessionID"), tutorDiagnosticBatch.parse(r.body)));
+    app.post("/tutor/sessions/:sessionID/diagnostics/settings", r =>
+      tutor.diagnostics.change(userID(r), parseID(r, "sessionID"), tutorDiagnosticChange.parse(r.body)));
+    app.post("/tutor/sessions/:sessionID/turns", { bodyLimit: 1_500_000 }, (r, reply) => {
+      const input = tutorTurnSchema.parse(r.body), id = parseID(r, "sessionID");
+      return tutorCommand(r, reply, signal => tutor.turn(userID(r), id, input, signal),
+        !input.preview && (input.action !== "save" || !!input.sharedGraph));
+    });
+    app.post("/tutor/sessions/:sessionID/live-events", { bodyLimit: 1_500_000 }, (r, reply) => {
+      const owner = userID(r), id = parseID(r, "sessionID"), event = tutorLiveEventSchema.parse(r.body);
+      return tutorCommand(r, reply, () => tutor.recordSpeech(owner, id, event));
+    });
+    app.post("/tutor/sessions/:sessionID/illustrations", { bodyLimit: 1_500_000 }, (r, reply) => {
+      const owner = userID(r), id = parseID(r, "sessionID"), input = tutorIllustrationSchema.parse(r.body);
+      return tutorCommand(r, reply, signal => tutor.illustrate(owner, id, input, signal), false);
+    });
+    app.post("/tutor/sessions/:sessionID/live-events/revise", (r, reply) => {
+      const owner = userID(r), id = parseID(r, "sessionID"), input = tutorReviseLiveSchema.parse(r.body);
+      return tutorCommand(r, reply, () => tutor.correctSpeech(owner, id, input));
+    });
+    app.get("/tutor/sessions/:sessionID/live-progress", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return tutor.speechProgress(userID(r), parseID(r, "sessionID"));
+    });
+    app.post("/tutor/sessions/:sessionID/live-reviews/retry", (r, reply) => {
+      const owner = userID(r), id = parseID(r, "sessionID");
+      const input = mutationSchema.extend({ connectionID: uuid, token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(r.body);
+      return tutorCommand(r, reply, () => tutor.retrySpeech(owner, id, input));
+    });
+    app.post("/tutor/sessions/:sessionID/next", (r, reply) => {
+      const key = z.string().regex(/^[a-f0-9]{64}$/);
+      const input = mutationSchema.extend({ boardID: uuid, objectiveID: key, objectiveVersion: key, transitionID: key.optional(),
+        diagnostics: z.boolean(), liveVersion: z.number().int().positive().optional(), guidedSkip: z.literal(true).optional() })
+        .refine(v => !(v.guidedSkip && v.liveVersion)).parse(r.body);
+      const id = parseID(r, "sessionID");
+      return tutorCommand(r, reply, signal => tutor.advanceTopic(userID(r), id, input, signal));
+    });
+    app.post("/tutor/sessions/:sessionID/voice", { bodyLimit: 110_000 }, async (r, reply) => {
+      const b = z.strictObject({ sdp: z.string().min(1).max(65_536), expectedVersion: z.number().int().positive(),
+        dcid: z.number().int().min(0).max(65534).optional() }).parse(r.body);
+      const { opening, dialogue, plan, workspace } = z.object({ opening: z.enum(["live", "resume"]).optional(),
+        dialogue: z.literal("live").optional(), workspace: z.literal("live").optional(),
+        plan: z.enum(["staged", "focused", "local"]).optional() }).parse(r.query);
+      const controller = new AbortController();
+      const disconnect = () => { if (!reply.raw.writableEnded) controller.abort(); };
+      reply.header("Cache-Control", "no-store");
+      reply.raw.once("close", disconnect);
+      try { return await tutor.voice(userID(r), parseID(r, "sessionID"), b.expectedVersion, b.sdp,
+        AbortSignal.any([shutdown.signal, controller.signal]), opening === "live", dialogue === "live", b.dcid, plan, workspace === "live",
+        opening === "resume"); }
+      finally { reply.raw.off("close", disconnect); }
+    });
     app.get("/subjects/:subjectID/objectives", r => objectives.list(userID(r), parseID(r, "subjectID")));
     app.post("/subjects/:subjectID/objectives/prepare", r => {
-      const b = z.strictObject({ operationID: uuid, selection: selectionSchema, topicID: uuid.nullable().default(null) }).parse(r.body);
-      return objectives.prepare(userID(r), parseID(r, "subjectID"), b.operationID, b.selection, b.topicID);
+      const b = z.strictObject({ operationID: uuid, selection: selectionSchema, topicID: uuid.nullable().default(null),
+        conceptIDs: z.array(uuid).optional() }).parse(r.body);
+      return objectives.prepare(userID(r), parseID(r, "subjectID"), b.operationID, b.selection, b.topicID, b.conceptIDs);
     });
     app.post("/subjects/:subjectID/recall/prepare", r => { const b = z.strictObject({ operationID: uuid, selection: selectionSchema, regenerateMaterialID: uuid.nullable().default(null) }).parse(r.body); return recall.prepare(userID(r), parseID(r, "subjectID"), b.operationID, b.selection, b.regenerateMaterialID); });
     app.post("/subjects/:subjectID/recall/reset", r => { const b = mutationSchema.parse(r.body); return recall.reset(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion); });

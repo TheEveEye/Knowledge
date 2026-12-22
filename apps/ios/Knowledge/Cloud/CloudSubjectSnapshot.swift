@@ -11,6 +11,26 @@ struct CloudConceptIndex {
     let concepts: [CloudEntity]
     let hierarchy: TopicLibraryIndex
     let rows: [Row]
+    let byID: [UUID: Row]
+
+    /// Keep a direct title match above an incidental mention in an alias,
+    /// topic path or learning objective. Preserve library order within a tier.
+    func matching(_ query: String, include: (Row) -> Bool = { _ in true },
+                  related: (Row) -> Bool = { _ in false }) -> [Row] {
+        guard !query.isEmpty else { return rows.filter(include) }
+        var exact: [Row] = [], prefix: [Row] = [], title: [Row] = [], other: [Row] = []
+        for row in rows where include(row) {
+            let name = row.concept.title
+            if let range = name.localizedStandardRange(of: query) {
+                if range.lowerBound != name.startIndex { title.append(row) }
+                else if range.upperBound == name.endIndex { exact.append(row) }
+                else { prefix.append(row) }
+            } else if row.searchText.localizedStandardContains(query) || related(row) {
+                other.append(row)
+            }
+        }
+        return exact + prefix + title + other
+    }
 
     init(entries: [CloudEntity]) {
         let concepts = entries.filter { $0.kind == "concept" && !$0.isRetired }
@@ -30,6 +50,7 @@ struct CloudConceptIndex {
             let aliases = concept.fields["aliases"]?.array.compactMap(\.string).joined(separator: " ") ?? ""
             return Row(concept: concept, path: path, searchText: "\(concept.title) \(aliases) \(path)")
         }
+        byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 }
 

@@ -10,6 +10,13 @@
 - Keep `.git` and these project-wide instructions at the repository root.
 - Add future applications, shared packages, and infrastructure in their own directories as they are implemented.
 
+## Voice Tutor trial reviews
+
+- Whenever reviewing voice Tutor diagnostics, update the existing local `Tutor-Voice-Review.xlsx` in `.data/outputs/` in the same task. Include each new trial since the last recorded call in chronological order, across all subjects. Locate the workbook in its existing output folder and keep it out of Git.
+- Match connection times and linked session records before assigning IDs. Add one call per attempt, keep reconnects in the original lesson and avoid duplicating a call or objective record on a later review.
+- Use `docs/Tutor-Experience.md` and the workbook’s Guide. Update Calls, Aspects, Moments, Lessons, Timing, Records and Guide together. Keep the saved assessment separate from the judgment of its accuracy. Mark missing evidence explicitly and leave unavailable timings blank.
+- Preserve earlier entries and extend the table ranges, formulas and formatting. Reopen the workbook, reconcile the new entries and return the updated workbook with the review.
+
 ## Account architecture
 
 - Knowledge currently uses email/password accounts. Apple, Google, and other OAuth login methods are deferred; do not add provider setup, SDKs, entitlements, or endpoints until requested.
@@ -20,6 +27,12 @@
 ## File editing
 
 - Use Codex's `apply_patch` tool to create, edit, or delete source and documentation files. Do not use Python, shell redirection, or other scripts to rewrite files.
+
+## Native iOS UI
+
+- Use native SwiftUI components and their standard Apple appearance by default. Keep system typography, colors, spacing, navigation, lists, forms, toolbars and control styles. Avoid decorative themes, custom cards, branded backgrounds and bespoke replacements for system controls.
+- Keep Knowledge’s existing accent color for actions and selection. Use semantic label colors for content, including text inside buttons. Check contrast and symbol visibility in light and dark mode. Keep launch actions and mode selectors separate from settings rows.
+- Reserve custom drawing and interaction for content that native controls cannot express, such as a graph, diagram or ink surface. Keep the controls around that content native.
 
 ## UI copy
 

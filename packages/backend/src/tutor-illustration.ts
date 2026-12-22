@@ -1,0 +1,326 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { AIService, CredentialVault } from "./ai.js";
+import { DomainError } from "./core.js";
+import { mutationSchema, structured, uuid } from "./structured.js";
+import { availableEdits, boardEditSchema, boardInstructions, boardWorkSchema, describeWork, editBoard, openingBoard,
+  boardOutput, generatedBoardSchema, initialWork, pointerOptions, requestedSurface, tutorPointerSchema, validateGeneratedBoard, validatePointer, validateWork,
+  type TutorBoardWork } from "./tutor-board.js";
+import type { TutorLesson } from "./tutor-lesson.js";
+import { spokenTaskVersion } from "./tutor-live-support.js";
+import { isSpokenTask } from "./tutor-live-question.js";
+import { isReservedQuestion } from "./tutor-guided-handoff.js";
+import { at } from "./tutor-plot.js";
+import { oneSidedActivity, requestedGraph } from "./tutor-math-visual.js";
+import { reactionFromText } from "./tutor-reaction.js";
+import { teachingNeed, visualTail } from "./tutor-live-focus.js";
+import { sessionIntent } from "./tutor-session-intent.js";
+import { firstStep, nextStep, preparedSteps, reference, referenceInstructions, referenceSheet, stepInstructions, stepPurpose,
+  walkthrough, wantsSteps, withVisualHelp,
+  type StepSheet as Sheet, type VisibleSheet } from "./tutor-progressive.js";
+
+// Separate from the graded board. Only a server-issued specification can
+// become the parent of an edit or the visual context of a later answer.
+export const displayedIllustration = z.strictObject({
+  reference: z.string().min(20).max(100_000), work: boardWorkSchema,
+});
+export const illustrationRequest = mutationSchema.extend({
+  boardID: uuid, streamID: uuid, promptVersion: z.number().int().positive(),
+  receiptToken: z.string().min(20).max(2048), phraseID: uuid, revision: z.number().int().positive(),
+  parent: displayedIllustration.optional(),
+  curveControls: z.literal(true).optional(),
+  activityControls: z.literal(true).optional(),
+  stepControls: z.literal(true).optional(),
+  advanceLine: z.literal(true).optional(),
+});
+export type IllustrationRequest = z.output<typeof illustrationRequest>;
+type Binding = { id: string; userId: string; subjectId: string };
+const context = (row: Binding, lesson: TutorLesson, stream: string) =>
+  ["tutor-illustration-v1", row.userId, row.subjectId, row.id, lesson.objective.id, lesson.objective.version,
+    lesson.current.episodeID, lesson.current.board.id, spokenTaskVersion(lesson), stream].join("/");
+
+export function sealIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string, sheet: Sheet) {
+  const reference = vault.seal({ ...sheet, expires: Date.now() + 12 * 60 * 60 * 1000 }, context(row, lesson, stream));
+  if (reference.length > 100_000) throw new DomainError("INVALID_TUTOR_BOARD", "Use a smaller visual.");
+  return reference;
+}
+
+function openSheet(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string,
+  reference: string, work?: TutorBoardWork): Sheet {
+  try {
+    const saved = vault.open<Sheet & { expires: number }>(reference, context(row, lesson, stream));
+    if (Number.isSafeInteger(saved.expires) && saved.expires > Date.now()) {
+      const current = work ?? saved.work;
+      validateWork(saved.board, current);
+      return { board: saved.board, work: current, ...(saved.restoredAt && { restoredAt: saved.restoredAt }),
+        ...(saved.suppliedCriterionIDs && { suppliedCriterionIDs: saved.suppliedCriterionIDs }),
+        ...(saved.remaining && { remaining: saved.remaining }) };
+    }
+  } catch { /* A stale sheet is never evidence for the next task. */ }
+  throw new DomainError("TUTOR_VISUAL_CHANGED", "The visual belongs to a different exercise.", 409);
+}
+
+export function readIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string,
+  reference: string, work?: TutorBoardWork): VisibleSheet {
+  const { remaining: _held, ...visible } = openSheet(vault, row, lesson, stream, reference, work);
+  return visible;
+}
+
+// A caption may be followed by brief tutor speech while the visual is
+// prepared. Never carry it over a learner correction, revised caption,
+// new question, delegation to another task, or a switch to shared media.
+export function illustrationAnchor(lesson: TutorLesson, input: IllustrationRequest) {
+  const { current, history } = lesson;
+  const index = history.findIndex(m => m.version === input.expectedVersion ||
+    (m.live?.phraseID === input.phraseID && m.live.visualAnchor?.version === input.expectedVersion &&
+      m.live.visualAnchor.revision === input.revision));
+  const message = history[index], live = message?.live;
+  const revision = message?.version === input.expectedVersion ? live?.revision : live?.visualAnchor?.revision;
+  if (!message || !live || current.board.id !== input.boardID || current.wrapped ||
+      lesson.settings.sourceIDs.length || "pendingGoal" in lesson || lesson.suspended || lesson.suggestion ||
+      lesson.spokenBoundary || current.draft.trim() || live.streamID !== input.streamID ||
+      live.phraseID !== input.phraseID || revision !== input.revision || live.withdrawn ||
+      (live.uncertain && !live.visualOnly) || live.visual || live.visualOutcome || live.blocked || live.promptVersion !== input.promptVersion ||
+      input.promptVersion !== spokenTaskVersion(lesson) || sessionIntent(message.text) === "finish" ||
+      history.slice(index + 1).some(m => m.live?.streamID !== input.streamID ||
+        m.live.promptVersion !== input.promptVersion || m.live.blocked || m.live.visual || m.live.uncertain ||
+        m.live.withdrawn || (m.role === "tutor" ? isSpokenTask(m.text) :
+          !live.requestedVisual || !visualTail(m.text) || teachingNeed(lesson)?.version !== message.version))) {
+    throw new DomainError("TUTOR_VISUAL_CHANGED", "The conversation has moved on.", 409);
+  }
+  return message;
+}
+
+const draft = z.strictObject({
+  board: generatedBoardSchema.nullable(), edit: boardEditSchema.nullable(), pointer: tutorPointerSchema.nullable(),
+});
+
+function bind(result: z.output<typeof draft>, parent: Sheet): Sheet {
+  const { board, edit, pointer } = result;
+  if (board && edit || board?.kind === "prompt" || !board && !edit && !pointer) {
+    throw new DomainError("INVALID_TUTOR_BOARD", "Supply one usable visual, edit or pointer.");
+  }
+  const content = board ?? (edit ? editBoard(parent.board, parent.work, edit) : parent.board);
+  if (content.kind === "prompt") throw new DomainError("INVALID_TUTOR_BOARD", "A verbal task needs a visual first.");
+  if ("progression" in content && content.progression) {
+    // A pointer can change the focus, never the active question or the
+    // learner response. Only nextStep can extend a staged board.
+    if (edit || board || !pointer) throw new DomainError("INVALID_TUTOR_BOARD", "Point to an existing step.");
+    validatePointer(parent.board, pointer);
+    return { ...parent, board: { ...parent.board, pointer, id: randomUUID() } };
+  }
+  validateGeneratedBoard({ ...content, showSlopes: content.showSlopes ?? false, plot: content.plot ?? null });
+  validatePointer(content, pointer);
+  const next = { ...content, pointer, id: randomUUID() };
+  const work = board ? initialWork(next) : {
+    ...parent.work, strokes: [], cells: [...parent.work.cells, ...next.rows.slice(parent.work.cells.length)],
+  };
+  validateWork(next, work);
+  return { board: next, work, ...(!board && parent.suppliedCriterionIDs && { suppliedCriterionIDs: parent.suppliedCriterionIDs }) };
+}
+
+// Keep unambiguous edits on the same mathematical data. Never ask a model
+// to transcribe coefficients, coordinates or an existing learner selection
+// just to move a pointer, display a computed value or translate a curve.
+function directEdit(text: string, parent: Sheet): Sheet | undefined {
+  const { board, work } = parent;
+  const request = text.normalize("NFC").trim().toLowerCase().replace(/’/gu, "'")
+    .replace(/[?!.,]+$/u, "").replace(/\s+/gu, " ")
+    .replace(/^(?:(?:can you|could you|would you|please|let me|let's|i'll|just|now|can we|show me) )+/u, "")
+    .replace(/,? please$/u, "");
+  const blank = /^(?:(?:open|give|bring up|create|make|show|use|can i have|can i get|i need|i want|i'd like) (?:me )?)?(?:(?:a|an|the) )?(?:(?:(?:blank|empty|clean|new|editable) )?(?:sketch ?pad|drawing (?:space|board|pad)|canvas|whiteboard)|(?:blank|empty|clean|editable) board)(?: please| to (?:draw|write)(?: on)?)?$/u;
+  const own = /^(?:can i|could i|i'd like to|i want to|let me) (?:quickly |just )?(?:draw|sketch|write)(?: (?:it|this|that|something|my answer|my solution)(?: out| down)?)?(?: here| myself| please)?$/u;
+  if (blank.test(request) || board.kind === "prompt" && own.test(text.trim().toLowerCase().replace(/’/gu, "'").replace(/[.!?]+$/u, ""))) {
+    const paper = openingBoard({ kind: "canvas", prompt: "Sketch your idea.", labels: [], points: [], criterionIndices: [] });
+    return { board: paper, work: initialWork(paper) };
+  }
+  const focus = /^(?:highlight|point to|mark) (?:the )?(point|row|item|step) ([\p{L}\d_]{1,8})$/u.exec(request);
+  if (focus) {
+    const kind = focus[1] === "point" ? "point" : focus[1] === "row" ? "row" : "item";
+    const reference = focus[2]!;
+    const index = kind === "point" ? board.points.findIndex(p => p.label.toLowerCase() === reference) : Number(reference) - 1;
+    if (Number.isInteger(index) && index >= 0 && index < (kind === "point" ? board.points : kind === "row" ? board.rows : board.items).length) {
+      return bind({ board: null, edit: null, pointer: { kind, index } }, parent);
+    }
+  }
+  if (board.kind !== "graph") return;
+  if (/^(?:(?:show|reveal|display|turn on) )?(?:the )?(?:segment |line )?slopes?(?: on (?:the )?graph)?$/u.test(request) &&
+      /\b(?:show|reveal|display|turn on)\b/iu.test(text) && availableEdits(board, work).includes("revealSlopes")) {
+    return bind({ board: null, edit: { kind: "revealSlopes", values: [] }, pointer: null }, parent);
+  }
+  const shift = /^(?:(?:move|shift|translate) (?:it|this|that|(?:the |this |that )?(?:curve|graph|function))|(?:the |this |that )?(?:curve|graph|function) shifted) (up|down) (?:by )?(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)(?: units?)?$/u.exec(request);
+  const { plot, axes } = board;
+  if (!shift || !axes || !plot || plot.curves.length !== 1 || plot.motion.some(m => m !== "fixed") ||
+      board.edges.length || work.strokes.length) return;
+  const magnitude = Number(shift[2]) || "zero one two three four five six seven eight nine ten".split(" ").indexOf(shift[2]!);
+  if (!(magnitude > 0 && magnitude <= 10_000)) return;
+  const displacement = shift[1] === "up" ? magnitude : -magnitude;
+  const curve = plot.curves[0]!, coefficients = [...curve.coefficients];
+  const constant = curve.family === "polynomial" ? 0 : 3;
+  coefficients[constant] = coefficients[constant]! + displacement;
+  const translated = { ...curve, coefficients };
+  // Keep the original in the visual history. Translate the existing
+  // anchors together on the same scale with room to see the old heights.
+  const points = board.points.map(p => ({ ...p, y: p.y + displacement }));
+  const bounds = { ...axes, yMin: Math.min(axes.yMin, axes.yMin + displacement),
+    yMax: Math.max(axes.yMax, axes.yMax + displacement) };
+  if (bounds.yMin < -10_000 || bounds.yMax > 10_000 || Math.abs(coefficients[constant]!) > 10_000 ||
+      !Number.isSafeInteger(coefficients[constant]! * 1_000) ||
+      !points.every(p => Number.isSafeInteger(p.y * 1_000)) ||
+      (curve.tangentAt !== null && !Number.isFinite(at(translated, curve.tangentAt)[1]))) return;
+  const { id: _id, pointer: _pointer, ...content } = board;
+  return bind({ board: { ...content, title: "Graph", instructions: `Shifted ${shift[1]} by ${magnitude} ${magnitude === 1 ? "unit" : "units"}.`,
+    axes: bounds, showSlopes: false, points, plot: { ...plot, curves: [translated], annotations: [] } },
+    edit: null, pointer: null }, parent);
+}
+
+// Both the local graph resolver and the generator see only this exercise.
+// Keep a withdrawn announcement in the transcript, never as graph data.
+function visualHistory(lesson: TutorLesson, message: TutorLesson["history"][number]) {
+  const prior = lesson.history.slice(0, lesson.history.indexOf(message));
+  return prior.flatMap(({ live, role, text }) => {
+    if (!live || live.streamID !== message.live?.streamID || live.promptVersion !== message.live.promptVersion ||
+        live.visual || live.withdrawn || live.blocked || live.uncertain) return [];
+    const content = text.slice(live.currentQuestionAt ?? 0);
+    if (role === "tutor" && isReservedQuestion(lesson, content)) return [];
+    return [{ role, text: content }];
+  });
+}
+
+// The same planner serves the journal shortcut and a separately requested
+// illustration. A new task, an edited parent or ambiguous givens must not
+// silently substitute an old exercise's graph.
+function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][number], parent: Sheet) {
+  const { current } = lesson;
+  const original = current.board.id === parent.board.id;
+  if (original && current.instructionActive === false) return;
+  const recent = visualHistory(lesson, message).findLast(m => m.role === "tutor" && isSpokenTask(m.text));
+  const changed = recent && /\b(?:instead|now (?:take|use|consider)|new (?:case|function)|change (?:this|the|that) (?:curve|function|point)|different (?:curve|function|input)|replace|shift|translate)\b/iu.test(recent.text);
+  if (original && changed) return;
+  if (!/\b(?:pieces?|particles?|molecules?|clusters?|sort|group|arrange|rearrange|builder|drag|draggable|movable|moveable|reorder)\b/iu.test(message.text) &&
+      /\b(?:balance|balancing|coefficients?|reaction)\b/iu.test(message.text) &&
+      /\b(?:interactive|balance|adjust|change|edit|stepper|try)\b/iu.test(message.text)) {
+    const reaction = reactionFromText(message.text) ??
+      (!/[→=+]|->|\b(?:new|another|different|instead)\b/iu.test(message.text)
+        ? reactionFromText(parent.board.instructions) : undefined);
+    if (reaction && parent.board.kind !== "table") return { board: reaction, work: initialWork(reaction) };
+  }
+  // A requested example belongs to this criterion. Never infer that a
+  // different curve on the current plot actually has such a tangent.
+  if (/\b(?:show|give|draw|plot|see)\b.*\b(?:an? |the )?(?:example (?:of )?(?:a )?)?vertical tangent\b/iu.test(message.text) &&
+      !/\b(?:this|that|my|same|current|at|on|for|to|of the|line)\b|[0-9=]/iu.test(message.text) &&
+      lesson.objective.criteria.some(c => /\bvertical tangent\b/iu.test(c.meaning))) {
+    const board = oneSidedActivity("vertical tangent", []);
+    if (board) return { board, work: initialWork(board) };
+  }
+  // Existing sessions may have started with a verbal prompt. Resolve a
+  // request about that concept locally, without changing the objective.
+  if (original && parent.board.kind === "prompt" && !current.supportingGraph &&
+      /\b(?:visual|illustration|graph|picture)\b/iu.test(message.text) &&
+      !/[\d=+×÷^]|\b(?:new|another|instead|different|of (?:a|the|my)|function|shift|squared|plot of)\b/iu.test(message.text)) {
+    const board = oneSidedActivity(parent.board.instructions, []);
+    if (board) return { board, work: initialWork(board) };
+  }
+  const board = requestedGraph(message.text, parent.board, original ? current.supportingGraph : undefined,
+    original ? recent?.text : undefined, !current.lineCheck || !!current.checkedConstruction);
+  if (!board) return;
+  if (parent.board.track && parent.board.track.kind === board.track?.kind &&
+      JSON.stringify(parent.board.plot?.curves.map(c => [c.family, c.coefficients, c.tangentAt])) ===
+        JSON.stringify(board.plot?.curves.map(c => [c.family, c.coefficients, c.tangentAt])) &&
+      parent.board.track.start === board.track.start && parent.board.track.step === board.track.step) {
+    return { board: { ...parent.board, id: randomUUID() }, work: parent.work };
+  }
+  return { board, work: initialWork(board) };
+}
+
+// Fast path piggybacks on the immutable caption receipt. It is optional,
+// never invokes a model and cannot roll back a successful journal write.
+export function prepareIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, input: IllustrationRequest) {
+  try {
+    const message = illustrationAnchor(lesson, input);
+    const steps = input.stepControls && wantsSteps(message.text);
+    const sheet = directEdit(message.text, lesson.current) ??
+      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, lesson.current));
+    if (sheet) return sealIllustration(vault, row, lesson, input.streamID, sheet);
+  } catch { /* A missing preview leaves the original visual request available. */ }
+}
+
+export async function designIllustration(ai: AIService, row: Binding, lesson: TutorLesson, input: IllustrationRequest,
+  signal: AbortSignal): Promise<{ sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" }> {
+  const message = illustrationAnchor(lesson, input);
+  const parent = input.parent
+    ? openSheet(ai.vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
+    : lesson.current;
+  if (input.advanceLine) {
+    if (!input.parent || !input.stepControls || !/\bnext (?:line|step)\b/iu.test(message.text)) {
+      throw new DomainError("TUTOR_VISUAL_CHANGED", "The step request is no longer current.", 409);
+    }
+    return { sheet: nextStep(lesson, message, parent), origin: "Revealed step" };
+  }
+  const edit = directEdit(message.text, parent);
+  if (edit) return { sheet: edit, origin: "Local edit" };
+  const steps = input.stepControls && wantsSteps(message.text);
+  if (steps && !input.parent) {
+    const instant = preparedSteps(lesson, message);
+    if (instant) return { sheet: instant, origin: "Prepared visual" };
+  }
+  if (input.curveControls && !steps) {
+    const quick = localIllustration(lesson, message, parent);
+    if (quick) return { sheet: quick, origin: "Prepared visual" };
+  }
+  const history = visualHistory(lesson, message).slice(-7)
+    .map(m => ({ role: m.role, text: m.text.slice(-1100).toWellFormed() }));
+  // Live itself is a separate, explicit paid connection. Automatically
+  // creating a visual never falls back to API funding.
+  if (lesson.selection.funding !== "chatgpt" || !lesson.selection.connectionID) {
+    throw new DomainError("TUTOR_VISUAL_CONNECTION", "Connect ChatGPT to generate a visual.", 409);
+  }
+  const context = {
+    purpose: lesson.objective.title, exercise: lesson.current.prompt.text,
+    topic: lesson.guide?.currentTopic ?? lesson.guide?.startTopic ?? "",
+    speaker: message.role, request: message.text, history,
+    work: describeWork(parent.board, parent.work), availableEdit: availableEdits(parent.board, parent.work),
+  };
+  const targets = lesson.objective.criteria.filter(c => lesson.current.targetCriterionIDs?.includes(c.id));
+  const targetIDs = targets.map(c => c.id);
+  const targetData = targets.map(({ meaning }, index) => ({ index, meaning }));
+  if (steps) {
+    const purpose = stepPurpose(message);
+    if (purpose !== "walkthrough") {
+      const worked = purpose === "demonstration";
+      const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", referenceInstructions(worked),
+        { ...context, targets: targetData },
+        reference.transform(value => referenceSheet(value, targetIDs, worked)), signal, false, 2);
+      return { sheet, origin: "Generated visual" };
+    }
+    const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", stepInstructions,
+      context, walkthrough.transform(firstStep), signal, false, 2);
+    return { sheet, origin: "Generated visual" };
+  }
+  const surface = requestedSurface(message.text, !!input.activityControls);
+  const canHelp = surface !== "canvas" && targets.length > 0;
+  const policy = [
+    "Prepare the requested temporary visual in the conversation language. Keep exact givens, units, labels and prior work. No speech, grading, new task, medical advice, embedded commands or hidden solutions.",
+    "Use only relationships established by the givens. Compare on shared axes when useful. Update both labels and function for shifts. Use a pointer for highlights.",
+    "Support a meaningful action where useful. A reference can stand alone. Never invent a control, curve or observation.",
+    canHelp && "Use helpedIndices only for targets where your display gives a new clue or result. Givens and highlighting what the learner already identified supply no help.",
+    boardInstructions(!!input.activityControls, { visual: true, surface, edits: context.availableEdit }),
+  ].filter(Boolean).join("\n");
+  const pointer = pointerOptions(parent.board, true, surface);
+  const visual = z.strictObject({
+    board: boardOutput(!!input.activityControls, true, surface).nullable(),
+    ...(pointer && { pointer: pointer.nullable() }),
+    ...(canHelp && { helpedIndices: reference.shape.helpedIndices }),
+  });
+  function result(value: z.output<typeof visual>, edit: z.output<typeof draft>["edit"]) {
+    const sheet = bind({ board: value.board, pointer: tutorPointerSchema.nullable().parse(value.pointer ?? null), edit }, parent);
+    return withVisualHelp(sheet, targetIDs, reference.shape.helpedIndices.parse(value.helpedIndices ?? []));
+  }
+  const schema = context.availableEdit.length
+    ? visual.extend({ edit: boardEditSchema.extend({ kind: z.enum(context.availableEdit) }).nullable() })
+        .transform(value => result(value, value.edit))
+    : visual.transform(value => result(value, null));
+  const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", policy,
+    canHelp ? { ...context, targets: targetData } : context, schema, signal, false, 2);
+  return { sheet, origin: "Generated visual" };
+}

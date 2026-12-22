@@ -71,6 +71,27 @@
       "when": 1797705469000,
       "tag": "0009_import_results_and_objectives",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797715184799,
+      "tag": "0010_tutor_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797719189000,
+      "tag": "0011_tutor_diagnostics",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797768953000,
+      "tag": "0012_tutor_live_reviews",
+      "breakpoints": true
     }
   ]
 }

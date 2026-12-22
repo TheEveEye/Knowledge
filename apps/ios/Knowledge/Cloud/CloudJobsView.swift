@@ -13,7 +13,8 @@ extension CloudLibraryStore {
         default:
             return "AI settings unavailable"
         }
-        var details = [funding, selection.text("model")]
+        let model = selection.text("model")
+        var details = [funding, model == "gpt-6.1-terra" ? "GPT-6.1 Terra" : model]
         if let reasoning = RecallPreparationReasoning(rawValue: selection.text("reasoning")), reasoning != .automatic {
             details.append(reasoning.title + " reasoning")
         }
@@ -119,7 +120,8 @@ struct CloudJobRow: View {
     private var newSelection: CloudJSON? {
         guard canRetry, job.value("selection") != .null else { return nil }
         let preparation = ["prepareRecall", "prepareObjectives"].contains(job.text("kind"))
-        let selected = library.selection(for: preparation ? "preparation" : "import")
+        let source = library.selection(for: preparation ? "preparation" : "import")
+        let selected = job.text("kind") == "prepareObjectives" ? source.forTutor : source
         guard selected.json != job.value("selection") else { return nil }
         if selected.funding == "api" { return library.apiEnabled ? selected.json : nil }
         guard let id = selected.connectionID, library.connections.contains(where: {

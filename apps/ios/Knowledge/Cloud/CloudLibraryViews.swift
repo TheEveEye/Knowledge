@@ -214,6 +214,10 @@ struct CloudSubjectView: View {
     private struct MapDestination: Hashable {
         let subjectID: UUID
     }
+    private struct TutorDestination: Hashable {
+        let subjectID: UUID
+        let topicID: UUID?
+    }
 
     let subject: CloudSubject
     @Binding var search: String
@@ -235,6 +239,13 @@ struct CloudSubjectView: View {
             List {
                 if !concepts.isEmpty {
                     Section("Study") {
+                        NavigationLink(value: TutorDestination(subjectID: subject.id, topicID: nil)) {
+                            Label {
+                                Text("Tutor").font(.headline).padding(.vertical, 4)
+                            } icon: {
+                                Image(systemName: "graduationcap").font(.title2).foregroundStyle(.indigo)
+                            }
+                        }
                         NavigationLink(value: RecallDestination(subjectID: subject.id, topicID: nil)) {
                             Label {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -279,6 +290,8 @@ struct CloudSubjectView: View {
                             ForEach(hierarchy.roots) { node in
                                 CloudTopicBranch(node: node, concepts: concepts, expandedIDs: $expandedTopics) { topic in
                                     path.append(RecallDestination(subjectID: subject.id, topicID: topic.id))
+                                } onTutor: { topic in
+                                    path.append(TutorDestination(subjectID: subject.id, topicID: topic.id))
                                 }
                             }
                         }
@@ -327,6 +340,9 @@ struct CloudSubjectView: View {
             .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subject.id, name: subject.name).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
             .navigationDestination(for: RecallDestination.self) { destination in
                 CloudRecallView(subjectID: destination.subjectID, topicID: destination.topicID)
+            }
+            .navigationDestination(for: TutorDestination.self) { destination in
+                TutorStartView(subjectID: destination.subjectID, topicID: destination.topicID)
             }
             .navigationDestination(for: MapDestination.self) { destination in
                 CloudConceptMapView(subjectID: destination.subjectID)
@@ -429,6 +445,7 @@ struct CloudTopicBranch: View {
     let concepts: [CloudEntity]
     @Binding var expandedIDs: Set<UUID>
     let onPractice: (TopicRecord) -> Void
+    let onTutor: (TopicRecord) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var renaming = false
     @State private var name = ""
@@ -436,15 +453,21 @@ struct CloudTopicBranch: View {
     @State private var renameError: String?
     var body: some View {
         DisclosureGroup(isExpanded: Binding(get: { expandedIDs.contains(node.id) }, set: { if $0 { expandedIDs.insert(node.id) } else { expandedIDs.remove(node.id) } })) {
-            ForEach(node.children) { child in CloudTopicBranch(node: child, concepts: concepts, expandedIDs: $expandedIDs, onPractice: onPractice) }
+            ForEach(node.children) { child in
+                CloudTopicBranch(node: child, concepts: concepts, expandedIDs: $expandedIDs, onPractice: onPractice, onTutor: onTutor)
+            }
             ForEach(concepts.filter { node.conceptIDs.contains($0.id) }) { concept in CloudConceptRow(concept: concept) }
             if node.conceptCount == 0 { Text("No concepts yet").foregroundStyle(.secondary) }
         } label: {
             HStack { Label(node.topic.name, systemImage: "folder"); Spacer(); ProficiencyRowLabel(proficiency: library.displayProficiency(node.id, topic: true)); Text(node.conceptCount.formatted()).foregroundStyle(.secondary).monospacedDigit() }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(node.topic.name), \(node.conceptCount) concepts")
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button("Practice", systemImage: "brain.head.profile") { onPractice(node.topic) }.tint(.orange) }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Practice", systemImage: "brain.head.profile") { onPractice(node.topic) }.tint(.orange)
+                    Button("Tutor", systemImage: "graduationcap") { onTutor(node.topic) }.tint(.indigo)
+                }
                 .contextMenu {
+                    Button("Tutor", systemImage: "graduationcap") { onTutor(node.topic) }
                     Button("Practice", systemImage: "brain.head.profile") { onPractice(node.topic) }
                     Button("Rename topic", systemImage: "pencil") { name = node.topic.name; version = library.activeSubject?.version ?? 0; renameError = nil; renaming = true }
                 }
@@ -485,6 +508,9 @@ struct CloudEntryView: View {
                 ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases) { evidence = saved.evidencePresentation }
                 if !saved.isRetired {
                     Section {
+                        NavigationLink {
+                            TutorStartView(subjectID: saved.subjectID, conceptID: saved.id)
+                        } label: { Label("Tutor", systemImage: "graduationcap") }
                         NavigationLink {
                             CloudConceptMapView(subjectID: saved.subjectID, initialConceptID: saved.id)
                         } label: {

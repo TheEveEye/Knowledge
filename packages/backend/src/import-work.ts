@@ -139,6 +139,19 @@ export function recordImportRetry(kind: string, reason: "validation" | "context"
   add(current.run, reason === "validation" ? "validationRetries" : "contextRetries");
   log(current.run, "import_retry", { stage: kind, reason, batchIndex: index ?? current.batchIndex, batchAttempt: current.batchAttempt, atMs: elapsed(current.run.started) });
 }
+
+// These are quality decisions on a well-formed response, separate from
+// schema retries. Never record the names, keys, passages or proposals.
+export type ObjectiveRejection = "emptyPlan" | "invalidContext" | "unsupported" | "unassessable" | "prerequisite"
+  | "criterion" | "unknownEvidence" | "duplicateCriterion" | "inferenceEvidence" | "incompleteCoverage" | "uncoveredMaterial";
+export function recordObjectiveReview(reasons: ObjectiveRejection[], unresolved: number) {
+  const current = context.getStore();
+  if (!current?.run || !reasons.length) return;
+  const counts: Partial<Record<ObjectiveRejection, number>> = {};
+  for (const reason of reasons) counts[reason] = (counts[reason] ?? 0) + 1;
+  log(current.run, "objective_review", { batchIndex: current.batchIndex, batchAttempt: current.batchAttempt, counts, unresolved });
+}
+
 export function recordImportReuse(kind: string, count = 1, index?: number) {
   const current = context.getStore();
   if (!current?.run || !count) return;

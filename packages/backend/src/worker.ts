@@ -12,6 +12,7 @@ import { RecallService } from "./recall.js";
 import { ObjectiveService } from "./objectives.js";
 import { sources } from "./schema.js";
 import { LibraryService } from "./library.js";
+import { runLiveReviews } from "./tutor-live-worker.js";
 
 export async function runWorker(signal: AbortSignal) {
   configureImportConcurrency(Number(process.env.IMPORT_AI_CONCURRENCY ?? 4));
@@ -45,6 +46,8 @@ export async function runWorker(signal: AbortSignal) {
       }
     } finally { clearInterval(heartbeat); running.delete(job.leaseId); }
   }
+  const shutdown = new AbortController();
+  const reviews = runLiveReviews(db, ai, AbortSignal.any([signal, shutdown.signal]));
   try {
     while (!signal.aborted) {
       if (Date.now() - lastHeartbeat > 10_000) { await queue.workerHeartbeat(id); lastHeartbeat = Date.now(); }
@@ -56,7 +59,8 @@ export async function runWorker(signal: AbortSignal) {
       await delay(1000, undefined, { signal }).catch(() => {});
     }
   } finally {
-    const leases = [...running.keys()]; await Promise.allSettled([...running.values()]); await queue.shutdown(leases); await pool.end();
+    shutdown.abort();
+    const leases = [...running.keys()]; await Promise.allSettled([reviews, ...running.values()]); await queue.shutdown(leases); await pool.end();
   }
 }
 function processError(message: string) { process.stderr.write(message + "\n"); }

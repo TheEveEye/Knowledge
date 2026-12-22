@@ -1,0 +1,273 @@
+import type { TutorLesson } from "./tutor-lesson.js";
+import { compareExercise } from "./tutor-exercise.js";
+import { interruptedHint, spokenTaskVersion } from "./tutor-live-support.js";
+import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor-guided-handoff.js";
+import { writtenReaction } from "./tutor-reaction.js";
+import { speechAside as aside, isSpokenTask } from "./tutor-spoken-task.js";
+export { isSpokenTask } from "./tutor-spoken-task.js";
+
+type Message = TutorLesson["history"][number];
+
+// A prepared board can stay up through several different spoken cases.
+// Only a follow-up about a decision already made can connect their parts.
+export function continuesSpokenTask(text: string) {
+  if (/\b(?:next (?:one|question|exercise|topic|case)|another|different (?:case|question|example)|new (?:one|case|example|question)|instead|suppose|imagine|what if|now (?:take|use|consider|try)|move on|change (?:the|that)|nächste|anderes beispiel|stattdessen)\b/iu.test(text)) return false;
+  if (!isSpokenTask(text)) return true;
+  const question = text.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u)
+    .findLast(part => !aside.test(part.trim())) ?? "";
+  return !/\b(?:if|unless|hypothetically|wenn|falls)\b/iu.test(question) &&
+    /^(?:(?:and|so|but|now|then|okay|please)[, ]+)*(?:why|how (?:do|did|can) you|explain|justify|warum|wieso|begründe)\b|\b(?:this|that|these|those|it|them|your (?:answer|work|reasoning|choice)|the same|each|das|diese[rsn]?)\b/iu.test(question);
+}
+
+// A late packet (or an older phone) can split one question into two
+// transcript entries. Recover only a mid-sentence join around a brief,
+// fully enclosed acknowledgment. A genuine answer, command, correction,
+// second question, or change of task must never be bridged here.
+function interruptedQuestion(history: readonly Message[], index: number, task: number) {
+  const end = history[index]!, tail = end.live!;
+  if (!tail.uncertain || !/^[^?？؟]+[?？؟]$/u.test(end.text) || tail.endMs <= tail.startMs) return null;
+  const same = (m: Message): m is Message & { live: NonNullable<Message["live"]> } =>
+    m.action === "live" && m.version > task && !!m.live &&
+    m.live.streamID === tail.streamID && m.live.promptVersion === task && !m.live.withdrawn &&
+    !m.live.blocked && !m.live.visual && m.live.endMs > m.live.startMs;
+  let cursor = index - 1;
+  while (index - cursor <= 4 && history[cursor]?.role === "student") cursor--;
+  const lead = history[cursor];
+  if (!lead || cursor === index - 1 || lead.role !== "tutor" || !same(lead) || lead.live.uncertain ||
+      /[?？؟]|[.!。！]$/u.test(lead.text) || lead.live.endMs > tail.startMs) return null;
+  const replies = history.slice(cursor + 1, index);
+  if (!replies.every(same)) return null;
+  const first = replies[0]!.live, last = replies.at(-1)!.live;
+  if (first.startMs <= lead.live.startMs || first.startMs > lead.live.endMs ||
+      last.endMs <= tail.startMs || last.endMs >= tail.endMs || last.endMs - first.startMs > 1000 ||
+      replies.some((m, j) => j > 0 && (m.live.startMs < replies[j - 1]!.live.endMs ||
+        m.live.startMs - replies[j - 1]!.live.endMs > 400))) return null;
+  const words = replies.map(m => m.text).join(" ").replace(/[,.!。！，\s]+/gu, " ").trim().replace(/’/gu, "'");
+  if (words.length > 32 || !/^(?:(?:yes|yeah|yep|right|okay|ok|exactly|correct|mm|mhm|ja|genau|stimmt|oui|sí|sim|sì)(?: (?:true|yes|yeah|right|okay|ok|exactly|correct|genau|stimmt)){0,2}|mm[- ]?hmm?|uh[- ]huh|that's (?:right|true)|got it|makes sense|i see|alles klar|ja das stimmt)$/iu.test(words)) return null;
+  const question = lead.text + " " + end.text;
+  if (question.length > 6000 || !isSpokenTask(question)) return null;
+  return { question, versions: [lead.version, ...replies.map(m => m.version)] };
+}
+
+/** Work in conversational order. A transcript revision keeps its original
+ * position even when its storage version is newer than later turns. */
+export function activeQuestion(lesson: TutorLesson, history: readonly Message[] = lesson.history, streamID?: string) {
+  const task = spokenTaskVersion(lesson);
+  const board = lesson.current.prompt.text;
+  let question = board, version = task, uncertain = false, reserved = false;
+  let joined: ReturnType<typeof interruptedQuestion> = null;
+  let stream = streamID;
+  const contextVersions: number[] = [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i]!;
+    if (!m.live) {
+      if (m.role === "tutor") break;
+      continue;
+    }
+    if (m.live.promptVersion !== task || m.version <= task) {
+      // An interrupted handoff is saved for the transcript only.
+      if (m.role === "tutor") uncertain = true;
+      break;
+    }
+    stream ??= m.live.streamID;
+    if (m.role !== "tutor") continue;
+    contextVersions.push(m.version);
+    if (m.live.streamID !== stream) {
+      // A reconnect may resume the confirmed board. Do not silently use a
+      // follow-up from a different conversation as a new assessment.
+      if (!m.text.trim().endsWith(board.trim()) || m.live.uncertain) uncertain = true;
+      break;
+    }
+    if (m.live.visual || m.live.blocked || m.live.withdrawn) {
+      uncertain = true;
+      break;
+    }
+    // A clipped dash left by a previous client contains no spoken help.
+    // Never ignore questions, symbols used as answers, or actual words.
+    if (/^[—–]+$/u.test(m.text.trim()) && m.live.endMs - m.live.startMs <= 400) continue;
+    const tail = m.live.uncertain && m.live.cleanTail;
+    // An overlap at the beginning of a long reply must not contaminate a
+    // complete, separately timestamped question later in that reply. Keep
+    // the whole message in history so its disclosures still count as help.
+    const recovered = tail && isSpokenTask(tail) && /[?？؟]$/u.test(tail) &&
+      !/[?？؟]/u.test(m.text.slice(0, -tail.length)) ? tail : null;
+    const combined = !recovered && !lesson.current.work.strokes.length
+      ? interruptedQuestion(history, i, task) : null;
+    if (m.live.uncertain && !recovered && !combined) uncertain = true;
+    const previous = history[i - 1];
+    const lead = previous?.role === "tutor" && previous.live?.streamID === stream &&
+      previous.live.promptVersion === task && !previous.live.withdrawn ? previous : null;
+    // Exclusion is deliberately stricter than navigation. If Live already
+    // asked the reserved question and a switch was interrupted, an answer
+    // must not earn credit against the old objective.
+    const current = m.live.currentQuestionAt;
+    reserved = current === undefined && !restatesCurrentTask(lesson, m) && (isReservedQuestion(lesson, m.text) || !!recovered && isReservedQuestion(lesson, recovered) ||
+      !!combined && isReservedQuestion(lesson, combined.question) ||
+      !!lead && (isReservedQuestion(lesson, lead.text) || isReservedQuestion(lesson, lead.text + " " + m.text)));
+    if (!reserved && !combined && !isSpokenTask(m.text) && !m.text.trim().endsWith(board.trim())) continue;
+    question = current !== undefined ? m.text.slice(current) : combined?.question ?? recovered ?? m.text;
+    // Ending an announcement frees the workspace. It does not by itself
+    // prove which task a reply concerns. Keep ambiguous attribution open.
+    if (current !== undefined && compareExercise(board, question) !== "same") uncertain = true;
+    if (combined) {
+      joined = combined;
+      contextVersions.push(...combined.versions);
+    }
+    version = m.version;
+    if (lead) contextVersions.push(lead.version);
+    break;
+  }
+  // A rephrasing or a hint may be the latest question, even though Live
+  // is already talking about the successor. Retain the exclusion until
+  // that task is installed, corrected or replaced.
+  if (activeBoundary(lesson)) reserved = true;
+  return { question, version, spoken: version !== task, uncertain: uncertain || reserved, reserved, contextVersions, joined };
+}
+
+// A spoken follow-up can change the question without changing the editable
+// board. Show only a committed question. This projection has no authority
+// to change the exercise, grant credit or send a new request to Live.
+export function displayedVoiceQuestion(lesson: TutorLesson) {
+  const { current, history } = lesson;
+  if (!lesson.lastLiveVersion || current.wrapped || current.board.progression || lesson.suggestion ||
+      lesson.settings.sourceIDs.length || "pendingGoal" in lesson) return null;
+  const active = activeQuestion(lesson);
+  if (!active.spoken || active.uncertain || !isSpokenTask(active.question)) return null;
+  const message = history.find(m => m.version === active.version && m.role === "tutor");
+  if (!message?.live || restatesCurrentTask(lesson, message)) return null;
+  // An opening paraphrase is weaker than the already visible source task.
+  const prompt = message.live.promptVersion;
+  if (!history.some(m => m.role === "student" && m.live && m.live.promptVersion === prompt &&
+      m.version < active.version && !m.live.withdrawn) && !current.checkedConstruction) return null;
+
+  const sentences = active.question.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
+  while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
+  const question = sentences.pop()?.trim();
+  if (!question || !isSpokenTask(question)) return null;
+  // Keep the new givens with the question, even when the previous answer
+  // and a different problem were saved in the same speech turn.
+  const setup = sentences.findLastIndex(s =>
+    /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|here is|what if|now|next|angenommen|stell dir)\b/iu.test(s));
+  const givens = setup >= 0 ? setup : sentences.findIndex(s =>
+    /^(?:given|if|for|in|let|take|use|at|wenn)\b/iu.test(s) ||
+    /[\p{N}=+×÷√]|[-‑](?:two|three|four|five|six|seven|eight|nine)\b/u.test(s));
+  const text = givens < 0 ? question : [...sentences.slice(givens), question].join(" ");
+  const sameCase = message.live.currentQuestionAt !== undefined || givens < 0 && continuesSpokenTask(question);
+  return { version: active.version, text: writtenReaction(text), sameCase };
+}
+
+// A learner may echo the question, talk over a short hint and then give
+// a clear answer. Recover only the later answer, never the overlapping
+// words. Keep the interrupted hint available for assistance attribution.
+export function resumedAnswer(lesson: TutorLesson, before: readonly Message[], active: ReturnType<typeof activeQuestion>,
+  streamID: string, startMs: number, withInk = false, answer = "") {
+  if (!active.uncertain || active.reserved || lesson.spokenBoundary || !active.question.trim()) return null;
+  const task = spokenTaskVersion(lesson);
+  const anchor = before.findLastIndex(m => m.role === "tutor" && m.version === active.version);
+  if (anchor < 0 || before.length - anchor > 10) return null;
+  const prompt = before[anchor]!;
+  const cleanQuestion = prompt.live?.cleanTail && prompt.live.cleanTail === active.question &&
+    prompt.text.endsWith(active.question) && /[?？؟]$/u.test(active.question);
+  if (prompt.live && (prompt.live.uncertain && !cleanQuestion || prompt.live.withdrawn || prompt.live.blocked || prompt.live.visual ||
+      prompt.live.streamID !== streamID || prompt.live.promptVersion !== task)) return null;
+  if (!prompt.live && (prompt.version !== task || lesson.spokenOpening && lesson.spokenOpening.streamID !== streamID)) return null;
+  const between = before.slice(anchor + 1);
+  const floor = prompt.live?.endMs ?? lesson.spokenOpening?.endMs ?? 0;
+  if (between.some(m => !m.live || m.live.streamID !== streamID || m.live.promptVersion !== task ||
+      m.live.withdrawn || m.live.blocked || m.live.visual || m.live.requestedVisual || m.live.startMs < floor ||
+      m.live.endMs > startMs || m.live.startMs >= startMs || !m.live.endMs)) return null;
+  // An overlap during a request to repeat givens can make the clarification
+  // uncertain. It does not erase the next clean answer to the same question.
+  // Never recover the interrupted answer, a different problem or a command.
+  const clarification = /^(?:(?:and|so|sorry|wait|uh|um|okay|well)[,. ]+)*(?:(?:can|could|would) you (?:say|repeat|remind|read|give|clarify)|(?:what|which|where) (?:was|were|is|are|point|value|number|input|part)|(?:the |that ).{1,40} (?:was|is) what|(?:you(?:'re| are) (?:asking|saying)|do you mean)|(?:kannst du|was war|welche))\b/iu;
+  const confirms = /^(?:yes|yeah|okay|right|correct|exactly|ja|genau)(?:[,.! ]+(?:yes|right|exactly|correct|genau))*[,.! ]*$/iu;
+  // An aside on legibility can be split across both channels. A clean
+  // restart after it can contain a complete answer. Never recover the
+  // interleaved fragments, a switch, a substantive hint or the ink itself.
+  const spoken = between.filter(m => m.role === "tutor");
+  const interruptions = between.filter(m => m.role === "student");
+  if ((withInk || lesson.current.board.kind === "activity") && spoken.length && spoken.length <= 5 &&
+      interruptions.length && spoken.some(m => m.live?.uncertain) && between.at(-1)?.role === "tutor" &&
+      startMs - between.at(-1)!.live!.endMs >= 350 && startMs - floor <= 75_000 &&
+      spoken.every(m => !m.live?.requestedVisual && !isSpokenTask(m.text) && !isReservedQuestion(lesson, m.text) &&
+        !/[?？؟\d=+<>]/u.test(m.text)) &&
+      interruptions.every(m => m.text.length <= 220 && !/[?？؟=+<>]|\b(?:stop|finish|next|actually|instead|skip|hint|help|change|wait)\b/iu.test(m.text))) {
+    const narration = interruptions.map(m => m.text).join(" ");
+    const response = spoken.map(m => m.text).join(" ").replace(/[,.!。！\s]+/gu, " ").trim();
+    const layout = /\b(?:draw\w*|sketch\w*|circles?|shapes?|symbols?|colou?rs?|bigger|smaller|large|label\w*|making|placing|grouping)\b/iu;
+    const neutral = /^(?:(?:good|great|yes|okay|nice|right|sure|exactly) )?(?:(?:that|this|it|those|these)(?: will)? (?:makes?|keeps?) (?:the |those |these |both )?(?:\p{L}+ ){0,3}(?:easy|easier|clear|clearer|distinct)(?: to (?:tell apart|see|read|distinguish|follow|identify))?|(?:i can|we can) (?:see|follow|read) (?:that|it|them|your (?:drawing|sketch)|the (?:drawing|sketch))|take your time|keep going)$/iu;
+    if (layout.test(narration) && (neutral.test(response) || confirms.test(response))) return { hint: false };
+  }
+  if (withInk) return null;
+  // A cut-off restart can overlap a first attempt. Let a clear, separate
+  // self-correction stand on its own if the tutor only repeated the subject
+  // of the question. A completed predicate, new detail or new task closes
+  // this path. Neither the old answer nor the overlap supplies evidence.
+  const [attempt, reply] = between;
+  if (between.length === 2 && attempt?.role === "student" && reply?.role === "tutor" &&
+      attempt.live?.uncertain && reply.live?.uncertain && !attempt.live.continued &&
+      reply.live.startMs > attempt.live.startMs && reply.live.startMs < attempt.live.endMs &&
+      attempt.live.endMs - reply.live.startMs <= 800 && attempt.live.endMs <= reply.live.endMs &&
+      reply.live.endMs - reply.live.startMs <= 1600 && startMs - reply.live.endMs <= 6000 &&
+      !isReservedQuestion(lesson, reply.text) && !isSpokenTask(reply.text) &&
+      !/[?？؟]|\b(?:skip|switch|move on|new question|stop|finish|next|instead)\b/iu.test(attempt.text + " " + answer) &&
+      /^[.,…\s]*(?:wait|sorry|no|hold on|actually|i mean|let me correct|nein|warte|ich meine)\b/iu.test(answer)) {
+    const subject = /^((?:\p{L}+ ){1,4})(?:do|does|did|is|are|was|were|has|have|will|would|can)[—–…-]+$/iu.exec(reply.text.trim())?.[1];
+    const given = new Set(active.question.toLowerCase().match(/\p{L}+/gu));
+    if (subject && subject.trim().toLowerCase().split(" ").every(word => given.has(word)) &&
+        !/\b(?:not|never|no|actually|but|instead|wrong|correct)\b/iu.test(subject) &&
+        /[\p{L}\p{N}]\s+[\p{L}\p{N}]+\s+[\p{L}\p{N}]+[.!。！]*$/u.test(answer.trim())) {
+      return { hint: false };
+    }
+  }
+  const clarifying = between.some(m => m.role === "student" && (clarification.test(m.text) ||
+    /\b(?:is that what you(?:'re| are) (?:saying|asking)|do you mean)\s*[?.]*$/iu.test(m.text)));
+  if (clarifying && between.at(-1)?.role === "tutor" && between.length <= 6 &&
+      between.every((m, i) => {
+        if (m.role === "student") return m.text.length <= 480 &&
+          (clarification.test(m.text) || aside.test(m.text) || /\bis that what you(?:'re| are) (?:saying|asking)\s*[?.]*$/iu.test(m.text));
+        if (m.text.length > 200 || isSpokenTask(m.text) || isReservedQuestion(lesson, m.text) ||
+            /[?？؟]|\b(?:new|another|next|different|instead|skip|finish|stop)\b/iu.test(m.text)) return false;
+        const prior = between[i - 1];
+        return confirms.test(m.text) || (prior?.role === "student" && clarification.test(prior.text));
+      })) return { hint: false };
+  // A short explanation can be split into several captions when the
+  // learner acknowledges it mid-sentence. Attribute the help to the
+  // following answer, without grading the interleaved acknowledgments.
+  if (spoken.length && spoken.length <= 5 && interruptions.length && spoken.some(m => m.live?.uncertain) &&
+      between.at(-1)?.role === "tutor" && startMs - floor <= 30_000 &&
+      spoken.every(m => m.text.length <= 160 && !isSpokenTask(m.text) && !isReservedQuestion(lesson, m.text) &&
+        !/[?？؟]|\b(?:new|another|next|different|instead|skip|finish|stop|switch|change|move on)\b/iu.test(m.text))) {
+    const first = interruptions[0]!;
+    const help = /^(?:(?:well|sorry|uh|um|oh|okay)[,. ]+)*(?:i (?:don['’]?t know|can['’]?t tell|don['’]?t understand)|i['’]?m not sure|what do you mean|can i have a hint)\b/iu;
+    const asking = first.text.length <= 200 && help.test(first.text) && !first.live?.uncertain &&
+      !/\b(?:but|maybe|i think|my answer|i guess|stop|finish|next)\b/iu.test(first.text);
+    const replies = interruptions.slice(asking ? 1 : 0);
+    const words = replies.map(m => m.text).join(" ").replace(/[,.!。！\s]+/gu, " ").trim();
+    if (replies.length && replies.every(m => m.live!.endMs - m.live!.startMs <= 1200) &&
+        words.length <= 48 && /^(?:(?:yes|yeah|oh|okay|ok|got it|mhm|right|i see|ja|genau|alles klar)(?: |$))+$/iu.test(words)) {
+      return { hint: true };
+    }
+  }
+  if (before.length - anchor > 7) return null;
+  let resumed: { hint: boolean } | null = null;
+  for (const [index, m] of between.entries()) {
+    const live = m.live!;
+    if (m.role === "student") {
+      // Only a hesitation, request for help or restarted question can be
+      // passed over. A competing claim, correction or command stays open.
+      if (m.text.length > 100 || !/^[?.…,\s]*(?:(?:well|um|uh|yeah|okay|so|hmm|also|ähm|ja)[\s,]*)*(?:(?:how (?:can|could|would) i(?: tell| know)?|what do you mean|i(?:'m| am) not sure|i don't know|can i have a hint|wie (?:soll|kann) ich(?: das erkennen)?|ich weiß nicht))?[?.,!…—\s]*$/iu.test(m.text)) return null;
+      continue;
+    }
+    if (aside.test(m.text) && !live.uncertain && !/[?？؟]/u.test(m.text)) continue;
+    const other = between[index - 1];
+    if (resumed || !live.uncertain || live.endMs - live.startMs > 1600 || m.text.length > 96 ||
+        /[?？؟\n]/u.test(m.text) || isSpokenTask(m.text) || isReservedQuestion(lesson, m.text) ||
+        other?.role !== "student" || !other.live?.uncertain || other.live.startMs > live.startMs ||
+        other.live.endMs <= live.startMs || other.live.endMs - live.startMs > 800) return null;
+    const hint = interruptedHint.test(m.text.replaceAll("’", "'"));
+    if (!hint && !aside.test(m.text)) return null;
+    resumed = { hint };
+  }
+  return resumed;
+}

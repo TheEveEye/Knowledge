@@ -1,0 +1,365 @@
+import SwiftUI
+
+struct TutorStartOptions<Goals: View>: View {
+    @Binding var draft: TutorStartDraft
+    @Binding var diagnostics: Bool
+    @ViewBuilder let goals: () -> Goals
+    @Environment(CloudLibraryStore.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var models = false
+
+    var body: some View {
+        @Bindable var library = library
+        NavigationStack {
+            Form {
+                goals()
+                Section {
+                    NavigationLink {
+                        TutorStartSources(
+                            sources: library.sources.filter { $0.text("status") == "ready" && !$0.value("archived").flag },
+                            selection: draft.sourceIDs
+                        ) { ids in
+                            if draft.sourceIDs != ids {
+                                draft.sourceIDs = ids
+                                draft.gapID = nil
+                            }
+                        }
+                    } label: {
+                        LabeledContent("Sources", value: draft.restricted ? "\(draft.sourceIDs.count) selected · Text only" : "Supplement as needed")
+                    }
+                }
+                Section("Teaching") {
+                    TutorTeachingPreferences(scope: $draft.scope, practice: $draft.practice, feedback: $draft.feedback)
+                }
+                if !draft.restricted {
+                    Section("Voice") {
+                        Picker("Tutor version", selection: $library.tutorVoiceVersion) {
+                            ForEach(TutorVoiceVersion.allCases, id: \.self) { version in
+                                Text(version.title).tag(version)
+                            }
+                        }
+                        Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
+                            .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                    }
+                }
+                TutorDiagnosticsOptIn(enabled: $diagnostics)
+                Section("AI connection") {
+                    if !draft.restricted {
+                        LabeledContent("Voice", value: library.apiEnabled ? "GPT Live 1.2 · Server API allowance" : "Server API allowance unavailable")
+                    }
+                    LabeledContent("Teaching model", value: library.aiSelectionSummary(library.selection(for: "chat").forTutor.json))
+                    Button { models = true } label: {
+                        Label { Text("Connection settings").foregroundStyle(Color.primary) } icon: { Image(systemName: "slider.horizontal.3") }
+                    }
+                }
+            }
+            .navigationTitle("Session options")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .sheet(isPresented: $models) { CloudChatGPTAccountView() }
+        }
+    }
+}
+
+struct TutorTeachingPreferences: View {
+    @Binding var scope: String
+    @Binding var practice: String
+    @Binding var feedback: String
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var saving = false
+    @State private var error: String?
+    @State private var saved: TutorTeachingSettings?
+
+    private enum SaveTarget { case account, subject, inherit }
+    private var selection: TutorTeachingSettings {
+        .init(scope: scope, practice: practice, feedback: feedback)
+    }
+
+    var body: some View {
+        Picker("Scope", selection: $scope) {
+            Text("Required material").tag("required")
+            Text("Go a little further").tag("further")
+            Text("Explore").tag("explore")
+        }
+        Picker("Practice", selection: $practice) {
+            Text("Consolidate").tag("consolidate")
+            Text("Adaptive").tag("adaptive")
+            Text("Stretch").tag("stretch")
+        }
+        Picker("Feedback", selection: $feedback) {
+            Text("Direct").tag("direct")
+            Text("Occasional perspective").tag("perspective")
+            Text("Supportive").tag("supportive")
+        }
+        if let subject = library.activeSubject {
+            let key = subject.id.uuidString.lowercased()
+            let stored = library.preferences.value("values").value("tutorTeaching")
+            let subjectValue = TutorTeachingSettings(stored: stored.value("subjects").value(key))
+            let accountValue = TutorTeachingSettings(stored: stored.value("account")) ?? .standard
+            Menu {
+                Button("Save for \(subject.name)") { save(.subject, key: key) }
+                    .disabled(subjectValue == selection)
+                Button("Save as account default") { save(.account, key: key) }
+                    .disabled(accountValue == selection)
+                if subjectValue != nil {
+                    Button("Use account default for \(subject.name)") { save(.inherit, key: key) }
+                }
+            } label: {
+                let current = subjectValue == selection ? "Subject default" :
+                    (subjectValue == nil && accountValue == selection ? "Account default" : "Just this session")
+                LabeledContent {
+                    ActionProgressLabel(title: saved == selection ? "Saved" : current,
+                                        isBusy: saving, busyTitle: "Saving…")
+                        .foregroundStyle(Color.secondary)
+                } label: {
+                    Text("Teaching defaults").foregroundStyle(Color.primary)
+                }
+            }
+            .disabled(saving)
+            .onChange(of: selection) { _, value in
+                if saved != value { saved = nil }
+                error = nil
+            }
+            if let error { InlineErrorMessage(message: error) }
+        }
+    }
+
+    private func save(_ target: SaveTarget, key: String) {
+        guard !saving, library.activeSubjectID?.uuidString.lowercased() == key else { return }
+        var values = library.preferences.value("values").object
+        var defaults = values["tutorTeaching"]?.object ?? [:]
+        var subjects = defaults["subjects"]?.object ?? [:]
+        let version = library.preferences.value("version")
+        let chosen = selection
+        switch target {
+        case .account: defaults["account"] = chosen.json
+        case .subject: subjects[key] = chosen.json
+        case .inherit: subjects.removeValue(forKey: key)
+        }
+        defaults["subjects"] = .object(subjects)
+        values["tutorTeaching"] = .object(defaults)
+        error = nil
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                _ = try await library.mutate("/api/v1/preferences", method: "PUT",
+                                             fields: ["expectedVersion": version, "values": .object(values)])
+                try await library.refresh()
+                guard library.activeSubjectID?.uuidString.lowercased() == key, selection == chosen else { return }
+                if target == .inherit {
+                    let inherited = TutorTeachingSettings(stored: defaults["account"] ?? .null) ?? .standard
+                    scope = inherited.scope
+                    practice = inherited.practice
+                    feedback = inherited.feedback
+                }
+                saved = selection
+            } catch is CancellationError {}
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct TutorStartChoice: View {
+    let title: String
+    var detail: String?
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(title).foregroundStyle(Color.primary)
+                    if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.secondary) }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
+            }
+            .contentShape(.rect)
+        }
+        .multilineTextAlignment(.leading)
+        .accessibilityLabel(title)
+        .accessibilityValue(detail ?? "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct TutorStartPreparation: View {
+    let count: Int
+    let funding: String?
+    let jobID: UUID?
+    let submitting: Bool
+    let blocked: Bool
+    let conflict: Bool
+    let prepare: () -> Void
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var models = false
+    @State private var jobs = false
+
+    var body: some View {
+        let job = jobID.flatMap { id in library.jobs.first { UUID(uuidString: $0.cloudID) == id } }
+        let pending = submitting || (jobID != nil && job == nil)
+        if let job, ["running", "queued", "paused", "blocked"].contains(job.text("status")) {
+            CloudJobRow(job: job)
+        } else if let funding {
+            Button(action: prepare) {
+                VStack(alignment: .leading) {
+                    ActionProgressLabel(title: count == 1 ? "Prepare objectives" : "Prepare objectives for \(count) concepts",
+                                        systemImage: "sparkles", isBusy: pending, busyTitle: "Preparing objectives…")
+                        .foregroundStyle(Color.primary)
+                    Text(funding).font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
+            .disabled(pending || blocked)
+            if conflict {
+                Button("Review background work", systemImage: "arrow.triangle.2.circlepath") { jobs = true }
+                    .sheet(isPresented: $jobs) {
+                        NavigationStack {
+                            CloudJobsView()
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) { Button("Done") { jobs = false } }
+                                }
+                        }
+                    }
+            }
+        } else {
+            Button("Choose an AI connection for objectives", systemImage: "slider.horizontal.3") { models = true }
+                .sheet(isPresented: $models) { CloudChatGPTAccountView() }
+        }
+    }
+}
+
+struct TutorStartFocusPicker: View {
+    let index: CloudConceptIndex
+    let focus: TutorStartDraft.Focus
+    let choose: (TutorStartDraft.Focus) -> Void
+    @State private var search = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            TutorStartFocusRows(index: index, focus: focus, search: search, select: {
+                choose($0)
+                dismiss()
+            })
+        }
+        .navigationTitle("Topic or concept")
+        .searchable(text: $search, prompt: "Topic or concept")
+    }
+}
+
+struct TutorStartFocusRows: View {
+    let index: CloudConceptIndex
+    let focus: TutorStartDraft.Focus
+    let search: String
+    var recommendationTap = 0
+    var scrollToConcept: ((UUID) -> Void)?
+    let select: (TutorStartDraft.Focus) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expansion = TutorTopicExpansion()
+    @State private var revealed: Selection?
+    @State private var scrollRequest: Selection?
+
+    private struct Selection: Equatable {
+        let focus: TutorStartDraft.Focus
+        let recommendationTap: Int
+    }
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let choices = TutorTopicChoices(index: index, focus: focus, select: select)
+        let selection = Selection(focus: focus, recommendationTap: recommendationTap)
+        if query.isEmpty {
+            Section {
+                TutorStartChoice(title: "Whole subject", selected: focus == .init()) { select(.init()) }
+                ForEach(index.hierarchy.roots) { node in
+                    TutorTopicBranch(node: node, choices: choices, expansion: $expansion)
+                }
+            }
+            .onChange(of: selection, initial: true) { previous, current in
+                reveal(current, scroll: previous.recommendationTap != current.recommendationTap)
+            }
+            .onChange(of: scrollRequest) { _, request in
+                guard request == selection, let id = focus.conceptID, let scrollToConcept else { return }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                    scrollToConcept(id)
+                }
+            }
+            let unsorted = index.hierarchy.unsortedIDs
+            if !unsorted.isEmpty {
+                Section("Unsorted · \(unsorted.count)") { choices.concepts(unsorted) }
+            }
+        } else {
+            TutorTopicResults(query: query, choices: choices)
+        }
+    }
+
+    private func reveal(_ selection: Selection, scroll: Bool) {
+        guard revealed != selection else { return }
+        revealed = selection
+        // Let the list register newly disclosed rows before scrolling, even
+        // if Reduce Motion makes the expansion complete immediately.
+        withAnimation(scroll && !reduceMotion ? .smooth(duration: 0.22) : nil) {
+            expansion.reveal(selection.focus, in: index.hierarchy)
+        } completion: {
+            if scroll, revealed == selection { scrollRequest = selection }
+        }
+    }
+}
+
+struct TutorStartSources: View {
+    let sources: [CloudJSON]
+    let save: (Set<UUID>) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<UUID>
+    @State private var restricted: Bool
+
+    init(sources: [CloudJSON], selection: Set<UUID>, save: @escaping (Set<UUID>) -> Void) {
+        self.sources = sources
+        self.save = save
+        self.selected = selection
+        self.restricted = !selection.isEmpty
+    }
+
+    var body: some View {
+        let available = Set(sources.compactMap { UUID(uuidString: $0.cloudID) })
+        let matching = selected.intersection(available)
+        List {
+            Picker("Sources", selection: $restricted) {
+                Text("Supplement as needed").tag(false)
+                Text("Selected sources only · Text").tag(true)
+            }
+            .pickerStyle(.inline)
+            if restricted {
+                Section("Select up to \(TutorStartDraft.sourceLimit) sources") {
+                    if sources.isEmpty { Text("No sources are ready for this subject.").foregroundStyle(.secondary) }
+                    if selected != matching {
+                        InlineErrorMessage(message: "Some selected sources are no longer available. Review your selection.")
+                    }
+                    ForEach(sources, id: \.cloudID) { source in
+                        if let id = UUID(uuidString: source.cloudID) {
+                            let checked = selected.contains(id)
+                            TutorStartChoice(title: source.text("title"), selected: checked) {
+                                if checked { selected.remove(id) } else { selected.insert(id) }
+                            }
+                            .disabled(!checked && matching.count >= TutorStartDraft.sourceLimit)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Sources")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") {
+                    save(restricted ? matching : [])
+                    dismiss()
+                }
+                .disabled(restricted && matching.isEmpty)
+            }
+        }
+    }
+}

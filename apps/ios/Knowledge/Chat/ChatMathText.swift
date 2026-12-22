@@ -6,16 +6,21 @@ import SwiftUI
 /// Keeps Markdown in native selectable text, including literal math inside code.
 struct ChatMathText: View {
     let source: String
+    // Board fields are untrusted literal text. Only delimited formulas
+    // get typeset there. No Markdown, tappable links or citation parsing.
+    var literal = false
+    @Environment(\.boardMath) private var prepared
     @Environment(\.displayScale) private var displayScale
     @Environment(\.fontResolutionContext) private var fontResolutionContext
-    @State private var images: [String: RenderedEquation] = [:]
+    @State private var localImages: [String: RenderedEquation] = [:]
+    private var images: [String: RenderedEquation] { prepared?.images ?? localImages }
     @State private var imageFont: Font.Resolved?
     @State private var imageScale: CGFloat?
 
     var body: some View {
         let font = Font.body.resolve(in: fontResolutionContext)
         let document = MathDocument(source)
-        let citations = citationNumbers(in: document)
+        let citations = literal ? [:] : citationNumbers(in: document)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(document.blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
@@ -27,6 +32,7 @@ struct ChatMathText: View {
             }
         }
         .task(id: RenderKey(source: source, font: font, scale: displayScale)) {
+            guard prepared == nil else { return }
             // A new streamed fragment cancels obsolete work. Completed equations
             // remain cached locally, so only newly closed formulas need rendering.
             let xHeight = CTFontGetXHeight(font.ctFont)
@@ -37,27 +43,23 @@ struct ChatMathText: View {
                     updated[equation] = image
                     continue
                 }
-                let rendered = await ChatMathRenderer.shared.render(equation, xHeight: xHeight, scale: displayScale)
-                guard !Task.isCancelled else { return }
-                if let rendered {
-                    let renderer = ImageRenderer(content: SVGView(svg: rendered.svg))
-                    renderer.scale = displayScale
-                    if let image = renderer.cgImage {
-                        updated[equation] = RenderedEquation(
-                            image: Image(decorative: image, scale: displayScale),
-                            height: CGFloat(image.height) / displayScale, baseline: rendered.baseline
-                        )
-                    }
-                }
+                updated[equation] = await RenderedEquation.make(equation, xHeight: xHeight, scale: displayScale, board: literal)
             }
-            images = updated
+            guard !Task.isCancelled else { return }
+            localImages = updated
             imageFont = font
             imageScale = displayScale
         }
     }
 
     @ViewBuilder private func displayEquation(_ equation: String) -> some View {
-        if let rendered = images[equation] {
+        if let rendered = images[equation], prepared != nil {
+            // ImageRenderer cannot activate a nested scroll view. Both
+            // the interactive paper and its video use the same bitmap.
+            rendered.image.renderingMode(.template).resizable().scaledToFit()
+                .frame(maxWidth: rendered.width, maxHeight: rendered.height)
+                .accessibilityLabel(FormulaSpeech.readable(equation))
+        } else if let rendered = images[equation] {
             // The vertical conversation scroll view supplies the available
             // width; only equations wider than that width need to scroll.
             GeometryReader { geometry in
@@ -65,7 +67,7 @@ struct ChatMathText: View {
                     rendered.image
                         .renderingMode(.template)
                         .frame(minWidth: geometry.size.width)
-                        .accessibilityLabel(equation)
+                        .accessibilityLabel(FormulaSpeech.readable(equation))
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -99,7 +101,7 @@ struct ChatMathText: View {
     }
 
     private func inlineText(_ markdown: String, equations: [String: String], citations: [URL: Int]) -> Text {
-        var attributed = markdownText(markdown)
+        var attributed = literal ? AttributedString(markdown) : markdownText(markdown)
         var result = Text("")
         // Parse Markdown before substitution so emphasis and links can span
         // equations. Source citations keep their exact URL and native link behavior.
@@ -128,7 +130,7 @@ struct ChatMathText: View {
                 if let rendered = images[equation.equation] {
                     let formula = Text(rendered.image.renderingMode(.template))
                         .baselineOffset(rendered.baseline)
-                        .accessibilityLabel(equation.equation)
+                        .accessibilityLabel(FormulaSpeech.readable(equation.equation))
                     result = Text("\(result)\(formula)")
                 } else {
                     result = Text("\(result)\(equation.equation)")
@@ -148,10 +150,24 @@ struct ChatMathText: View {
         let scale: CGFloat
     }
 
-    private struct RenderedEquation {
-        let image: Image
-        let height: CGFloat
-        let baseline: CGFloat
+}
+
+struct RenderedEquation {
+    let image: Image
+    let width: CGFloat
+    let height: CGFloat
+    let baseline: CGFloat
+
+    @MainActor static func make(_ equation: String, xHeight: CGFloat, scale: CGFloat, board: Bool) async -> Self? {
+        guard !Task.isCancelled, let rendered = await ChatMathRenderer.shared.render(
+            equation, xHeight: xHeight, scale: scale, board: board
+        ), !Task.isCancelled else { return nil }
+        let renderer = ImageRenderer(content: SVGView(svg: rendered.svg))
+        renderer.scale = scale
+        guard let image = renderer.cgImage else { return nil }
+        return RenderedEquation(image: Image(decorative: image, scale: scale),
+                                width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale,
+                                baseline: rendered.baseline)
     }
 }
 
@@ -166,8 +182,13 @@ private actor ChatMathRenderer {
         let baseline: CGFloat
     }
 
-    func render(_ equation: String, xHeight: CGFloat, scale: CGFloat) -> Result? {
+    func render(_ equation: String, xHeight: CGFloat, scale: CGFloat, board: Bool) -> Result? {
         guard !Task.isCancelled else { return nil }
+        if board {
+            guard equation.utf8.count <= 1200, !equation.contains("://"),
+                  equation.range(of: #"\\(?:href|url|html\w*|style|class|cssId|require|def|gdef|edef|let|includegraphics|newcommand|renewcommand|setOptions|unicode|input|write|label|ref)\b"#,
+                                 options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        }
         if mathJax == nil { mathJax = try? MathJax(preferredOutputFormats: [.svg]) }
         guard let mathJax else { return nil }
         let display = equation.hasPrefix("\\[") || equation.hasPrefix("$$")
@@ -177,7 +198,9 @@ private actor ChatMathRenderer {
             // MathJaxSwift 3.5.0 leaves decimal dots unescaped in its default
             // number pattern. That consumes operators/braces as decimal points
             // and rejects valid expressions such as x^{n-1}.
+            let packages = TeXInputProcessorOptions.Packages.self
             let inputOptions = TeXInputProcessorOptions(
+                loadPackages: board ? [packages.base, packages.ams, packages.mhchem] : TeXInputProcessorOptions.defaultLoadPackages,
                 digits: #"^(?:[0-9]+(?:{,}[0-9]{3})*(?:\.[0-9]*)?|\.[0-9]+)"#
             )
             let markup = try mathJax.tex2svg(
@@ -197,8 +220,10 @@ private actor ChatMathRenderer {
                       let units = Double(markup[value]) else { continue }
                 sized.replaceSubrange(range, with: "\(markup[name])=\"\(units * xHeight)px\"")
             }
-            guard !Task.isCancelled, let svg = SVG(data: Data(sized.utf8)),
+            guard !Task.isCancelled, !markup.contains("data-mjx-error"), !markup.contains(#"data-mml-node="merror""#),
+                  let svg = SVG(data: Data(sized.utf8)),
                   svg.size.width > 0, svg.size.height > 0,
+                  !board || svg.size.width * svg.size.height * scale * scale <= 2_000_000,
                   svg.size.width * scale <= 8192, svg.size.height * scale <= 8192 else { return nil }
             let alignment = try NSRegularExpression(pattern: #"vertical-align:\s*(-?[0-9.]+)ex"#)
             let match = alignment.firstMatch(in: markup, range: NSRange(markup.startIndex..., in: markup))
@@ -211,7 +236,7 @@ private actor ChatMathRenderer {
     }
 }
 
-private struct MathDocument {
+struct MathDocument {
     enum Block {
         case text(String)
         case display(String)

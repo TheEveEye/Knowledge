@@ -463,7 +463,14 @@ export class RecallService {
     const sum = (values: Proficiency[]) => values.reduce((result, value) => ({ units: result.units + value.units, assessedTargets: result.assessedTargets + value.assessedTargets, targetSlots: result.targetSlots + value.targetSlots, readinessSum: result.readinessSum + value.readinessSum }), empty());
     const materialScores = new Map<string, Proficiency>();
     const targetByMaterial = new Map<string, typeof usable[number]>();
-    for (const target of usable) if (!targetByMaterial.has(target.materialId)) targetByMaterial.set(target.materialId, target);
+    // Exposing a card or importing a new version isn't a review. Use the
+    // scheduler's last actual review, including when a review was undone.
+    const lastReview = new Map<string, number>();
+    for (const target of usable) {
+      if (!targetByMaterial.has(target.materialId)) targetByMaterial.set(target.materialId, target);
+      const date = Date.parse(stringValue(target.memory?.last_review));
+      if (date > (lastReview.get(target.materialId) ?? 0)) lastReview.set(target.materialId, date);
+    }
     for (const material of materials.filter(m => m.revisionId === subject.revisionId && !["retired", "context", "duplicate"].includes(m.status))) {
       const target = targetByMaterial.get(material.id), score = target ? scores[target.id] : null;
       materialScores.set(material.id, { units: 1, assessedTargets: typeof score === "number" ? 1 : 0, targetSlots: 1, readinessSum: typeof score === "number" ? score : 0 });
@@ -483,6 +490,9 @@ export class RecallService {
       const unitIDs = new Set(relevant.flatMap(m => m.status === "duplicate" ? [stringValue(jsonObject(m.snapshot.learningPlan).canonicalMaterialID) || stringValue(jsonObject(m.snapshot.learningPlan).equivalentKey)] : [m.id]));
       let value = sum([...unitIDs].flatMap(id => materialScores.has(id) ? [materialScores.get(id)!] : []));
       if (!value.units && !relevant.some(m => ["context", "duplicate"].includes(m.status))) value = { units: 1, assessedTargets: 0, targetSlots: 1, readinessSum: 0 };
+      let latest = 0;
+      for (const id of unitIDs) latest = Math.max(latest, lastReview.get(id) ?? 0);
+      if (latest) value.lastStudiedAt = new Date(latest).toISOString();
       proficiencyByConcept[concept.id] = value;
     }
     const proficiencyByTopic: Record<string, Proficiency> = {};

@@ -1,6 +1,6 @@
 # Knowledge
 
-Knowledge turns study notes into source-grounded concepts, facts, and explained connections, with Recall practice built from the saved material.
+Knowledge turns study notes into source-grounded concepts, facts, connections and learning objectives. Recall schedules retrieval practice. Tutor helps a student reason through a problem on a shared board.
 
 This repository contains the Knowledge applications and shared documentation. It includes the iOS app, account-owned cloud backend, and processing worker. Web and Android clients are future work.
 
@@ -14,7 +14,7 @@ This repository contains the Knowledge applications and shared documentation. It
 | `packages/contracts/` | Versioned JSON API contracts |
 | `packages/backend/` | Shared schema, domain services, AI adapters, and scheduling |
 | `infra/` | Docker Compose, Caddy, PostgreSQL bootstrap, and deployment scripts |
-| `docs/` | Shared Recall design and grading contracts |
+| `docs/` | Learning design, grading, architecture and deployment |
 | `AGENTS.md` | Project-wide instructions for AI development |
 
 Future applications will use `apps/web/` and `apps/android/`.
@@ -35,6 +35,12 @@ Use Xcode 27 and the shared **Knowledge** scheme. See the [iOS README](apps/ios/
 
 ## Shared documentation
 
+- [What an imported subject should become](docs/Subject-Resources.md) and [examples of finished resources](docs/Subject-Resource-Examples.md)
+- [Tutor and the first session](docs/Tutor-First-Session.md)
+- [What we learned building Tutor and what to do next](docs/Tutor-Lessons-Learned.md)
+- [Tutor iteration history through 21 December 2026](docs/Tutor-Iteration-History-2026-12-21.md)
+- [How Tutor receives its instructions](docs/Tutor-Instructions.md)
+- [Live voice and board sharing](docs/Tutor-Live-Feasibility.md)
 - [Recall question system](docs/Recall-Question-System.md)
 - [Recall grading instructions](docs/Recall-Grading-Instructions.md)
 

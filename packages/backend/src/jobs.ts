@@ -5,6 +5,7 @@ import type { Database, Transaction } from "./database.js";
 import { DomainError, invalidate, mutation, ownedSubject, requireValue } from "./core.js";
 import { currentWorkerLease, importMetrics, recordImportExit, recordImportWrite } from "./import-work.js";
 import { imports, jobs, sources, workerHeartbeats } from "./schema.js";
+import { tutorSelection } from "./tutor-model.js";
 
 export type ClaimedJob = typeof jobs.$inferSelect & { leaseId: string; queueMs?: number };
 // The job heartbeat may be a few seconds behind a pause, cancellation or
@@ -212,7 +213,9 @@ export class JobQueue {
       if (job.status === "completed" || job.status === "cancelled" && !recovering) throw new DomainError("JOB_FINISHED", "This operation has finished.", 409);
       if (selection && (!retrying || !job.selection || !recovering && !["paused", "blocked", "failed"].includes(job.status))) throw new DomainError("INVALID_JOB_CONTROL", "Pause this AI operation before explicitly changing its funding or model.", 409);
       const status = action === "pause" ? "paused" : action === "cancel" ? "cancelled" : "queued";
-      const changed = selection && job.selection && differentSelection(selection, job.selection) ? selection : null;
+      const requested = job.kind === "prepareObjectives" && retrying && job.selection
+        ? tutorSelection(selection ?? job.selection) : selection;
+      const changed = requested && job.selection && differentSelection(requested, job.selection) ? requested : null;
       if (job.importId) await controlImport(tx, job, status, changed);
       await tx.update(jobs).set({ status, ...(changed ? { selection: changed, aiConnectionId: changed.connectionID } : {}),
         ...(changed && (initialImport(job) || job.kind === "prepareCommit") ? { input: { ...job.input, objectiveSelection: null } } : {}),

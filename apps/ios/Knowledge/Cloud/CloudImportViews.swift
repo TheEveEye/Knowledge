@@ -31,6 +31,9 @@ struct CloudImportModelPicker: View {
                 ModelPicker(title: "Model", selection: $selection.model)
                 ReloadModelsButton(isLoading: loading) { await reload() }
                 Toggle("Prepare learning objectives", isOn: $prepareObjectives)
+                if prepareObjectives {
+                    LabeledContent("Tutor", value: library.aiSelectionSummary(selection.forTutor.json))
+                }
             } else {
                 Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
                 Button("Account settings") { showAccount = true }
@@ -87,7 +90,7 @@ struct CloudSourcePassagesView: View {
                     let selection = library.selection(for: "import")
                     let key = "import-source-" + sourceID
                     Menu {
-                        Toggle("Prepare learning objectives", isOn: $prepareObjectives)
+                        Toggle("Prepare objectives with GPT-6.1 Terra", isOn: $prepareObjectives)
                             .menuActionDismissBehavior(.disabled)
                         Button("Import notes", systemImage: "square.and.arrow.down") {
                             let includeObjectives = prepareObjectives
@@ -96,7 +99,7 @@ struct CloudSourcePassagesView: View {
                                     throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.")
                                 }
                                 var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
-                                if includeObjectives { fields["objectiveSelection"] = selection.json }
+                                if includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
                                 _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
                             }
                         }

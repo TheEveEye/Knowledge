@@ -3,6 +3,7 @@ import { DomainError, invalidate, requireValue } from "./core.js";
 import type { Transaction } from "./database.js";
 import { batchPlan, extractionProgress, sourceBatches } from "./import-batches.js";
 import { imports, jobs, type subjects } from "./schema.js";
+import { tutorSelection } from "./tutor-model.js";
 
 type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection };
 
@@ -14,8 +15,8 @@ export function sameImportSelection(a: AISelection, b: AISelection) {
 /** Preserve the original operation fingerprint when a client has not requested objectives. */
 export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null): ImportSettings {
   if (!objectiveSelection) return { selection };
-  if (!sameImportSelection(selection, objectiveSelection)) {
-    throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Use the same model, reasoning level and funding for the import and its learning objectives.");
+  if (!sameImportSelection(selection, objectiveSelection) && !sameImportSelection(tutorSelection(selection), objectiveSelection)) {
+    throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Use the import connection and Tutor model for learning objectives.");
   }
   return { selection, objectiveSelection };
 }
@@ -35,7 +36,9 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   const initial = segments ? initialExtraction(segments) : { checkpoint: {}, progress: { stage: "preparingSource", completed: 0 } };
   const draft = requireValue((await tx.insert(imports).values({ userId, subjectId, sourceId: sourceID,
     baseRevisionId: revisionId, selection, aiConnectionId: selection.connectionID }).returning({ id: imports.id, version: imports.version }))[0]);
-  const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...objectiveSelection } : null };
+  // The grant is bound to the exact import settings so a later change
+  // revokes it. The separate Tutor job applies its own model at enqueue.
+  const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...selection } : null };
   if (!segments) input.sourceID = sourceID;
   const job = requireValue((await tx.insert(jobs).values({ userId, subjectId, importId: draft.id, kind: "import", input, ...initial,
     selection, aiConnectionId: selection.connectionID }).returning({ id: jobs.id }))[0]);

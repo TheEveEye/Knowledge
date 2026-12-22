@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { AISelection, EntityChange, JSONObject, LibraryEntity, SubjectObjectives } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { canonical, DomainError, invalidate, jsonArray, jsonObject, mutation, ownedSubject, requireValue, stringValue } from "./core.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { aiConnections, entities, jobs, objectiveGroups } from "./schema.js";
+import { activityTargets, refreshActivities } from "./objectives-activity-worker.js";
 import { objectivePolicy, visibleObjectives, type ObjectivePart } from "./objectives-design.js";
-import { prepareObjectives } from "./objectives-worker.js";
+import { objectiveTopicConcepts, prepareObjectives } from "./objectives-worker.js";
+import { selectionSchema, uuid } from "./structured.js";
+import { tutorSelection } from "./tutor-model.js";
 
 const groupScope = (userId: string, subjectID: string) => and(eq(objectiveGroups.userId, userId), eq(objectiveGroups.subjectId, subjectID));
+const ordinaryPreparation = sql`${jobs.input}->>'purpose' IS NULL`;
 const anchor = (r: LibraryEntity) => stringValue(r.kind === "connection" ? r.fields.fromConceptID : r.fields.conceptID);
 
 function changedPremise({ before, after }: EntityChange) {
@@ -106,7 +110,7 @@ async function enqueue(tx: Transaction, userId: string, subjectId: string, revis
   // Only fold into work that has not been claimed, with the exact same
   // allowance, connection, model and reasoning selection.
   const [pending] = await tx.select().from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.subjectId, subjectId),
-    eq(jobs.kind, "prepareObjectives"), eq(jobs.status, "queued"), eq(jobs.attempts, 0), eq(jobs.selection, selection)))
+    eq(jobs.kind, "prepareObjectives"), ordinaryPreparation, eq(jobs.status, "queued"), eq(jobs.attempts, 0), eq(jobs.selection, selection)))
     .limit(1).for("update", { skipLocked: true });
   const merged = { ...jsonObject(pending?.input.scope ?? {}), ...scope };
   const input = { revisionID, scope: merged, topicID: topicID ?? pending?.input.topicID ?? null };
@@ -126,20 +130,32 @@ export async function enqueueImportObjectives(tx: Transaction, userId: string, s
   const rows = await tx.select({ id: objectiveGroups.conceptId }).from(objectiveGroups)
     .where(and(groupScope(userId, subjectID), eq(objectiveGroups.status, "stale"), sql`${objectiveGroups.data}->>'stamp' = ${revisionID}`));
   if (!rows.length || !await available(tx, userId, selection)) return;
-  return enqueue(tx, userId, subjectID, revisionID, selection, Object.fromEntries(rows.map(r => [r.id, revisionID])), null);
+  return enqueue(tx, userId, subjectID, revisionID, tutorSelection(selection), Object.fromEntries(rows.map(r => [r.id, revisionID])), null);
 }
 
-async function catalog(tx: Transaction, userId: string, subjectID: string, includeObjectives: boolean) {
-  const entries = await tx.select({ id: entities.id }).from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID),
-    eq(entities.kind, "concept"), sql`${entities.record}->>'isRetired' = 'false'`)).orderBy(entities.id);
-  const saved = await tx.select({ id: objectiveGroups.conceptId, status: objectiveGroups.status,
+export async function objectiveCatalog(tx: Transaction, userId: string, subjectID: string,
+  mode: "prepare" | "list" | "tutor", conceptIDs?: string[], objectives?: string | ReadonlySet<string>) {
+  // A bounded guided lesson only needs the groups containing its approved
+  // steps. Keep the existing single-goal lookup for direct session reads.
+  const ids = typeof objectives === "string" ? [objectives] : objectives && [...objectives];
+  if (ids?.length === 0) return [];
+  const rows = await tx.select({ id: entities.id, status: objectiveGroups.status,
     stamp: sql<string>`${objectiveGroups.data}->>'stamp'`,
     policy: sql<string>`${objectiveGroups.data}->>'policy'`,
-    hidden: includeObjectives ? sql<JSONObject>`coalesce(${objectiveGroups.data}->'hidden', '{}'::jsonb)` : sql<JSONObject>`'{}'::jsonb`,
-    parts: includeObjectives ? sql<ObjectivePart[]>`coalesce(${objectiveGroups.data}->'parts', '[]'::jsonb)` : sql<ObjectivePart[]>`'[]'::jsonb`,
-  }).from(objectiveGroups).where(groupScope(userId, subjectID));
-  const byID = new Map(saved.filter(row => row.policy === objectivePolicy).map(row => [row.id, row]));
-  return entries.map(({ id }) => ({ id, row: byID.get(id) }));
+    hidden: mode !== "prepare" ? sql<JSONObject>`coalesce(${objectiveGroups.data}->'hidden', '{}'::jsonb)` : sql<JSONObject>`'{}'::jsonb`,
+    parts: mode !== "prepare" ? sql<ObjectivePart[]>`coalesce(${objectiveGroups.data}->'parts', '[]'::jsonb)` : sql<ObjectivePart[]>`'[]'::jsonb`,
+    recheck: mode === "tutor" ? sql<string[]>`coalesce(${objectiveGroups.data}->'recheck', '[]'::jsonb)` : sql<string[]>`'[]'::jsonb`,
+    label: mode === "tutor" ? sql<string>`concat_ws(' ', ${entities.record}->'fields'->>'name', ${entities.record}->'fields'->>'aliases')` : sql<string>`''`,
+  }).from(entities).leftJoin(objectiveGroups, and(groupScope(userId, subjectID), eq(objectiveGroups.conceptId, entities.id)))
+    .where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID), eq(entities.kind, "concept"),
+      sql`${entities.record}->>'isRetired' = 'false'`, conceptIDs && inArray(entities.id, conceptIDs),
+      ids && or(...ids.map(id => sql`${objectiveGroups.data} @> ${JSON.stringify({ parts: [{ objectives: [{ id }] }] })}::jsonb`))))
+    .orderBy(entities.id);
+  return rows.map(({ id, label, stamp, ...row }) => {
+    // A group stamped for the first time has no published policy yet, but
+    // the stamp still protects the queued or running work from replacement.
+    return { id, label, stamp, row: row.policy === objectivePolicy ? row : undefined };
+  });
 }
 
 export class ObjectiveService {
@@ -149,7 +165,7 @@ export class ObjectiveService {
     return this.db.transaction(async tx => {
       const subject = await ownedSubject(tx, userId, subjectID);
       const result: SubjectObjectives = { subjectID, revisionID: subject.revisionId, objectives: [], pendingConceptIDs: [], issueConceptIDs: [] };
-      for (const { id, row } of await catalog(tx, userId, subjectID, true)) {
+      for (const { id, row } of await objectiveCatalog(tx, userId, subjectID, "list")) {
         if (!row || row.status === "stale") result.pendingConceptIDs.push(id);
         if (!row) continue;
         if (row.status === "needsReview") result.issueConceptIDs.push(id);
@@ -161,32 +177,81 @@ export class ObjectiveService {
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
 
-  async prepare(userId: string, subjectID: string, operationID: string, selection: AISelection, topicID: string | null) {
-    return mutation(this.db, userId, operationID, { action: "prepareObjectives", subjectID, selection, topicID }, async tx => {
+  async prepare(userId: string, subjectID: string, operationID: string, selection: AISelection, topicID: string | null, conceptIDs?: string[]) {
+    if (conceptIDs && (!conceptIDs.length || conceptIDs.length > 12)) {
+      throw new DomainError("INVALID_REQUEST", "Choose between 1 and 12 concepts.");
+    }
+    // Keep the original operation fingerprint for existing subject-wide clients.
+    const scope = conceptIDs && [...new Set(conceptIDs)].sort();
+    const input = { action: "prepareObjectives", subjectID, selection, topicID, ...(scope && { conceptIDs: scope }) };
+    const effective = tutorSelection(selection);
+    return mutation(this.db, userId, operationID, input, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
-      if (topicID) requireValue((await tx.select({ id: entities.id }).from(entities).where(and(eq(entities.userId, userId),
-        eq(entities.subjectId, subjectID), eq(entities.id, topicID), eq(entities.kind, "topic"), sql`${entities.record}->>'isRetired' = 'false'`)))[0],
-        "This topic is unavailable.");
+      if (topicID) {
+        const members = requireValue(await objectiveTopicConcepts(tx, userId, subjectID, topicID), "This topic is unavailable.");
+        if (scope?.some(id => !members.has(id))) throw new DomainError("NOT_FOUND", "A selected concept is unavailable in this topic.", 404);
+      }
       if (!await available(tx, userId, selection)) throw new DomainError("AI_DISCONNECTED", "Choose an active AI connection to prepare learning objectives.", 409);
-      const candidates = (await catalog(tx, userId, subjectID, false))
-        .filter(({ row }) => !row || row.status === "stale" || row.status === "needsReview");
-      const active = await tx.select({ status: jobs.status, selection: jobs.selection, input: jobs.input }).from(jobs).where(and(eq(jobs.userId, userId),
-        eq(jobs.subjectId, subjectID), eq(jobs.kind, "prepareObjectives"), inArray(jobs.status, ["queued", "running", "paused", "blocked"]))).for("update");
+      const entries = await objectiveCatalog(tx, userId, subjectID, "prepare", scope);
+      if (scope && entries.length !== scope.length) throw new DomainError("NOT_FOUND", "A selected concept is unavailable.", 404);
+      const candidates = entries.filter(({ row }) => !row || row.status === "stale" || row.status === "needsReview");
+      if (scope && !candidates.length) return { jobID: null };
+      const active = await tx.select({ status: jobs.status, attempts: jobs.attempts, selection: jobs.selection, input: jobs.input }).from(jobs).where(and(eq(jobs.userId, userId),
+        eq(jobs.subjectId, subjectID), eq(jobs.kind, "prepareObjectives"), ordinaryPreparation,
+        inArray(jobs.status, ["queued", "running", "paused", "blocked"]))).for("update");
       if (active.some(job => {
-        if (job.status === "queued" && canonical(job.selection) === canonical(selection)) return false;
-        const scope = jsonObject(job.input.scope);
-        return candidates.some(({ id, row }) => row && scope[id] === row.stamp);
+        if (job.status === "queued" && job.attempts === 0 && canonical(job.selection) === canonical(effective)) return false;
+        const jobScope = jsonObject(job.input.scope);
+        return candidates.some(({ id, stamp }) => stamp && jobScope[id] === stamp);
       })) {
         throw new DomainError("OBJECTIVES_ACTIVE", "Finish or cancel the current objective preparation before starting another.", 409);
       }
       const ids = candidates.map(({ id }) => id);
       const stamp = randomUUID();
       await stampGroups(tx, userId, subjectID, ids, stamp, "manual");
-      return enqueue(tx, userId, subjectID, subject.revisionId, selection, Object.fromEntries(ids.map(id => [id, stamp])), topicID);
+      return enqueue(tx, userId, subjectID, subject.revisionId, effective, Object.fromEntries(ids.map(id => [id, stamp])), topicID);
+    });
+  }
+
+  // Explicit maintenance operation only. No import, session or ordinary
+  // preparation can authorize or merge into this separate AI request.
+  async prepareActivities(userId: string, subjectID: string, operationID: string, selection: AISelection,
+    conceptIDs: string[], fillMissing = false) {
+    const parsed = uuid.array().min(1).max(64).safeParse(conceptIDs);
+    const choice = selectionSchema.safeParse(selection);
+    if (!parsed.success || !choice.success) throw new DomainError("INVALID_REQUEST", "Choose an AI connection and 1 to 64 concepts.");
+    const ids = [...new Set(parsed.data)].sort();
+    const options = fillMissing ? { fillMissing: true } : {};
+    return mutation(this.db, userId, operationID, { action: "prepareActivities", subjectID, selection: choice.data,
+      conceptIDs: ids, ...options }, async tx => {
+      const { revisionId: revisionID } = await ownedSubject(tx, userId, subjectID, true);
+      if (!await available(tx, userId, choice.data)) throw new DomainError("AI_DISCONNECTED", "Choose an active AI connection.", 409);
+      const goals = await activityTargets(tx, userId, subjectID, ids);
+      const scope = Object.fromEntries(goals.map(g => [g.conceptID, g.stamp]));
+      if (ids.some(id => !scope[id])) throw new DomainError("OBJECTIVES_NOT_READY", "Each selected concept needs a current verified objective.", 409);
+      const active = await tx.select({ input: jobs.input }).from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.subjectId, subjectID),
+        eq(jobs.kind, "prepareObjectives"), inArray(jobs.status, ["queued", "running", "paused", "blocked"])));
+      if (active.some(({ input }) => {
+        if (input.purpose === "activities" && input.revisionID !== revisionID) return false;
+        const other = jsonObject(input.scope);
+        return ids.some(id => other[id] === scope[id]);
+      })) throw new DomainError("OBJECTIVES_ACTIVE", "Finish or cancel preparation for these concepts first.", 409);
+      const targets = goals.filter(g => !fillMissing || !g.hasOpening || !g.hasTeaching)
+        .map(({ conceptID, key, prior }) => ({ conceptID, key, prior }));
+      if (!targets.length) return { jobID: null };
+      const input = { purpose: "activities", revisionID, scope, targets, ...options };
+      const progress = { stage: "preparingObjectives", purpose: "activities", completed: 0, total: targets.length };
+      const job = requireValue((await tx.insert(jobs).values({ userId, subjectId: subjectID, kind: "prepareObjectives", input, progress,
+        selection: tutorSelection(choice.data), aiConnectionId: choice.data.connectionID }).returning({ id: jobs.id, version: jobs.version }))[0]);
+      await invalidate(tx, userId, "jobs", subjectID, job.version);
+      return { jobID: job.id };
     });
   }
 
   async generate(job: ClaimedJob, signal: AbortSignal) {
-    await prepareObjectives(this.db, this.ai, this.queue, job, signal);
+    // Resumed work can have been enqueued by an older release.
+    const selected = { ...job, selection: tutorSelection(requireValue(job.selection)) };
+    if (job.input.purpose === "activities") return refreshActivities(this.ai, this.queue, selected, signal);
+    await prepareObjectives(this.db, this.ai, this.queue, selected, signal);
   }
 }

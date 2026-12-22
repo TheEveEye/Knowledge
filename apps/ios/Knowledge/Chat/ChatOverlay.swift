@@ -9,13 +9,9 @@ struct ChatOverlay: View {
     var searchText: Binding<String>? = nil
     @State private var message = ""
     @FocusState private var isFocused: Bool
-    @Namespace private var glassNamespace
-    // Match the search capsule height and clear target so their rounded ends stay concentric.
-    @ScaledMetric(relativeTo: .body) private var searchControlSize: CGFloat = 44
 
     private var hasMessage: Bool { !message.trimmed.isEmpty }
     private var isSearchFocused: Bool { !isExpanded && searchText != nil && isFocused }
-    private var showsClearSearch: Bool { !isExpanded && !(searchText?.wrappedValue.isEmpty ?? true) }
 
     var body: some View {
         GeometryReader { _ in
@@ -73,85 +69,26 @@ struct ChatOverlay: View {
     }
 
     private var composer: some View {
-        // Share morph geometry without joining the separate resting controls.
-        GlassEffectContainer(spacing: 0) {
-            HStack(alignment: .center) {
-                if isExpanded || searchText != nil {
-                    HStack(spacing: 10) {
-                        if !isExpanded {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                                .transition(.opacity)
-                        }
-                        // Keep one field alive while its purpose changes, with
-                        // separate storage for the search query and chat draft.
-                        TextField(isExpanded ? session.presentation.placeholder : "Find a concept or alias",
-                                  text: isExpanded ? $message : (searchText ?? $message),
-                                  axis: isExpanded ? .vertical : .horizontal)
-                            .textFieldStyle(.plain)
-                            .font(.body)
-                            .lineLimit(isExpanded ? 1...5 : 1...1)
-                            .focused($isFocused)
-                            .padding(.vertical, isExpanded ? 10 : 0)
-                            .accessibilityLabel(isExpanded ? session.presentation.inputLabel : "Find a concept or alias")
-                        if !isExpanded, let searchText, !searchText.wrappedValue.isEmpty {
-                            Button("Clear search", systemImage: "xmark.circle.fill") {
-                                searchText.wrappedValue = ""
-                            }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.plain)
-                            .frame(width: searchControlSize, height: searchControlSize)
-                            .contentShape(Circle())
-                        }
-                    }
-                    .padding(.leading, 16)
-                    .padding(.trailing, showsClearSearch ? 0 : 16)
-                    .frame(maxWidth: .infinity, minHeight: isExpanded ? 44 : searchControlSize)
-                    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: isExpanded ? 22 : searchControlSize / 2))
-                    .glassEffectID("composer", in: glassNamespace)
-                    .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-                } else {
-                    Spacer(minLength: 0)
-                }
-
-                // Preserve the button's identity so its symbol can transition as the glass splits.
-                actionButton
-                    .glassEffectID(isExpanded || searchText != nil ? "action" : "composer", in: glassNamespace)
-                    .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-            }
-            // Animate keyboard movement at the row boundary, keeping the glass
-            // field and button in the same coordinate space throughout dismissal.
-            .geometryGroup()
+        ChatComposer(
+            text: isExpanded ? $message : (searchText ?? $message),
+            focus: $isFocused,
+            placeholder: isExpanded ? session.presentation.placeholder : "Find a concept or alias",
+            inputLabel: isExpanded ? session.presentation.inputLabel : "Find a concept or alias",
+            mode: isExpanded ? .message : (searchText == nil ? .collapsed : .search)
+        ) {
+            ChatComposerButton(
+                title: session.voiceConnecting ? "Cancel voice connection" : actionLabel,
+                symbol: actionSymbol,
+                busy: session.voiceConnecting,
+                prominent: isExpanded && hasMessage && !session.isResponding,
+                action: performAction
+            )
+            .accessibilityHint(actionHint)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isSearchFocused)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: hasMessage)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.isResponding)
         }
     }
-
-    private var actionButton: some View {
-        Button(action: performAction) {
-            ActionProgressLabel(title: actionLabel, systemImage: actionSymbol, isBusy: session.voiceConnecting, style: .toolbar)
-                .labelStyle(.iconOnly)
-                .controlSize(.small)
-                .font(.title3.weight(.semibold))
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.offUp))
-                .frame(width: actionSize, height: actionSize)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        // Size the actual glass surface, rather than framing a system-styled
-        // button whose intrinsic padding can vary with its symbol.
-        .glassEffect(
-            .regular.tint(isExpanded && hasMessage && !session.isResponding ? Color.accentColor : nil).interactive(),
-            in: Circle()
-        )
-        .accessibilityLabel(session.voiceConnecting ? "Cancel voice connection" : actionLabel)
-        .accessibilityHint(actionHint)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isSearchFocused)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: hasMessage)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.isResponding)
-    }
-
-    private let actionSize: CGFloat = 56
 
     private var actionSymbol: String {
         if isSearchFocused { return "keyboard.chevron.compact.down" }

@@ -25,15 +25,20 @@ nonisolated struct CloudConceptGraph: Sendable {
     let concepts: [UUID: CloudEntity]
     let facts: [UUID: [CloudEntity]]
     let branches: [UUID: [Branch]]
-    let startingConcept: CloudEntity?
+    let layout: CloudConceptLayout
 
     @concurrent static func build(revisionID: UUID, concepts: [CloudEntity], entries: [CloudEntity]) async throws -> Self {
         let byID = Dictionary(uniqueKeysWithValues: concepts.map { ($0.id, $0) })
         var facts: [UUID: [CloudEntity]] = [:]
         var branches: [UUID: [Branch]] = [:]
+        var topics: [UUID: String] = [:]
         for entry in entries where !entry.isRetired {
             try Task.checkCancellation()
             switch entry.kind {
+            case "placement":
+                guard let id = UUID(uuidString: entry.text("conceptID")), byID[id] != nil else { continue }
+                let topic = entry.text("topicID")
+                if !topic.isEmpty { topics[id] = min(topics[id] ?? topic, topic) }
             case "fact":
                 guard let id = UUID(uuidString: entry.text("conceptID")), byID[id] != nil else { continue }
                 facts[id, default: []].append(entry)
@@ -46,10 +51,8 @@ nonisolated struct CloudConceptGraph: Sendable {
             default: continue
             }
         }
-        // A connected starting point makes the map useful even when many
-        // concepts have no links yet. The library supplies alphabetical order.
-        let start = concepts.max { (branches[$0.id]?.count ?? 0) < (branches[$1.id]?.count ?? 0) }
-        return Self(revisionID: revisionID, concepts: byID, facts: facts, branches: branches, startingConcept: start)
+        let layout = try CloudConceptLayout(concepts: concepts, branches: branches, topics: topics)
+        return Self(revisionID: revisionID, concepts: byID, facts: facts, branches: branches, layout: layout)
     }
 }
 
@@ -70,6 +73,45 @@ nonisolated struct CloudLearningObjective: Decodable, Identifiable, Sendable {
     let conceptIDs: [UUID]
     let prerequisiteConceptIDs: [UUID]
     let criteria: [Criterion]
+
+    private struct DisplayKey: Hashable, Sendable {
+        let owner: UUID
+        let dimension: String
+        let title: String
+        let criteria: [String]
+
+        init(_ objective: CloudLearningObjective) {
+            owner = objective.conceptID
+            dimension = Self.normalize(objective.dimension)
+            title = Self.normalize(objective.title)
+            criteria = objective.criteria.map { Self.normalize($0.meaning) }.sorted()
+        }
+
+        // Keep case and mathematical notation, including primes and minus signs.
+        private static func normalize(_ text: String) -> String {
+            text.replacing("‘", with: "'").replacing("’", with: "'")
+                .replacing("“", with: "\"").replacing("”", with: "\"")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    }
+
+    /// Call after filtering for the current sources and concept. Keep the
+    /// selected proof intact, otherwise prefer the first server-ranked goal.
+    static func displayChoices(_ objectives: [Self], selectedID: String? = nil) -> [Self] {
+        guard objectives.count > 1 else { return objectives }
+        var choices: [Self] = []
+        var positions: [DisplayKey: Int] = [:]
+        for objective in objectives {
+            let key = DisplayKey(objective)
+            if let position = positions[key] {
+                if objective.id == selectedID { choices[position] = objective }
+            } else {
+                positions[key] = choices.count
+                choices.append(objective)
+            }
+        }
+        return choices
+    }
 }
 
 /// Index the server's approved objectives while decoding off the main actor.
@@ -77,6 +119,7 @@ nonisolated struct CloudLearningObjective: Decodable, Identifiable, Sendable {
 nonisolated struct CloudObjectiveIndex: Decodable, Sendable {
     let subjectID: UUID
     let revisionID: UUID
+    let sourceObjectives: [CloudLearningObjective]
     let byConcept: [UUID: [CloudLearningObjective]]
     let pendingConceptIDs: Set<UUID>
     let issueConceptIDs: Set<UUID>
@@ -93,6 +136,7 @@ nonisolated struct CloudObjectiveIndex: Decodable, Sendable {
         let response = try Response(from: decoder)
         subjectID = response.subjectID
         revisionID = response.revisionID
+        sourceObjectives = response.objectives
         pendingConceptIDs = response.pendingConceptIDs
         issueConceptIDs = response.issueConceptIDs
         var grouped: [UUID: [CloudLearningObjective]] = [:]
@@ -102,6 +146,10 @@ nonisolated struct CloudObjectiveIndex: Decodable, Sendable {
                 grouped[id, default: []].append(objective)
             }
         }
-        byConcept = grouped
+        // Equivalent goals can participate in different sets of concepts.
+        byConcept = try grouped.mapValues { goals in
+            try Task.checkCancellation()
+            return CloudLearningObjective.displayChoices(goals)
+        }
     }
 }

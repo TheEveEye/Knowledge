@@ -69,12 +69,47 @@ export interface PendingDecision { id: string; subjectID: string; importID: stri
 export const objectiveDimensions = ["comprehension", "explanation", "application", "analysis", "evaluation", "creation"] as const;
 export type ObjectiveDimension = typeof objectiveDimensions[number];
 export interface ObjectiveCriterion { id: string; meaning: string; evidence: Evidence[] }
+/** Plain mathematical data. No executable expressions or client drawing commands. */
+export interface GraphPlot {
+  curves: { family: "polynomial" | "sin" | "cos" | "exp" | "log" | "sqrt" | "cbrt" | "absolute" | "reciprocal";
+    coefficients: number[]; tangentAt: number | null }[];
+  annotations: { x: number; y: number; text: string }[];
+  motion: ("fixed" | "vertical" | "horizontal" | "free")[];
+  extend: boolean;
+}
+export interface GraphExercise {
+  axes: { xMin: number; xMax: number; yMin: number; yMax: number; step: number };
+  plot: GraphPlot;
+  construction: "whole" | "part" | "none";
+  /** Private check on a reviewed opening override. Never sent to a graph renderer. */
+  lineCheck?: { slope: number; intercept: number; followUp?: string | undefined } | undefined;
+}
+/** Authored controls only. Content has no code, URLs, answers or scoring rules. */
+export type TutorActivityUI = {
+  pieces: { label: string; count: number }[];
+  groups: { label: string; capacity: number }[];
+  layout: "cluster" | "sequence" | "list";
+  links: "none" | "directed" | "undirected";
+  fields: { label: string; kind: "choice" | "number" | "text"; options: string[]; min: number; max: number }[];
+};
+export interface ObjectiveActivity {
+  prompt: string;
+  criterionIndices: number[];
+  kind: "prompt" | "canvas" | "connections" | "passage" | "graph" | "activity";
+  ui?: TutorActivityUI | null | undefined;
+  labels: string[];
+  points: { x: number; y: number }[];
+  graph?: GraphExercise | null | undefined;
+  /** Subsequent cases stay private until Tutor introduces a fresh board. */
+  cases?: { prompt: string; criterionIndex: number; points: { x: number; y: number }[]; graph: GraphExercise }[] | undefined;
+}
 /** A curriculum capability. No grade, memory or learner state is implied by its existence. */
 export interface LearningObjective {
   id: string; version: string; title: string; dimension: ObjectiveDimension;
   teachingIntent: string; demonstrationForms: string[];
   conceptID: string; conceptIDs: string[]; materialIDs: string[];
   prerequisiteConceptIDs: string[]; criteria: ObjectiveCriterion[];
+  openingActivity?: ObjectiveActivity;
 }
 export interface SubjectObjectives {
   subjectID: string; revisionID: string; objectives: LearningObjective[];
@@ -91,7 +126,10 @@ export interface RecallOverview {
   materialUpgrade: number; materialPending: number; materialBlocked: number; contextMaterials: number; duplicateMaterials: number;
   nextDueAt: string | null; scopeName: string;
 }
-export interface RecallProficiency { units: number; assessedTargets: number; targetSlots: number; readinessSum: number }
+export interface RecallProficiency {
+  units: number; assessedTargets: number; targetSlots: number; readinessSum: number;
+  lastStudiedAt?: string;
+}
 export interface RecallTargetDisplay {
   id: string; version: number; excluded: boolean; dueAt: string | null; memory: JSONObject | null;
   assessed: boolean; isNew: boolean; due: boolean; issue: JSONValue;

@@ -1,40 +1,59 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { LibraryEntity } from "@knowledge/contracts";
+import type { JSONObject, LibraryEntity } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { hash, invalidate, jsonArray, jsonObject, ownedSubject, requireValue, stringValue } from "./core.js";
 import { importMetrics, recordImportReuse, withImportBatch, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
-import { designObjectives, objectiveInputs, objectivePolicy, objectiveText, recordObjectives, sourceKey, type ObjectiveGroup, type ObjectiveHistory, type ObjectiveInput } from "./objectives-design.js";
+import { designObjectives, objectiveInputs, objectivePolicy, objectiveText, recordObjectives, sourceKey, visibleObjectives, type ObjectiveGroup, type ObjectiveHistory, type ObjectiveInput } from "./objectives-design.js";
 import { entities, jobs, objectiveGroups, passages, recallMaterials, sources } from "./schema.js";
 import { asJSON } from "./structured.js";
+import { readTutorMaterial } from "./tutor-material.js";
 
 type Scope = Record<string, string>;
-type StoredHistory = Pick<ObjectiveHistory, "parts" | "recheck"> & Partial<Pick<ObjectiveHistory, "identities">>;
-const active = (job: ClaimedJob) => and(eq(entities.userId, job.userId), eq(entities.subjectId, job.subjectId),
+type Prepared = { openings: JSONObject; teaching: JSONObject };
+type StoredHistory = Pick<ObjectiveHistory, "parts" | "recheck"> & Partial<Pick<ObjectiveHistory, "identities"> & Prepared>;
+type Owner = Pick<ClaimedJob, "userId" | "subjectId">;
+const active = (job: Owner) => and(eq(entities.userId, job.userId), eq(entities.subjectId, job.subjectId),
   sql`${entities.record}->>'isRetired' = 'false'`);
 const groupScope = (job: ClaimedJob) => and(eq(objectiveGroups.userId, job.userId), eq(objectiveGroups.subjectId, job.subjectId));
 
-async function priority(tx: Transaction, job: ClaimedJob) {
-  const topic = stringValue(job.input.topicID);
-  if (!topic) return new Set<string>();
-  const rows = await tx.select({ entry: entities.record }).from(entities)
-    .where(and(active(job), inArray(entities.kind, ["topic", "placement"])));
-  const parents = new Map(rows.filter(r => r.entry.kind === "topic").map(({ entry }) => [entry.id, stringValue(entry.fields.parentID)]));
-  const high = new Set<string>();
-  for (const { entry } of rows) if (entry.kind === "placement") {
-    let id = stringValue(entry.fields.topicID);
+// The same active subtree defines a scoped request and the priority order
+// of ordinary subject-wide work. A queued job may outlive its priority topic.
+export async function objectiveTopicConcepts(tx: Transaction, userId: string, subjectID: string, topic: string) {
+  const rows = await tx.select({ id: entities.id, kind: entities.kind,
+    parentID: sql<string | null>`${entities.record}->'fields'->>'parentID'`,
+    topicID: sql<string | null>`${entities.record}->'fields'->>'topicID'`,
+    conceptID: sql<string | null>`${entities.record}->'fields'->>'conceptID'`,
+  }).from(entities)
+    .where(and(active({ userId, subjectId: subjectID }), inArray(entities.kind, ["topic", "placement"])));
+  const parents = new Map(rows.filter(r => r.kind === "topic").map(r => [r.id, r.parentID]));
+  if (!parents.has(topic)) return null;
+  const members = new Set<string>();
+  for (const row of rows) if (row.kind === "placement" && row.conceptID) {
+    let id = row.topicID;
     for (let depth = 0; id && depth < 3; depth++) {
-      if (id === topic) { high.add(stringValue(entry.fields.conceptID)); break; }
-      id = parents.get(id) ?? "";
+      if (id === topic) { members.add(row.conceptID); break; }
+      id = parents.get(id) ?? null;
     }
   }
-  return high;
+  return members;
 }
 
-// Only fetch the scoped claims, their support and the passages they cite.
+// For short, independently stored bullets, prefer a nearby heading over
+// an unrelated sibling. Never assert a parent relationship from position.
+function readingContext(original: string, section: string | null, previous: string[]) {
+  const lines = previous.map(objectiveText);
+  const nearby = lines.find(line => /^[^:：]{1,90}[:：](?:\s|$)/u.test(line)) ?? lines[0];
+  return [...new Set([objectiveText(section ?? ""), nearby ?? ""])]
+    .filter(line => line && line.length <= 180 && line !== original);
+}
+
 // The joins enforce both owner and subject even for IDs from stored JSON.
-async function material(tx: Transaction, job: ClaimedJob, ids: string[], revisionID: string) {
+// Only exact, cited passages go into the proof map. Generation can also
+// read a bounded window in the same section and page for short fragments.
+export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string[],
+  scope: { revisionID: string } | { sourceIDs: string[] }) {
   const rows = await tx.select({ entry: entities.record }).from(entities).where(and(active(job), inArray(entities.kind, ["fact", "connection"]),
     inArray(sql<string>`coalesce(${entities.record}->'fields'->>'conceptID', ${entities.record}->'fields'->>'fromConceptID')`, ids)));
   const claims = new Map(rows.map(({ entry }) => [entry.id, entry]));
@@ -58,36 +77,52 @@ async function material(tx: Transaction, job: ClaimedJob, ids: string[], revisio
       references.set(sourceKey(source, segment), { source, segment });
     }
   }
-  const originals = new Map<string, string>();
+  const originals = new Map<string, string>(), context = new Map<string, string[]>();
   if (references.size) {
-    const cited = await tx.select({ source: passages.sourceId, segment: passages.id, text: passages.text }).from(passages)
+    const cited = await tx.select({ source: passages.sourceId, segment: passages.id, text: passages.text,
+      section: "revisionID" in scope ? passages.section : sql<null>`null`,
+      previous: "revisionID" in scope ? sql<string[] | null>`CASE WHEN length(${passages.text}) <= 240 THEN ARRAY(
+          SELECT CASE WHEN length(p.text) <= 180 THEN p.text ELSE '' END
+          FROM ${passages} AS p WHERE p.user_id = ${passages.userId} AND p.subject_id = ${passages.subjectId}
+            AND p.source_id = ${passages.sourceId} AND p.ordinal BETWEEN ${passages.ordinal} - 8 AND ${passages.ordinal} - 1
+            AND p.section IS NOT DISTINCT FROM ${passages.section} AND p.page IS NOT DISTINCT FROM ${passages.page}
+          ORDER BY p.ordinal DESC LIMIT 8) END` : sql<null>`null`,
+    }).from(passages)
       .innerJoin(sources, and(eq(sources.userId, passages.userId), eq(sources.subjectId, passages.subjectId), eq(sources.id, passages.sourceId)))
       .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId), eq(sources.status, "ready"),
+        "sourceIDs" in scope ? inArray(sources.id, scope.sourceIDs) : undefined,
         sql`(${passages.sourceId}::text, ${passages.id}) IN (SELECT source, segment FROM jsonb_to_recordset(${JSON.stringify([...references.values()])}::jsonb) AS refs(source text, segment text))`));
-    for (const p of cited) originals.set(sourceKey(p.source, p.segment), objectiveText(p.text));
+    for (const p of cited) {
+      const key = sourceKey(p.source, p.segment), original = objectiveText(p.text);
+      originals.set(key, original);
+      if (p.previous) {
+        const lines = readingContext(original, p.section, p.previous);
+        if (lines.length) context.set(key, lines);
+      }
+    }
   }
   // Verified Recall plans, if available, are compact planning hints only.
   // Never read targets, histories, questions or grades, or wait for Recall.
   const hints = new Map<string, string[]>();
-  if (claims.size) {
+  if ("revisionID" in scope && claims.size) {
     const prepared = await tx.select({ id: recallMaterials.entityId,
       meanings: sql<string[]>`${recallMaterials.snapshot}->'learningPlan'->'essentialMeanings'`,
     }).from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId),
-      eq(recallMaterials.revisionId, revisionID), eq(recallMaterials.status, "ready"), inArray(recallMaterials.entityId, [...claims.keys()])));
+      eq(recallMaterials.revisionId, scope.revisionID), eq(recallMaterials.status, "ready"), inArray(recallMaterials.entityId, [...claims.keys()])));
     for (const p of prepared) if (Array.isArray(p.meanings)) hints.set(p.id, p.meanings.filter(x => typeof x === "string").slice(0, 3));
   }
-  return { records, originals, hints };
+  return { records, originals, hints, context };
 }
 
 async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
-  const { ids, previous, records, originals, hints, issues, current } = await db.transaction(async tx => {
+  const { ids, previous, records, originals, hints, context, issues, current } = await db.transaction(async tx => {
     const subject = await ownedSubject(tx, job.userId, job.subjectId);
     const rows = await tx.select({ conceptId: objectiveGroups.conceptId, status: objectiveGroups.status,
       stamp: sql<string>`${objectiveGroups.data}->>'stamp'`, policy: sql<string>`${objectiveGroups.data}->>'policy'`,
       jobID: sql<string>`${objectiveGroups.data}->>'jobID'`,
       data: sql<StoredHistory | null>`CASE WHEN ${objectiveGroups.status} IN ('ready', 'empty') THEN NULL ELSE ${objectiveGroups.data} END`,
     }).from(objectiveGroups).where(and(groupScope(job), inArray(objectiveGroups.conceptId, Object.keys(scope))));
-    const ids: string[] = [], previous = new Map<string, ObjectiveHistory>();
+    const ids: string[] = [], previous = new Map<string, ObjectiveHistory & Partial<Prepared>>();
     let issues = 0, current = 0;
     for (const row of rows) {
       if (row.stamp !== scope[row.conceptId]) continue;
@@ -100,13 +135,61 @@ async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
       }
       ids.push(row.conceptId);
     }
-    if (!ids.length) return { ids, previous, records: [], originals: new Map<string, string>(), hints: new Map<string, string[]>(), issues, current };
-    const high = await priority(tx, job);
-    ids.sort((a,b) => Number(high.has(b)) - Number(high.has(a)) || a.localeCompare(b));
-    return { ids, previous, ...await material(tx, job, ids, subject.revisionId), issues, current };
+    if (!ids.length) return { ids, previous, records: [], originals: new Map<string, string>(), hints: new Map<string, string[]>(),
+      context: new Map<string, string[]>(), issues, current };
+    const topic = stringValue(job.input.topicID);
+    const high = topic ? await objectiveTopicConcepts(tx, job.userId, job.subjectId, topic) : null;
+    ids.sort((a,b) => Number(high?.has(b) ?? false) - Number(high?.has(a) ?? false) || a.localeCompare(b));
+    return { ids, previous, ...await objectiveMaterial(tx, job, ids, { revisionID: subject.revisionId }), issues, current };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
   // Release the database connection before hashing and packing the evidence.
-  return { groups: objectiveInputs(ids, records, originals, previous), hints, issues, current };
+  const groups = objectiveInputs(ids, records, originals, previous);
+  // Optional context cannot displace evidence, affect eligibility or change
+  // signatures. Charge it to the same part and batch limits as the quotes.
+  if (context.size) for (const group of groups) for (const input of group.parts) {
+    const referenceOnly: Record<string, string[]> = {};
+    let budget = Math.min(3_000, 48_000 - Buffer.byteLength(JSON.stringify({ ...input.data, referenceOnly })));
+    for (const [key, { ref }] of input.proofs) {
+      const lines = context.get(sourceKey(ref.sourceID, ref.segmentID));
+      if (!lines) continue;
+      const cost = Buffer.byteLength(JSON.stringify({ [key]: lines }));
+      if (cost > budget) continue;
+      referenceOnly[key] = lines;
+      budget -= cost;
+    }
+    if (Object.keys(referenceOnly).length) input.data.referenceOnly = referenceOnly;
+  }
+  const prepared = new Map(groups.map(({ conceptID }) => {
+    const prior = previous.get(conceptID);
+    return [conceptID, { openings: prior?.openings ?? {}, teaching: prior?.teaching ?? {} }] as const;
+  }));
+  return { groups, hints, issues, current, prepared };
+}
+
+// A partial checkpoint retains individually verified bindings so a resumed
+// batch can still merge proofs. Publish only exact final keys on completion.
+function publishPrepared(group: ObjectiveGroup, prepared: Prepared, done: boolean) {
+  const openings: JSONObject = done ? {} : prepared.openings;
+  const teaching: JSONObject = done ? {} : { ...prepared.teaching };
+  if (!Object.keys(prepared.openings).length && !Object.keys(prepared.teaching).length) return {};
+  const merged = new Map(visibleObjectives(group.accepted, {}).map(goal => {
+    const key = hash(goal);
+    if (prepared.openings[key]) openings[key] = prepared.openings[key];
+    if (prepared.teaching[key]) teaching[key] = prepared.teaching[key];
+    return [goal.version, { goal, key }] as const;
+  }));
+  // Equivalent goals can cite additional sources or list their criteria
+  // in different orders. Rebind by the checked criterion, never by position.
+  for (const part of group.accepted) for (const original of part.objectives) {
+    const published = merged.get(original.version);
+    if (!published || teaching[published.key]) continue;
+    const choices = readTutorMaterial(prepared.teaching[hash(original)], original);
+    if (!choices) continue;
+    const target = original.criteria[choices.criterionIndices[0]!]!;
+    const index = published.goal.criteria.findIndex(c => c.id === target.id);
+    if (index >= 0) teaching[published.key] = { ...choices, criterionIndices: [index] };
+  }
+  return { ...(Object.keys(openings).length ? { openings } : {}), ...(Object.keys(teaching).length ? { teaching } : {}) };
 }
 
 interface Work { group: ObjectiveGroup; input: ObjectiveInput | null }
@@ -164,7 +247,15 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
     for (const result of results) if (result.status === "fulfilled") {
       let next = 0;
       for (const { group, input } of result.value.entries) {
-        if (input) recordObjectives(group, requireValue(result.value.parts[next++]));
+        if (input) {
+          const { part, teaching } = requireValue(result.value.parts[next++]);
+          recordObjectives(group, part);
+          const prepared = state.prepared.get(group.conceptID)!;
+          for (const goal of part.objectives) {
+            const choices = teaching.get(goal);
+            if (choices) prepared.teaching[hash(goal)] ??= choices;
+          }
+        }
         remaining.set(group.conceptID, remaining.get(group.conceptID)! - 1);
         changed.add(group);
       }
@@ -177,6 +268,7 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
         const issue = group.issue || group.recheck.size > 0 || group.accepted.some(p => p.unresolved.length);
         const status = !done ? "stale" : issue ? "needsReview" : group.accepted.some(p => p.objectives.length) ? "ready" : "empty";
         const data = { stamp, policy: objectivePolicy, jobID: job.id, parts: asJSON(group.accepted), recheck: [...group.recheck],
+          ...publishPrepared(group, state.prepared.get(id)!, done),
           ...(done ? {} : { identities: group.identities }) };
         const saved = await tx.update(objectiveGroups).set({ status, data, updatedAt: new Date(),
           signature: hash([objectivePolicy, id, group.accepted.map(p => p.signature).sort()]),
