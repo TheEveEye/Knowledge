@@ -16,6 +16,16 @@ final class TutorSessionController {
         var graphInk: CloudJSON?
     }
     let voice = TutorVoice()
+    // A lesson can temporarily override account defaults across reconnects.
+    private(set) var voiceOptions: TutorVoiceOptions
+
+    func applyVoiceOptions(_ options: TutorVoiceOptions) {
+        let previous = voiceOptions
+        voiceOptions = options
+        if previous.tone != options.tone || previous.speed != options.speed {
+            voice.updateDelivery(options)
+        }
+    }
     private(set) var diagnostics: TutorDiagnostics
     private(set) var lesson: TutorSession {
         didSet {
@@ -37,6 +47,7 @@ final class TutorSessionController {
     private var lessonError: String?
     private var saveError: String?
     private var conversationError: String?
+    private(set) var expiredConversation: String?
     var error: String? { lessonError ?? conversationError ?? saveError }
     private(set) var earlierFeedback = false
     private(set) var interacting = false
@@ -94,7 +105,6 @@ final class TutorSessionController {
     @ObservationIgnored private var closingTask: Task<Void, Never>?
     @ObservationIgnored private var repairTask: Task<Void, Never>?
     @ObservationIgnored private var lastBrief: String?
-    @ObservationIgnored private var startingGuidedStep = false
     private(set) var illustration: TutorIllustration?
     private(set) var earlierIllustrations: [TutorIllustration] = []
     // Keep only what was visible, as a local reference beside the editable
@@ -111,13 +121,14 @@ final class TutorSessionController {
     }
     @ObservationIgnored private var visualRequest: VisualRequest?
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
-    @ObservationIgnored private var visibleSurface: String?
-    @ObservationIgnored private var confirmedSurface: String?
+    private var visibleSurface: String?
+    private var confirmedSurface: String?
     @ObservationIgnored private var sceneActive = true
     @ObservationIgnored private var illustratedPrompt: Int?
 
     init(library: CloudLibraryStore, lesson: TutorSession) {
         self.library = library
+        voiceOptions = TutorVoiceOptions(preferences: library.preferences)
         self.lesson = lesson
         self.work = lesson.work
         self.draft = lesson.draft
@@ -125,8 +136,8 @@ final class TutorSessionController {
         voice.diagnostics = diagnostics
         voice.onPhrase = { [weak self] phrase in self?.capture(phrase) }
         voice.onFinishRequest = { [weak self] phrase in self?.finishByVoice(phrase) }
-        voice.onResume = { [weak self] in
-            if self?.isClosing == true { self?.cancelClosing() }
+        voice.onResume = { [weak self] reason in
+            if self?.isClosing == true { self?.cancelClosing(reason) }
         }
         voice.hasGuidedTask = { [weak self] in
             self?.lesson.liveTaskPending == true || self?.lesson.liveGoal?.automatic == true
@@ -155,7 +166,7 @@ final class TutorSessionController {
             guard let self, self.visible, self.library.isForeground, self.canAct,
                   !self.covered, self.draft.isEmpty, self.lesson.settings.mode != "problem",
                   self.lesson.wrapped != true, self.lesson.suggestion == nil, self.lesson.detour == nil else { return false }
-            return self.work == self.lesson.work && !self.unsaved && !self.saving
+            return !self.unsaved && !self.saving
         }
         voice.needsTool = { [weak self] text in
             guard let self else { return false }
@@ -169,6 +180,14 @@ final class TutorSessionController {
 
     private static func path(for id: UUID) -> String { "/api/v1/tutor/sessions/" + id.uuidString.lowercased() }
 
+    var audioReviewPath: String { path + "/audio-review" }
+
+    func removedAudioReview(_ id: UUID) {
+        guard lesson.audioReview?.id == id else { return }
+        voice.stopRecordingMarkers()
+        lesson.audioReview = nil
+    }
+
     static func fetch(_ id: UUID, subjectID: UUID, library: CloudLibraryStore) async throws -> TutorSession {
         let value = try await library.client.decoded(TutorSession.self, path: path(for: id))
         try Task.checkCancellation()
@@ -179,11 +198,11 @@ final class TutorSessionController {
     }
 
     var editable: Bool { lesson.editable && !needsReload && !reloading }
-    var canAct: Bool { editable && action == nil && !voice.connecting && !interacting }
+    var canAct: Bool { editable && expiredConversation == nil && action == nil && !voice.connecting && !interacting }
     var canResumeVoice: Bool {
         canAct && !voice.active && !saving && journalTask == nil && journal.entries.isEmpty && !unsaved
     }
-    var canCorrect: Bool { !needsReload && !reloading && !retryingAssessments && action == nil && !voice.connecting && !interacting }
+    var canCorrect: Bool { expiredConversation == nil && !needsReload && !reloading && !retryingAssessments && action == nil && !voice.connecting && !interacting }
     var earlierPending: Int { lesson.guidedTopic?.earlier.reduce(0) { $0 + $1.pending } ?? 0 }
     var canDraw: Bool { editable && action?.switchesActivity != true }
     var changed: Bool { work.changed(on: lesson.board) }
@@ -215,16 +234,68 @@ final class TutorSessionController {
             !diagnostics.busy && !voice.media.isLoading
     }
 
-    func advanceGoal() {
-        guard canAdvanceGoal else { return }
+    func advanceGoal(_ displayed: TutorSession.NextGoal) {
+        guard canAdvanceGoal, displayed == offeredGoal else { return }
+        // A wrapped prompt has no board visibility callback. This tap identifies the exact offer.
+        if voice.active, lesson.board.kind == "prompt", work.strokes.isEmpty, !exerciseHidden, illustration == nil {
+            lastPresented = lesson.current?.version
+            presentedOffer = displayed
+        }
         submit(.advanceGoal)
     }
 
+    struct QuestionChoice: Equatable {
+        enum Selection: String { case current, next }
+        let session: UUID
+        let version: Int
+        let stream: UUID
+        let goal: TutorSession.NextGoal
+    }
+
+    var questionChoice: QuestionChoice? {
+        guard editable, voice.active, voice.natural, voice.media.source == nil,
+              lesson.canResolveTransition == true, let key = lesson.pendingTransitionID,
+              let goal = lesson.liveGoal, goal.transitionID == key, goal.automatic == true,
+              goal.spokenVersion == nil, goal.delivery == nil else { return nil }
+        return QuestionChoice(session: lesson.id, version: lesson.version, stream: voice.streamID, goal: goal)
+    }
+
+    var canChooseQuestion: Bool {
+        canAct && !earlierFeedback && draft.isEmpty && !unsaved && !saving && journalTask == nil &&
+            !diagnostics.busy && !voice.media.isLoading && !preparingIllustration
+    }
+
+    private func canResolve(_ choice: QuestionChoice, as selection: QuestionChoice.Selection) -> Bool {
+        questionChoice == choice && presentationIsCurrent && sceneActive && !keyboardFocused &&
+            !voice.hasUnpublishedSpeech && journalTask == nil &&
+            (selection == .current || !changed && work.strokes.isEmpty)
+    }
+
+    func chooseQuestion(_ choice: QuestionChoice, _ selection: QuestionChoice.Selection) {
+        guard canChooseQuestion, canResolve(choice, as: selection) else { return }
+        cancelClosing()
+        voice.clearReplyWatch()
+        speech = nil
+        lessonError = nil
+        let stamp = voice.stamp
+        action = .advanceGoal
+        Task {
+            defer { finishJournalAction() }
+            guard stamp == voice.stamp, canResolve(choice, as: selection) else { return }
+            do {
+                try await continueTopic(choice.goal, typed: false, input: "", request: nil, stamp: stamp,
+                                        resolving: (choice, selection))
+            } catch let failure as CloudFailure where failure.code == "TUTOR_OFFER_EXPIRED" {
+                await refreshPresentation()
+            } catch { fail(error) }
+        }
+    }
+
     var skippableGoal: TutorSession.NextGoal? {
-        guard editable, lesson.guidedTopic != nil, let next = lesson.liveGoal,
+        guard editable, lesson.guidedTopic != nil, lesson.pendingTransitionID == nil, let next = lesson.liveGoal,
               next.automatic == true, !changed, work.strokes.isEmpty,
               lesson.detour == nil, lesson.suggestion == nil, voice.media.source == nil,
-              !voice.media.isLoading, !diagnostics.busy else { return nil }
+              !diagnostics.busy else { return nil }
         return next
     }
 
@@ -273,28 +344,28 @@ final class TutorSessionController {
         }
     }
 
-    func suspend(reason: String = "Tutor unavailable") {
+    func suspend(reason: String) {
         visible = false
-        if voice.active || voice.connecting {
-            diagnostics.record("cue", reason + ". Stopping voice locally.", stream: voice.streamID)
-        }
         progressTask?.cancel()
         progressTask = nil
         lastPresented = nil
-        stopVoice()
+        stopVoice(reason: reason)
         saveDelay?.cancel()
         // An explicit submission can already have committed. Let it resolve
         // its receipt rather than racing an older save against it on exit.
         if action == nil { saveIfNeeded() }
     }
 
-    func stopVoice() {
-        cancelClosing()
-        leaveVoiceWorkspace()
+    func stopVoice(reason: String = "End voice tapped") {
+        if voice.active || voice.connecting {
+            diagnostics.record("cue", reason + ". Stopping voice locally.", stream: voice.streamID)
+        }
+        cancelClosing(reason)
         speech = nil
         waiting = nil
         if preparingVoice { operation?.cancel() }
         voice.stop()
+        leaveVoiceWorkspace()
         journal.resetContext()
         drainJournal()
         diagnostics.flush()
@@ -337,13 +408,14 @@ final class TutorSessionController {
             pending = preparation
         } else {
             preparation?.cancel()
-            pending = TutorLiveTransport.prepare(negotiated: negotiated)
+            pending = TutorLiveTransport.prepare(negotiated: negotiated, startedAt: preparation?.startedAt ?? .now)
         }
         var localPlan: TutorSession.LivePlan?
         if preparation != nil, lesson.reuseOpeningPlan == true, let brief = lesson.liveBrief, !brief.isEmpty {
             localPlan = lesson.livePlan ?? .init(focus: brief, transition: nil)
         }
-        voice.start(client: library.client, path: path, version: lesson.version, localPlan: localPlan,
+        voice.start(client: library.client, path: path, version: lesson.version, localPlan: localPlan, options: voiceOptions,
+                    recordingID: lesson.audioReview?.recordingID,
                     illustrations: lesson.liveIllustrations == true, focusedPlan: lesson.livePlan != nil, signoff: lesson.liveSignoff,
                     preparation: pending) { [weak self] in
             guard let self else { return }
@@ -365,7 +437,8 @@ final class TutorSessionController {
                 return
             }
             if canIllustrate, requestsLine(request.text) ||
-                TutorSpeechRouting.workspaceAction(request.text, tutor: false, hasPaper: hasDrawingSurface) != nil ||
+                TutorSpeechRouting.workspaceAction(request.text, tutor: false, hasPaper: hasDrawingSurface,
+                                                   topicOverviews: lesson.supportsTopicOverview) != nil ||
                 journal.acceptedActivity(request.text, streamID: voice.streamID) {
                 // The exact phrase is already in the ordered journal. The
                 // same receipt handles a request with or without delegation.
@@ -416,7 +489,7 @@ final class TutorSessionController {
     /// for the final spoken words. Keep the lesson open in either case.
     func keyboardFocusChanged(_ focused: Bool) {
         keyboardFocused = focused
-        if focused { cancelClosing() }
+        if focused { cancelClosing("keyboard opened") }
         else { advanceIfRequested() }
     }
 
@@ -452,8 +525,7 @@ final class TutorSessionController {
                     guard self.voice.active, self.voice.streamID == stream, self.surfaceID == expectedSurface,
                           self.speech?.stamp == speech.stamp, self.voice.stamp == speech.stamp,
                           self.library.isForeground, !self.covered, !self.interacting, self.visible,
-                          !self.lesson.finished, !self.earlierFeedback, self.voice.media.source == nil,
-                          !self.voice.media.isLoading else { return }
+                          !self.lesson.finished, !self.earlierFeedback, self.voice.media.source == nil else { return }
                     self.displayed(version: self.lesson.version, missingLayout: self.visibleSurface != expectedSurface)
                 }
             }
@@ -474,9 +546,8 @@ final class TutorSessionController {
         }
         if !voice.active, !isClosing, lesson.sessionArc?.closeVersion != version,
            offeredGoal?.automatic == true, canAdvanceGoal,
-           let offeredGoal, offerStillCurrent(offeredGoal), !startingGuidedStep {
-            startingGuidedStep = true
-            advanceGoal()
+           let offeredGoal, offerStillCurrent(offeredGoal), lessonError == nil {
+            submit(.advanceGoal)
             return
         }
         guard let speech else { return }
@@ -511,10 +582,6 @@ final class TutorSessionController {
         guard !answer.contains(where: { $0.isNewline || "?？".contains($0) }) else { return "" }
         return answer.trimmingCharacters(in: CharacterSet(charactersIn: ".!。！"))
             .replacingOccurrences(of: ",", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
-
-    private func acceptsGoal(_ text: String) -> Bool {
-        TutorSpeechRouting.acceptsGoal(text)
     }
 
     private func offerStillCurrent(_ goal: TutorSession.NextGoal) -> Bool {
@@ -554,12 +621,12 @@ final class TutorSessionController {
 
     private var canShareConstruction: Bool {
         lesson.acceptsConstruction == true && voice.active && voice.natural && voice.media.source == nil &&
-        !voice.media.isLoading && voice.receiptToken != nil && draft.isEmpty && work.strokes.isEmpty &&
+        draft.isEmpty && work.strokes.isEmpty &&
         lesson.board.kind == "graph" && work.points != lesson.work.points && !covered && visible
     }
 
     var canRetrySave: Bool {
-        lessonError == nil && editable && !tooLong &&
+        lessonError == nil && expiredConversation == nil && editable && !tooLong &&
             ((saveError != nil && unsaved) || (conversationError != nil && !journal.entries.isEmpty))
     }
 
@@ -568,6 +635,15 @@ final class TutorSessionController {
         saveDelay?.cancel()
         if conversationError != nil { conversationError = nil; drainJournal(); return }
         saveIfNeeded()
+    }
+
+    func discardExpiredCall() {
+        guard expiredConversation != nil, !reloading, !voice.active, journalTask == nil, action == nil else { return }
+        journal.discardExpiredCall()
+        expiredConversation = nil
+        conversationError = nil
+        drainJournal()
+        scheduleSave()
     }
 
     private func saveIfNeeded() {
@@ -678,26 +754,59 @@ final class TutorSessionController {
             }
             fields["proposal"] = .string(plan.text("proposal"))
         }
-        // Prepared voice commits contain no inference. A regular HTTP response
-        // can carry the confirmed lesson without an extra GET or SSE parsing.
+        // Neither a prepared commit nor Finish needs model progress.
+        // A stalled Finish may already have succeeded on the server.
         let compact = action == .save && fields["sharedGraph"] == nil
+        let stream = action != .save && action != .finish && request == nil
+        let uncertainEnd = CloudFailure(code: "MUTATION_UNCERTAIN", message: "Couldn’t confirm the end of the lesson. Reload the session to check.")
         let receipt: CloudJSON
         do {
             receipt = try await library.mutate(path + (compact ? "/turns" : "/turns?view=session"),
-                                               fields: fields, streaming: action != .save && request == nil)
+                                               fields: fields, streaming: stream, jsonTimeout: action == .finish ? 12 : nil)
         } catch {
+            if action == .finish, Self.lostFinishReply(error) {
+                try Task.checkCancellation()
+                let confirmed = await library.confirmsTutorFinish(sessionID: session.id, version: session.version, fields: fields)
+                try Task.checkCancellation()
+                guard confirmed, library.activeSubjectID == session.subjectID, lesson.id == session.id,
+                      lesson.version == session.version else {
+                    throw uncertainEnd
+                }
+                diagnostics.record("cue", "Recovered Finish receipt from the original operation.")
+                return Receipt(version: session.version + 1, session: nil)
+            }
             if request != nil, !(error is CloudFailure), !(error is CancellationError) {
                 throw CloudFailure(code: "MUTATION_UNCERTAIN", message: "The connection stopped before the reply arrived. Reload to check your work.")
             }
             throw error
         }
         guard UUID(uuidString: receipt.text("sessionID")) == session.id,
-              receipt.value("version").int == session.version + 1 else { throw KnowledgeAccountError.invalidResponse }
-        return Receipt(version: receipt.value("version").int, session: receipt["session"], graphInk: receipt["graphInk"])
+              receipt["version"] == .number(session.version + 1) else {
+            if action == .finish { throw uncertainEnd }
+            throw KnowledgeAccountError.invalidResponse
+        }
+        return Receipt(version: session.version + 1, session: receipt["session"], graphInk: receipt["graphInk"])
+    }
+
+    private static func lostFinishReply(_ error: Error) -> Bool {
+        if let failure = error as? CloudFailure {
+            return failure.code == "MUTATION_UNCERTAIN" || failure.code == "CONNECTION" || failure.code.isEmpty
+        }
+        if let url = error as? URLError {
+            return [.networkConnectionLost, .timedOut, .cannotDecodeRawData, .cannotDecodeContentData,
+                    .cannotParseResponse, .badServerResponse].contains(url.code)
+        }
+        return error is DecodingError || (error as? KnowledgeAccountError) == .invalidResponse
+    }
+
+    enum FinishOrigin: String {
+        case button = "Finish tapped"
+        case command = "Explicit spoken request"
+        case conclusion = "Confirmed Tutor conclusion"
     }
 
     func submit(_ kind: TutorAction, request: TutorVoice.Request? = nil, extra: [String: CloudJSON] = [:],
-                correction: String? = nil, skip: Bool = false) {
+                correction: String? = nil, skip: Bool = false, finishOrigin: FinishOrigin = .button) {
         let reviewing = kind == .challenge || kind == .later
         guard canAct || (reviewing && canCorrect), !tooLong, kind != .save, visible else {
             if let request { voice.discard(request) }
@@ -706,30 +815,31 @@ final class TutorSessionController {
         let typedSkip = kind == .ask && !voice.active && TutorSpeechRouting.skipsGoal(draft) && skippableGoal != nil
         let skipRequested = skip || typedSkip
         if kind == .advanceGoal && (skip ? skippableGoal == nil : !canAdvanceGoal) { return }
-        cancelClosing()
+        cancelClosing(kind == .finish ? finishOrigin.rawValue : "a new lesson action")
         if kind == .check, voice.active, voice.natural, request == nil, !hasText, canCheckVisibleWork,
-           voice.media.source == nil, !voice.media.isLoading,
+           voice.media.source == nil,
            illustration?.board.progression != nil || lesson.checksGrouping == true {
             // This explicit action and its rendered work travel together.
             // Keep a single voice in the conversation, even during feedback.
-            sendDuringCall("Check my work")
+            sendDuringCall("Check my work", checking: true)
             return
         }
         if [.hint, .explain, .next].contains(kind), request == nil, voice.active, voice.natural,
            lesson.board.kind == "prompt", lesson.awaitingProblem != true, lesson.wrapped != true,
-           lesson.suggestion == nil, lesson.detour == nil, voice.media.source == nil, !voice.media.isLoading,
+           lesson.suggestion == nil, lesson.detour == nil, voice.media.source == nil,
            work.strokes.isEmpty, !changed, !hasText, !unsaved {
             lessonError = nil
             speech = nil
             voice.requestTeaching(kind)
-            journal.resetContext()
+            journal.resetContext(keepingVisualReceipts: true)
             return
         }
         let input = draft
         let message = request?.text ?? (kind.submitsText ? input : "")
         if kind == .ask && voice.active { voice.flushTranscript() }
         if kind == .ask, canIllustrate, requestsLine(message) ||
-           TutorSpeechRouting.workspaceAction(message, tutor: false, hasPaper: hasDrawingSurface) != nil ||
+           TutorSpeechRouting.workspaceAction(message, tutor: false, hasPaper: hasDrawingSurface,
+                                              topicOverviews: lesson.supportsTopicOverview) != nil ||
            journal.acceptedActivity(message, streamID: voice.streamID) {
             sendDuringCall(input, workspace: true)
             return
@@ -739,11 +849,11 @@ final class TutorSessionController {
             sendDuringCall(input)
             return
         }
-        let typedConfirmation = kind == .ask && voice.media.source == nil && acceptsGoal(message)
+        let typedConfirmation = kind == .ask && voice.media.source == nil && TutorSpeechRouting.acceptsGoal(message)
         let voiceReply = request != nil && voice.media.source == nil
         let offer = skipRequested ? skippableGoal : (kind == .advanceGoal || typedConfirmation || voiceReply ? offeredGoal : nil)
-        if kind == .finish { stopVoice() }
-        else if request == nil && kind != .save { voice.flushTranscript() }
+        if kind == .finish { stopVoice(reason: finishOrigin.rawValue) }
+        else if request == nil { voice.flushTranscript() }
         saveDelay?.cancel()
         voice.clearReplyWatch()
         lessonError = nil
@@ -803,7 +913,7 @@ final class TutorSessionController {
                         diagnostics.record("discarded", "Acknowledgment only. The next goal is still available.")
                         return
                     }
-                    if request == nil || acceptsGoal(voice.studentCaption) {
+                    if request == nil || TutorSpeechRouting.acceptsGoal(voice.studentCaption) {
                         action = .advanceGoal
                         try await continueTopic(offer, typed: kind == .ask, input: input, request: request, stamp: stamp,
                                                 skip: skipRequested)
@@ -843,15 +953,22 @@ final class TutorSessionController {
                 if !keepEdits { work = result.work }
                 if !keepText { draft = result.draft }
                 if help || kind.switchesActivity { liveAssistance = false }
+                let priorFeedback = lesson.settings.feedback
                 lesson = result
+                if kind == .preferences, priorFeedback != result.settings.feedback {
+                    voice.updateFeedback(result.settings.feedback)
+                }
                 installing = false
                 saveError = nil
+                if kind == .finish, result.finished {
+                    diagnostics.record("cue", "Entered session review · \(finishOrigin.rawValue).")
+                }
                 diagnostics.installed(result)
                 if let correction, draft.isEmpty {
                     draft = correction
                     revisionDraft += 1
                 }
-                if !result.editable { stopVoice() }
+                if !result.editable { stopVoice(reason: "Lesson no longer editable") }
                 else if voice.active, speech == nil {
                     shareWork()
                     if earlierFeedback {
@@ -896,8 +1013,9 @@ final class TutorSessionController {
     /// and never a second model or microphone connection.
     private func continueTopic(_ goal: TutorSession.NextGoal, typed: Bool, input: String,
                                request: TutorVoice.Request?, stamp: UUID, live: TutorLiveJournal.Choice? = nil,
-                               skip: Bool = false) async throws {
+                               skip: Bool = false, resolving: (QuestionChoice, QuestionChoice.Selection)? = nil) async throws {
         func choiceStillCurrent() -> Bool {
+            if let (choice, selection) = resolving { return canResolve(choice, as: selection) }
             if skip {
                 return visible && !covered && !interacting && leaving == nil &&
                     skippableGoal?.objectiveID == goal.objectiveID && skippableGoal?.objectiveVersion == goal.objectiveVersion &&
@@ -934,7 +1052,7 @@ final class TutorSessionController {
         }
         if let request {
             guard let sent = voice.requestForSending(request) else { throw VoiceControlHandled() }
-            guard acceptsGoal(sent.text) else { throw OutdatedVoiceRequest() }
+            guard TutorSpeechRouting.acceptsGoal(sent.text) else { throw OutdatedVoiceRequest() }
         }
         let capture = diagnostics.enabled
         diagnostics.flush()
@@ -948,6 +1066,7 @@ final class TutorSessionController {
             if let live { fields["liveVersion"] = .number(live.version) }
             if let transitionID = goal.transitionID { fields["transitionID"] = .string(transitionID) }
             if skip { fields["guidedSkip"] = .bool(true) }
+            if let (_, selection) = resolving { fields["resolveTransition"] = .string(selection.rawValue) }
             let endpoint = path + "/next?view=session"
             do { receipt = try await library.mutate(endpoint, fields: fields) }
             catch is URLError {
@@ -967,7 +1086,8 @@ final class TutorSessionController {
 
         // A changed visual can stay on the same goal. It must still be a
         // new server revision, and the previous edits must be recoverable.
-        let withinGoal = goal.withinGoal == true
+        let keepingQuestion = resolving?.1 == .current
+        let withinGoal = keepingQuestion || goal.withinGoal == true
         let recovered = receipt.value("recovered").int
         guard recovered >= 0, recovered <= lesson.version, recovered == 0 || (!withinGoal && live?.delivered != nil),
               goal.transitionID == nil || receipt.text("transitionID") == goal.transitionID else {
@@ -991,9 +1111,16 @@ final class TutorSessionController {
                 throw CloudFailure(code: "TUTOR_HANDOFF", message: "The next goal opened. Resume it from Recent sessions.")
             }
         }
+        let matchesQuestion = keepingQuestion
+            ? result.objective.id == lesson.objective.id && result.objective.version == lesson.objective.version &&
+                result.board.id == lesson.board.id && result.work == work &&
+                result.current?.version == expected && result.current?.action == "restore" &&
+                result.current?.text == lesson.current?.text
+            : result.objective.id == goal.objectiveID && result.objective.version == goal.objectiveVersion &&
+                result.board.id != lesson.board.id
         guard result.version == expected, result.editable, result.settings.mode == "topic",
-              result.objective.id == goal.objectiveID, result.objective.version == goal.objectiveVersion,
-              result.settings.sourceIDs == lesson.settings.sourceIDs, result.board.id != lesson.board.id,
+              matchesQuestion, resolving == nil || result.pendingTransitionID == nil,
+              result.settings.sourceIDs == lesson.settings.sourceIDs,
               capture || result.diagnostics?.enabled != true, library.activeSubjectID == result.subjectID else {
             needsReload = true
             throw CloudFailure(code: "TUTOR_HANDOFF", message: "The next lesson changed. Check Recent sessions before continuing.")
@@ -1010,7 +1137,8 @@ final class TutorSessionController {
         lastBrief = nil
         progressTask?.cancel()
         progressTask = nil
-        if voice.sharingAnything || voice.media.isLoading { voice.stopSharing(userInitiated: false) }
+        if voice.sharingAnything { voice.stopSharing(userInitiated: false) }
+        if !withinGoal { diagnostics.deliveries.finish() }
         diagnostics.flush()
         installing = true
         // A guided step is a separate server record. Keep the student's
@@ -1032,12 +1160,12 @@ final class TutorSessionController {
         lastPresented = nil
         presentedOffer = nil
         lesson = result
-        startingGuidedStep = false
         if withinGoal { diagnostics.installed(result) }
         else { diagnostics = TutorDiagnostics(library: library, path: path, lesson: result) }
         voice.diagnostics = diagnostics
         if let key = goal.transitionID {
-            diagnostics.record("cue", "Confirmed activity \(key.prefix(10)), \(recovered) held answer(s) queued.", stream: voice.streamID)
+            let message = keepingQuestion ? "Kept current question" : "Confirmed activity"
+            diagnostics.record("cue", "\(message) \(key.prefix(10)), \(recovered) held answer(s) linked.", stream: voice.streamID)
         }
         needsReload = false
         installing = false
@@ -1045,7 +1173,9 @@ final class TutorSessionController {
         if visible && voice.active {
             voice.respond(spoken != nil
                 ? "The question you just asked is now current. Keep listening and do not repeat it. Discard earlier transition cues."
-                : "A new activity is loading. Discard earlier transition cues. Wait for the app to present it.", speak: false)
+                : keepingQuestion
+                    ? "The learner kept the original question. Discard the proposed change. Wait for the app to present that question again."
+                    : "A new activity is loading. Discard earlier transition cues. Wait for the app to present it.", speak: false)
             if spoken != nil, let brief = result.liveBrief {
                 // Live already asked this question. Send the next plan now,
                 // even if the learner answers before the view refreshes.
@@ -1096,7 +1226,7 @@ final class TutorSessionController {
     func reload() {
         guard !reloading, !retryingAssessments, action == nil, !saving, journalTask == nil else { return }
         reloading = true
-        stopVoice()
+        stopVoice(reason: "Reloading lesson")
         lessonError = nil
         saveError = nil
         Task {
@@ -1109,6 +1239,7 @@ final class TutorSessionController {
                 let latest = try await Self.fetch(lesson.id, subjectID: lesson.subjectID, library: library)
                 installing = true
                 journal.reconcile(with: latest)
+                expiredConversation = nil
                 conversationError = nil
                 lesson = latest
                 work = latest.work
@@ -1146,10 +1277,9 @@ final class TutorSessionController {
         retryingAssessments = true
         lessonError = nil
         progressTask?.cancel()
-        operation = Task {
+        Task {
             defer {
                 retryingAssessments = false
-                operation = nil
                 followProgress()
             }
             do {
@@ -1176,7 +1306,7 @@ final class TutorSessionController {
         if ["VERSION_CONFLICT", "TUTOR_STALE", "TUTOR_FINISHED", "TUTOR_GAP_CHANGED", "MUTATION_UNCERTAIN"].contains(code) {
             needsReload = true
         }
-        if needsReload { stopVoice() }
+        if needsReload { stopVoice(reason: "Lesson needs reload") }
         let detail = failure.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         if saving && !needsReload {
             // A confirmed save can clear its own warning without hiding a
@@ -1209,17 +1339,16 @@ private extension TutorSessionController {
                   !diagnostics.busy, !voice.media.isLoading,
                   conversationError == nil, saveError == nil else { return }
             if let prior = waiting { voice.discard(prior.request); waiting = nil }
-            diagnostics.record("cue", "Opening review by explicit spoken request.", stream: phrase.streamID)
-            submit(.finish)
+            submit(.finish, finishOrigin: .command)
         }
     }
 
-    func cancelClosing() {
+    func cancelClosing(_ reason: String = "the lesson changed") {
         repairTask?.cancel()
         repairTask = nil
         voice.invalidateReply()
         guard isClosing else { return }
-        diagnostics.record("cue", "The conversation resumed before review.")
+        diagnostics.record("cue", "Cancelled automatic review · \(reason).", stream: voice.active ? voice.streamID : nil)
         closingTask?.cancel()
         closingTask = nil
         isClosing = false
@@ -1229,7 +1358,7 @@ private extension TutorSessionController {
         visible && !covered && !interacting && library.ready && library.isForeground &&
             library.activeSubjectID == lesson.subjectID && editable && !earlierFeedback && visualRequest == nil &&
             waiting == nil && leaving == nil && !saving && !diagnostics.busy &&
-            voice.media.source == nil && !voice.media.isLoading && !voice.connecting &&
+            voice.media.source == nil && !voice.connecting &&
             draft.isEmpty && !unsaved && journal.entries.isEmpty && journal.pendingChoice == nil &&
             conversationError == nil && saveError == nil
     }
@@ -1296,14 +1425,14 @@ private extension TutorSessionController {
             // Never reopen speech just to correct a goodbye.
             if repair.learnerCheck != nil {
                 guard current(), reply.role == "tutor", !repair.speak,
-                      await voice.waitForQuietAudio(after: reply, stamp: turn, recovering: true),
+                      await voice.waitForQuietAudio(after: reply, stamp: turn, for: .repair),
                       current() else { return }
                 self.voice.presentCheck(repair, after: reply, stamp: turn)
                 return
             }
             guard current(), await voice.alignWithLesson(repair, after: reply, stamp: turn),
                   repair.speak, reply.role == "tutor", current(),
-                  await voice.waitForQuietAudio(after: reply, stamp: turn, recovering: true),
+                  await voice.waitForQuietAudio(after: reply, stamp: turn, for: .repair),
                   current(), self.voice.stillQuiet(after: reply, stamp: turn) else { return }
             self.voice.requestRepair(repair, after: reply, stamp: turn)
         }
@@ -1337,8 +1466,9 @@ private extension TutorSessionController {
             if let entry {
                 diagnostics.record("cue", entry.phrase.uncertain ? "Verified clean sign-off after overlap. Checking playback before review." :
                     confirmed ? "Verified sign-off. Checking playback before review." :
-                    "Verified synthesis. Checking playback before a closing cue.")
-                guard current(), await voice.waitForQuietAudio(after: entry.phrase, stamp: turn), current() else { return }
+                    "Verified synthesis. Checking playback before a closing cue.", stream: entry.phrase.streamID)
+                guard current(), await voice.waitForQuietAudio(after: entry.phrase, stamp: turn,
+                                                              for: confirmed ? .signoff : .synthesis), current() else { return }
                 if !confirmed {
                     // Closing context can suggest what to say. It cannot
                     // finish the session without the actual spoken response.
@@ -1358,7 +1488,7 @@ private extension TutorSessionController {
             diagnostics.record("cue", "Moving to review after Tutor's confirmed conclusion.")
             closingTask = nil
             isClosing = false
-            submit(.finish)
+            submit(.finish, finishOrigin: .conclusion)
         }
     }
 }
@@ -1375,7 +1505,7 @@ extension TutorSessionController {
 
     func setSceneActive(_ active: Bool) {
         sceneActive = active
-        if !active { cancelClosing(); cancelPendingVisual() }
+        if !active { cancelClosing("scene inactive"); cancelPendingVisual() }
         else { confirmVisibleSurface() }
         updateBoardSharing()
     }
@@ -1393,16 +1523,19 @@ extension TutorSessionController {
     // sheet, an old frame task or a late gesture cannot switch the source.
     private var canShareSurface: Bool {
         voice.active && voice.natural && visible && sceneActive && !covered && !exerciseHidden &&
+            illustration?.overviewTitle == nil &&
             library.isForeground && library.ready && library.activeSubjectID == lesson.subjectID &&
             visibleSurface == surfaceID && confirmedSurface == surfaceID && !lesson.restricted &&
-            editable && !earlierFeedback && !voice.media.isLoading && voice.media.source == nil
+            editable && !earlierFeedback && voice.media.source == nil
     }
+
+    var canShareBoard: Bool { canShareSurface && !isClosing }
 
     func updateBoardSharing(manual: Bool = false) {
         if voice.sharing && (!canShareSurface || voice.sharingSurface != surfaceID) {
             voice.stopSharing(userInitiated: false)
         }
-        guard canShareSurface, !isClosing else { return }
+        guard canShareBoard else { return }
         if manual && voice.boardIdle { boardActivity() }
         guard !voice.sharing else { return }
         let board = illustration?.board ?? lesson.board
@@ -1437,7 +1570,7 @@ extension TutorSessionController {
     private var canIllustrate: Bool {
         lesson.liveIllustrations == true && editable && voice.active && voice.natural && !lesson.restricted &&
             lesson.suggestion == nil && lesson.detour == nil && lesson.awaitingProblem != true && lesson.wrapped != true &&
-            voice.media.source == nil && !voice.media.isLoading && !isClosing
+            voice.media.source == nil && !isClosing
     }
 
     var canRevealStep: Bool {
@@ -1511,7 +1644,7 @@ extension TutorSessionController {
               entry.phrase.streamID == voice.streamID, entry.stamp == voice.stamp,
               !entry.visual, !entry.handoff, !entry.phrase.uncertain, draft.isEmpty,
               !unsaved, !saving, leaving == nil, !needsReload,
-              voice.media.source == nil, !voice.media.isLoading, !isClosing,
+              voice.media.source == nil, !isClosing,
               lesson.liveGoal?.spokenVersion == nil, lesson.sessionArc?.phase != "closing",
               action == nil, !keyboardFocused || entry.typed else { return false }
         return true
@@ -1609,10 +1742,12 @@ extension TutorSessionController {
                     self?.failIllustration(entry, reason: "Requested visual did not arrive.")
                 }
             }
+            let workspaces = library.supportsPractice
             illustrationTask = Task { [weak self] in
                 do {
                     let result = try await TutorIllustration.request(client: client, path: resource, entry: entry,
-                                                                      version: version, parent: parent, ready: ready)
+                                                                      version: version, parent: parent, ready: ready,
+                                                                      workspaces: workspaces)
                     guard let self, !Task.isCancelled, self.visualRequest?.entry.operationID == entry.operationID else { return }
                     guard self.respectsVisualRequest(entry), result.belongs(to: self.lesson, stream: self.voice.streamID),
                           self.work == snapshot, self.illustration?.board.id == parent?.board.id,
@@ -1664,9 +1799,14 @@ extension TutorSessionController {
         illustrationTimeout?.cancel()
         illustrationTimeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            guard let self, self.visualRequest?.entry.operationID == entry.operationID else { return }
-            self.failIllustration(entry, reason: "Visual did not become visible. Withheld the display receipt.")
+            self?.failIllustration(entry, reason: "Visual did not become visible. Withheld the display receipt.")
         }
+    }
+
+    var overview: TutorIllustration? {
+        guard voice.active, voice.media.source == nil, !exerciseHidden else { return nil }
+        if let illustration { return illustration.overviewTitle == nil ? nil : illustration }
+        return earlierIllustrations.last { $0.overviewTitle != nil && $0.belongs(to: lesson, stream: voice.streamID) }
     }
 
     func restoreIllustration(_ id: String) {
@@ -1720,7 +1860,7 @@ extension TutorSessionController {
         defer { updateBoardSharing() }
         guard visibleSurface == surfaceID, confirmedSurface != surfaceID, !exerciseHidden, visible, !covered,
               sceneActive, library.isForeground, voice.active, voice.natural, voice.media.source == nil,
-              !voice.media.isLoading, !lesson.finished else { return }
+              !lesson.finished else { return }
         // Layout of the old board can arrive while a different one is still being prepared.
         if let request = visualRequest, request.previous != nil, !respectsVisualRequest(request.entry) {
             cancelPendingVisual()
@@ -1779,22 +1919,33 @@ private extension TutorSessionController {
            journal.acceptedActivity(text, streamID: voice.streamID) { return true }
         return TutorSpeechRouting.needsTool(text, awaitingProblem: lesson.awaitingProblem == true,
                                      practiceOffered: lesson.suggestion != nil, inDetour: lesson.detour != nil,
-                                     hasPaper: hasDrawingSurface)
+                                     hasPaper: hasDrawingSurface, topicOverviews: lesson.supportsTopicOverview)
     }
 
-    func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false) {
-        guard voice.natural, phrase.streamID == voice.streamID else { return }
+    struct AnswerContext {
+        let work: TutorBoardWork
+        let illustration: TutorIllustration.Sample?
+        let helped: Bool
+    }
+
+    func answerContext(for phrase: TutorLiveTranscript.Phrase) -> AnswerContext {
         let shareInk = phrase.role == "student" && !interacting && voice.sharingSurface == surfaceID &&
             voice.boardTransmitting && canShareSurface
         let visible = confirmedSurface == surfaceID && visibleSurface == surfaceID
             ? illustration?.sample(sharingInk: shareInk) : nil
-        journal.enqueue(phrase, typed: typed, lesson: lesson, voice: voice, work: work,
-                        helped: liveAssistance || (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version),
-                        interacting: interacting, illustration: visible)
+        let helped = liveAssistance || (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
+        return AnswerContext(work: work, illustration: visible, helped: helped)
+    }
+
+    func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false, checked: AnswerContext? = nil) {
+        guard voice.natural, phrase.streamID == voice.streamID else { return }
+        let context = checked ?? answerContext(for: phrase)
+        journal.enqueue(phrase, typed: typed, lesson: lesson, voice: voice, work: context.work,
+                        helped: context.helped, interacting: interacting, illustration: context.illustration)
         drainJournal()
     }
 
-    func sendDuringCall(_ text: String, workspace: Bool = false) {
+    func sendDuringCall(_ text: String, workspace: Bool = false, checking: Bool = false) {
         voice.flushTranscript()
         let phrase = journal.typed(text, streamID: voice.streamID)
         if !workspace, journal.choice(for: phrase, lesson: lesson) != nil {
@@ -1804,10 +1955,11 @@ private extension TutorSessionController {
         }
         saveDelay?.cancel()
         action = .ask
+        let checked = checking ? answerContext(for: phrase) : nil
         voice.askNaturally(text, workspace: workspace) { [weak self] accepted in
             guard let self else { return }
             if accepted {
-                self.capture(phrase, typed: true)
+                self.capture(phrase, typed: true, checked: checked)
                 if self.draft == text { self.draft = "" }
             }
             self.action = nil
@@ -1831,7 +1983,7 @@ private extension TutorSessionController {
     }
 
     func persistJournal() async {
-        while !needsReload, let entry = journal.nextEntry() {
+        while !needsReload, expiredConversation == nil, let entry = journal.nextEntry() {
             let id = lesson.id, before = lesson.version
             guard entry.sessionID == id, library.activeSubjectID == lesson.subjectID, !lesson.finished else {
                 conversationError = "The lesson changed before the last words could be saved."
@@ -1860,6 +2012,7 @@ private extension TutorSessionController {
                 conversationError = nil
                 journal.acknowledge(entry, version: result.version)
                 shareInkMeasurements()
+                if !entry.handoff && !entry.visual { voice.refreshPractice(result, after: entry.phrase) }
                 if previousNeed != result.liveFocus, voice.streamID == entry.phrase.streamID, !entry.handoff {
                     voice.updateTeachingNeed(result, after: entry.phrase, stamp: entry.stamp)
                 }
@@ -1900,15 +2053,21 @@ private extension TutorSessionController {
                           entry.boardID == result.board.id, entry.promptVersion == result.current?.version,
                           entry.phrase.role == "tutor" || entry.work == work && work == result.work,
                           journal.entries.isEmpty, voice.active, voice.natural, voice.media.source == nil,
-                          !voice.media.isLoading, visible, !covered, !interacting, action == nil, !unsaved {
+                          visible, !covered, !interacting, action == nil, !unsaved {
                     // This is an adjustment for the current exchange, never
                     // a request for speech or a result from the assessor.
                     voice.adjustTeaching(direction, after: entry.phrase, typed: entry.typed, correction: result.liveFocus == "target")
                 }
             } catch {
-                // A manual retry may restore this transcript much later.
-                // Its receipt can still save the turn, never initiate speech.
                 cancelClosing()
+                if (error as? CloudFailure)?.code == "TUTOR_LIVE_EXPIRED" {
+                    conversationError = "This call expired before the conversation was saved. Copy any unsaved words you want to keep before leaving."
+                    stopVoice(reason: "Call expired before save")
+                    expiredConversation = journal.entries.filter { $0.receipt == entry.receipt }.map {
+                        ($0.phrase.role == "student" ? "You\n" : "Tutor\n") + $0.phrase.text
+                    }.joined(separator: "\n\n")
+                    return
+                }
                 if let failure = error as? CloudFailure, ["VERSION_CONFLICT", "TUTOR_FINISHED", "TUTOR_STALE"].contains(failure.code) {
                     fail(error)
                 }
@@ -1926,7 +2085,7 @@ private extension TutorSessionController {
         // Persist it first. Only the server can carry a delivery past it.
         guard entry.stamp == voice.stamp, journal.entries.isEmpty, let version = goal.spokenVersion, voice.active, action == nil, visible,
               visualRequest == nil, lesson.liveFocus == nil,
-              voice.media.source == nil, !voice.media.isLoading, draft.isEmpty,
+              voice.media.source == nil, draft.isEmpty,
               !needsReload, leaving == nil else { return }
         let phrase: TutorLiveTranscript.Phrase
         if version == lesson.version && entry.phrase.role == "tutor" {
@@ -1935,7 +2094,7 @@ private extension TutorSessionController {
             guard let receipt = goal.delivery, let key = goal.transitionID, lesson.pendingTransitionID == key,
                   receipt.version == version, version < lesson.version, receipt.streamID == entry.phrase.streamID,
                   receipt.streamID == voice.streamID, receipt.endMs <= entry.phrase.startMs,
-                  !entry.phrase.uncertain, journal.entries.isEmpty else { return }
+                  !entry.phrase.uncertain else { return }
             phrase = .init(id: receipt.phraseID, streamID: receipt.streamID, revision: receipt.revision,
                            role: "tutor", text: goal.question, startMs: receipt.endMs, endMs: receipt.endMs, uncertain: false)
         }
@@ -1946,7 +2105,7 @@ private extension TutorSessionController {
             // A panel can be open at the instant a question is confirmed.
             // A final board edit may also still be saving. Recheck the
             // same delivery on return or after its save receipt.
-            if journal.entries.isEmpty { journal.pendingChoice = choice }
+            journal.pendingChoice = choice
             return
         }
         action = .advanceGoal
@@ -1963,7 +2122,7 @@ private extension TutorSessionController {
         guard let choice = journal.pendingChoice, action == nil, !saving, !interacting, !covered, !keyboardFocused,
               visible, !needsReload, !diagnostics.busy else { return }
         guard journal.current(choice, lesson: lesson, voice: voice),
-              choice.stamp == voice.stamp, voice.media.source == nil, !voice.media.isLoading, leaving == nil else {
+              choice.stamp == voice.stamp, voice.media.source == nil, leaving == nil else {
             journal.pendingChoice = nil
             return
         }
@@ -1977,15 +2136,8 @@ private extension TutorSessionController {
         journal.pendingChoice = nil
         lessonError = nil
         action = .advanceGoal
-        operation = Task {
-            defer {
-                action = nil
-                operation = nil
-                drainJournal()
-                drainWaiting()
-                followProgress()
-                scheduleSave()
-            }
+        Task {
+            defer { finishJournalAction() }
             do {
                 guard journal.current(choice, lesson: lesson, voice: voice) else { return }
                 try await continueTopic(choice.goal, typed: false, input: "", request: nil,
@@ -1996,6 +2148,14 @@ private extension TutorSessionController {
         }
     }
 
+    func finishJournalAction() {
+        action = nil
+        drainJournal()
+        drainWaiting()
+        followProgress()
+        scheduleSave()
+    }
+
     func reviseLive(_ message: TutorSession.Message) {
         cancelClosing()
         saveDelay?.cancel()
@@ -2003,15 +2163,8 @@ private extension TutorSessionController {
         let sessionID = lesson.id
         voice.resetTranscript()
         journal.resetContext()
-        operation = Task {
-            defer {
-                action = nil
-                operation = nil
-                drainJournal()
-                drainWaiting()
-                followProgress()
-                scheduleSave()
-            }
+        Task {
+            defer { finishJournalAction() }
             // The final tutor words may have been buffered when the learner
             // tapped Edit. Confirm those writes, then check that the same
             // contribution is still editable before withdrawing it.
@@ -2046,9 +2199,8 @@ private extension TutorSessionController {
         guard (lesson.liveProgress?.pending ?? 0) > 0 || earlierPending > 0 else { return }
         let id = lesson.id, subjectID = lesson.subjectID
         progressTask = Task { [weak self] in
-            // Only a lightweight read. A check can finish while Live is
-            // speaking. Keep this window short enough to inform the next
-            // exchange, then back off for long jobs and closed sessions.
+            // Older sessions can still have outstanding reviews or an
+            // explicit retry. New voice turns never start this poll.
             let started = ContinuousClock.now
             var delay = 400
             while !Task.isCancelled {

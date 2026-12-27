@@ -1,19 +1,20 @@
 import SwiftUI
 
-struct TutorStartOptions<Goals: View>: View {
+struct TutorStartOptions<Goals: View, Preparation: View>: View {
     @Binding var draft: TutorStartDraft
     @Binding var diagnostics: Bool
+    @Binding var audioReview: Bool
     @ViewBuilder let goals: () -> Goals
+    @ViewBuilder let preparation: () -> Preparation
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
-    @State private var models = false
 
     var body: some View {
         @Bindable var library = library
         NavigationStack {
             Form {
-                goals()
                 Section {
+                    goals()
                     NavigationLink {
                         TutorStartSources(
                             sources: library.sources.filter { $0.text("status") == "ready" && !$0.value("archived").flag },
@@ -33,23 +34,25 @@ struct TutorStartOptions<Goals: View>: View {
                 }
                 if !draft.restricted {
                     Section("Voice") {
-                        Picker("Tutor version", selection: $library.tutorVoiceVersion) {
-                            ForEach(TutorVoiceVersion.allCases, id: \.self) { version in
-                                Text(version.title).tag(version)
-                            }
+                        let options = TutorVoiceOptions(preferences: library.preferences)
+                        NavigationLink {
+                            TutorVoiceDefaults(options: options)
+                        } label: {
+                            LabeledContent("Tutor voice", value: options.summary)
                         }
                         Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
                             .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                        if library.apiEnabled {
+                            Toggle("Record for audio review", isOn: $audioReview)
+                        }
                     }
                 }
-                TutorDiagnosticsOptIn(enabled: $diagnostics)
-                Section("AI connection") {
-                    if !draft.restricted {
-                        LabeledContent("Voice", value: library.apiEnabled ? "GPT Live 1.2 · Server API allowance" : "Server API allowance unavailable")
-                    }
-                    LabeledContent("Teaching model", value: library.aiSelectionSummary(library.selection(for: "chat").forTutor.json))
-                    Button { models = true } label: {
-                        Label { Text("Connection settings").foregroundStyle(Color.primary) } icon: { Image(systemName: "slider.horizontal.3") }
+                preparation()
+                Section {
+                    NavigationLink {
+                        TutorDeveloperSettings(restricted: draft.restricted, diagnostics: $diagnostics)
+                    } label: {
+                        LabeledContent("Developer settings", value: diagnostics ? "Diagnostics on" : "Diagnostics off")
                     }
                 }
             }
@@ -58,8 +61,37 @@ struct TutorStartOptions<Goals: View>: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .sheet(isPresented: $models) { CloudChatGPTAccountView() }
         }
+    }
+}
+
+private struct TutorDeveloperSettings: View {
+    let restricted: Bool
+    @Binding var diagnostics: Bool
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var models = false
+
+    var body: some View {
+        @Bindable var library = library
+        Form {
+            if !restricted {
+                Picker("Tutor version", selection: $library.tutorVoiceVersion) {
+                    ForEach(TutorVoiceVersion.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            }
+            TutorDiagnosticsOptIn(enabled: $diagnostics)
+            Section("AI connection") {
+                if !restricted {
+                    LabeledContent("Voice", value: library.apiEnabled ? "GPT Live 1.2 · Server API allowance" : "Server API allowance unavailable")
+                }
+                LabeledContent("Teaching model", value: library.aiSelectionSummary(library.selection(for: "chat").forTutor.json))
+                LabeledContent("Preparation model", value: library.aiSelectionSummary(library.selection(for: "preparation").forTutor.json))
+                Button("Connection settings") { models = true }
+            }
+        }
+        .navigationTitle("Developer settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $models) { CloudChatGPTAccountView() }
     }
 }
 
@@ -145,9 +177,7 @@ struct TutorTeachingPreferences: View {
         Task {
             defer { saving = false }
             do {
-                _ = try await library.mutate("/api/v1/preferences", method: "PUT",
-                                             fields: ["expectedVersion": version, "values": .object(values)])
-                try await library.refresh()
+                try await library.savePreferences(values, expectedVersion: version)
                 guard library.activeSubjectID?.uuidString.lowercased() == key, selection == chosen else { return }
                 if target == .inherit {
                     let inherited = TutorTeachingSettings(stored: defaults["account"] ?? .null) ?? .standard

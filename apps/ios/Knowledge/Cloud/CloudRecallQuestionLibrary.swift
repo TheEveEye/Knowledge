@@ -16,6 +16,24 @@ struct CloudRecallQuestionLibrary: View {
     }
 }
 
+extension CloudLibraryStore {
+    func scopedRecallMaterials(_ materials: [CloudJSON], in topicID: UUID?) -> [CloudJSON] {
+        guard let topicID else { return materials }
+        var ids: Set<String> = [topicID.uuidString.lowercased()], changed = true
+        while changed {
+            changed = false
+            for topic in entries where topic.kind == "topic" && !topic.isRetired && ids.contains(topic.text("parentID").lowercased()) {
+                if ids.insert(topic.id.uuidString.lowercased()).inserted { changed = true }
+            }
+        }
+        let concepts = Set(entries.filter { $0.kind == "placement" && !$0.isRetired && ids.contains($0.text("topicID").lowercased()) }.map { $0.text("conceptID").lowercased() })
+        return materials.filter { material in
+            let snapshot = material.value("snapshot")
+            return concepts.contains(snapshot.text("conceptID").lowercased()) || snapshot.value("relatedConceptIDs").array.contains { concepts.contains($0.string?.lowercased() ?? "") }
+        }
+    }
+}
+
 private struct QuestionBankContent: View {
     let subjectID: UUID
     let topicID: UUID?
@@ -28,32 +46,14 @@ private struct QuestionBankContent: View {
         let retry: Int
     }
     @State private var retry = 0
-    @State private var bank: [CloudJSON]?
+    @State private var bank: [CloudJSON] = []
     @State private var expanded: [String: Set<String>] = [:]
     @State private var loading = true
     @State private var error: String?
     private var readID: ReadID {
         ReadID(epoch: library.materialEpochs[subjectID], ready: library.ready, retry: retry)
     }
-    private var conceptIDs: Set<String>? {
-        guard let topicID else { return nil }
-        var ids: Set<String> = [topicID.uuidString.lowercased()], changed = true
-        while changed {
-            changed = false
-            for topic in library.entries where topic.kind == "topic" && !topic.isRetired && ids.contains(topic.text("parentID").lowercased()) {
-                if ids.insert(topic.id.uuidString.lowercased()).inserted { changed = true }
-            }
-        }
-        return Set(library.entries.filter { $0.kind == "placement" && !$0.isRetired && ids.contains($0.text("topicID").lowercased()) }.map { $0.text("conceptID").lowercased() })
-    }
-    private var scoped: [CloudJSON] {
-        guard let bank else { return [] }
-        guard let conceptIDs else { return bank }
-        return bank.filter { material in
-            let snapshot = material.value("snapshot")
-            return conceptIDs.contains(snapshot.text("conceptID").lowercased()) || snapshot.value("relatedConceptIDs").array.contains { conceptIDs.contains($0.string?.lowercased() ?? "") }
-        }
-    }
+    private var scoped: [CloudJSON] { library.scopedRecallMaterials(bank, in: topicID) }
     private var visible: [CloudJSON] {
         scoped.filter { material in
             guard material.value("target") != .null, material.text("status") == "ready", material.value("current").flag else { return false }
@@ -75,7 +75,7 @@ private struct QuestionBankContent: View {
                     }
                 }
                 ForEach(visible, id: \.cloudID) { material in
-                    CloudRecallQuestionBankRow(subjectID: subjectID, material: material, bank: bank ?? [],
+                    CloudRecallQuestionBankRow(subjectID: subjectID, material: material, bank: bank,
                                                expanded: $expanded, showConcept: category != nil)
                 }
                 if category == nil {
@@ -88,7 +88,7 @@ private struct QuestionBankContent: View {
                         }
                     }
                 }
-                if !loading, error == nil, bank != nil, visible.isEmpty {
+                if !loading, error == nil, visible.isEmpty {
                     if let category { ContentUnavailableView("No \(category.title.lowercased())", systemImage: "list.bullet.rectangle", description: Text("There are no matching learning targets in this subject or topic.")) }
                     else if scoped.isEmpty { Text("Prepare Recall to create questions from your saved facts.").foregroundStyle(.secondary) }
                 }
@@ -101,7 +101,7 @@ private struct QuestionBankContent: View {
             guard request.ready, request == readID, !Task.isCancelled else { return }
             loading = true
             do {
-                let result = try await library.questionBank(for: subjectID)
+                let result = try await library.questionBank(for: subjectID, force: category == .due || category == .new)
                 guard request == readID, !Task.isCancelled else { return }
                 bank = result
                 error = nil
@@ -142,6 +142,8 @@ private struct CloudRecallQuestionBankRow: View {
     @State private var evidence: EvidencePresentation?
     @State private var error: String?
     @State private var pendingExposures: [String: Int] = [:]
+    @State private var exposureScope = Set<String>()
+    @State private var exposureConflict = false
     private var questions: [CloudJSON] { material.value("bank").value("questions").array.filter { $0.value("verified").flag } }
     private var target: CloudJSON { material.value("target") }
     private var path: String { "/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/targets/\(target.text("id"))" }
@@ -153,7 +155,7 @@ private struct CloudRecallQuestionBankRow: View {
                 let variants = Set(questions.map(\.cloudID))
                 DisclosureGroup(isExpanded: Binding(get: { expanded[material.cloudID] == variants }, set: { value in
                     if !value { expanded[material.cloudID] = nil }
-                    else { run { try await expose(); withAnimation { expanded[material.cloudID] = variants } } }
+                    else { run { try await expose(questions); withAnimation { expanded[material.cloudID] = variants } } }
                 })) {
                     VStack(alignment: .leading, spacing: 8) {
                         answerDetails(question)
@@ -176,7 +178,7 @@ private struct CloudRecallQuestionBankRow: View {
                 }
                 .disabled(busy)
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    Button("View source", systemImage: "doc.text.magnifyingglass") { run { try await expose(); evidence = .init(references: question.sourceEvidence) } }.tint(.blue)
+                    Button("View source", systemImage: "doc.text.magnifyingglass") { run { try await expose([first]); evidence = .init(references: question.sourceEvidence) } }.tint(.blue)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(target.value("excluded").flag ? "Restore" : "Exclude", systemImage: target.value("excluded").flag ? "arrow.uturn.backward" : "pause.circle") {
@@ -198,20 +200,33 @@ private struct CloudRecallQuestionBankRow: View {
         VStack(alignment: .leading, spacing: 8) {
             RecallAnswerDetails(question: question)
             if let notes = question.precisionNotes, !notes.isEmpty { Text("Non-blocking precision notes").font(.subheadline); ForEach(notes) { Text($0.text).font(.caption).foregroundStyle(.secondary) } }
-            Text("Answer format: " + question.answerInput.kind.rawValue).font(.caption)
+            Text("Answer format: " + question.input.kind.rawValue).font(.caption)
         }
     }
-    private func expose() async throws {
-        if pendingExposures.isEmpty {
-            let ids = Set(questions.flatMap { $0.value("criteria").array.map { $0.text("unitKey") } })
-            for id in ids {
-                guard let material = bank.first(where: { $0.text("id") == id }) else { throw KnowledgeAccountError.invalidResponse }
-                pendingExposures[id] = material.value("target").value("version").int
-            }
+    private func expose(_ variants: [CloudJSON]) async throws {
+        let scope = Set(variants.map(\.cloudID))
+        if pendingExposures.isEmpty || scope != exposureScope || exposureConflict {
+            // A confirmed conflict needs current versions. Keep the original request
+            // after transport errors, and never repeat confirmed targets on retry.
+            let rows = exposureConflict ? try await library.questionBank(for: subjectID, force: true) : bank
+            let ids = !pendingExposures.isEmpty && scope == exposureScope
+                ? Set(pendingExposures.keys)
+                : Set(variants.flatMap { $0.value("criteria").array.map { $0.text("unitKey") } })
+            pendingExposures = try Dictionary(uniqueKeysWithValues: ids.map { id in
+                guard let row = rows.first(where: { $0.text("id") == id }) else { throw KnowledgeAccountError.invalidResponse }
+                return (id, row.value("target").value("version").int)
+            })
+            exposureScope = scope
+            exposureConflict = false
         }
         for id in pendingExposures.keys.sorted() {
             guard let version = pendingExposures[id] else { continue }
-            _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/targets/\(id)/exposure", fields: ["expectedVersion": .number(version)])
+            do {
+                _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/targets/\(id)/exposure", fields: ["expectedVersion": .number(version)])
+            } catch let failure as CloudFailure where failure.code == "VERSION_CONFLICT" {
+                exposureConflict = true
+                throw failure
+            }
             pendingExposures[id] = nil
         }
         // Each confirmed mutation changes materialEpochs, restarting the full

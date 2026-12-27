@@ -21,7 +21,7 @@ import SwiftUI
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var sources = CloudRecallPresentation.SessionSources()
     private var pending: Pending?
-    private var commandPath: String?
+    private(set) var requestAction: String?
     private enum Pending {
         case answer(version: Int, answer: String, value: CloudJSON)
         case assessment(version: Int, dispute: String?, scope: String)
@@ -33,6 +33,10 @@ import SwiftUI
     private var version: Int { presentation.value("session").value("version").int }
     private var prefix: String { "/api/v1/recall/sessions/" + sessionID }
     var sessionIssue: String? { presentation.value("issue").value("message").string }
+    var linkedPracticeID: UUID? {
+        guard library.supportsPractice else { return nil }
+        return UUID(uuidString: presentation.value("session").value("state").text("practiceID"))
+    }
     var unavailableFinishVersion: Int? {
         guard !closed, sessionIssue != nil, version > 0, !presentation.value("session").value("finished").flag else { return nil }
         switch pending {
@@ -62,7 +66,7 @@ import SwiftUI
         case .assessment: "Checking…"
         case .explanation: "Preparing an explanation…"
         case .command, .refresh:
-            commandPath == "/advance" || commandPath == "/unknown" ? "Saving…" : commandPath == "/undo" ? "Undoing…" : commandPath == "/finish" ? "Finishing…" : "Updating…"
+            requestAction == "/advance" || requestAction == "/unknown" ? "Saving…" : requestAction == "/undo" ? "Undoing…" : requestAction == "/finish" ? "Finishing…" : "Updating…"
         case nil: "Refreshing session…"
         }
     }
@@ -74,16 +78,21 @@ import SwiftUI
         default: "Retry"
         }
     }
-    var requestAction: String? { commandPath }
     private var sessionUsesAPI: Bool { presentation.value("session").value("state").value("selection").text("funding") == "api" }
     var canEditPendingAnswer: Bool {
-        guard state.episode?.phase == "awaiting", state.episode?.pendingOperation == "assess" else { return false }
+        guard state.episode?.phase == "awaiting" else { return false }
         // A streamed save receipt is authoritative even before the full presentation arrives.
         if case .assessment(_, nil, _) = pending { return true }
         return presentation.value("session").value("state").value("episode").value("assessmentPending").flag
     }
 
     func refresh(duringRequest: Bool = false) async throws {
+        // Verified extra credit may invalidate the same version while grading is in flight.
+        if !duringRequest, isRequesting, let task {
+            await task.value
+            try Task.checkCancellation()
+            guard pending == nil else { return }
+        }
         guard !closed else { throw CancellationError() }
         guard duringRequest || !isRequesting else { return }
         // An unconfirmed advance must retain both its preview and retry command.
@@ -123,8 +132,6 @@ import SwiftUI
             (updated, previews) = try decode()
         }
         try Task.checkCancellation()
-        guard !closed, generation == run else { throw CancellationError() }
-        guard value.value("session").value("version").int >= version else { return }
         if formDirty, let previous = state.episode {
             guard updated.episode?.targetID == previous.targetID, updated.episode?.turns.count == previous.turns.count,
                   updated.episode?.question.designID == previous.question.designID,
@@ -141,13 +148,13 @@ import SwiftUI
             // That choice remains local until they advance.
             updated.episode?.effort = previous.effort
         }
+        if hasStaleInput { hasStaleInput = false; error = nil }
         upcoming = previews
         presentation = value; state = updated; isPresentingPreloadedQuestion = false
         previewTask?.cancel(); previewTask = nil
         if value.value("deferredUpcoming").flag, updated.episode?.phase == "feedback" {
             preloadNext(run: run, expectedVersion: version)
         }
-        if isRequesting, case .explanation = pending { state.episode?.phase = "awaitingExplanation"; state.episode?.pendingOperation = "explain" }
         if !value.value("issue").text("message").isEmpty { error = value.value("issue").text("message") }
     }
     private func preloadNext(run: UUID, expectedVersion: Int) {
@@ -169,7 +176,7 @@ import SwiftUI
     }
     func reloadSession() {
         guard !isRequesting, !closed else { return }
-        formDirty = false; hasStaleInput = false; pending = nil; commandPath = nil; isPresentingPreloadedQuestion = false; isRequesting = true
+        formDirty = false; hasStaleInput = false; pending = nil; requestAction = nil; isPresentingPreloadedQuestion = false; isRequesting = true
         let run = UUID(); generation = run
         task = Task { [weak self] in
             guard let self else { return }
@@ -184,6 +191,7 @@ import SwiftUI
     func setEffort(_ value: RecallEffort?) { guard !isRequesting, state.episode?.canAdjustReviewEffort == true else { return }; state.episode?.effort = value }
     func submit() {
         guard !isRequesting, pending == nil, !hasStaleInput, let episode = state.episode, episode.phase == "answer", !episode.draft.trimmed.isEmpty else { return }
+        guard episode.draft.unicodeScalars.count <= 20_000 else { error = "Shorten your answer before submitting it."; return }
         start(.answer(version: version, answer: episode.draft, value: episode.nextInput.kind == .text ? .string(episode.draft) : CloudRecallPresentation.inputValue(episode.response, for: episode.nextInput)))
     }
     func dontKnow() {
@@ -212,20 +220,19 @@ import SwiftUI
         generation = UUID(); task?.cancel(); task = nil; isRequesting = false; error = message
     }
     func close() {
-        closed = true; generation = UUID(); task?.cancel(); task = nil; pending = nil; commandPath = nil
+        closed = true; generation = UUID(); task?.cancel(); task = nil; pending = nil; requestAction = nil
         previewTask?.cancel(); previewTask = nil
         sources = .init()
         state = .init(episode: nil); presentation = .null; upcoming = []; isPresentingPreloadedQuestion = false
         error = nil; isRequesting = false; formDirty = false; hasStaleInput = false
     }
     func skip(problem: String? = nil) {
-        guard !isRequesting else { return }
         if let problem { command("/report", fields: ["reason": .string(problem)]) }
         else { command("/advance", fields: ["skip": .bool(true)]) }
     }
     func disagree(reason: String, scope: RecallReconsiderationScope) {
         guard !isRequesting, !reason.trimmed.isEmpty else { return }
-        start(.assessment(version: version, dispute: reason, scope: scope.rawValue))
+        start(.assessment(version: version, dispute: reason.trimmed, scope: scope.rawValue))
     }
     func next() {
         guard !isRequesting, pending == nil, !hasStaleInput, state.episode?.phase == "feedback" else { return }
@@ -239,25 +246,36 @@ import SwiftUI
     }
     func explainMore() { guard !isRequesting else { return }; start(.explanation(version: version)) }
     func stopExplanation() {
-        interrupt(message: "Explanation stopped."); pending = nil; state.episode?.phase = "feedback"; state.episode?.pendingOperation = "assess"; error = nil
+        interrupt(message: "Explanation stopped."); pending = nil; state.episode?.phase = "feedback"; error = nil
     }
-    func undoLastReview() { guard !isRequesting else { return }; command("/undo") }
+    func undoLastReview() { guard !isRequesting, state.lastReviewEventID != nil else { return }; command("/undo") }
     func finishSession() { guard !isRequesting else { return }; command("/finish") }
     func revealSourceConfirmed() async -> Bool {
         guard !isRequesting, let targetID = state.episode?.targetID else { return false }
         do {
             try await library.refresh()
-            guard let material = library.recall.value("materials").array.first(where: { $0.value("target").text("id").lowercased() == targetID.uuidString.lowercased() }) else { throw KnowledgeAccountError.invalidResponse }
             let subjectID = presentation.value("session").text("subjectID")
+            guard let id = UUID(uuidString: subjectID), library.activeSubjectID == id else { throw KnowledgeAccountError.invalidResponse }
+            try await library.loadRecallMaterials(for: id)
+            guard state.episode?.targetID == targetID, library.activeSubjectID == id,
+                  let material = library.recall.value("materials").array.first(where: { $0.value("target").text("id").lowercased() == targetID.uuidString.lowercased() }) else { throw KnowledgeAccountError.invalidResponse }
             _ = try await library.mutate("/api/v1/subjects/\(subjectID)/recall/targets/\(targetID.uuidString.lowercased())/exposure", fields: ["expectedVersion": material.value("target").value("version")])
             try await refresh(); return true
         } catch { if !closed { self.error = error.localizedDescription }; return false }
     }
     func stopGradingAndEditAnswerConfirmed() async -> Bool {
         guard canEditPendingAnswer else { return false }
+        let expectedVersion: Int
+        if case .assessment(let savedVersion, nil, _) = pending { expectedVersion = savedVersion }
+        else { expectedVersion = version }
         interrupt(message: "Assessment stopped. Your answer was kept.")
         do {
             try await refresh()
+            guard version == expectedVersion else {
+                pending = nil
+                error = "This session changed. Check the latest answer before editing."
+                return false
+            }
             guard presentation.value("session").value("state").value("episode").value("assessmentPending").flag else { error = "This answer has already been assessed. You can reconsider its assessment."; return false }
             _ = try await library.mutate(prefix + "/answer/edit", fields: ["expectedVersion": .number(version)])
             pending = nil; formDirty = false; error = nil
@@ -283,18 +301,18 @@ import SwiftUI
         if result.value("presentation") != .null {
             try await applyPresentation(result.value("presentation"), run: run)
             guard generation == run else { throw CancellationError() }
-            pending = nil; commandPath = nil
+            pending = nil; requestAction = nil
         }
     }
     private func start(_ operation: Pending) {
         guard !isRequesting, !closed, library.ready, library.isForeground else { return }
         previewTask?.cancel(); previewTask = nil
         pending = operation; isRequesting = true; error = nil; usageLimited = false
-        if case .command(let path, _) = operation { commandPath = path }
+        if case .command(let path, _) = operation { requestAction = path }
         else if case .refresh = operation { /* Keep the initiating action during a read retry. */ }
-        else { commandPath = nil }
+        else { requestAction = nil }
         let run = UUID(); generation = run
-        if case .explanation = operation { state.episode?.phase = "awaitingExplanation"; state.episode?.pendingOperation = "explain" }
+        if case .explanation = operation { state.episode?.phase = "awaitingExplanation" }
         else if case .answer(_, let answer, _) = operation {
             if var episode = state.episode, episode.phase == "answer" {
                 // Show the submitted answer before the save request completes.
@@ -303,11 +321,11 @@ import SwiftUI
                     kind: episode.turns.isEmpty ? .initial : (episode.lastAssessment?.followUpKind ?? .clarification),
                     answer: answer, input: episode.nextInput)
                 episode.turns.append(turn)
-                episode.phase = "awaiting"; episode.pendingOperation = "assess"
+                episode.phase = "awaiting"
                 state.episode = episode
             }
         }
-        else if case .assessment = operation { state.episode?.phase = "awaiting"; state.episode?.pendingOperation = "assess" }
+        else if case .assessment = operation { state.episode?.phase = "awaiting" }
         task = Task { [weak self] in
             guard let self else { return }
             defer { if generation == run { isRequesting = false; task = nil } }
@@ -341,7 +359,7 @@ import SwiftUI
                         if !isPresentingPreloadedQuestion { formDirty = false }
                     case .refresh:
                         try await refresh(duringRequest: true)
-                        guard generation == run else { return }; pending = nil; commandPath = nil
+                        guard generation == run else { return }; pending = nil; requestAction = nil
                     }
                 }
                 library.scheduleRefresh()
@@ -349,17 +367,24 @@ import SwiftUI
                 guard generation == run, !closed else { return }
                 usageLimited = (error as? CloudFailure)?.code == "AI_LIMIT" && presentation.value("session").value("state").value("selection").text("funding") == "chatgpt"
                 let message = error is CancellationError ? "Session refresh interrupted. Retry to continue." : error.localizedDescription
-                if (error as? CloudFailure)?.code == "VERSION_CONFLICT" {
+                if (error as? CloudFailure)?.code == "UNDO_UNAVAILABLE", requestAction == "/undo" {
+                    pending = nil; requestAction = nil; state.lastReviewEventID = nil
+                } else if let failure = error as? CloudFailure, ["VERSION_CONFLICT", "INVALID_SESSION"].contains(failure.code) {
+                    if case .answer = pending, state.episode?.phase == "awaiting" {
+                        // The server rejected the write before issuing a save receipt.
+                        _ = state.episode?.turns.popLast()
+                        state.episode?.phase = "answer"
+                        formDirty = true
+                    } else if !isPresentingPreloadedQuestion { formDirty = false }
                     pending = .refresh
-                    if !isPresentingPreloadedQuestion { formDirty = false }
                 }
                 // A failed command retains its original version and operation ID
                 // for an idempotent retry. A confirmed command retries only its read.
                 self.error = message
-                if pending != nil {
-                    if case .explanation = pending { state.episode?.phase = "awaitingExplanation"; state.episode?.pendingOperation = "explain" }
-                    else if case .answer = pending { state.episode?.phase = "awaiting"; state.episode?.pendingOperation = "assess" }
-                    else if case .assessment = pending { state.episode?.phase = "awaiting"; state.episode?.pendingOperation = "assess" }
+                switch pending {
+                case .explanation: state.episode?.phase = "awaitingExplanation"
+                case .answer, .assessment: state.episode?.phase = "awaiting"
+                default: break
                 }
             }
         }
@@ -369,10 +394,12 @@ import SwiftUI
 struct CloudRecallSessionScreen: View {
     let sessionID: String
     var isHistory = false
+    var backToPractice: (() -> Void)?
     @Environment(CloudLibraryStore.self) private var library
     @State private var controller: CloudRecallController?
     @State private var finishVersion: Int?
     @State private var error: String?
+    @State private var refreshError: String?
     var body: some View {
         Group {
             if let controller, let issue = controller.sessionIssue {
@@ -402,21 +429,26 @@ struct CloudRecallSessionScreen: View {
                     }
                 }
             }
-            else if let controller { RecallSessionContent(controller: controller, isHistory: isHistory) }
+            else if let controller { RecallSessionContent(controller: controller, isHistory: isHistory, backToPractice: backToPractice) }
             else if let error { ContentUnavailableView("Session unavailable", systemImage: "exclamationmark.bubble", description: Text(error)) }
             else { ProgressView("Opening session…") }
         }
         .navigationTitle(isHistory ? "Session summary" : "Recall")
         .navigationBarTitleDisplayMode(.inline)
+        .errorAlert("Recall", message: $refreshError)
         .modifier(FinishSessionConfirmation(selection: $finishVersion, unavailable: true) { version in
             controller?.finishUnavailableSession(expectedVersion: version)
         })
         .task(id: library.invalidationID(for: library.activeSubjectID)) {
             do {
                 let current = library.recallController(for: sessionID)
-                try await current.refresh(); controller = current
+                try await current.refresh()
+                controller = current; error = nil; refreshError = nil
             } catch is CancellationError { }
-            catch { self.error = error.localizedDescription }
+            catch {
+                if controller == nil { self.error = error.localizedDescription }
+                else { refreshError = error.localizedDescription }
+            }
         }
     }
 }

@@ -1,12 +1,27 @@
 import Foundation
 
 nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
+    case v030 = "0.3.0"
+    case v022 = "0.2.2"
+    case v021 = "0.2.1"
+    case v020 = "0.2.0"
     case c21, baseline, experimental, c30
+
+    // Both versions use the same voice, transcript and handoff policy.
+    var uses022Teaching: Bool { self == .v022 || self == .v030 }
+
+    var usesLiveTeacher: Bool {
+        switch self {
+        case .v030, .v022, .v021, .v020: true
+        case .c21, .baseline, .experimental, .c30: false
+        }
+    }
 
     var title: String {
         switch self {
-        case .c21: "C21"
-        case .baseline: "Baseline"
+        case .v030, .v022, .v021, .v020: "Tutor \(rawValue)"
+        case .c21: "C21 (baseline)"
+        case .baseline: "Legacy baseline"
         case .experimental: "Experimental"
         case .c30: "C30"
         }
@@ -32,13 +47,9 @@ nonisolated struct TutorTeachingSettings: Equatable, Sendable {
     let feedback: String
 
     static let standard = Self(scope: "further", practice: "adaptive", feedback: "direct")
+}
 
-    init(scope: String, practice: String, feedback: String) {
-        self.scope = scope
-        self.practice = practice
-        self.feedback = feedback
-    }
-
+nonisolated extension TutorTeachingSettings {
     init?(stored: CloudJSON) {
         let scope = stored.text("scope"), practice = stored.text("practice"), feedback = stored.text("feedback")
         guard ["required", "further", "explore"].contains(scope),
@@ -66,9 +77,11 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
         let updatedAt: String
         let restricted: Bool
         let voiceVersion: TutorVoiceVersion?
+        let hasAudioReview: Bool?
 
         var detail: String {
             var parts = [finished ? "Recap" : "Resume"]
+            if hasAudioReview == true { parts.append("Audio review") }
             if let date = CloudDates.date(updatedAt) { parts.append(date.formatted(.dateTime.month().day().hour().minute())) }
             if restricted { parts.append("Selected sources") }
             if let voiceVersion { parts.append(voiceVersion.title) }
@@ -81,6 +94,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
             let sessionID: UUID
             let version: Int
             let reason: String
+            let origin: String?
             var id: String { "\(sessionID)-\(version)" }
         }
         struct ID: Hashable, Sendable {
@@ -104,6 +118,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
     let objectives: [CloudLearningObjective]
     let pendingConceptIDs: [UUID]
     let missingSources: Bool?
+    let voiceVersions: [String]?
     let sessions: [Session]
     let gaps: [Gap]
     // Omitted by servers that predate cross-session evidence.
@@ -149,13 +164,9 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
         }
     }
 
-    func practiceReason(for objective: CloudLearningObjective) -> String? {
-        practice(for: objective)?.reason
-    }
-
     func detail(for objective: CloudLearningObjective) -> String {
         let dimension = objective.dimension.capitalized
-        guard let reason = practiceReason(for: objective) else { return dimension }
+        guard let reason = practice(for: objective)?.reason else { return dimension }
         return "\(dimension) · \(reason)"
     }
 }
@@ -227,6 +238,12 @@ struct TutorStartDraft: Equatable {
         return catalog.gaps.first { $0.id == gapID }
     }
 
+    func canStart(_ catalog: TutorStartCatalog) -> Bool {
+        if mode == .gaps { return gap(in: catalog) != nil }
+        guard let id = filter.objectiveID else { return !catalog.objectives.isEmpty }
+        return catalog.objectives.contains { $0.id == id }
+    }
+
     func sessionFields(catalog: TutorStartCatalog, selection: CloudSelection) -> [String: CloudJSON]? {
         var fields = filter.fields
         if mode == .gaps {
@@ -234,8 +251,7 @@ struct TutorStartDraft: Equatable {
             fields["objectiveID"] = .string(gap.objectiveID)
             fields["gapCriterionID"] = .string(gap.criterionID)
         } else {
-            guard !catalog.objectives.isEmpty else { return nil }
-            if let id = filter.objectiveID, !catalog.objectives.contains(where: { $0.id == id }) { return nil }
+            guard canStart(catalog) else { return nil }
             fields["gapCriterionID"] = .null
         }
         fields["question"] = .string("")
@@ -243,7 +259,7 @@ struct TutorStartDraft: Equatable {
         fields["scope"] = .string(scope)
         fields["practice"] = .string(practice)
         fields["feedback"] = .string(feedback)
-        fields["selection"] = selection.forTutor.json
+        fields["selection"] = selection.json
         return fields
     }
 }

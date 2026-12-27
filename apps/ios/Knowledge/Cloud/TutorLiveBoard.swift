@@ -46,7 +46,7 @@ extension TutorBoardWork {
                 for divisor in [4.0,6,8,12] {
                     let d = dx / divisor
                     guard let l = sample(zero - d), let r = sample(zero + d) else { continue }
-                    result["visibleLineZero"] = .number(rounded(zero))
+                    result["visibleLineZero"] = .number(zero)
                     result["equalOffsets"] = .array([l, r])
                     samples = [(zero - d,l),(zero + d,r)]
                     break
@@ -188,13 +188,13 @@ nonisolated struct TutorLiveBoard {
                 lines.append("The x slider moves the point along the curve. The displayed y is computed.")
             }
         }
-        if board.displaysSlopes && points != prior?.points {
+        if board.displaysSlopes && !board.coincidentSecant(in: points) && points != prior?.points {
             for edge in board.visibleEdges {
                 if let prior, prior.points.indices.contains(edge.from), prior.points.indices.contains(edge.to),
                    prior.points[edge.from] == points[edge.from], prior.points[edge.to] == points[edge.to] { continue }
                 let slope = TutorGraphNumber.slope(edge, in: points, locale: .current)
                 let name = "\(board.points[edge.from].label)–\(board.points[edge.to].label)"
-                if let prior {
+                if let prior, !board.coincidentSecant(in: prior.points) {
                     let before = TutorGraphNumber.slope(edge, in: prior.points, locale: .current)
                     lines.append("\(name) displayed slope: \(before) → \(slope).")
                 } else {

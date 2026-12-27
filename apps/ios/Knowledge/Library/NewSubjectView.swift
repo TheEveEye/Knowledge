@@ -27,7 +27,7 @@ struct NewSubjectView: View {
         creating = true; error = nil; let input = name
         Task {
             defer { creating = false }
-            do { try await library.createSubject(input); try await library.refresh(); dismiss() }
+            do { try await library.createSubject(input); library.scheduleRefresh(); dismiss() }
             catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }

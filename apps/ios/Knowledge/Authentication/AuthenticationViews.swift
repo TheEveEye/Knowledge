@@ -17,18 +17,18 @@ struct KnowledgeWelcomeView: View {
                     account.selectFlow(.signIn)
                     showingAccountSheet = true
                 } label: {
-                    Text("Log in").frame(maxWidth: .infinity)
+                    Text("Log in").foregroundStyle(Color(uiColor: .darkText)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 Button {
                     account.selectFlow(.signUp)
                     showingAccountSheet = true
                 } label: {
-                    Text("Sign up").frame(maxWidth: .infinity)
+                    Text("Sign up").foregroundStyle(Color(uiColor: .label)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
             }
-            .disabled(account.isBusy || account.user != nil)
+            .disabled(account.isSubmitting)
             .controlSize(.large)
             .frame(maxWidth: 440)
             .padding(.horizontal, 24)
@@ -53,6 +53,10 @@ struct KnowledgeWelcomeView: View {
             Text("Knowledge")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
+            if KnowledgeAccountClient.isLocal {
+                Label("Local development server", systemImage: "desktopcomputer")
+                    .foregroundStyle(.secondary)
+            }
             if let message = account.message {
                 VStack(spacing: 12) {
                     Text(message)
@@ -74,8 +78,6 @@ struct KnowledgeAuthenticationSheet: View {
     @Environment(KnowledgeAccountStore.self) private var account
     @Environment(\.dismiss) private var dismiss
 
-    private var isSubmitting: Bool { account.isBusy || account.user != nil }
-
     var body: some View {
         NavigationStack {
             KnowledgeEmailSignInView()
@@ -83,14 +85,14 @@ struct KnowledgeAuthenticationSheet: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", systemImage: "xmark") { dismiss() }
                             .labelStyle(.iconOnly)
-                            .disabled(isSubmitting)
+                            .disabled(account.isSubmitting)
                     }
                 }
         }
         .presentationDetents([.large])
         .presentationSizing(.form)
         .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(isSubmitting)
+        .interactiveDismissDisabled(account.isSubmitting)
     }
 }
 

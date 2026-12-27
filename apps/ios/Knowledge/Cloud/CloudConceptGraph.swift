@@ -27,18 +27,15 @@ nonisolated struct CloudConceptGraph: Sendable {
     let branches: [UUID: [Branch]]
     let layout: CloudConceptLayout
 
-    @concurrent static func build(revisionID: UUID, concepts: [CloudEntity], entries: [CloudEntity]) async throws -> Self {
+    @concurrent static func build(revisionID: UUID, concepts: [CloudEntity], entries: [CloudEntity],
+                                  placements: [UUID: ConceptPlacementRecord]) async throws -> Self {
         let byID = Dictionary(uniqueKeysWithValues: concepts.map { ($0.id, $0) })
         var facts: [UUID: [CloudEntity]] = [:]
         var branches: [UUID: [Branch]] = [:]
-        var topics: [UUID: String] = [:]
+        let topics = placements.compactMapValues { $0.topicID?.uuidString.lowercased() }
         for entry in entries where !entry.isRetired {
             try Task.checkCancellation()
             switch entry.kind {
-            case "placement":
-                guard let id = UUID(uuidString: entry.text("conceptID")), byID[id] != nil else { continue }
-                let topic = entry.text("topicID")
-                if !topic.isEmpty { topics[id] = min(topics[id] ?? topic, topic) }
             case "fact":
                 guard let id = UUID(uuidString: entry.text("conceptID")), byID[id] != nil else { continue }
                 facts[id, default: []].append(entry)
@@ -79,30 +76,32 @@ nonisolated struct CloudLearningObjective: Decodable, Identifiable, Sendable {
         let dimension: String
         let title: String
         let criteria: [String]
+        let prerequisites: Set<UUID>
 
-        init(_ objective: CloudLearningObjective) {
+        init(_ objective: CloudLearningObjective, distinguishPrerequisites: Bool) {
             owner = objective.conceptID
             dimension = Self.normalize(objective.dimension)
             title = Self.normalize(objective.title)
             criteria = objective.criteria.map { Self.normalize($0.meaning) }.sorted()
+            prerequisites = distinguishPrerequisites ? Set(objective.prerequisiteConceptIDs) : []
         }
 
         // Keep case and mathematical notation, including primes and minus signs.
         private static func normalize(_ text: String) -> String {
             text.replacing("‘", with: "'").replacing("’", with: "'")
                 .replacing("“", with: "\"").replacing("”", with: "\"")
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .normalizedWhitespace
         }
     }
 
     /// Call after filtering for the current sources and concept. Keep the
     /// selected proof intact, otherwise prefer the first server-ranked goal.
-    static func displayChoices(_ objectives: [Self], selectedID: String? = nil) -> [Self] {
+    static func displayChoices(_ objectives: [Self], selectedID: String? = nil, distinguishPrerequisites: Bool = false) -> [Self] {
         guard objectives.count > 1 else { return objectives }
         var choices: [Self] = []
         var positions: [DisplayKey: Int] = [:]
         for objective in objectives {
-            let key = DisplayKey(objective)
+            let key = DisplayKey(objective, distinguishPrerequisites: distinguishPrerequisites)
             if let position = positions[key] {
                 if objective.id == selectedID { choices[position] = objective }
             } else {
@@ -120,6 +119,7 @@ nonisolated struct CloudObjectiveIndex: Decodable, Sendable {
     let subjectID: UUID
     let revisionID: UUID
     let sourceObjectives: [CloudLearningObjective]
+    private let sourceByConcept: [UUID: [CloudLearningObjective]]
     let byConcept: [UUID: [CloudLearningObjective]]
     let pendingConceptIDs: Set<UUID>
     let issueConceptIDs: Set<UUID>
@@ -147,9 +147,27 @@ nonisolated struct CloudObjectiveIndex: Decodable, Sendable {
             }
         }
         // Equivalent goals can participate in different sets of concepts.
+        sourceByConcept = grouped
         byConcept = try grouped.mapValues { goals in
             try Task.checkCancellation()
-            return CloudLearningObjective.displayChoices(goals)
+            return CloudLearningObjective.displayChoices(goals, distinguishPrerequisites: true)
         }
+    }
+
+    func goals(for conceptID: UUID, activity: TutorMapActivity?) -> [CloudLearningObjective] {
+        let visible = byConcept[conceptID] ?? []
+        guard let activity else { return visible }
+        // Equivalent goals can use different proofs. Keep each practiced version inspectable.
+        var first: [CloudLearningObjective] = [], other: [CloudLearningObjective] = []
+        for objective in sourceByConcept[conceptID] ?? [] {
+            guard let goal = activity.goal(objective) else { continue }
+            if goal.evidence.contains(.independent) || goal.unassistedDiscussion { first.append(objective) }
+            else { other.append(objective) }
+        }
+        let visited = first + other
+        guard !visited.isEmpty else { return visible }
+        let practiced = Set(visited.map(\.id))
+        let choices = CloudLearningObjective.displayChoices(visited + visible, distinguishPrerequisites: true)
+        return visited + choices.filter { !practiced.contains($0.id) }
     }
 }

@@ -193,6 +193,19 @@ struct TutorBoardEditor: View {
             .replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-"))
     }
 
+    private func textIssue(_ value: String) -> String? {
+        if value.contains("\0") { return "Remove unsupported characters." }
+        var units = value.unicodeScalars.count
+        guard units > TutorBoardWork.maxCellLength else { return nil }
+        var excess = 0
+        for character in value.reversed() {
+            units -= character.unicodeScalars.count
+            excess += 1
+            if units <= TutorBoardWork.maxCellLength { break }
+        }
+        return excess == 1 ? "Remove the last character." : "Remove the last \(excess) characters."
+    }
+
     private func issue(_ index: Int) -> String? {
         switch target {
         case .point:
@@ -210,14 +223,10 @@ struct TutorBoardEditor: View {
             let value = draft[index].trimmingCharacters(in: .whitespacesAndNewlines)
             if let field = board.ui?.fields[i], !field.accepts(value) {
                 if field.kind == .number { return "Enter a whole number between \(field.min) and \(field.max)." }
-                return "Use up to \(TutorBoardWork.maxCellLength) characters."
+                return field.kind == .text ? textIssue(value) : "Choose an available option."
             }
         case .row:
-            let value = draft[index].trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.utf16.count > TutorBoardWork.maxCellLength {
-                return "Shorten this entry to \(TutorBoardWork.maxCellLength) characters."
-            }
-            if value.contains("\0") { return "Remove unsupported characters." }
+            return textIssue(draft[index].trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return nil
     }

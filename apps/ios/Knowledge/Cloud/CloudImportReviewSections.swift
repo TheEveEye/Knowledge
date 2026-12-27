@@ -15,7 +15,7 @@ private struct ImportReviewSource {
     let existingWarnings: [CloudJSON]
     let changedIDs: Set<UUID>
     let previousTargets: [UUID: CloudJSON]
-    let topics: [TopicRecord]
+    let topics: [UUID: TopicRecord]
     var paths: [UUID: String] = [:]
     var savedNames: [UUID: String] = [:]
     var savedFacts: [UUID: CloudEntity] = [:]
@@ -53,15 +53,9 @@ private struct ImportReviewSource {
             default: break
             }
         }
-        topics = Array(byID.values)
-        for topic in topics {
-            var names: [String] = [], visited: Set<UUID> = []
-            var cursor: TopicRecord? = topic
-            while let current = cursor, visited.insert(current.id).inserted {
-                names.append(current.name)
-                cursor = current.parentTopicID.flatMap { byID[$0] }
-            }
-            paths[topic.id] = names.reversed().joined(separator: " › ")
+        topics = byID
+        for topic in topics.values {
+            paths[topic.id] = TopicTree.path(for: topic.id, byID: byID)
         }
     }
 
@@ -119,7 +113,7 @@ private struct ImportReviewIndex {
             }
         }
         self.placements = placements
-        let summaries = ImportTopicSummary.make(topics: source.topics, placements: Array(placements.values),
+        let summaries = ImportTopicSummary.make(topics: source.topics, placements: placements,
                                                  concepts: draft.concepts.map { ($0.id, $0.name) })
         var counts: [UUID?: Int] = [:]
         var flagged: [ImportTopicSummary] = [], remaining: [ImportTopicSummary] = []
@@ -200,11 +194,10 @@ private struct ImportReviewIndex {
 }
 
 struct CloudImportReviewSections: View {
-    @Bindable var editor: CloudImportEditor
+    let editor: CloudImportEditor
     let title: String
     let onRecheck: (CloudJSON) -> Void
     var isRechecking = false
-    var canRecheck = true
     @Binding var evidence: EvidencePresentation?
     @Environment(CloudLibraryStore.self) private var library
     var body: some View {
@@ -212,7 +205,7 @@ struct CloudImportReviewSections: View {
         // saved subject and the server's copy of every draft entry.
         let row = library.drafts.first { $0.text("id") == editor.importID } ?? .null
         ImportReviewContent(editor: editor, title: title, onRecheck: onRecheck, isRechecking: isRechecking,
-                            canRecheck: canRecheck, evidence: $evidence, selection: row.value("selection"),
+                            evidence: $evidence, selection: row.value("selection"),
                             source: ImportReviewSource(saved: row.value("draft"), entries: library.entries))
     }
 }
@@ -222,7 +215,6 @@ private struct ImportReviewContent: View {
     let title: String
     let onRecheck: (CloudJSON) -> Void
     let isRechecking: Bool
-    let canRecheck: Bool
     @Binding var evidence: EvidencePresentation?
     let selection: CloudJSON
     let source: ImportReviewSource
@@ -255,7 +247,7 @@ private struct ImportReviewContent: View {
                         isBusy: isRechecking
                     )
                 }
-                .disabled(isRechecking || !canRecheck || selection == .null)
+                .disabled(editor.requiresReview || selection == .null)
                 .confirmationDialog("Recheck with source?", isPresented: Binding(
                     get: { recheckSelection != nil }, set: { if !$0 { recheckSelection = nil } }
                 ), titleVisibility: .visible, presenting: recheckSelection) { approved in
@@ -286,7 +278,8 @@ private struct ImportReviewContent: View {
                         NavigationLink { Form { conceptFields(concept, index) } } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(concept.name)
-                                Text(concept.resolutionSuggestion?.rationale ?? index.placements[concept.id]?.reason ?? "Topic suggestion")
+                                let pending = concept.resolutionSuggestion.flatMap { $0.status == .pending ? $0.rationale : nil }
+                                Text(pending ?? index.placements[concept.id]?.reason ?? "Topic suggestion")
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
@@ -355,7 +348,7 @@ private struct ImportReviewContent: View {
                             Button("View source") { evidence = .init(references: [.init(sourceID: editor.draft.sourceID, segmentID: decision.segmentID, quote: "")]) }
                             if decision.disposition == .uncertain {
                                 let review = CloudImportEditor.Review.passage(decision.segmentID)
-                                let reviewed = draft.isPassageReviewed(decision.segmentID)
+                                let reviewed = draft.reviewedPassageIDs.contains(decision.segmentID)
                                 CloudActionButton(reviewed ? "Reopen review" : "Mark as reviewed", key: review.actionKey(for: editor.importID),
                                                   systemImage: reviewed ? "arrow.uturn.backward" : "checkmark.circle") {
                                     try await editor.acknowledge(review, reviewed: !reviewed)

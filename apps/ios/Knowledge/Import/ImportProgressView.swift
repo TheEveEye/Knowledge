@@ -4,10 +4,10 @@ struct ImportProgressView: View {
     let progress: ExtractionProgress
     let model: String
     let importID: String
-    var title = "Notes"
-    var isRunning = true
-    var error: String? = nil
-    var serverStatus: String? = nil
+    let title: String
+    let isRunning: Bool
+    let error: String?
+    let serverStatus: String
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showDetails = false
 
@@ -86,7 +86,7 @@ struct ImportProgressView: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityHint("Shows the model and processing activity")
             }
-            if isRunning, error == nil, hasMeasuredProgress { stageProgress }
+            if isRunning, error == nil, !progress.isRepairing { stageProgress }
         }
         .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
     }
@@ -103,52 +103,32 @@ struct ImportProgressView: View {
         if serverStatus == "queued" { return "Import queued" }
         if error != nil { return "Import needs attention" }
         if !isRunning { return "Import paused" }
-        if progress.stage == .preparingSource { return "Preparing your notes…" }
-        if progress.isReviewingSource { return "Checking source support…" }
-        if progress.isResolving { return "Considering names and classifications…" }
-        if progress.organizationLabel != nil { return "Organizing topics…" }
-        if progress.isRepairing { return "Checking your notes…" }
-        if progress.stage == .connecting { return "Connecting ideas…" }
-        return "Reading your notes…"
-    }
-
-    private var hasMeasuredProgress: Bool {
-        if progress.isReviewingSource { return progress.sourceReviewTotal > 0 }
-        if progress.isResolving { return progress.resolutionTotal > 0 }
-        if progress.organizationLabel != nil { return progress.organizationTotal > 0 }
-        guard !progress.isRepairing else { return false }
-        return (progress.stage == .connecting && progress.reconciliationTotal > 0)
-            || (progress.stage == .extracting && progress.total > 0)
+        switch progress.stage {
+        case .preparingSource: return "Preparing your notes…"
+        case .reviewing: return "Checking source support…"
+        case .naming: return "Considering names and classifications…"
+        case .organizing: return "Organizing topics…"
+        case .connecting, .reconciling: return "Connecting ideas…"
+        case .extracting: return progress.isRepairing ? "Checking your notes…" : "Reading your notes…"
+        }
     }
 
     @ViewBuilder private var stageProgress: some View {
-        if progress.isReviewingSource {
+        let completed = progress.stage == .extracting ? progress.completed : progress.stageCompleted
+        let total = progress.stage == .extracting ? progress.total : progress.stageTotal
+        if total > 0, progress.stage != .connecting, progress.stage != .preparingSource {
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: Double(progress.sourceReviewCompleted), total: Double(max(1, progress.sourceReviewTotal)))
-                    .accessibilityLabel("Progress checking source issues")
-                Text("\(progress.sourceReviewCompleted) of \(progress.sourceReviewTotal) issues checked")
-                    .font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: Double(completed), total: Double(total))
+                    .accessibilityLabel(stageTitle)
+                Group {
+                    switch progress.stage {
+                    case .reviewing: Text("\(completed) of \(total) issues checked")
+                    case .naming: Text("\(completed) of \(total) concepts considered")
+                    case .organizing: Text("\(completed) of \(total) concepts organized")
+                    default: EmptyView()
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
             }
-        } else if progress.isResolving {
-            VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: Double(progress.resolutionCompleted), total: Double(progress.resolutionTotal))
-                    .accessibilityLabel("Progress considering names and classifications")
-                Text("\(progress.resolutionCompleted) of \(progress.resolutionTotal) concepts considered")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        } else if progress.organizationLabel != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: Double(progress.organizationCompleted), total: Double(progress.organizationTotal))
-                    .accessibilityLabel("Progress organizing concepts")
-                Text("\(progress.organizationCompleted) of \(progress.organizationTotal) concepts organized")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        } else if progress.stage == .connecting {
-            ProgressView(value: Double(progress.reconciliationCompleted), total: Double(progress.reconciliationTotal))
-                .accessibilityLabel("Progress connecting ideas")
-        } else {
-            ProgressView(value: Double(progress.completed), total: Double(progress.total))
-                .accessibilityLabel("Progress reading your notes")
         }
     }
 }
@@ -218,21 +198,19 @@ private struct ImportProgressDetailsView: View {
                     if progress.receivedCharacters > 0, isRunning {
                         LabeledContent("Response received", value: "\(progress.receivedCharacters.formatted()) characters")
                     }
-                    if isRunning, progress.stage == .extracting, progress.organizationLabel == nil {
+                    if isRunning, progress.stage == .extracting {
                         LabeledContent("Active source batches", value: progress.activeWorkerCount.formatted())
                     }
-                    if progress.reconciliationTotal > 0 {
-                        LabeledContent("Connection batches checked", value: "\(progress.reconciliationCompleted) of \(progress.reconciliationTotal)")
-                    }
-                    if let label = progress.organizationLabel {
-                        ActionProgressLabel(title: label, isBusy: isRunning && error == nil, style: .status)
+                    let counts = "\(progress.stageCompleted) of \(progress.stageTotal)"
+                    switch progress.stage {
+                    case .reconciling where progress.stageTotal > 0:
+                        LabeledContent("Concepts checked", value: counts)
+                    case .organizing:
+                        ActionProgressLabel(title: "Organizing concepts into topics", isBusy: isRunning && error == nil, style: .status)
                             .font(.callout).foregroundStyle(.secondary)
-                    }
-                    if progress.isResolving {
-                        LabeledContent("Concepts considered", value: "\(progress.resolutionCompleted) of \(progress.resolutionTotal)")
-                    }
-                    if progress.isReviewingSource {
-                        LabeledContent("Source issues checked", value: "\(progress.sourceReviewCompleted) of \(progress.sourceReviewTotal)")
+                    case .naming: LabeledContent("Concepts considered", value: counts)
+                    case .reviewing: LabeledContent("Source issues checked", value: counts)
+                    default: EmptyView()
                     }
                 }
                 if !progress.batches.isEmpty {

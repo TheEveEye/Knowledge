@@ -50,12 +50,10 @@ struct CloudRecallView: View {
                     Button("Finish session", systemImage: "checkmark.circle") { sessionToFinish = active }
                 } else {
                     CloudActionButton("Start Recall", key: "recall-start-" + subjectID.uuidString, systemImage: "brain.head.profile") {
-                        let result = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/sessions", fields: ["selection": library.selection(for: "assessment").json, "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null])
-                        sessionID = result.value("session").text("id")
+                        try await start(voice: false)
                     }.font(.headline).disabled(overview.due + overview.new == 0)
                     CloudActionButton("Start voice recall", key: "recall-voice-start-" + subjectID.uuidString, systemImage: "waveform") {
-                        let result = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/sessions", fields: ["selection": library.selection(for: "assessment").json, "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null, "mode": .string("voice")])
-                        voiceSessionID = result.value("session").text("id")
+                        try await start(voice: true)
                     }.disabled(overview.due + overview.new == 0)
                 }
             }.tint(.primary)
@@ -140,6 +138,16 @@ struct CloudRecallView: View {
             }
         }
     }
+    private func start(voice: Bool) async throws {
+        var fields: [String: CloudJSON] = ["selection": library.selection(for: "assessment").json,
+                                           "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null]
+        if voice { fields["mode"] = .string("voice") }
+        let result = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/sessions", fields: fields)
+        let session = result.value("session")
+        guard !session.value("finished").flag else { library.message = "No items are available to study right now."; return }
+        if voice { voiceSessionID = session.text("id") }
+        else { sessionID = session.text("id") }
+    }
     private func refresh() async throws {
         let prefix = "/api/v1/subjects/" + subjectID.uuidString.lowercased()
         if dashboard == .null, topicID == nil { dashboard = library.recall }
@@ -149,6 +157,7 @@ struct CloudRecallView: View {
         try Task.checkCancellation()
         dashboard = values.0
         sessions = values.1.sorted { $0.text("updatedAt") > $1.text("updatedAt") }
+        error = nil
     }
 }
 
@@ -177,7 +186,7 @@ private struct CloudRecallHistoryView: View {
             library.conceptIndex.hierarchy.topics.first { $0.id == id }?.name
         }
         return NavigationLink {
-            if voice && !history { CloudRecallVoiceScreen(sessionID: session.text("id")) }
+            if voice && !history { CloudRecallVoiceScreen(sessionID: session.text("id"), startImmediately: false) }
             else { CloudRecallSessionScreen(sessionID: session.text("id"), isHistory: history) }
         } label: {
             Label {

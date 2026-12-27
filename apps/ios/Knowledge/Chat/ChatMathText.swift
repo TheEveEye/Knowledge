@@ -97,7 +97,7 @@ struct ChatMathText: View {
     }
 
     private func isSourceCitation(_ url: URL) -> Bool {
-        url.scheme == "knowledge" && url.host == "source"
+        url.scheme == "knowledge-source" && url.host.flatMap(UUID.init(uuidString:)) != nil
     }
 
     private func inlineText(_ markdown: String, equations: [String: String], citations: [URL: Int]) -> Text {
@@ -264,7 +264,13 @@ struct MathDocument {
     init(_ source: String) {
         let fullRange = NSRange(source.startIndex..., in: source)
         let codeRanges = Self.code?.matches(in: source, range: fullRange).map(\.range) ?? []
-        let matches = Self.math?.matches(in: source, range: fullRange) ?? []
+        var matches: [NSTextCheckingResult] = []
+        var start = 0
+        for code in codeRanges + [NSRange(location: fullRange.length, length: 0)] {
+            let range = NSRange(location: start, length: code.location - start)
+            matches += Self.math?.matches(in: source, range: range) ?? []
+            start = NSMaxRange(code)
+        }
         var cursor = source.startIndex
         var text = ""
         var markerPrefix = "\u{E000}knowledgeMath"
@@ -272,7 +278,6 @@ struct MathDocument {
 
         for match in matches {
             guard match.range(withName: "escape").location == NSNotFound,
-                  !codeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
                   let range = Range(match.range, in: source) else { continue }
             text += source[cursor..<range.lowerBound]
             let equation = String(source[range])

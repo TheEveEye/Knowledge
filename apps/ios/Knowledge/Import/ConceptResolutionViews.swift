@@ -18,7 +18,11 @@ struct ConceptResolutionControls: View {
                     } else {
                         Text("The original wording and review flags are kept. Applying this suggestion does not include or merge the concept, change its topic, or change its facts.")
                             .font(.caption).foregroundStyle(.secondary)
-                        Button("Apply suggestion") { concept.applyResolutionSuggestion() }
+                        if let name = suggestion.suggestedName, name.unicodeScalars.count > 240 {
+                            InlineErrorMessage(message: "This suggestion exceeds the 240-character name limit.")
+                        } else {
+                            Button("Apply suggestion") { concept.applyResolutionSuggestion() }
+                        }
                         Button("Dismiss suggestion") { concept.resolutionSuggestion?.status = .dismissed }
                     }
                     if !suggestion.evidence.isEmpty {

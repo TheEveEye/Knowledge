@@ -15,7 +15,6 @@ nonisolated struct RecallOption: Decodable, Sendable, Equatable, Identifiable {
 /// Answer keys stay in saved question data, never in the learner's answer controls.
 nonisolated struct RecallInput: Decodable, Sendable, Equatable {
     var kind: RecallInputKind
-    var reason: String
     var options: [RecallOption]
     var correctOptionID: String?
     var unit: String?
@@ -27,11 +26,10 @@ nonisolated struct RecallInput: Decodable, Sendable, Equatable {
     var correctOrder: [String]
     var matches: [RecallMatch]
     enum CodingKeys: String, CodingKey {
-        case kind, reason, options, correctOptionID, unit, minimum, maximum, step, expectedValue, tolerance, correctOrder, matches
+        case kind, options, correctOptionID, unit, minimum, maximum, step, expectedValue, tolerance, correctOrder, matches
     }
     private init() {
         kind = .text
-        reason = "Explain in your own words."
         options = []
         correctOrder = []
         matches = []
@@ -39,7 +37,6 @@ nonisolated struct RecallInput: Decodable, Sendable, Equatable {
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         kind = try values.decode(RecallInputKind.self, forKey: .kind)
-        reason = try values.decodeIfPresent(String.self, forKey: .reason) ?? ""
         options = try values.decodeIfPresent([RecallOption].self, forKey: .options) ?? []
         correctOptionID = try values.decodeIfPresent(String.self, forKey: .correctOptionID)
         unit = try values.decodeIfPresent(String.self, forKey: .unit)
@@ -53,8 +50,14 @@ nonisolated struct RecallInput: Decodable, Sendable, Equatable {
     }
     static let text = Self()
     var isRecognition: Bool { [.choice, .slider, .ordering, .matching].contains(kind) }
+    var isValid: Bool {
+        guard Set(options.map(\.id)).count == options.count else { return false }
+        guard kind == .slider else { return true }
+        guard let minimum, let maximum, let step else { return false }
+        return minimum < maximum && step > 0 && step.isFinite && ((maximum - minimum) / step).isFinite
+    }
 }
-nonisolated struct RecallMatch: Decodable, Sendable, Equatable { let leftID: String; let rightID: String; var criterionID: String = "" }
+nonisolated struct RecallMatch: Decodable, Sendable, Equatable { let leftID: String; let rightID: String; var criterionID: String? }
 
 nonisolated struct RecallQuestionBinding: Sendable {
     let materialID: String
@@ -66,12 +69,10 @@ nonisolated struct RecallQuestionBinding: Sendable {
 }
 
 extension RecallQuestion {
-    var answerInput: RecallInput { input ?? .text }
     var hasCompleteCoverage: Bool {
         guard let bindings, !bindings.isEmpty else { return false }
         let ids = Set(criteria.map(\.id))
         return bindings.allSatisfy { $0.completeCoverage == true && !$0.criterionIDs.isEmpty }
-            && Set(bindings.flatMap(\.criterionIDs)) == ids
             && bindings.flatMap(\.criterionIDs).count == ids.count
     }
     var sourceEvidence: [EvidenceReference] {
@@ -83,7 +84,7 @@ extension RecallQuestion {
 
 extension RecallEpisode {
 
-    var nextInput: RecallInput { turns.isEmpty ? question.answerInput : (lastAssessment?.followUpInput ?? .text) }
+    var nextInput: RecallInput { turns.isEmpty ? question.input : (lastAssessment?.followUpInput ?? .text) }
 }
 
 nonisolated struct RecallResponse: Sendable, Equatable {
@@ -92,6 +93,7 @@ nonisolated struct RecallResponse: Sendable, Equatable {
     var order: [String]? = nil
     var pairs: [RecallMatch]? = nil
     func rendered(for input: RecallInput) -> String? {
+        guard input.isValid else { return nil }
         let labels = Dictionary(uniqueKeysWithValues: input.options.map { ($0.id, $0.text) })
         switch input.kind {
         case .text: return nil

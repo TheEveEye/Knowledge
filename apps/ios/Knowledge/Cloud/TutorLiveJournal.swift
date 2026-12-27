@@ -48,6 +48,7 @@ final class TutorLiveJournal {
         var illustration: TutorIllustration.Sample?
         var workspace: TutorSpeechRouting.WorkspaceAction?
         var advanceLine = false
+        var topicOverview = false
         var handoff = false
         var visualReceipts: [VisualReceipt]?
 
@@ -159,7 +160,7 @@ final class TutorLiveJournal {
         return entries[0]
     }
 
-    func resetContext() {
+    func resetContext(keepingVisualReceipts: Bool = false) {
         previous = nil
         precedingTutor = nil
         lastChoice = nil
@@ -168,7 +169,7 @@ final class TutorLiveJournal {
         lastGuidance = nil
         lastCoverage = nil
         guidanceContext = nil
-        visualReceipts.removeAll()
+        if !keepingVisualReceipts { visualReceipts.removeAll() }
         studentRequest = nil
     }
 
@@ -221,7 +222,10 @@ final class TutorLiveJournal {
            lesson.suggestion == nil {
             let paper = illustration != nil || lesson.board.kind == "graph" || lesson.board.kind == "canvas" || !work.strokes.isEmpty
             entry.advanceLine = advanceLine
-            entry.workspace = advanceLine ? .illustrate : TutorSpeechRouting.workspaceAction(phrase.text, tutor: !student, hasPaper: paper)
+            entry.workspace = advanceLine ? .illustrate : TutorSpeechRouting.workspaceAction(
+                phrase.text, tutor: !student, hasPaper: paper, topicOverviews: lesson.supportsTopicOverview)
+            entry.topicOverview = student && lesson.supportsTopicOverview && entry.workspace == .illustrate &&
+                TutorSpeechRouting.requestsOverview(phrase.text)
             if !paper, lesson.canRestore, entry.workspace == nil,
                TutorSpeechRouting.workspaceAction(phrase.text, tutor: !student, hasPaper: true) == .restore {
                 entry.workspace = .restore
@@ -254,14 +258,19 @@ final class TutorLiveJournal {
         entries.append(entry)
     }
 
-    // A reply can arrive in the interval between accepting a topic and
-    // installing its new exercise. Preserve it as conversation only. No
-    // evidence, hidden board state or transition may cross this boundary.
+    // Only replies after a verified spoken question can use the new exercise.
+    // Never carry earlier work or revisions without their first entry across sessions.
     func handoff(from oldID: UUID, to next: TutorSession, after question: Phrase? = nil) {
         resetContext()
-        if let question {
-            entries = entries.filter { $0.sessionID == oldID }.map { entry in
-                let p = entry.phrase
+        let pending = entries.filter { $0.sessionID == oldID }
+        let complete = Set(pending.filter { $0.phrase.revision == 1 }.map { $0.phrase.id })
+        var seen = Set<UUID>()
+        let tail = pending.reversed().filter { entry in
+            (question != nil && complete.contains(entry.phrase.id)) || seen.insert(entry.phrase.id).inserted
+        }
+        entries = tail.reversed().map { entry in
+            let p = entry.phrase
+            if let question, complete.contains(p.id) {
                 let belongs = p.streamID == question.streamID && (entry.typed || p.startMs >= question.endMs)
                     && p.id != question.id && !entry.visual && !entry.handoff
                 return Entry(sessionID: next.id, boardID: next.board.id, promptVersion: next.current?.version ?? 1,
@@ -270,19 +279,13 @@ final class TutorLiveJournal {
                              work: belongs && p.role == "student" ? next.work : nil, choice: nil,
                              stamp: entry.stamp, handoff: !belongs)
             }
-            previous = entries.last?.phrase
-            return
-        }
-        var seen = Set<UUID>()
-        let tail = entries.reversed().filter { $0.sessionID == oldID && seen.insert($0.phrase.id).inserted }
-        entries = tail.reversed().map { entry in
-            let p = entry.phrase
             let fragment = Phrase(id: UUID(), streamID: p.streamID, revision: 1, role: p.role, text: p.text,
                                   startMs: p.startMs, endMs: p.endMs, uncertain: true)
             return Entry(sessionID: next.id, boardID: next.board.id, promptVersion: next.current?.version ?? 1,
                          receipt: entry.receipt, phrase: fragment, typed: false, visual: entry.visual, helped: false,
                          work: nil, choice: nil, stamp: entry.stamp, handoff: true)
         }
+        if question != nil { previous = entries.last?.phrase }
     }
 
     // After an interrupted response the server may already have the words.
@@ -321,6 +324,12 @@ final class TutorLiveJournal {
 
     func delegatedTransition(_ id: String) { transitionDelegationID = id }
 
+    func discardExpiredCall() {
+        guard let receipt = entries.first?.receipt else { return }
+        entries.removeAll { $0.receipt == receipt }
+        resetContext()
+    }
+
     func acknowledge(_ entry: Entry, version: Int) {
         guard entries.first?.operationID == entry.operationID else { return }
         entries.removeFirst()
@@ -356,10 +365,15 @@ final class TutorLiveJournal {
     }
 
     func guide(_ lesson: TutorSession, voice: TutorVoice, work: TutorBoardWork) {
-        guard lesson.settings.voiceVersion != .c21, voice.natural, voice.active, entries.isEmpty, !lesson.finished, !lesson.outdated,
+        guard voice.natural, voice.active, entries.isEmpty, !lesson.finished, !lesson.outdated,
               lesson.sessionArc?.phase != "closing", lesson.sessionArc?.phase != "complete",
               lesson.liveRepair == nil, lesson.pendingTransitionID == nil, lesson.liveGoal?.spokenVersion == nil, pendingChoice == nil,
               !voice.media.isLoading, voice.media.source == nil, !voice.muted else { return }
+        if lesson.settings.voiceVersion?.usesLiveTeacher == true {
+            // A review can outlive a spoken reply. Its scope is the task.
+            if work == lesson.work { voice.refreshRecord(lesson) }
+            return
+        }
         guard let (entry, version) = guidanceContext, !entry.visual, !entry.handoff, !entry.phrase.uncertain,
               entry.sessionID == lesson.id, entry.phrase.streamID == voice.streamID,
               entry.promptVersion == lesson.current?.version, entry.boardID == lesson.board.id,
@@ -372,7 +386,7 @@ final class TutorLiveJournal {
         } else {
             // Only a material new conflict can use the fallback. Routine
             // assessment summaries stay in the review, even on older servers.
-            guard lesson.liveProgress?.lastVersion == version,
+            guard lesson.settings.voiceVersion != .c21, lesson.liveProgress?.lastVersion == version,
                   let point = lesson.liveProgress?.attention, !point.isEmpty else { return }
             scope = .init(streamID: voice.streamID, promptVersion: entry.promptVersion, answerVersion: version,
                           followUp: true, text: point)

@@ -15,7 +15,7 @@ struct CloudRecallSourceIssuesView: View {
             }
             if library.activeSubjectID == subjectID, library.loadedSubjectID == subjectID {
                 let entries = library.entries.filter { $0.subjectID == subjectID && !$0.isRetired }
-                let materials = sourceIssues(in: entries)
+                let materials = sourceIssues
                 if materials.isEmpty {
                     if loading {
                         ProgressView("Loading source issues…")
@@ -35,15 +35,15 @@ struct CloudRecallSourceIssuesView: View {
         .navigationTitle("Source issues")
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
         .task(id: library.materialEpochs[subjectID]) { await loadMaterials() }
-        .refreshable { await loadMaterials() }
+        .refreshable { await loadMaterials(force: true) }
         .cloudConnectionGate()
     }
 
-    private func loadMaterials() async {
+    private func loadMaterials(force: Bool = false) async {
         loading = true
         error = nil
         do {
-            try await library.loadRecallMaterials(for: subjectID, includeQuestions: false)
+            try await library.loadRecallMaterials(for: subjectID, force: force)
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error is CancellationError ? "Loading was interrupted. Pull to retry." : error.localizedDescription
@@ -51,28 +51,12 @@ struct CloudRecallSourceIssuesView: View {
         if !Task.isCancelled { loading = false }
     }
 
-    private func sourceIssues(in entries: [CloudEntity]) -> [CloudJSON] {
+    private var sourceIssues: [CloudJSON] {
         // Match materialBlocked even when there is no current practice target.
         let issues = library.recall.value("materials").array.filter {
             ["blocked", "sourceIssue"].contains($0.text("status"))
         }
-        guard let topicID else { return issues }
-        var topics = Set([topicID.uuidString.lowercased()])
-        var previousCount: Int
-        repeat {
-            previousCount = topics.count
-            for entry in entries where entry.kind == "topic" && topics.contains(entry.text("parentID").lowercased()) {
-                topics.insert(entry.id.uuidString.lowercased())
-            }
-        } while topics.count != previousCount
-        let concepts = Set(entries.filter {
-            $0.kind == "placement" && topics.contains($0.text("topicID").lowercased())
-        }.map { $0.text("conceptID").lowercased() })
-        return issues.filter { material in
-            let snapshot = material.value("snapshot")
-            return concepts.contains(snapshot.text("conceptID").lowercased())
-                || snapshot.value("relatedConceptIDs").array.contains { concepts.contains($0.string?.lowercased() ?? "") }
-        }
+        return library.scopedRecallMaterials(issues, in: topicID)
     }
 
     private func issueSection(_ material: CloudJSON, entry: CloudEntity?) -> some View {

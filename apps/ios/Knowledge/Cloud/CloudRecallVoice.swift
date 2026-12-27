@@ -39,7 +39,6 @@ import SwiftUI
             let left = snapshot.value("input").value("leftIDs").array, right = snapshot.value("input").value("rightIDs").array
             wire["matches"] = .array(zip(left, right).map { .object(["leftID": $0.0, "rightID": $0.1]) })
         }
-        wire["leftIDs"] = nil; wire["rightIDs"] = nil
         return (try? CloudRecallPresentation.input(.object(wire))) ?? .text
     }
     init(sessionID: String, library: CloudLibraryStore) { self.sessionID = sessionID; self.library = library }
@@ -84,9 +83,7 @@ import SwiftUI
         guard snapshot.text("turnID") == id, generation == run else { return }
         presentedTurnID = id
         do {
-            let prepared = try await transport?.preparePlayback(turnID: id) == true
-            guard generation == run, snapshot.text("turnID") == id else { return }
-            guard prepared else {
+            guard transport?.preparePlayback(turnID: id) == true else {
                 presentedTurnID = nil
                 error = "Voice playback is not ready. Tap Retry to hear the tutor."
                 return
@@ -124,7 +121,6 @@ import SwiftUI
         editingTranscript = true; draft = String(value.prefix(8000))
         if !snapshot.value("manual").flag { command("manual") }
     }
-    func setResponse(_ value: RecallResponse) { response = value }
     func toggleMute() { muted.toggle(); transport?.setMuted(muted) }
     func togglePause() {
         guard let voiceID, active, pauseTask == nil else { return }
@@ -143,25 +139,25 @@ import SwiftUI
         }
     }
     func command(_ action: String) {
-        guard let voiceID, active, commandTask == nil, library.ready, library.isForeground else { return }
-        if busy, action != "pause", action != "interrupt" { return }
-        if action == "interrupt" { transport?.interruptPlayback() }
-        let run = generation
+        guard let voiceID, active, !connecting, !busy, commandTask == nil, library.ready, library.isForeground else { return }
         var body: [String: CloudJSON] = ["operationID": .string(UUID().uuidString.lowercased()), "expectedVersion": snapshot.value("version"), "action": .string(action)]
         if !snapshot.text("turnID").isEmpty { body["turnID"] = snapshot.value("turnID") }
         if action == "submit" {
             body["text"] = .string(editingTranscript ? draft : "")
-            body["inputValue"] = CloudRecallPresentation.inputValue(response, for: input)
+            if response?.rendered(for: input) != nil { body["inputValue"] = CloudRecallPresentation.inputValue(response, for: input) }
         }
         if action == "hint" || action == "explain" { body["text"] = .string(draft) }
-        let request = CloudJSON.object(body); pendingCommand = request; commandAction = action; error = nil
+        send(.object(body), voiceID: voiceID)
+    }
+    private func send(_ request: CloudJSON, voiceID: String) {
+        let run = generation
+        pendingCommand = request; commandAction = request.text("action"); error = nil
         commandTask = Task { [weak self] in
             guard let self else { return }
             defer { if generation == run { commandTask = nil; commandAction = nil } }
             do {
                 let result = try await library.client.json("/api/v1/recall/sessions/\(sessionID)/voice/\(voiceID)/command", method: "POST", body: request)
                 guard generation == run else { return }; apply(result); pendingCommand = nil
-                if action == "resume" { transport?.setPaused(false); transport?.setMuted(muted) }
             } catch is CancellationError { }
             catch {
                 if generation == run {
@@ -173,17 +169,7 @@ import SwiftUI
     }
     func retry() {
         guard let pendingCommand, let voiceID, commandTask == nil, active else { command("retry"); return }
-        let run = generation
-        commandAction = pendingCommand.text("action"); error = nil
-        commandTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if generation == run { commandTask = nil; commandAction = nil } }
-            do {
-                let result = try await library.client.json("/api/v1/recall/sessions/\(sessionID)/voice/\(voiceID)/command", method: "POST", body: pendingCommand)
-                guard generation == run else { return }; apply(result); self.pendingCommand = nil
-            } catch is CancellationError { }
-            catch { if generation == run { self.error = error.localizedDescription } }
-        }
+        send(pendingCommand, voiceID: voiceID)
     }
     func stop() {
         guard started else { return }; started = false
@@ -232,9 +218,11 @@ import SwiftUI
 
 struct CloudRecallVoiceScreen: View {
     let sessionID: String
+    var startImmediately = true
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var controller: CloudRecallVoiceController?
+    @State private var choseVoice = false
     @State private var textMode = false
     @State private var switching = false
     @State private var captions = false
@@ -243,18 +231,54 @@ struct CloudRecallVoiceScreen: View {
     var body: some View {
         Group {
             if textMode { CloudRecallSessionScreen(sessionID: sessionID) }
-            else if let controller { content(controller) }
+            else if let controller {
+                if startImmediately || choseVoice { content(controller) }
+                else { resume(controller) }
+            }
             else { ProgressView("Opening session…") }
         }
         .navigationTitle(textMode ? "Recall" : "Voice Recall")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard controller == nil else { return }
-            let value = library.recallVoiceController(for: sessionID); controller = value; value.start()
+            let value = library.recallVoiceController(for: sessionID)
+            controller = value
+            if startImmediately { value.start() }
         }
         .onDisappear { controller?.stop() }
         .onChange(of: library.ready) { _, ready in if !ready { controller?.stop() } }
     }
+    // Today and Sessions open saved work. Only an explicit voice action
+    // may initiate the microphone and the realtime connection.
+    private func resume(_ controller: CloudRecallVoiceController) -> some View {
+        List {
+            if let summary = library.study?.sessions.first(where: { $0.id == sessionID }) {
+                Section {
+                    if let topic = summary.topicName { Text(topic).font(.headline) }
+                    LabeledContent("Questions left", value: summary.remaining.formatted())
+                }
+            }
+            Section {
+                if library.apiEnabled {
+                    Button("Resume voice", systemImage: "waveform") {
+                        choseVoice = true
+                        controller.start()
+                    }
+                }
+                Button {
+                    switching = true
+                    Task { textMode = await controller.prepareTextContinuation(); switching = false }
+                } label: {
+                    if switching { PracticeProgress("Opening text…") }
+                    else { Label("Continue in text", systemImage: "keyboard") }
+                }
+            }
+            .disabled(switching)
+            if let error = controller.displayError { InlineErrorMessage(message: error) }
+        }
+        .navigationSubtitle(library.activeSubject?.name ?? "")
+    }
+
     private func content(_ controller: CloudRecallVoiceController) -> some View {
         List {
             if controller.snapshot.value("transcriptRepair") != .null {
@@ -262,15 +286,15 @@ struct CloudRecallVoiceScreen: View {
                     LabeledContent("Heard", value: controller.snapshot.value("transcriptRepair").text("original"))
                     LabeledContent("Correction", value: controller.snapshot.value("transcriptRepair").text("corrected"))
                     Button { controller.command("confirm_repair") } label: { action("Confirm correction", icon: "checkmark", command: "confirm_repair", controller: controller) }
-                        .disabled(controller.busy)
-                    Button("Keep original", systemImage: "xmark") { controller.command("cancel_repair") }.disabled(controller.busy)
+                    Button("Keep original", systemImage: "xmark") { controller.command("cancel_repair") }
                 }
+                .disabled(controller.busy || !controller.active)
             }
             if !controller.snapshot.text("prompt").isEmpty {
                 Section {
                     RecallText(source: controller.snapshot.text("prompt"))
                     if controller.phase == "answer", controller.input.kind != .text {
-                        RecallAnswerInputView(input: controller.input, response: controller.response, seed: sessionID + controller.snapshot.text("prompt"), update: controller.setResponse)
+                        RecallAnswerInputView(input: controller.input, response: controller.response, seed: sessionID + controller.snapshot.text("prompt")) { controller.response = $0 }
                             .id(controller.snapshot.text("prompt"))
                             .disabled(controller.busy || controller.awaitingPresentation || !controller.active)
                     }
@@ -283,18 +307,19 @@ struct CloudRecallVoiceScreen: View {
                 tutorVisual(controller.snapshot.value("visual"))
             }
             if controller.finished {
-                Section { Text("Session complete").font(.headline) }
-            } else if controller.active, !controller.connecting, controller.phase != "feedback" {
+                PracticeAfterRecall(sessionID: sessionID) { Text("Session complete").font(.headline) }
+            } else if controller.active, !controller.connecting, controller.phase == "answer" {
+                let activeAction = controller.commandAction ?? controller.snapshot.value("action").string
                 Section {
                     TextField("Your answer", text: Binding(get: { controller.draft }, set: controller.setDraft), axis: .vertical)
                         .disabled(controller.busy || controller.awaitingPresentation || controller.paused)
                     Button { controller.command("submit") } label: {
                         ActionProgressLabel(
                             title: controller.snapshot.value("thinking").flag ? "Finish thinking and submit" : "Finish answer", systemImage: "checkmark",
-                            isBusy: controller.awaitingPresentation || (controller.busy && (controller.commandAction == nil || controller.commandAction == "submit" || controller.commandAction == "retry")),
+                            isBusy: controller.awaitingPresentation || (controller.busy && (activeAction == nil || activeAction == "submit")),
                             busyTitle: controller.awaitingPresentation ? "Preparing" : "Checking answer"
                         )
-                    }.disabled(controller.busy || controller.awaitingPresentation || controller.speaking || controller.paused || controller.snapshot.value("transcriptRepair") != .null || controller.snapshot.value("transcribing").flag || (controller.draft.trimmed.isEmpty && controller.response == nil))
+                    }.disabled(controller.busy || controller.awaitingPresentation || controller.speaking || controller.paused || controller.snapshot.value("transcriptRepair") != .null || controller.snapshot.value("transcribing").flag || (controller.draft.trimmed.isEmpty && controller.response?.rendered(for: controller.input) == nil))
                     Button { controller.command("hint") } label: { action("Hint", icon: "lightbulb", command: "hint", controller: controller) }.disabled(controller.busy || controller.awaitingPresentation || controller.paused)
                     if controller.snapshot.value("turnCount").int == 0 {
                         Button { controller.command("unknown") } label: { action("I don't know", icon: "questionmark", command: "unknown", controller: controller) }.disabled(controller.busy || controller.awaitingPresentation || controller.paused)
@@ -311,7 +336,11 @@ struct CloudRecallVoiceScreen: View {
                     Button { controller.command("review") } label: { action("Review assessment", icon: "checkmark.bubble", command: "review", controller: controller) }.disabled(controller.busy || !controller.active || controller.phase == "assessment")
                 }
             }
-            if !controller.finished, controller.snapshot.value("turnCount").int > 0 {
+            if controller.active, controller.phase == "assessment", controller.displayError == nil {
+                Button { controller.retry() } label: {
+                    ActionProgressLabel(title: "Retry assessment", systemImage: "arrow.clockwise", isBusy: controller.busy, busyTitle: "Checking answer")
+                }.disabled(controller.busy || controller.paused)
+            } else if !controller.finished, controller.phase != "assessment", controller.snapshot.value("turnCount").int > 0 {
                 Section {
                     if controller.snapshot.value("needsClarification").flag {
                         Button { controller.command("skip") } label: { action("Skip question", icon: "arrow.right", command: "skip", controller: controller) }
@@ -329,7 +358,7 @@ struct CloudRecallVoiceScreen: View {
                 }
             }
         }
-        .disabled(finishing)
+        .disabled(finishing || controller.connecting)
         .environment(\.editMode, .constant(controller.input.kind == .ordering && controller.phase == "answer" ? .active : .inactive))
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
@@ -369,11 +398,6 @@ struct CloudRecallVoiceScreen: View {
                 .padding(.vertical, 6)
         }
         .task(id: "\(controller.snapshot.text("turnID"))/\(controller.paused)/\(controller.connecting)") { await controller.presentCurrentTurn() }
-        .background {
-            if let transport = controller.transport, transport.active, transport.usesWebKit {
-                CloudSubjectVoiceTransport(voice: transport).id(ObjectIdentifier(transport)).frame(width: 1, height: 1).opacity(0.01).accessibilityHidden(true)
-            }
-        }
     }
     private func voiceControls(_ controller: CloudRecallVoiceController) -> some View {
         let available = controller.active && !controller.connecting && !controller.stopping && !switching

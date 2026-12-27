@@ -17,8 +17,4 @@ nonisolated struct RecallProficiency {
         guard let percentage else { return "Recall not assessed" }
         return "\(percentage) recall estimate, \(assessedTargets < targetSlots ? "partially assessed" : "assessed")"
     }
-    static func + (lhs: Self, rhs: Self) -> Self {
-        .init(units: lhs.units + rhs.units, assessedTargets: lhs.assessedTargets + rhs.assessedTargets,
-              targetSlots: lhs.targetSlots + rhs.targetSlots, readinessSum: lhs.readinessSum + rhs.readinessSum)
-    }
 }

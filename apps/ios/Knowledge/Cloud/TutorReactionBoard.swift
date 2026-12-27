@@ -19,7 +19,7 @@ struct TutorReactionBoard: View {
             HStack {
                 TutorBoardText(reaction.equation(values, typeset: typeset))
                     .font(.title3.monospacedDigit())
-                    .accessibilityLabel(reaction.equation(values, typeset: false))
+                    .accessibilityLabel((pointed ? "Tutor points here. " : "") + reaction.equation(values, typeset: false))
                 if pointed { TutorBoardIndicators(marked: false, pointed: true) }
             }
             .environment(\.layoutDirection, .leftToRight)

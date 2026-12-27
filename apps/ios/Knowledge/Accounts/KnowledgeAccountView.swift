@@ -22,7 +22,6 @@ struct KnowledgeAccountView: View {
                         LabeledContent("Email", value: user.email)
                     }
                 }
-                .disabled(account.isBusy)
                 if let message = account.message {
                     Section {
                         Text(message).foregroundStyle(.secondary)
@@ -56,7 +55,6 @@ struct KnowledgeAccountView: View {
                             Button("Sign out of Knowledge", role: .destructive) { confirmSignOut = true }
                         }
                     }
-                    .disabled(account.isBusy)
                 }
             }
             .disabled(isUpdating)
@@ -76,7 +74,6 @@ struct KnowledgeAccountView: View {
                     guard !isUpdating, let user = account.user else { return }
                     signingOutUser = user
                     Task {
-                        library.close()
                         await account.signOut()
                         if account.user != nil { signingOutUser = nil }
                     }
@@ -97,8 +94,6 @@ struct KnowledgeEmailSignInView: View {
     @State private var code = ""
     @FocusState private var codeFocused: Bool
 
-    // Keep the form busy while a successful sign-in transitions to the main screen.
-    private var isSubmitting: Bool { account.isBusy || account.user != nil }
     private var isSignUp: Bool { account.flow == .signUp }
     private var validEmail: Bool { draft.email.contains("@") && draft.email.utf8.count <= 254 }
     private var validNewPassword: Bool {
@@ -153,20 +148,19 @@ struct KnowledgeEmailSignInView: View {
                     } else {
                         Button("Forgot password?") { account.selectFlow(.recovery) }
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .disabled(isSubmitting)
                     }
                 }
-                .disabled(isSubmitting)
+                .disabled(account.isSubmitting)
 
             case .recovery:
-                Section { emailField }.disabled(isSubmitting)
+                Section { emailField }.disabled(account.isSubmitting)
 
             case .verifyEmail(let requested):
                 Section { codeField } footer: {
                     resendButton("Resend verification code", email: requested, reset: false)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .disabled(isSubmitting)
+                .disabled(account.isSubmitting)
 
             case .resetPassword(let requested):
                 Section {
@@ -185,7 +179,7 @@ struct KnowledgeEmailSignInView: View {
                     resendButton("Resend recovery code", email: requested, reset: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .disabled(isSubmitting)
+                .disabled(account.isSubmitting)
             }
 
             if let message = account.message {
@@ -199,28 +193,25 @@ struct KnowledgeEmailSignInView: View {
                         Button("Forgot password?") { account.selectFlow(.recovery) }
                     }
                 }
-                .disabled(isSubmitting)
+                .disabled(account.isSubmitting)
                 .listRowBackground(Color.clear)
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 12) {
-                primaryAction
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(isSubmitting)
-            }
-            .padding()
-            .frame(maxWidth: 440)
-            .frame(maxWidth: .infinity)
+            primaryAction
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding()
+                .frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if account.flow != .signIn && account.flow != .signUp {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Log in", systemImage: "chevron.left") { account.selectFlow(.signIn) }
-                        .disabled(isSubmitting)
+                        .disabled(account.isSubmitting)
                         .accessibilityLabel("Back to log in")
                 }
             }
@@ -328,7 +319,7 @@ struct KnowledgeEmailSignInView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextAttempt.timeIntervalSince(context.date))))
             Button { Task { await action() } } label: {
-                let connecting = isSubmitting && !requestingCode
+                let connecting = account.isSubmitting && !requestingCode
                 ZStack {
                     Text(delay > 0 ? "Try again in \(delay)s" : title)
                         .opacity(connecting ? 0 : 1)
@@ -342,12 +333,12 @@ struct KnowledgeEmailSignInView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .disabled(disabled || isSubmitting || delay > 0)
+            .disabled(disabled || account.isSubmitting || delay > 0)
         }
     }
     private func resendButton(_ title: String, email: String, reset: Bool, disabled: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let delay = max(0, Int(ceil(account.nextCodeRequest.timeIntervalSince(context.date))))
+            let delay = max(0, Int(ceil(account.nextCodeRequest(for: email).timeIntervalSince(context.date))))
             Button {
                 requestingCode = true
                 Task {
@@ -363,7 +354,7 @@ struct KnowledgeEmailSignInView: View {
                 )
                     .frame(maxWidth: .infinity)
             }
-            .disabled(disabled || isSubmitting || delay > 0)
+            .disabled(disabled || account.isSubmitting || delay > 0)
         }
     }
 }

@@ -24,16 +24,33 @@ struct TutorActivityView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var surface = UUID()
     @State private var editing: Int?
+    @FocusState private var input: Int?
+    @State private var sliding = false
 
-    private var inventory: [String] { ui.inventory }
     private var remaining: [Int] { state.remaining(in: ui) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let workspace = ui.workspace, let answers = state.answers {
+                let draft = Binding(get: { answers }, set: { values in edit { $0.answers = values } })
+                if workspace.scenario != nil || workspace.figure != nil || workspace.fields.contains(where: { $0.kind == .passage }) {
+                    PracticePrompt(workspace: workspace, draft: draft, editable: editable, showsPrompt: false)
+                }
+                PracticeInputs(workspace: workspace, draft: draft, editing: $input,
+                               editable: editable, onBoard: true, tracking: { sliding = $0 })
+                    .toolbar {
+                        if input != nil {
+                            ToolbarItemGroup(placement: .keyboard) {
+                                Spacer()
+                                Button("Done") { input = nil }
+                            }
+                        }
+                    }
+            }
             if !ui.groups.isEmpty {
                 if ui.pieces.count <= 4 {
                     let supply = ui.pieces.map { p in
-                        "\(p.label) × \(remaining.count { inventory[$0] == p.label })"
+                        "\(p.label) × \(remaining.count { ui.inventory[$0] == p.label })"
                     }
                     Text("Remaining · \(supply.joined(separator: "   "))")
                         .font(.subheadline)
@@ -61,7 +78,13 @@ struct TutorActivityView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: state) { surface = UUID(); editing = nil }
-        .onChange(of: editable) { if !editable { editing = nil } }
+        .onChange(of: editable) {
+            if !editable { editing = nil; input = nil; sliding = false }
+        }
+        .onChange(of: input != nil || sliding) { _, active in send(.editingWorkspace(active)) }
+        .onDisappear {
+            if input != nil || sliding { send(.editingWorkspace(false)) }
+        }
     }
 
     private func edit(_ action: (inout TutorActivity.State) -> Void) {
@@ -125,7 +148,7 @@ struct TutorActivityView: View {
         }
         if !members.isEmpty {
             if ui.layout == .cluster && !typeSize.isAccessibilitySize && !voiceOver &&
-                members.count <= 8 && members.allSatisfy({ inventory[$0].count <= 3 }) {
+                members.count <= 8 && members.allSatisfy({ ui.inventory[$0].count <= 3 }) {
                 cluster(members, in: i)
             } else {
                 ForEach(members, id: \.self) { id in
@@ -138,8 +161,8 @@ struct TutorActivityView: View {
                 }
                 ForEach(state.links.filter { members.contains($0.from) }, id: \.self) { edge in
                     let arrow = ui.links == .directed ? "→" : "↔"
-                    Text("\(name(edge.from)) \(arrow) \(name(edge.to))")
-                        .accessibilityLabel("\(name(edge.from)) \(ui.links == .directed ? "points to" : "linked with") \(name(edge.to))")
+                    Text("\(ui.name(edge.from)) \(arrow) \(ui.name(edge.to))")
+                        .accessibilityLabel("\(ui.name(edge.from)) \(ui.links == .directed ? "points to" : "linked with") \(ui.name(edge.to))")
                 }
             }
             if editable, let duplicate = state.duplicating(i, in: ui),
@@ -159,7 +182,7 @@ struct TutorActivityView: View {
 
     private func add(_ index: Int, to i: Int, inline: Bool) -> some View {
         let label = ui.pieces[index].label
-        let available = remaining.filter { inventory[$0] == label }
+        let available = remaining.filter { ui.inventory[$0] == label }
         return Button {
             if let id = available.first { edit { $0.move(id, to: i) } }
         } label: {
@@ -174,19 +197,15 @@ struct TutorActivityView: View {
         .disabled(available.isEmpty || state.groups[i].count >= ui.groups[i].capacity)
     }
 
-    private func name(_ id: Int) -> String {
-        ui.name(id)
-    }
-
     private func linkDescription(_ id: Int) -> String {
         guard ui.links != .none else { return "" }
         let outgoing = state.links.compactMap { edge -> String? in
-            if edge.from == id { return name(edge.to) }
-            if ui.links == .undirected, edge.to == id { return name(edge.from) }
+            if edge.from == id { return ui.name(edge.to) }
+            if ui.links == .undirected, edge.to == id { return ui.name(edge.from) }
             return nil
         }.joined(separator: ", ")
         if ui.links == .undirected { return outgoing.isEmpty ? "No links" : "Linked to \(outgoing)" }
-        let incoming = state.links.filter { $0.to == id }.map { name($0.from) }.joined(separator: ", ")
+        let incoming = state.links.filter { $0.to == id }.map { ui.name($0.from) }.joined(separator: ", ")
         return [outgoing.isEmpty ? nil : "Points to \(outgoing)", incoming.isEmpty ? nil : "From \(incoming)"]
             .compactMap { $0 }.joined(separator: ". ")
     }
@@ -198,18 +217,18 @@ struct TutorActivityView: View {
             Button { editing = id } label: {
                 if symbol { symbolLabel(id) }
                 else {
-                    Label(name(id), systemImage: "ellipsis.circle")
+                    Label(ui.name(id), systemImage: "ellipsis.circle")
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(name(id)) in \(ui.groups[i].label)")
+            .accessibilityLabel("\(ui.name(id)) in \(ui.groups[i].label)")
             .accessibilityValue(linkDescription(id))
             .accessibilityHint(ui.links == .none ? "Show available actions" :
                 "Tap for actions or drag onto another piece in this group to link.")
             .draggable(ActivityDrag(surface: surface, source: i, piece: id)) {
-                Text(name(id)).padding().background(.background)
+                Text(ui.name(id)).padding().background(.background)
             }
             .dropDestination(for: ActivityDrag.self, isEnabled: ui.links != .none) { items, _ in
                 guard items.count == 1, let drag = items.first, drag.surface == surface, drag.piece != id,
@@ -217,16 +236,13 @@ struct TutorActivityView: View {
                 if drag.source != i {
                     // Dropping on another group's member still moves the
                     // piece. Never create an unrequested cross-group link.
-                    guard state.groups[i].count < ui.groups[i].capacity else { return }
                     edit { $0.move(drag.piece, to: i) }
                     return
                 }
                 let edge = TutorBoard.Edge(from: drag.piece, to: id)
-                guard state.links.count < 32, !state.links.contains(edge),
-                      ui.links != .undirected || !state.links.contains(edge.reversed) else { return }
                 edit { $0.links.append(edge) }
             }
-            .confirmationDialog(name(id), isPresented: Binding(
+            .confirmationDialog(ui.name(id), isPresented: Binding(
                 get: { editing == id }, set: { if !$0 && editing == id { editing = nil } }
             ), titleVisibility: .visible) {
                 if ui.layout == .sequence, let position = state.groups[i].firstIndex(of: id) {
@@ -241,7 +257,7 @@ struct TutorActivityView: View {
                     ForEach(state.groups[i].filter { $0 != id }, id: \.self) { other in
                         let edge = TutorBoard.Edge(from: id, to: other)
                         let linked = state.links.firstIndex { $0 == edge || ui.links == .undirected && $0 == edge.reversed }
-                        Button(linked == nil ? "Link to \(name(other))" : "Unlink \(name(other))") {
+                        Button(linked == nil ? "Link to \(ui.name(other))" : "Unlink \(ui.name(other))") {
                             edit { next in
                                 if let linked { next.links.remove(at: linked) }
                                 else { next.links.append(edge) }
@@ -258,12 +274,12 @@ struct TutorActivityView: View {
                 Button("Cancel", role: .cancel) {}
             }
         } else if symbol { symbolLabel(id) }
-        else { Text(name(id)) }
+        else { Text(ui.name(id)) }
     }
 
     private func symbolLabel(_ id: Int) -> some View {
         VStack(spacing: 0) {
-            Text(inventory[id]).font(.headline)
+            Text(ui.inventory[id]).font(.headline)
             if let number = ui.copyNumber(id) {
                 Text("#\(number)").font(.caption2).foregroundStyle(Color.secondary)
             }
@@ -316,10 +332,8 @@ struct TutorActivityView: View {
                 }
             }
             .accessibilityHidden(true)
-            ForEach(members, id: \.self) { id in
-                if let index = members.firstIndex(of: id) {
-                    member(id, in: group, symbol: true).position(positions[index])
-                }
+            ForEach(Array(members.enumerated()), id: \.element) { index, id in
+                member(id, in: group, symbol: true).position(positions[index])
             }
         }
         .frame(width: size.width, height: size.height)

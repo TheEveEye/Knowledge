@@ -12,9 +12,9 @@ import Foundation
         case "receiving": activity = .receiving
         case "validating": activity = .validating
         case "saved": activity = .saved
-        default: activity = status == "queued" ? .waiting : .processing
+        default: activity = .processing
         }
-        let currentStage: ExtractionProgress.Stage = stage == "preparingSource" ? .preparingSource : extracting ? .extracting : .connecting
+        let currentStage: ExtractionProgress.Stage = extracting ? .extracting : .init(rawValue: stage) ?? .connecting
         var result = ExtractionProgress(stage: currentStage, completed: completed, total: total)
         result.startedAt = CloudDates.date(job.text("createdAt")) ?? CloudDates.date(job.text("updatedAt")) ?? .now
         result.receivedCharacters = value.value("receivedCharacters").int
@@ -42,8 +42,7 @@ import Foundation
                 case 1: label = "1 passage needs review"
                 case let count?: label = "\(count) passages need review"
                 }
-            } else if batch.text("state") == "failed" { state = .failed; label = "Needs attention" }
-            else if active, ["failed", "blocked"].contains(status) { state = .failed; label = "Needs attention" }
+            } else if batch.text("state") == "failed" || (active && ["failed", "blocked"].contains(status)) { state = .failed; label = "Needs attention" }
             else if status == "paused" { state = .paused; label = "Paused" }
             else if active, status == "running" { state = .active; label = batchActivity.label }
             else { state = .queued; label = "Queued" }
@@ -61,14 +60,12 @@ import Foundation
             for concept in concepts {
                 let needsReview = !concept.text("reviewReason").isEmpty
                 result.feed.append(.init(name: concept.text("name"),
-                    validation: concept.value("checked").flag ? needsReview ? .needsReview : .checked : .awaiting,
+                    needsReview: concept.value("checked").flag && needsReview,
                     sourceSegmentIDs: concept.value("segmentIDs").array.compactMap(\.string)))
             }
         }
-        if stage == "reconciling" { result.reconciliationCompleted = value.value("completed").int; result.reconciliationTotal = value.value("total").int }
-        if stage == "organizing" { result.organizationLabel = "Organizing concepts into topics"; result.organizationCompleted = value.value("completed").int; result.organizationTotal = value.value("total").int }
-        result.isReviewingSource = stage == "reviewing"; result.sourceReviewCompleted = value.value("completed").int; result.sourceReviewTotal = value.value("total").int
-        result.isResolving = stage == "naming"; result.resolutionCompleted = value.value("completed").int; result.resolutionTotal = value.value("total").int
+        result.stageCompleted = value.value("completed").int
+        result.stageTotal = value.value("total").int
         return result
     }
 }

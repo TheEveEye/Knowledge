@@ -75,8 +75,8 @@ struct ChatComposer<Action: View>: View {
 struct ChatComposerButton: View {
     let title: String
     let symbol: String
-    var busy = false
-    var prominent = false
+    let busy: Bool
+    let prominent: Bool
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

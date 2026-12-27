@@ -18,28 +18,28 @@ nonisolated struct RecallQuestion: Sendable {
     var criteria: [RecallCriterion]
     var material: RecallMaterialSnapshot
     var designID: UUID? = nil
-    var input: RecallInput? = nil
+    var input: RecallInput = .text
     var bindings: [RecallQuestionBinding]? = nil
     var supportingMaterials: [RecallMaterialSnapshot]? = nil
     var precisionNotes: [RecallPrecisionNote]? = nil
 }
 
-nonisolated enum RecallEffort: String, Codable, Sendable, CaseIterable {
+nonisolated enum RecallEffort: String, Sendable {
     case easy, someEffort, veryDifficult
 }
 
-nonisolated enum RecallOutcome: String, Codable, Sendable {
+nonisolated enum RecallOutcome: String, Sendable {
     case correct, partial, incorrect, uncertain
     var label: String {
         switch self { case .correct: "Correct"; case .partial: "Partly recalled"; case .incorrect: "Needs practice"; case .uncertain: "Assessment uncertain" }
     }
 }
 
-nonisolated enum RecallPromptKind: String, Codable, Sendable {
+nonisolated enum RecallPromptKind: String, Sendable {
     case initial, clarification, furtherAssessment, hint
 }
 
-nonisolated enum RecallReconsiderationScope: String, Codable, Sendable, CaseIterable {
+nonisolated enum RecallReconsiderationScope: String, Sendable, CaseIterable {
     case initial, conversation
     var label: String { self == .initial ? "Initial answer" : "Whole conversation" }
 }
@@ -85,7 +85,7 @@ nonisolated struct RecallTurn: Sendable, Identifiable {
 nonisolated struct RecallEpisode: Sendable {
     let targetID: UUID
     let question: RecallQuestion
-    let isRelearning: Bool
+    var voiceAssistanceBeforeAnswer = false
     var turns: [RecallTurn] = []
     var effort: RecallEffort? = nil
     var draft = ""
@@ -96,14 +96,13 @@ nonisolated struct RecallEpisode: Sendable {
     var reconsiderationScope: RecallReconsiderationScope? = nil
     var initialOverride: RecallAssessment? = nil
     var explanation: String? = nil
-    var pendingOperation = "assess"
     var initialAssessment: RecallAssessment? { initialOverride ?? turns.first?.assessment }
     var lastAssessment: RecallAssessment? { turns.last?.assessment }
     var feedbackAssessment: RecallAssessment? {
         reconsiderationScope == .conversation ? lastAssessment : (initialOverride ?? lastAssessment)
     }
     var canAdjustReviewEffort: Bool {
-        phase == "feedback" && !disputed && !isRelearning && !initialSourceRevealed
+        phase == "feedback" && !disputed && !voiceAssistanceBeforeAnswer && !initialSourceRevealed
             && initialAssessment?.outcome == .correct && initialAssessment?.sourceConcern == nil
             && turns.first?.input?.isRecognition != true
     }

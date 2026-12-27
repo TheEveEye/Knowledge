@@ -2,7 +2,7 @@ import SwiftUI
 
 private struct CaptureNotice: View {
     var body: some View {
-        Text("For up to 7 days you can review both voice transcripts, sent messages, board changes and teaching decisions on the server. Diagnostics don’t record audio or video. Lesson history is saved separately.")
+        Text("For up to 7 days you can review transcripts, sent messages, board changes, course excerpts, teaching guidance, delivery timing and assessment links on the server. Diagnostics don’t record audio or video. Lesson history is saved separately.")
             .font(.subheadline)
             .foregroundStyle(.secondary)
     }
@@ -149,6 +149,18 @@ struct TutorDiagnosticsView: View {
                     }
                 }
             }
+            if !voice, let updates = log.deliverySummary {
+                Section {
+                    DisclosureGroup("Teaching updates") {
+                        LabeledContent("Parts sent", value: String(updates.sent))
+                        LabeledContent("Acknowledged", value: String(updates.acknowledged))
+                        LabeledContent("Acknowledged after the next transcript", value: String(updates.earlyOutput))
+                        LabeledContent("Rejected", value: String(updates.rejected))
+                        LabeledContent("Unconfirmed", value: String(updates.unconfirmed))
+                        LabeledContent("Failed to send", value: String(updates.failed))
+                    }
+                }
+            }
             if !voice, let times = log.responseTimes {
                 Section {
                     DisclosureGroup("Request to lesson update") {
@@ -213,6 +225,10 @@ struct TutorDiagnosticsView: View {
                         entry(event)
                     } else {
                         DisclosureGroup {
+                            if event.containsGuidance {
+                                Text(verbatim: event.text)
+                                    .textSelection(.enabled)
+                            }
                             Text(verbatim: event.details)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
@@ -243,8 +259,10 @@ struct TutorDiagnosticsView: View {
                     Text(event.label).font(.headline)
                 }
             }
-            Text(verbatim: event.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                .textSelection(.enabled)
+            if !event.containsGuidance {
+                Text(verbatim: event.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .textSelection(.enabled)
+            }
             if let timing = event.timing {
                 Text(timing).font(.caption.monospacedDigit()).foregroundStyle(Color.secondary)
             }

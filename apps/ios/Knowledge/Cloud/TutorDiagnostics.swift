@@ -5,6 +5,8 @@ nonisolated struct TutorDiagnosticStatus: Decodable, Sendable, Equatable {
     let captureID: UUID?
     let expiresAt: String?
     let enabled: Bool
+    // Absent on older servers, whose strict upload schema rejects receipts.
+    var traceVersion: Int?
 
     static let off = Self(captureID: nil, expiresAt: nil, enabled: false)
     var expiry: Date? { expiresAt.flatMap(CloudDates.date) }
@@ -19,6 +21,8 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
     let startMs: Int?
     var endMs: Int?
     let streamID: UUID?
+    var trace: CloudJSON?
+    var delivery: CloudJSON?
     // Derived only when reading a saved log. Never sent to the server.
     var timing: String?
     var requestToUpdateMs: Int?
@@ -26,6 +30,11 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
 
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var spoken: Bool { kind == "student" || kind == "tutor" }
+    // Keep silent guidance and future cases inside the expandable details.
+    var containsGuidance: Bool {
+        guard let delivery else { return false }
+        return ["sent", "failed"].contains(delivery.text("state"))
+    }
     var label: String {
         switch kind {
         case "student": "You"
@@ -44,17 +53,37 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
         case "discarded": "Reply discarded"
         case "edit": "Board edit"
         case "marker": "Flagged moment"
+        case "resources": "Available material"
+        case "brief": "Teaching brief"
+        case "exercise": "Exercise selection"
+        case "learning":
+            if let state = trace?["review"]?["status"]?.string { "Learning evidence · " + state }
+            else { "Learning evidence" }
+        case "delivery": deliveryLabel
         default: kind.capitalized
         }
     }
 
+    private var deliveryLabel: String {
+        guard let delivery else { return "Voice delivery" }
+        let state = delivery.text("state"), channel = delivery.text("channel")
+        var title = channel.capitalized + " · " + state
+        if let n = delivery["chunks"]?.int, n > 1 { title += " · \(delivery.value("chunk").int)/\(n)" }
+        if let n = delivery["parts"]?.int, n > 1 { title += " · part \(delivery.value("part").int)/\(n)" }
+        if let elapsed = delivery["elapsedMs"]?.int { title += " · " + Self.elapsed(elapsed) }
+        title += " · " + delivery.text("id").prefix(8)
+        return title
+    }
+
     var json: CloudJSON {
-        .object([
+        var fields: [String: CloudJSON] = [
             "at": .number(at), "version": .number(version), "boardID": boardID.map(CloudJSON.string) ?? .null,
             "kind": .string(kind), "text": .string(text),
             "startMs": startMs.map(CloudJSON.number) ?? .null, "endMs": endMs.map(CloudJSON.number) ?? .null,
             "streamID": streamID.map { .string($0.uuidString.lowercased()) } ?? .null
-        ])
+        ]
+        if let delivery { fields["delivery"] = delivery }
+        return .object(fields)
     }
 
     static func elapsed(_ milliseconds: Int) -> String {
@@ -65,7 +94,7 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
     /// The Live media clock measures transcript gaps. The device clock
     /// measures requests through display, including networking. Server
     /// timestamps and playback timing do not enter either calculation.
-    static func grouped(_ raw: [Self]) -> [Self] {
+    static func grouped(_ raw: [Self], separateDeliveries: Bool = false) -> [Self] {
         var result: [Self] = []
         var lastSpeaker: Int?
         var studentEnd: [UUID: Int] = [:]
@@ -133,7 +162,8 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
                     continue
                 }
                 lastSpeaker = result.count
-            } else if ["connection", "request", "presented", "marker"].contains(item.kind) {
+            } else if ["connection", "request", "presented", "marker"].contains(item.kind) ||
+                        (separateDeliveries && item.kind == "delivery") {
                 // Interruption events can follow a single transcript delta.
                 // Leave those out of this boundary list to keep words intact.
                 lastSpeaker = nil
@@ -145,10 +175,16 @@ nonisolated struct TutorDiagnosticEvent: Decodable, Sendable {
 
     var details: String {
         var lines = ["Revision \(version)"]
-        if let boardID { lines.append("Board \(boardID.prefix(8))") }
-        if let streamID { lines.append("Live session \(streamID.uuidString.prefix(8))") }
+        if let boardID { lines.append("Board \(boardID)") }
+        if let streamID { lines.append("Live session \(streamID.uuidString.lowercased())") }
         if let startMs {
             lines.append("Live offset \(startMs)" + (endMs.map { "–\($0)" } ?? "") + " ms")
+        }
+        if let data = trace ?? delivery {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            if let bytes = try? encoder.encode(data) { lines.append(String(decoding: bytes, as: UTF8.self)) }
+            else { lines.append("Diagnostic details unavailable.") }
         }
         return lines.joined(separator: "\n")
     }
@@ -254,26 +290,35 @@ private nonisolated struct TutorDiagnosticLog: Decodable, Sendable {
     let transcriptExport: String
     let markers: [Int]
     let voiceReview: [TutorVoiceReview]
+    let deliverySummary: TutorDeliverySummary?
     let responseTimes: TutorResponseTimes?
     let transcriptTimes: TutorResponseTimes?
 
-    private enum CodingKeys: CodingKey { case status, events }
+    private enum CodingKeys: CodingKey { case status, events, sessionID }
 
     init(from decoder: any Decoder) throws {
         // CloudCoding decodes this off the main actor. Group the potentially
         // thousands of speech fragments here, once per refresh.
         let container = try decoder.container(keyedBy: CodingKeys.self)
         status = try container.decode(TutorDiagnosticStatus.self, forKey: .status)
-        let grouped = TutorDiagnosticEvent.grouped(try container.decode([TutorDiagnosticEvent].self, forKey: .events))
+        let raw = try container.decode([TutorDiagnosticEvent].self, forKey: .events)
+        // The transcript keeps a sentence intact across silent updates.
+        // On the timeline its fragments stay on either side of the receipt.
+        deliverySummary = TutorDeliverySummary(raw)
+        let grouped = TutorDiagnosticEvent.grouped(raw, separateDeliveries: deliverySummary != nil)
         events = grouped
         markers = grouped.indices.filter { grouped[$0].kind == "marker" }
         voiceReview = TutorVoiceReview.moments(in: grouped, captureEnded: !status.enabled)
         responseTimes = TutorResponseTimes(grouped.compactMap(\.requestToUpdateMs))
         transcriptTimes = TutorResponseTimes(grouped.compactMap(\.inputToReplyMs))
-        transcript = events.filter(\.spoken)
+        transcript = deliverySummary == nil ? events.filter(\.spoken) : TutorDiagnosticEvent.grouped(raw).filter(\.spoken)
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var timeline = ["Tutor · Diagnostic timeline"], voice = ["Tutor · Live transcript"]
+        if let session = try container.decodeIfPresent(UUID.self, forKey: .sessionID) {
+            timeline.append("Lesson " + session.uuidString.lowercased())
+        }
+        if let deliverySummary { timeline.append(deliverySummary.report) }
         if !voiceReview.isEmpty {
             let moments = voiceReview.map { formatter.string(from: $0.date) + " · " + $0.summary }
             timeline.append("Voice turns to review\n" + moments.joined(separator: "\n"))
@@ -284,12 +329,14 @@ private nonisolated struct TutorDiagnosticLog: Decodable, Sendable {
         if let times = transcriptTimes {
             timeline.append("End of speech to first Tutor transcript after the update · \(times.count) measured · median \(times.median) · longest \(times.longest)")
         }
+        for event in transcript {
+            let heading = formatter.string(from: event.date) + " · " + event.label
+            voice.append(heading + "\n" + event.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         for event in events {
             let heading = formatter.string(from: event.date) + " · " + event.label
             let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if event.spoken { voice.append(heading + "\n" + text) }
-            let technical = event.details.replacingOccurrences(of: "\n", with: " · ")
-            timeline.append([heading, technical, event.timing, text].compactMap { $0 }.joined(separator: "\n"))
+            timeline.append([heading, text, event.timing, event.details].compactMap { $0 }.joined(separator: "\n"))
         }
         timelineExport = timeline.joined(separator: "\n\n")
         transcriptExport = voice.joined(separator: "\n\n")
@@ -313,6 +360,7 @@ final class TutorDiagnostics {
     var voiceReview: [TutorVoiceReview] { log?.voiceReview ?? [] }
     var responseTimes: TutorResponseTimes? { log?.responseTimes }
     var transcriptTimes: TutorResponseTimes? { log?.transcriptTimes }
+    var deliverySummary: TutorDeliverySummary? { log?.deliverySummary }
     private(set) var marks = 0
     func report(voice: Bool) -> String {
         guard let log else { return "" }
@@ -322,9 +370,13 @@ final class TutorDiagnostics {
     private(set) var loading = false
     private(set) var error: String?
     private var captureWarning: String?
+    private var unconfirmedChange: Change?
     private var uploadDelayed = false
     var warning: String? {
-        captureWarning ?? (uploadDelayed ? "Some diagnostic events are waiting to upload." : nil)
+        if unconfirmedChange != nil {
+            return "Capture paused on this device. Check whether the server received the change."
+        }
+        return captureWarning ?? (uploadDelayed ? "Some diagnostic events are waiting to upload." : nil)
     }
 
     // The buffer stays append-only until a matching receipt. Both the ID
@@ -350,6 +402,7 @@ final class TutorDiagnostics {
     @ObservationIgnored private var upload: Task<Void, Never>?
     @ObservationIgnored private var expiryTimer: Task<Void, Never>?
     @ObservationIgnored private var voiceStream: UUID?
+    @ObservationIgnored let deliveries = TutorDeliveryLog()
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var viewer: UUID?
     @ObservationIgnored private var expires: Date?
@@ -360,6 +413,7 @@ final class TutorDiagnostics {
     var enabled: Bool { status.enabled && status.captureID != nil && !finished && !localOptOut }
     var canMark: Bool { enabled && !limitReached && changing == nil }
     var busy: Bool { changing != nil || loading }
+    var currentRevision: (version: Int, board: String) { (version, boardID) }
 
     init(library: CloudLibraryStore, path: String, lesson: TutorSession) {
         self.library = library
@@ -368,6 +422,7 @@ final class TutorDiagnostics {
         boardID = lesson.board.id
         finished = lesson.finished
         status = lesson.diagnostics ?? .off
+        deliveries.log = self
         scheduleExpiry()
     }
 
@@ -389,6 +444,7 @@ final class TutorDiagnostics {
     }
 
     private func cancelDelivery() {
+        deliveries.clear()
         generation = UUID()
         finishTimer?.cancel()
         finishTimer = nil
@@ -415,7 +471,7 @@ final class TutorDiagnostics {
             limitReached = false
             if value.enabled || value.expiresAt == nil { captureWarning = nil }
         }
-        if value.expiresAt == nil { log = nil }
+        if value.captureID != status.captureID || value.expiresAt != status.expiresAt { log = nil }
         status = value
         scheduleExpiry()
     }
@@ -456,7 +512,9 @@ final class TutorDiagnostics {
             do {
                 let receipt = try await library.client.decoded(TutorDiagnosticReceipt.self, path: path)
                 guard run == generation, !busy else { return }
+                let reloadLog = viewer != nil && receipt.status != status
                 setStatus(receipt.status)
+                if reloadLog { await refresh() }
             } catch {
                 guard run == generation, !busy else { return }
                 captureWarning = "Refresh diagnostics to check the capture setting."
@@ -491,7 +549,8 @@ final class TutorDiagnostics {
         }
     }
 
-    func record(_ kind: String, _ text: String, stream: UUID? = nil, start: Double? = nil, end: Double? = nil) {
+    func record(_ kind: String, _ text: String, stream: UUID? = nil, start: Double? = nil, end: Double? = nil,
+                delivery: CloudJSON? = nil) {
         guard enabled, !limitReached else { return }
         guard let expires, expires > .now else { setStatus(.off); return }
         if kind == "connection" { voiceStream = nil }
@@ -508,7 +567,8 @@ final class TutorDiagnostics {
         let clean = text.replacingOccurrences(of: "\0", with: "�")
         let content = clean.utf16.count > 6000 ? String(decoding: clean.utf16.prefix(5999), as: UTF16.self) + "…" : clean
         buffer.append(.init(at: Int(Date.now.timeIntervalSince1970 * 1000), version: version, boardID: boardID,
-                            kind: kind, text: content, startMs: offset(start), endMs: offset(end), streamID: stream ?? voiceStream))
+                            kind: kind, text: content, startMs: offset(start), endMs: offset(end), streamID: stream ?? voiceStream,
+                            delivery: delivery))
         schedule()
     }
 
@@ -530,7 +590,7 @@ final class TutorDiagnostics {
         var count = 0, bytes = 0
         for event in buffer.prefix(min(48, pendingDelivery)) {
             // JSON escapes can use six bytes per UTF-16 code unit.
-            bytes += event.text.utf16.count * 6 + 384
+            bytes += event.text.utf16.count * 6 + (event.delivery == nil ? 384 : 1_280)
             if bytes > 100_000 { break }
             count += 1
         }
@@ -672,6 +732,11 @@ final class TutorDiagnostics {
         let result = try await library.client.decoded(TutorDiagnosticLog.self, path: path)
         guard viewer == ticket, generation == run, !Task.isCancelled else { return }
         setStatus(result.status)
+        if unconfirmedChange == .disable && !result.status.enabled ||
+            unconfirmedChange == .delete && result.status.expiresAt == nil {
+            unconfirmedChange = nil
+            error = nil
+        }
         log = expires.map { $0 > .now } == true ? result : nil
     }
 
@@ -683,7 +748,7 @@ final class TutorDiagnostics {
         loading = false
         changing = update
         error = nil
-        if update != .enable { localOptOut = true }
+        if update != .enable { localOptOut = true; deliveries.clear() }
         if update == .delete { cancelDelivery(); log = nil }
         Task {
             if update == .disable { flush(); await upload?.value }
@@ -694,6 +759,7 @@ final class TutorDiagnostics {
                 ])
                 guard result.value("applied").flag else { throw KnowledgeAccountError.invalidResponse }
                 let receipt = try JSONDecoder().decode(TutorDiagnosticReceipt.self, from: JSONEncoder().encode(result))
+                unconfirmedChange = nil
                 setStatus(receipt.status)
                 if update == .enable {
                     localOptOut = false
@@ -704,9 +770,7 @@ final class TutorDiagnostics {
                 }
             } catch {
                 self.error = error.localizedDescription
-                if update != .enable {
-                    captureWarning = "Capture paused on this device. Check whether the server received the change."
-                }
+                if update != .enable { unconfirmedChange = update }
             }
             changing = nil
             guard let viewer, update != .delete || error != nil else { return }

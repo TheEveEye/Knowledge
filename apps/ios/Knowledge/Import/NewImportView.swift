@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import Observation
 import UIKit
 import UniformTypeIdentifiers
@@ -12,7 +13,8 @@ struct NewImportView: View {
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var useFile = true
-    @State private var selectedFile: URL?
+    @State private var selectedFiles: [URL] = []
+    @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var showFiles = false
     @State private var titleInput = ImportTextInput()
     @State private var notesInput = ImportTextInput()
@@ -23,9 +25,8 @@ struct NewImportView: View {
     @State private var prepareObjectives = true
     @State private var didLoadSelection = false
     @FocusState private var focusedField: InputField?
-    init(subjectID: UUID) { self.subjectID = subjectID }
-    private var modelAvailable: Bool {
-        cloudSelection.funding == "api" ? library.apiEnabled : library.connections.contains { $0.text("id").lowercased() == cloudSelection.connectionID?.uuidString.lowercased() && $0.text("status") == "active" }
+    private var fileTypes: [UTType] {
+        [.pdf, .plainText, .text] + (library.supportsPhotoImport ? [.jpeg, .png, .heic, .heif] : [])
     }
     var body: some View {
         @Bindable var titleInput = titleInput
@@ -37,10 +38,36 @@ struct NewImportView: View {
                         Text("File").tag(true); Text("Paste text").tag(false)
                     }.pickerStyle(.segmented)
                     if useFile {
-                        Button("Choose a PDF or text file", systemImage: "doc.badge.plus") { showFiles = true }
-                        if let selectedFile { Label(selectedFile.lastPathComponent, systemImage: "doc.text") }
-                        Text("Uses selectable PDF text. Scans, images, and Office documents are coming later.")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Button { showFiles = true } label: {
+                            Label { Text("Choose files").foregroundStyle(.primary) } icon: { Image(systemName: "doc.badge.plus") }
+                        }
+                        if library.supportsPhotoImport {
+                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 32, selectionBehavior: .ordered,
+                                         matching: .images, preferredItemEncoding: .current) {
+                                Label { Text("Choose photos").foregroundStyle(.primary) } icon: { Image(systemName: "photo.on.rectangle") }
+                            }
+                            .onChange(of: selectedPhotos) { _, photos in
+                                if !photos.isEmpty { selectedFiles = []; error = nil }
+                            }
+                            if !selectedPhotos.isEmpty {
+                                LabeledContent("Selected photos", value: selectedPhotos.count.formatted())
+                            }
+                        }
+                        ForEach(Array(selectedFiles.enumerated()), id: \.element) { index, file in
+                            HStack {
+                                Text("\(index + 1)").foregroundStyle(.secondary)
+                                Text(file.lastPathComponent)
+                            }
+                            .contextMenu {
+                                if index > 0 {
+                                    Button("Move up", systemImage: "arrow.up") { selectedFiles.swapAt(index, index - 1) }
+                                }
+                                if index + 1 < selectedFiles.count {
+                                    Button("Move down", systemImage: "arrow.down") { selectedFiles.swapAt(index, index + 1) }
+                                }
+                                Button("Remove", systemImage: "minus.circle", role: .destructive) { selectedFiles.remove(at: index) }
+                            }
+                        }
                     } else {
                         TextField("Title (optional)", text: $titleInput.text, selection: $titleInput.selection)
                             .focused($focusedField, equals: .title)
@@ -94,12 +121,19 @@ struct NewImportView: View {
                         .accessibilityLabel("Extract concepts")
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderedProminent)
-                        .disabled(isPreparing || !modelAvailable
-                                  || (useFile ? selectedFile == nil : notesInput.text.trimmed.isEmpty))
+                        .disabled(isPreparing || !TutorStartController.configured(cloudSelection, in: library)
+                                  || (useFile ? selectedFiles.isEmpty && selectedPhotos.isEmpty : notesInput.text.trimmed.isEmpty))
                 }
             }
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.pdf, .plainText, .text]) { result in
-                do { selectedFile = try result.get() }
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: fileTypes,
+                          allowsMultipleSelection: library.supportsPhotoImport) { result in
+                do {
+                    let files = try result.get()
+                    guard !files.isEmpty else { return }
+                    selectedFiles = files
+                    selectedPhotos = []
+                    error = nil
+                }
                 catch { if (error as? CocoaError)?.code != .userCancelled { self.error = error.localizedDescription } }
             }
             .navigationDestination(item: $createdImportID) { id in
@@ -136,21 +170,16 @@ struct NewImportView: View {
             defer { isPreparing = false }
             do {
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
-                let data: Data, title: String, kind: String
-                if useFile, let selectedFile {
-                    data = try await CloudSourceReader.read(selectedFile)
-                    title = selectedFile.deletingPathExtension().lastPathComponent
-                    switch selectedFile.pathExtension.lowercased() {
-                    case "pdf": kind = "pdf"
-                    case "md", "markdown": kind = "markdown"
-                    case "txt", "text": kind = "text"
-                    default: throw CloudFailure(code: "SOURCE_UNSUPPORTED", message: "Choose a PDF, TXT, or Markdown file.")
-                    }
+                let upload: CloudSourceReader.Upload
+                if useFile {
+                    upload = try await CloudSourceReader.collect(files: selectedFiles, photos: selectedPhotos)
                 } else {
-                    data = Data(notesInput.text.utf8); title = titleInput.text.trimmed.isEmpty ? "Pasted notes" : titleInput.text; kind = "text"
+                    upload = .init(data: Data(notesInput.text.utf8), title: titleInput.text.trimmed.isEmpty ? "Pasted notes" : titleInput.text, kind: "text")
                 }
+                try Task.checkCancellation()
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
-                createdImportID = try await library.upload(data: data, title: title, kind: kind, selection: selection, prepareObjectives: includeObjectives)
+                createdImportID = try await library.upload(data: upload.data, title: upload.title, kind: upload.kind,
+                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos)
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }
@@ -165,7 +194,7 @@ struct NewImportView: View {
 struct ImportDraftLabel: View {
     let title: String
     let status: String
-    var isActive = false
+    let isActive: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
@@ -179,7 +208,7 @@ struct ImportDraftLabel: View {
 
 struct ImportDraftActionsMenu: View {
     let onDiscard: () -> Void
-    var isDiscarding = false
+    let isDiscarding: Bool
     @State private var confirmingDiscard = false
 
     var body: some View {

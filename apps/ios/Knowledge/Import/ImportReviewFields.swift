@@ -6,20 +6,29 @@ struct ConceptReviewFields: View {
     let onSelect: (Bool) -> Void
     let onEvidence: () -> Void
     let onResolutionEvidence: ([EvidenceReference]) -> Void
-    @State private var aliases = ""
+    @State private var aliases: [String] = []
+    private var editedAliases: [String] { aliases.map(\.trimmed).filter { !$0.isEmpty } }
     var body: some View {
         ConceptResolutionControls(concept: $value, onEvidence: onResolutionEvidence)
         Toggle("Include concept", isOn: .init(get: { value.selected }, set: onSelect))
             .accessibilityLabel("Include concept: " + value.name)
         TextField("Concept name", text: $value.name)
         TextField("Explanation", text: $value.explanation, axis: .vertical)
-        TextField("Aliases, separated by commas", text: .init(
-            get: { aliases },
-            set: {
-                aliases = $0
-                value.aliases = $0.components(separatedBy: ",").map(\.trimmed).filter { !$0.isEmpty }
-            }))
-            .onAppear { aliases = value.aliases.joined(separator: ", ") }
+        ForEach(aliases.indices, id: \.self) { index in
+            TextField("Alias", text: Binding(
+                get: { aliases.indices.contains(index) ? aliases[index] : "" },
+                set: { text in
+                    guard aliases.indices.contains(index) else { return }
+                    aliases[index] = text
+                    value.aliases = editedAliases
+                }))
+        }
+        Button("Add alias", systemImage: "plus") { aliases.append("") }
+            .buttonStyle(.borderless)
+            .disabled(aliases.count >= 100 || aliases.contains { $0.trimmed.isEmpty })
+            .onChange(of: value.aliases, initial: true) { _, saved in
+                if saved != editedAliases { aliases = saved }
+            }
         if let reason = value.reviewReason { ReviewFlag(text: reason) }
         if let target {
             Toggle("Merge with \(target)", isOn: Binding(get: { value.acceptMerge }, set: { accept in

@@ -3,7 +3,6 @@ import SwiftUI
 struct TutorStartRecommendation: Identifiable {
     let id: UUID
     let title: String
-    let goal: String
     let objectiveID: String
     let subtitle: String
     let accessibleGoal: String
@@ -11,7 +10,6 @@ struct TutorStartRecommendation: Identifiable {
     private init(title: String, objective: CloudLearningObjective, practice: TutorStartCatalog.Practice?) {
         id = objective.conceptID
         self.title = title
-        goal = objective.title
         objectiveID = objective.id
         let preview = Self.subtitle(for: objective.title, heading: title)
         if let practice {
@@ -103,8 +101,6 @@ struct TutorStartRecommendations: View {
     private var advancing: Bool { active && visible && phase == .active }
 
     var body: some View {
-        // Keep suggestions outside the vertical topic list even when the
-        // available height can't fit the full row at the current text size.
         ViewThatFits(in: .vertical) {
             ViewThatFits(in: .horizontal) {
                 // A short row needs no repetition.

@@ -18,19 +18,19 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let action: String
         let phraseID: UUID?
         let phraseRevision: Int?
-        let acknowledgments: [String]?
+        var acknowledgments: [String]?
         let version: Int
         let citations: [EvidenceReference]
         let supplemental: Bool
         var id: String { "\(version)-\(role)" }
         var isLive: Bool { action == "live" }
-        var isTranscript: Bool { isLive || (role == "student" && action == "voice") }
 
         // A spoken version of a prepared prompt can differ in punctuation
         // or spacing. Preserve signs, numbers and internal marks.
         fileprivate var comparableText: String {
-            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet(charactersIn: ".!。！？?"))
+            var line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            while let last = line.last, ".!。！？?".contains(last) { line.removeLast() }
+            return line
         }
     }
 
@@ -78,6 +78,9 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let transition: String?
         var synthesis: String? = nil
         var application: String? = nil
+        var practice: String? = nil
+        var afterHelp: Bool? = nil
+        var record: String? = nil
 
         var option: String? { transition ?? synthesis ?? application }
     }
@@ -112,11 +115,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     struct SessionArc: Decodable, Sendable {
         struct Goal: Decodable, Identifiable, Sendable {
             struct Evidence: Decodable, Sendable {
-                let sessionID: UUID
-                let version: Int
-                let criterionID: String
                 let kind: String
-                let assisted: Bool
             }
             let sessionID: UUID
             let topic: String
@@ -125,6 +124,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             let detail: String?
             let evidence: [Evidence]?
             let total: Int?
+            let singleTask: Bool?
             var id: UUID { sessionID }
         }
         struct Highlight: Decodable, Sendable {
@@ -142,6 +142,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let nextTopic: String?
         let next: String?
         let closeVersion: Int?
+        let invitingQuestions: Bool?
         let closingCue: String?
     }
 
@@ -154,7 +155,6 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     struct Recognition: Decodable, Identifiable, Sendable {
         let current: Bool?
         let version: Int
-        let episodeID: String
         let criterionIDs: [String]
         let caseKind: String
         let summary: String
@@ -172,7 +172,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         var id: Int { version }
     }
 
-    struct NextGoal: Decodable, Sendable {
+    struct NextGoal: Decodable, Equatable, Sendable {
         struct Delivery: Decodable, Sendable, Equatable {
             let streamID: UUID
             let phraseID: UUID
@@ -196,7 +196,6 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
 
     struct GuidedTopic: Decodable, Sendable {
         let title: String
-        let steps: Int
         let earlier: [EarlierGoal]
 
         struct EarlierGoal: Decodable, Sendable, Identifiable {
@@ -217,6 +216,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let sessionID: UUID?
         let conceptID: UUID?
         let objectiveID: String?
+        let objectiveVersion: String?
     }
 
     struct Application: Decodable, Identifiable, Sendable {
@@ -235,7 +235,6 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let assisted: Bool
         let summary: String?
         let evidence: [String]
-        let next: String
         var id: String { "\(version)-\(criterionID)" }
     }
 
@@ -260,10 +259,6 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let supported: Bool
         let latest: Observation?
         var id: String { criterionID }
-        var label: String {
-            guard let latest else { return "Not yet checked" }
-            return Self.label(result: latest.result, assisted: latest.assisted, caseKind: latest.caseKind)
-        }
 
         static func label(result: String, assisted: Bool, caseKind: String? = nil) -> String {
             if result == "met" {
@@ -320,6 +315,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveFocus: String?
     var graphInk: CloudJSON?
     let pendingTransitionID: String?
+    let canResolveTransition: Bool?
     let liveIllustrations: Bool?
     let reuseOpeningPlan: Bool?
     let liveBrief: String?
@@ -339,7 +335,6 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let checkedPoints: [TutorBoardWork.Position]?
     let constructionQuestion: String?
     let constructionNeedsReasoning: Bool?
-    let targetCriterionIDs: [String]?
     let detour: String?
     let detourReason: String?
     let suggestion: Suggestion?
@@ -349,21 +344,8 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let difficulties: [TutorProficiency.Difficulty]?
     let gaps: [TutorStartCatalog.Gap]
     let diagnostics: TutorDiagnosticStatus?
-    private let recognitionRecords: [Recognition]?
-    var recognitions: [Recognition] { recognitionRecords ?? [] }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, subjectID, version, finished, outdated, settings, objective, board, work, draft
-        case caseKind, canRestore, canCorrectVoice, correctableVoiceVersion, canUndoCorrection
-        case awaitingProblem, wrapped, instructionActive, targetCriterionIDs, nextPractice, nextGoal
-        case acceptsConstruction, sharedConstruction, constructionQuestion, constructionNeedsReasoning, checkedPoints
-        case checksGrouping, presentedGrouping, canShowStep
-        case naturalVoice, liveChannelID, liveProgress, liveCoverage, liveQuestion, liveGoal, liveBrief, livePlan, liveSignoff
-        case liveAdjustment, liveRepair, liveTaskPending, liveFocus, graphInk, pendingTransitionID, liveIllustrations, reuseOpeningPlan
-        case guidedTopic, sessionArc, applications, partialObservations
-        case detour, detourReason, suggestion, history, progress, proficiency, difficulties, gaps, diagnostics
-        case recognitionRecords = "recognitions"
-    }
+    var audioReview: TutorAudioReviewSummary?
+    private let recognitions: [Recognition]?
 
     // Board requests and corrections belong to the prepared lesson step.
     // A saved transcript must never change that identity.
@@ -384,7 +366,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
                 continue
             }
             let live = first.isLive ? first : history[index]
-            let prepared = first.isLive ? history[index] : first
+            var prepared = first.isLive ? history[index] : first
             let same = prepared.comparableText == live.comparableText
             // Live can rephrase the opening or add a follow-up to a tool
             // result. A prepared line should not appear as a second question.
@@ -396,8 +378,10 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             }
             // Keep the source links on an identical question and the editable
             // identity on an answer. Each event participates in one pair.
-            let keepLive = !same || live.acknowledgments?.isEmpty == false ||
-                (live.role == "student" && live.version == liveProgress?.correctableVersion)
+            if same, live.role == "tutor", let reactions = live.acknowledgments, !reactions.isEmpty {
+                prepared.acknowledgments = reactions
+            }
+            let keepLive = !same || (live.role == "student" && live.version == liveProgress?.correctableVersion)
             lines.append(keepLive ? live : prepared)
             index += 1
         }
@@ -413,6 +397,10 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             last.comparableText != current.comparableText
     }
     var restricted: Bool { !settings.sourceIDs.isEmpty }
+    var supportsTopicOverview: Bool {
+        liveIllustrations == true && settings.mode == "topic" && settings.voiceVersion?.uses022Teaching == true &&
+            guidedTopic != nil && settings.scope != "required" && !restricted
+    }
     var editable: Bool { !finished && !outdated }
 
     var skillHistory: TutorProficiency? {
@@ -455,7 +443,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         var seen = Set<String>(), current: [PartialObservation] = [], earlier: [PartialObservation] = []
         let observations = partialObservations ?? []
         for part in observations {
-            let superseded = part.current.map { !$0 } ?? (recognitions.contains { $0.criterionIDs.contains(part.criterionID) } ||
+            let superseded = part.current.map { !$0 } ?? (recognitions?.contains { $0.criterionIDs.contains(part.criterionID) } == true ||
                 progress.contains { $0.criterionID == part.criterionID && $0.latest?.result == "met" })
             // Older observations had no summary. Present a shared open
             // point once, preferring the learner's reasoning to a label.
@@ -476,7 +464,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     // of each skill. Never promote part of an older combined sentence.
     var reviewNotes: (shown: [Recognition], open: [Recognition], earlier: [Recognition]) {
         var seen = Set<String>(), shown: [Recognition] = [], open: [Recognition] = [], earlier: [Recognition] = []
-        for note in recognitions.reversed() {
+        for note in (recognitions ?? []).reversed() {
             let current = note.current ?? note.criterionIDs.allSatisfy { id in
                 !seen.contains(id) && !progress.contains { item in
                     item.criterionID == id && (item.latest?.version ?? 0) > note.version && item.latest?.result != "unclear"
@@ -575,7 +563,13 @@ extension TutorBoardWork {
     }
 
     nonisolated func changed(on board: TutorBoard) -> Bool {
-        !selected.isEmpty || links?.isEmpty == false || cells != board.rows || points != TutorBoardWork(board: board).points ||
-            activity != board.ui?.empty
+        if !selected.isEmpty || links?.isEmpty == false || points != TutorBoardWork(board: board).points ||
+            activity != board.ui?.empty { return true }
+        return !cells.elementsEqual(board.rows) { row, original in
+            row.elementsEqual(original) { cell, initial in
+                cell == initial || cell.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                    initial.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
     }
 }

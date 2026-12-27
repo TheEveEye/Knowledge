@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension CloudLibraryStore {
-    func aiSelectionSummary(_ selection: CloudJSON) -> String {
+    func aiSelectionSummary(_ selection: CloudJSON, includeModel: Bool = true) -> String {
         let funding: String
         switch selection.text("funding") {
         case "api":
@@ -13,6 +13,7 @@ extension CloudLibraryStore {
         default:
             return "AI settings unavailable"
         }
+        guard includeModel else { return funding }
         let model = selection.text("model")
         var details = [funding, model == "gpt-6.1-terra" ? "GPT-6.1 Terra" : model]
         if let reasoning = RecallPreparationReasoning(rawValue: selection.text("reasoning")), reasoning != .automatic {
@@ -123,11 +124,7 @@ struct CloudJobRow: View {
         let source = library.selection(for: preparation ? "preparation" : "import")
         let selected = job.text("kind") == "prepareObjectives" ? source.forTutor : source
         guard selected.json != job.value("selection") else { return nil }
-        if selected.funding == "api" { return library.apiEnabled ? selected.json : nil }
-        guard let id = selected.connectionID, library.connections.contains(where: {
-            UUID(uuidString: $0.text("id")) == id && $0.text("status") == "active"
-        }) else { return nil }
-        return selected.json
+        return TutorStartController.configured(selected, in: library) ? selected.json : nil
     }
     private var total: Int { max(0, job.value("progress").value("total").int) }
     private var completed: Int { min(total, max(0, job.value("progress").value("completed").int)) }
@@ -189,12 +186,10 @@ struct CloudJobRow: View {
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
             if ["queued", "running"].contains(status) {
-                control("Pause", "pause", symbol: "pause.fill")
-                    .labelStyle(.titleOnly)
+                control("Pause", "pause")
             }
             if canRetry {
-                control(status == "paused" ? "Resume" : "Retry", "retry", symbol: "play.fill")
-                    .labelStyle(.titleOnly)
+                control(status == "paused" ? "Resume" : "Retry", "retry")
             }
             jobActions
         }
@@ -255,7 +250,7 @@ struct CloudJobRow: View {
         }
     }
 
-    private func control(_ title: String, _ action: String, symbol: String) -> some View {
+    private func control(_ title: String, _ action: String, symbol: String? = nil) -> some View {
         CloudActionButton(title, key: "job-\(job.text("id"))-\(action)", role: action == "cancel" ? .destructive : nil, systemImage: symbol) {
             try await library.controlJob(job.text("id"), action: action, expectedSelection: job.value("selection"), retryCancelledImport: cancelledImport)
         }

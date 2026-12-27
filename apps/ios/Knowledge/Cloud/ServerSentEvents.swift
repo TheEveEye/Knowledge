@@ -2,7 +2,7 @@ import Foundation
 
 nonisolated enum ServerSentEventError: LocalizedError {
     case invalidResponse
-    var errorDescription: String? { "OpenAI returned an unexpected response. Completion could not be confirmed." }
+    var errorDescription: String? { "The server returned an unexpected response. Completion could not be confirmed." }
 }
 
 nonisolated struct ServerSentEvent: Equatable, Sendable { let name: String?; let data: String }
@@ -15,7 +15,7 @@ nonisolated struct ServerSentEventParser {
     private var name: String?
     private var eventBytes = 0
     private var skipLF = false
-    init(maximumEventBytes: Int = 524_288) { self.maximumEventBytes = maximumEventBytes }
+    init(maximumEventBytes: Int) { self.maximumEventBytes = maximumEventBytes }
     mutating func append(_ chunk: Data) throws -> [ServerSentEvent] {
         var events: [ServerSentEvent] = []
         for byte in chunk {
@@ -47,7 +47,6 @@ nonisolated struct ServerSentEventParser {
         if contents.hasPrefix(" ") { contents.removeFirst() }
         if field == "data" { dataLines.append(contents); eventBytes += contents.utf8.count }
         if field == "event" { name = contents }
-        guard eventBytes <= maximumEventBytes else { throw ServerSentEventError.invalidResponse }
         return nil
     }
     private mutating func emit() -> ServerSentEvent? {

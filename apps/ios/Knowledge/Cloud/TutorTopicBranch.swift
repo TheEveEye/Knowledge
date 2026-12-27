@@ -207,7 +207,7 @@ struct TutorTopicResults: View {
         func visit(_ nodes: [TopicLibraryNode], parent: String?) {
             for node in nodes {
                 let name = node.topic.name
-                if let range = name.localizedStandardRange(of: query) {
+                if let range = name.localizedStandardRange(of: query), node.conceptCount > 0 {
                     let hit = TutorTopicItem.topic(node.topic, parent: parent)
                     if range == name.startIndex..<name.endIndex { exact.append(hit) }
                     else { partial.append(hit) }

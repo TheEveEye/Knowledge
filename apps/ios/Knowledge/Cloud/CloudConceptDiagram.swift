@@ -106,7 +106,6 @@ struct CloudConceptDiagram: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     Button("Show all", systemImage: "viewfinder") {
-                        camera = nil
                         select(nil)
                     }
                     .labelStyle(.titleAndIcon)
@@ -242,7 +241,6 @@ struct CloudConceptDiagram: View {
     }
 
     /// Only mount labels that fit, prioritizing the focus and its neighbors.
-    /// At overview scale the dots and edges always win over an extra caption.
     private func labels(points: [CGPoint], radius: CGFloat, size: CGSize) -> [Caption] {
         let visible = CGRect(origin: .zero, size: size)
         let selected = self.selected

@@ -1,5 +1,17 @@
 import SwiftUI
 
+func tutorOpeningFailure(_ title: LocalizedStringKey, error: String, loading: Bool, retry: @escaping () -> Void) -> some View {
+    ContentUnavailableView {
+        Label(title, systemImage: "exclamationmark.triangle")
+    } description: {
+        Text(error)
+    } actions: {
+        Button(action: retry) {
+            ActionProgressLabel(title: "Retry", isBusy: loading, busyTitle: "Opening…")
+        }.disabled(loading)
+    }
+}
+
 struct TutorSessionView: View {
     let subjectID: UUID
     let sessionID: UUID
@@ -15,9 +27,22 @@ struct TutorSessionView: View {
     @State private var loading = false
     @State private var mayStartVoice = true
 
-    private var available: Bool {
-        library.ready && library.isForeground && library.activeSubjectID == subjectID && library.loadedSubjectID == subjectID
+    private var unavailableReason: String? {
+        // Use local labels only. The server error and account details
+        // never belong in the voice trace.
+        if !library.isForeground { return "Library left foreground" }
+        switch library.state {
+        case .loading: return "Library reloading"
+        case .unavailable: return "Library connection unavailable"
+        case .closed: return "Library closed"
+        case .ready: break
+        }
+        if library.activeSubjectID != subjectID { return "Active subject changed" }
+        if library.loadedSubjectID != subjectID { return "Subject no longer loaded" }
+        return nil
     }
+
+    private var available: Bool { unavailableReason == nil }
 
     private func topicTitle(_ lesson: TutorSession) -> String? {
         if let topic = lesson.guidedTopic?.title, !topic.isEmpty { return topic }
@@ -34,6 +59,12 @@ struct TutorSessionView: View {
     private var subtitle: String {
         guard let controller else { return "" }
         if controller.isClosing && !controller.lesson.finished && controller.action != .finish { return "Wrapping up…" }
+        if let review = controller.lesson.audioReview, !controller.lesson.finished {
+            if controller.voice.recordingProblem || review.problem { return "Check audio review" }
+            if review.recordingID != nil {
+                return controller.voice.active ? "Recording for review" : "Audio review on"
+            }
+        }
         if controller.diagnostics.warning != nil { return "Check diagnostics" }
         if controller.lesson.finished { return topicTitle(controller.lesson) ?? "" }
         return controller.diagnostics.enabled ? "Diagnostics on" : ""
@@ -44,22 +75,14 @@ struct TutorSessionView: View {
             if let controller {
                 TutorLessonView(model: controller, reviewingEarlierGoal: reviewingEarlierGoal)
             } else if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t open Tutor", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button { retry += 1 } label: {
-                        ActionProgressLabel(title: "Retry", isBusy: loading, busyTitle: "Opening…")
-                    }.disabled(loading)
-                }
+                tutorOpeningFailure("Couldn’t open Tutor", error: error, loading: loading) { retry += 1 }
             } else { ProgressView("Opening Tutor…") }
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: available ? retry : -1) {
-            guard available else { controller?.suspend(); return }
+            if let unavailableReason { controller?.suspend(reason: unavailableReason); return }
             if let controller {
                 controller.appear(startVoice: false)
                 // Removing evidence in an earlier goal changes this recap
@@ -84,7 +107,7 @@ struct TutorSessionView: View {
                 controller = value
                 let beginCall = !reviewingEarlierGoal && startVoice && mayStartVoice && phase == .active
                 if !beginCall { voicePreparation?.cancel() }
-                value.appear(startVoice: beginCall, preparation: beginCall ? voicePreparation : nil)
+                value.appear(startVoice: beginCall, preparation: beginCall && retry == 0 ? voicePreparation : nil)
                 mayStartVoice = false
             } catch is CancellationError { voicePreparation?.cancel() }
             catch {
@@ -115,10 +138,16 @@ private struct TutorLessonView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var panel: TutorPanel?
+    @State private var practiceOptions = false
+    @State private var practiceSession: UUID?
+    @State private var practicePreparation = PracticePreparation()
+    @State private var preparedPractice: UUID?
     @State private var source: EvidencePresentation?
     @State private var confirmReload = false
+    @State private var confirmDiscardCall = false
     @State private var dismissedGap: String?
     @State private var usingKeyboard = false
+    @State private var showsCaptions = true
     @State private var replacement: Transcript?
     @State private var wide = false
     @AccessibilityFocusState private var questionFocused: Bool
@@ -152,10 +181,11 @@ private struct TutorLessonView: View {
     }
     private var showActivityChoices: Bool {
         guard !model.isClosing, model.action != .finish else { return false }
+        if !inCall, model.error != nil, model.offeredGoal?.automatic == true { return true }
         return lesson.detour != nil || (lesson.nextGoal?.automatic != true && (!inCall || lesson.liveGoal?.automatic != true))
     }
     private var showingPanel: Bool {
-        panel != nil || source != nil || confirmReload || model.leaving != nil
+        panel != nil || source != nil || confirmReload || model.leaving != nil || practiceOptions || practiceSession != nil
     }
     // Text mode puts only a trailing Tutor message beside the board.
     // A final student message can still be awaiting a reply.
@@ -180,7 +210,7 @@ private struct TutorLessonView: View {
         return Array(messages[..<first]) + [last]
     }
     private var duplicatePrompt: Bool {
-        guard let message = displayedPrompt, !lesson.finished else { return false }
+        guard let message = displayedPrompt else { return false }
         let instructions = lesson.board.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let spoken = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instructions.isEmpty, spoken.hasSuffix(instructions) else { return false }
@@ -194,6 +224,9 @@ private struct TutorLessonView: View {
                 if lesson.finished {
                     List {
                         status
+                        if lesson.audioReview != nil {
+                            Button("Audio review", systemImage: "waveform") { panel = .audioReview }
+                        }
                         review
                         if !reviewingEarlierGoal { recommendation }
                     }
@@ -203,14 +236,18 @@ private struct TutorLessonView: View {
                             status
                             if inCall {
                                 TutorCallWorkspace(model: model)
-                                if hasBoard { board.id(model.surfaceID) }
+                                if let overview = model.overview {
+                                    TutorTopicOverview(model: model, sheet: overview)
+                                        .id(overview.board.id)
+                                }
+                                if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
                                 if model.editable { practiceOffer }
                             } else {
                                 conversation
                                 activity
                             }
                             if showActivityChoices, let next = model.offeredGoal {
-                                Button { model.advanceGoal() } label: {
+                                Button { model.advanceGoal(next) } label: {
                                     ActionProgressLabel(title: "Continue with \(next.topic)", systemImage: "arrow.right",
                                                         isBusy: model.action == .advanceGoal, busyTitle: "Opening…")
                                         .foregroundStyle(.primary)
@@ -267,19 +304,27 @@ private struct TutorLessonView: View {
             .onChange(of: voice.media.source) { _, value in
                 if value != nil { reader.scrollTo("sessionContent", anchor: .top) }
             }
+            .onChange(of: voice.recoveryHint) { _, hint in
+                if hint != nil, inCall, !model.interacting { reader.scrollTo("sessionContent", anchor: .top) }
+            }
+            .onChange(of: model.questionChoice != nil) { _, resolving in
+                if resolving, inCall, !model.interacting { reader.scrollTo("sessionContent", anchor: .top) }
+            }
             .onChange(of: voice.visibleCheck) { _, check in
                 guard let check, inCall, !lesson.finished, check == lesson.liveRepair else { return }
                 reader.scrollTo(check.version, anchor: .top)
             }
             .onChange(of: lesson.liveQuestion) { _, question in
                 guard question != nil, voice.active, !model.interacting, !model.exerciseHidden,
-                      !model.earlierFeedback, voice.media.source == nil, model.illustration == nil,
+                      !model.earlierFeedback, voice.media.source == nil, model.illustration == nil || model.illustration?.overviewTitle != nil,
                       voice.visibleCheck == nil, !lesson.finished else { return }
                 reader.scrollTo("sessionContent", anchor: .top)
             }
             .onChange(of: model.surfaceID) { _, id in
                 guard inCall, !lesson.finished, !model.exerciseHidden else { return }
-                if let board = model.illustration?.board, board.progression != nil {
+                if let sheet = model.illustration, sheet.overviewTitle != nil {
+                    reader.scrollTo(sheet.board.id, anchor: .top)
+                } else if let board = model.illustration?.board, board.progression != nil {
                     reader.scrollTo(TutorBoardDecision.ScrollTarget(boardID: board.id), anchor: .center)
                 } else {
                     reader.scrollTo(model.illustration == nil ? "sessionContent" : id, anchor: .top)
@@ -291,6 +336,9 @@ private struct TutorLessonView: View {
     var body: some View {
         let revision = DisplayedRevision(sessionID: lesson.id, version: lesson.version)
         VStack(spacing: 0) {
+            if voice.active, !lesson.finished, model.action != .finish {
+                TutorCallHeader(model: model, showsCaptions: showsCaptions, keyboard: usingKeyboard)
+            }
             lessonContent
             if model.editable && model.action != .finish {
                 TutorComposer(model: model, usingKeyboard: $usingKeyboard)
@@ -308,6 +356,21 @@ private struct TutorLessonView: View {
         }
         .sheet(item: $source) { presentation in
             EvidenceView(presentation: presentation).cloudConnectionGate()
+        }
+        .sheet(isPresented: $practiceOptions, onDismiss: {
+            if let preparedPractice { practiceSession = preparedPractice; self.preparedPractice = nil }
+        }) {
+            NavigationStack {
+                PracticeVariantView(preparation: practicePreparation) { format, note in
+                    preparedPractice = try await practicePreparation.create(lesson.practiceTarget, in: library,
+                                                                           format: format, preference: note)
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .cloudConnectionGate()
+        }
+        .navigationDestination(item: $practiceSession) { id in
+            PracticeSessionScreen(sessionID: id)
         }
         .onChange(of: showingPanel) { _, value in
             model.setCovered(value)
@@ -354,6 +417,10 @@ private struct TutorLessonView: View {
             Button("Reload", role: .destructive) { model.reload() }
             Button("Cancel", role: .cancel) {}
         }
+        .confirmationDialog("Discard the unsaved part of this call?", isPresented: $confirmDiscardCall, titleVisibility: .visible) {
+            Button("Discard unsaved conversation", role: .destructive) { model.discardExpiredCall() }
+            Button("Cancel", role: .cancel) {}
+        }
         // Versions start over at each goal, including during one voice call.
         .task(id: revision) {
             guard model.lesson.id == revision.sessionID else { return }
@@ -374,6 +441,10 @@ private struct TutorLessonView: View {
                 if !lesson.finished {
                     Button("Conversation", systemImage: "text.bubble") { panel = .conversation }
                 }
+                if library.supportsPractice, !inCall, !lesson.outdated, lesson.awaitingProblem != true {
+                    Button("Create practice example", systemImage: StudyTool.practice.icon) { practiceOptions = true }
+                        .disabled(model.action != nil || model.retryingAssessments)
+                }
                 if lesson.finished && !lesson.outdated && lesson.awaitingProblem != true {
                     NavigationLink {
                         CloudConceptMapView(subjectID: lesson.subjectID, initialConceptID: lesson.objective.conceptID,
@@ -390,13 +461,16 @@ private struct TutorLessonView: View {
                         model.revealSupport()
                         source = EvidencePresentation(references: message.citations)
                     }
-                    .accessibilityHint("Opening supporting passages counts as help on this problem.")
+                    .accessibilityHint(model.editable ? "Opening supporting passages counts as help on this problem." : "")
                 }
                 if model.editable {
                     Button("Session settings", systemImage: "slider.horizontal.3") { panel = .preferences }
                     if model.diagnostics.canMark {
                         Button("Flag this moment", systemImage: "flag") { model.diagnostics.flagMoment() }
                     }
+                }
+                if lesson.audioReview != nil {
+                    Button("Audio review", systemImage: "waveform") { panel = .audioReview }
                 }
                 Button("Diagnostics", systemImage: "waveform.path.ecg") { panel = .diagnostics }
             } label: {
@@ -420,6 +494,7 @@ private struct TutorLessonView: View {
         @Bindable var library = library
         let boardID = lesson.board.id
         if voice.active {
+            Toggle("Tutor captions", systemImage: "captions.bubble", isOn: $showsCaptions)
             if (usingKeyboard && voice.sharingAnything) || voice.boardIdle {
                 Button("Stop sharing", systemImage: "stop.circle") { voice.stopSharing() }
             }
@@ -442,13 +517,14 @@ private struct TutorLessonView: View {
                     }
                 }
             }
-            if voice.media.source == nil && !voice.media.isLoading {
+            if voice.media.source == nil {
                 Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
                     .accessibilityHint("Send Tutor the visible graph or sketchpad during voice sessions.")
-                if hasBoard && (!voice.sharing || voice.boardIdle) {
+                if hasBoard && model.illustration?.overviewTitle == nil && (!voice.sharing || voice.boardIdle) {
                     Button(voice.boardIdle ? "Resume board video" : "Share board video now", systemImage: "rectangle.on.rectangle") {
                         model.updateBoardSharing(manual: true)
                     }
+                    .disabled(!model.canShareBoard)
                 }
             }
             if !voice.studentCaption.isEmpty {
@@ -488,6 +564,12 @@ private struct TutorLessonView: View {
         if model.error != nil || model.reloading {
             Section {
                 if let error = model.error { InlineErrorMessage(message: error).id("error") }
+                if let transcript = model.expiredConversation {
+                    DisclosureGroup("Unsaved conversation") {
+                        Text(verbatim: transcript).textSelection(.enabled)
+                    }
+                    Button("Discard unsaved conversation", role: .destructive) { confirmDiscardCall = true }
+                }
                 if model.canRetrySave {
                     Button { model.retrySave() } label: {
                         ActionProgressLabel(title: "Retry save", systemImage: "arrow.clockwise",
@@ -615,7 +697,7 @@ private struct TutorLessonView: View {
         return TutorBoardView(board: extra?.board ?? lesson.board.displaying(followUp), work: edits,
                               editable: model.canDraw, sharing: voice.sharingSurface == surface && !voice.boardIdle,
                               onFrame: { model.submitBoardFrame($0, surface: surface) },
-                              showInstructions: extra != nil || lesson.finished || (active && (inCall || !duplicatePrompt)),
+                              showInstructions: extra != nil || (active && (inCall || !duplicatePrompt)),
                               onInteractionChange: model.boardInteraction,
                               onSurfaceVisibility: inCall ? { model.surfaceVisibility(surface, visible: $0) } : nil)
             .frame(maxWidth: .infinity)
@@ -702,9 +784,14 @@ private struct TutorPromptText: View {
 
     static func question(in text: String) -> Range<String.Index>? {
         guard text.last == "?" || text.last == "？" else { return nil }
-        let split = [". ", "! ", "? ", ".” ", "!” ", "?” ", ".\" ", "\n", "。", "！", "？"].compactMap { separator in
-            text.dropLast().range(of: separator, options: .backwards)?.upperBound
-        }.max() ?? text.startIndex
+        let boundaries: [String] = [". ", "! ", "? ", ".” ", "!” ", "?” ", ".\" ", "\n", "。", "！", "？"]
+        let preceding = text.dropLast()
+        var split = text.startIndex
+        for separator in boundaries {
+            if let range = preceding.range(of: separator, options: .backwards) {
+                split = max(split, range.upperBound)
+            }
+        }
         guard text[split...].count <= 200 else { return nil }
         return split..<text.endIndex
     }
@@ -726,17 +813,63 @@ private struct TutorPromptText: View {
     }
 }
 
-private struct TutorCallWorkspace: View {
-    let model: TutorSessionController
-    private var voice: TutorVoice { model.voice }
-    private var lesson: TutorSession { model.lesson }
+// The written task remains authoritative for the board and its visibility
+// receipts. A same-case follow-up keeps the exercise as a reference.
+private struct TutorCallPrompt {
+    let text: String
+    var reference: String?
 
-    // Keep the committed task visible through learner answers. Follow-ups
-    // can change the question without replacing the exercise or its edits.
-    private var taskText: String? {
+    // A projection of the current speech only. This never changes the
+    // exercise, creates a visibility receipt or routes a learner answer.
+    struct Preview {
+        let question: String
+        let lead: String
+        let planned: Bool
+    }
+
+    static func preview(_ model: TutorSessionController) -> Preview? {
+        let lesson = model.lesson, voice = model.voice
+        guard voice.active, voice.natural, let turn = voice.spokenTurn, model.questionChoice == nil,
+              model.editable, !model.earlierFeedback, !model.exerciseHidden,
+              lesson.board.kind == "prompt", model.work.strokes.isEmpty,
+              model.illustration == nil, !voice.sharingAnything, voice.visibleCheck == nil,
+              voice.visualQuestion == nil, lesson.suggestion == nil, lesson.wrapped != true,
+              lesson.liveRepair == nil, lesson.sessionArc?.phase != "closing",
+              lesson.sessionArc?.invitingQuestions != true else { return nil }
+        let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let written = current(model)?.text ?? ""
+        if !written.isEmpty, text.hasSuffix(written) { return nil }
+        if voice.studentSpeakingLast && !text.hasSuffix("?") && !text.hasSuffix("？") { return nil }
+        // Require a sentence boundary and a distinctive verbatim prefix.
+        // Recompute on every revision so a paraphrase drops the prediction.
+        if let goal = lesson.liveGoal, goal.automatic == true, goal.requiresBoard != true,
+           let task = goal.guidedPrompt, !task.isEmpty, task != written {
+            let prefix = task.prefix(while: { !$0.isNewline }).prefix(22)
+            if prefix.count >= 12, let match = text.range(of: String(prefix), options: [.backwards, .caseInsensitive]),
+               task.lowercased().hasPrefix(text[match.lowerBound...].lowercased()) {
+                let lead = text[..<match.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                if lead.last.map({ ".!?:。！？".contains($0) }) ?? true {
+                    return Preview(question: task, lead: lead, planned: true)
+                }
+            }
+        }
+        // Unplanned speech can only display words that actually arrived.
+        let boundary = text.dropLast().lastIndex { ".!?:。！？\n".contains($0) }
+        let start = boundary.map { text.index(after: $0) } ?? text.startIndex
+        let tail = text[start...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard tail.count >= 9, !tail.hasSuffix("."), !written.localizedCaseInsensitiveContains(tail),
+              tail.range(of: #"(?i)^(?:what|which|why|how|where|when|who|would|could|does|do|is|are|can|was|wie|warum|welche|wo|wann|kann|ist)\s+\S+"#,
+                         options: .regularExpression) != nil else { return nil }
+        return Preview(question: tail, lead: text[..<start].trimmingCharacters(in: .whitespacesAndNewlines),
+                       planned: false)
+    }
+
+    static func current(_ model: TutorSessionController) -> Self? {
+        let lesson = model.lesson
         guard model.editable, !model.earlierFeedback, lesson.suggestion == nil,
+              lesson.sessionArc?.phase != "closing", lesson.sessionArc?.invitingQuestions != true,
               lesson.wrapped != true, !model.exerciseHidden, model.illustration?.restored != true,
-              voice.media.source == nil else { return nil }
+              model.voice.media.source == nil else { return nil }
         let supplement = model.illustration?.board
         // A supporting picture never replaces the problem or its givens.
         // A walkthrough owns just its current line.
@@ -744,22 +877,32 @@ private struct TutorCallWorkspace: View {
         if let followUp = lesson.liveQuestion {
             if followUp.sameCase, supplement != nil || lesson.board.kind == "prompt" && model.work.strokes.isEmpty,
                lesson.instructionActive != false, lesson.board.instructions != followUp.text {
-                return lesson.board.instructions + "\n" + followUp.text
+                return Self(text: followUp.text, reference: lesson.board.instructions)
             }
-            return followUp.text
+            return Self(text: followUp.text)
         }
         if lesson.instructionActive != false {
             guard supplement != nil || lesson.board.kind == "prompt" && model.work.strokes.isEmpty else { return nil }
             let task = lesson.board.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-            return task.isEmpty || supplement?.instructions == task || supplement?.title == task ? nil : task
+            return task.isEmpty || supplement?.instructions == task || supplement?.title == task ? nil : Self(text: task)
         }
         guard let text = lesson.current?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         // Keep the setup with the question, including notation and units.
-        return text
+        return Self(text: text)
     }
+}
+
+private struct TutorCallHeader: View {
+    let model: TutorSessionController
+    let showsCaptions: Bool
+    let keyboard: Bool
+    private var voice: TutorVoice { model.voice }
 
     private var status: (title: String, symbol: String) {
         if let source = voice.media.source {
+            if voice.media.isLoading {
+                return source == .camera ? ("Starting camera…", "video") : ("Loading photo…", "photo")
+            }
             return source == .camera ? ("Sharing camera", "video.fill") : ("Sharing photo", "photo.fill")
         }
         if voice.sharing {
@@ -770,18 +913,271 @@ private struct TutorCallWorkspace: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            if voice.active {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
                 ActionProgressLabel(title: status.title, systemImage: status.symbol,
                                     isBusy: model.action == .voice || model.preparingIllustration,
                                     busyTitle: model.preparingIllustration ? "Preparing visual…" : voice.sharingAnything ? status.title : "Thinking…")
                     .controlSize(.small)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
+                if showsCaptions {
+                    TutorSpokenTurn(model: model, keyboard: keyboard)
+                }
+            }
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            Divider()
+        }
+    }
+}
+
+// Caption changes leave the lesson's scroll position, board identity and editable work intact.
+private struct TutorSpokenTurn: View {
+    let model: TutorSessionController
+    let keyboard: Bool
+
+    var body: some View {
+        if let turn = model.voice.spokenTurn {
+            let question = TutorCallPrompt.current(model)?.text
+            let preview = TutorCallPrompt.preview(model)
+            let caption = preview?.lead ?? turn.context(before: question)
+            if !caption.isEmpty {
+                let plain = model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
+                    model.illustration == nil && !model.voice.sharingAnything && model.voice.visibleCheck == nil
+                TutorCaptionText(text: caption, keyboard: keyboard,
+                                 capacity: !plain ? 3 : preview != nil ? 4 : question == nil ? 10 : 6)
+                    .id(turn.id)
+            }
+        }
+    }
+}
+
+private extension TutorLiveTranscript.Caption {
+    // When the written question catches up, keep its spoken lead-in.
+    // Only remove an exact, complete suffix. Never guess at a paraphrase.
+    func context(before question: String?) -> String {
+        guard let question, !question.isEmpty, text.hasSuffix(question) else { return text }
+        let prefix = text.dropLast(question.count)
+        guard prefix.last?.isWhitespace ?? true else { return text }
+        return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+private struct TutorCaptionText: View {
+    let text: String
+    let keyboard: Bool
+    let capacity: Int
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var following = true
+    @State private var arrivals: [Arrival] = []
+    @State private var displayed = Text(verbatim: "")
+
+    private var lines: Int {
+        if verticalSize == .compact && (keyboard || typeSize.isAccessibilitySize) { return 1 }
+        if keyboard || verticalSize == .compact || typeSize.isAccessibilitySize { return 2 }
+        return typeSize > .xxLarge ? min(capacity, 4) : capacity
+    }
+
+    var body: some View {
+        // Grow into unused space. Keep the height stable over shared work.
+        Text(verbatim: text)
+            .lineLimit(min(3, lines)...lines)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .hidden()
+            .overlay {
+                ScrollView {
+                    TimelineView(.animation(paused: arrivals.isEmpty)) { tick in
+                        displayed
+                            .textRenderer(CaptionRenderer(now: tick.date))
+                            .onChange(of: tick.date) { _, now in
+                                if let last = arrivals.last, now.timeIntervalSince(last.date) >= CaptionRenderer.duration {
+                                    settle()
+                                }
+                            }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Tutor")
+                    .accessibilityValue(Text(verbatim: text))
+                    .onChange(of: text, initial: true) { previous, current in
+                        updateCaption(after: previous == current ? "" : previous)
+                    }
+                    .onChange(of: reduceMotion) { settle() }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
+                .defaultScrollAnchor(.top, for: .alignment)
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting {
+                        following = false
+                    } else if phase == .idle {
+                        let geometry = context.geometry
+                        following = geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+                    }
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.primary)
+    }
+
+    private func settle() {
+        arrivals = []
+        displayed = Text(verbatim: text)
+    }
+
+    private func updateCaption(after previous: String) {
+        // Corrections and question handoffs replace the text immediately.
+        guard !reduceMotion, following, text.hasPrefix(previous) else { settle(); return }
+        let now = Date.now
+        arrivals.removeAll { previous.isEmpty || now.timeIntervalSince($0.date) >= CaptionRenderer.duration }
+        arrivals.append(Arrival(date: now, suffix: String(text.dropFirst(previous.count))))
+
+        // Keep only the last fraction of a second split into animated runs.
+        let settled = text.dropLast(arrivals.reduce(0) { $0 + $1.suffix.count })
+        displayed = arrivals.reduce(Text(verbatim: String(settled))) { prefix, arrival in
+            let addition = Text(verbatim: arrival.suffix).customAttribute(arrival)
+            return Text("\(prefix)\(addition)")
+        }
+    }
+
+    private nonisolated struct Arrival: TextAttribute {
+        let date: Date
+        let suffix: String
+    }
+
+    // Animate only the ink. Layout and accessibility get the whole caption
+    // immediately, even when several transcript updates arrive in one fade.
+    private nonisolated struct CaptionRenderer: TextRenderer {
+        static let duration = 0.15
+        let now: Date
+
+        func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+            for line in layout {
+                for run in line {
+                    var layer = context
+                    if let arrival = run[Arrival.self] {
+                        let progress = min(1, max(0, now.timeIntervalSince(arrival.date) / Self.duration))
+                        let remaining = (1 - progress) * (1 - progress)
+                        layer.opacity = 1 - 0.8 * remaining
+                        layer.translateBy(x: 0, y: 2 * remaining)
+                    }
+                    layer.draw(run, options: .disablesSubpixelQuantization)
+                }
+            }
+        }
+    }
+}
+
+// An overview is a read-only supporting table. The original task and any
+// work stay in the lesson. Only a laid-out table can send a display receipt.
+private struct TutorTopicOverview: View {
+    let model: TutorSessionController
+    let sheet: TutorIllustration
+    private var expanded: Binding<Bool> {
+        Binding {
+            model.illustration?.board.id == sheet.board.id
+        } set: { show in
+            guard model.overview?.board.id == sheet.board.id else { return }
+            if show { model.restoreIllustration(sheet.board.id) }
+            else { model.showExercise() }
+        }
+    }
+
+    var body: some View {
+        let surface = model.surfaceID
+        let board = sheet.board
+        DisclosureGroup(isExpanded: expanded) {
+            TutorOverviewTable(board: board)
+                .onScrollVisibilityChange(threshold: 0.1) { shown in
+                    guard model.illustration?.board.id == board.id else { return }
+                    model.surfaceVisibility(surface, visible: shown)
+                }
+        } label: {
+            Text(board.title)
+                .font(.headline)
+                .foregroundStyle(Color.primary)
+                .frame(minHeight: 44)
+        }
+    }
+}
+
+// Both callers verify fitsTopicOverview before presenting a sealed table.
+struct TutorOverviewTable: View {
+    let board: TutorBoard
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
+    @ScaledMetric(relativeTo: .callout) private var nameWidth = 116
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if typeSize >= .xxLarge {
+                ForEach(board.rows.indices, id: \.self) { i in
+                    let row = board.rows[i]
+                    if i > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(row[0]).font(.headline)
+                        Text(row[1])
+                        Text(row[2]).font(.subheadline)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } else {
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        Text(board.columns[0])
+                        Text(board.columns[1])
+                        if width == .regular { Text(board.columns[2]) }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    ForEach(board.rows.indices, id: \.self) { i in
+                        let row = board.rows[i]
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                        GridRow {
+                            Text(row[0]).fontWeight(.medium)
+                                .frame(maxWidth: nameWidth, alignment: .leading)
+                            Text(row[1])
+                            if width == .regular { Text(row[2]) }
+                        }
+                        .accessibilityElement(children: .combine)
+                        if width != .regular {
+                            Text(row[2])
+                                .font(.subheadline)
+                                .gridCellColumns(2)
+                                .accessibilityLabel(board.columns[2] + ", " + row[2])
+                        }
+                    }
+                }
+                .font(.callout)
+            }
+            Text(board.instructions)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+}
+
+private struct TutorCallWorkspace: View {
+    let model: TutorSessionController
+    private var voice: TutorVoice { model.voice }
+    private var lesson: TutorSession { model.lesson }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if voice.active {
                 if let hint = voice.recoveryHint, voice.error == nil, model.error == nil, model.action == nil {
                     Text(hint)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -800,6 +1196,24 @@ private struct TutorCallWorkspace: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let choice = model.questionChoice {
+                    Menu {
+                        Button("Keep this question", systemImage: "arrow.uturn.backward") {
+                            model.chooseQuestion(choice, .current)
+                        }
+                        Button(choice.goal.withinGoal == true ? "Open the next question" : "Move on to \(choice.goal.topic)",
+                               systemImage: "arrow.right") {
+                            model.chooseQuestion(choice, .next)
+                        }
+                        .disabled(model.changed || !model.work.strokes.isEmpty)
+                    } label: {
+                        ActionProgressLabel(title: "Choose question", systemImage: "arrow.triangle.branch",
+                                            isBusy: model.action == .advanceGoal, busyTitle: "Opening…")
+                            .foregroundStyle(Color.primary)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.canChooseQuestion)
+                }
                 if let question = voice.visualQuestion {
                     TutorPromptText(text: question)
                 }
@@ -810,13 +1224,26 @@ private struct TutorCallWorkspace: View {
                         .onScrollVisibilityChange(threshold: 0.5) { visible in
                             if visible, check == model.lesson.liveRepair { voice.checkAppeared(check) }
                         }
-                } else if let taskText {
+                } else if let preview = TutorCallPrompt.preview(model) {
+                    TutorPromptText(text: preview.question)
+                        .onScrollVisibilityChange(threshold: 0.1) { visible in
+                            if visible {
+                                model.diagnostics.record("cue", preview.planned ? "Planned question preview visible." : "Spoken question preview visible.",
+                                                         stream: voice.streamID)
+                            }
+                        }
+                        .id(preview.planned)
+                    if !preview.planned, let original = TutorCallPrompt.current(model)?.text {
+                        DisclosureGroup("Previous question") { TutorBoardText(original) }
+                            .font(.callout)
+                    }
+                } else if let prompt = TutorCallPrompt.current(model) {
                     let surface = model.surfaceID
                     let followUp = lesson.liveQuestion
-                    TutorPromptText(text: taskText)
+                    TutorPromptText(text: prompt.text)
                         .onScrollVisibilityChange(threshold: 0.1) { shown in
                             if shown, let followUp, model.lesson.liveQuestion == followUp, surface == model.surfaceID {
-                                model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(taskText)",
+                                model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(prompt.text)",
                                                          stream: voice.streamID)
                             }
                             if model.illustration == nil, model.lesson.liveQuestion == followUp,
@@ -825,6 +1252,19 @@ private struct TutorCallWorkspace: View {
                             }
                         }
                         .id("\(surface)-\(followUp?.version ?? 0)")
+                    if let reference = prompt.reference, !reference.isEmpty {
+                        DisclosureGroup {
+                            TutorBoardText(reference)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } label: {
+                            Text("Original exercise")
+                                .foregroundStyle(Color.primary)
+                                .frame(minHeight: 44)
+                        }
+                        .font(.callout)
+                        .id(lesson.board.id)
+                    }
                 }
             }
         }

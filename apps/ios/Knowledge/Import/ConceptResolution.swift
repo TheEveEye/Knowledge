@@ -1,5 +1,3 @@
-import Foundation
-
 nonisolated enum ConceptResolutionBasis: String, Sendable {
     case sourceContext, generalKnowledge
 

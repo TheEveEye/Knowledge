@@ -100,7 +100,7 @@ nonisolated enum TutorSpeechRouting {
         let invitation = #"(?:(?:would you like|do you want|want) me to|shall i|should i|can i|could i)"#
         let show = #"(?:draw|sketch|make|create|build|put up|show|open|bring up|display|generate|give)(?: you)?"#
         let subject = #"(?:(?:this|that|it|these|those|them) (?:as|on|in|with) )?"#
-        let visual = #"(?:graph|diagram|table|chart|sketch|drawing|canvas|board|timeline|number line|scatter plot|workspace|interactive (?:activity|model)|builder|sorting task|movable pieces|draggable pieces)"#
+        let visual = #"(?:graph|diagram|table|chart|sketch|drawing|canvas|board|timeline|number line|scatter plot|workspace|passage|slider|stepper|interactive (?:activity|model|comparison|exercise)|builder|sorting task|movable pieces|draggable pieces)"#
         let object = #"(?:a |an |one |the )(?:(?:small|simple|quick|interactive|blank|labelled|labeled|bar|line|comparison|visual) ){0,3}"# + visual
         let prefix = #"^(?:(?:now|so|okay) )?(?:"# + invitation + " " + show + " " + subject +
             #"|(?:would you like|do you want|want) to see )"#
@@ -169,9 +169,13 @@ nonisolated enum TutorSpeechRouting {
                        #"(?: (?:please|bitte|to (?:think|finish|work|try)(?: (?:it|this|that|it out|on this))?))*$"#)
     }
 
-    static func revisesClaim(_ words: String) -> Bool {
-        matches(phrase(String(words.suffix(180))),
-                #"\b(?:i (?:meant|mean|take that back|was wrong)|no (?:wait|actually|that's wrong)|let me (?:correct|change) that|ich meinte|ich korrigiere)\b"#)
+    static func revisesClaim(_ words: String, version: TutorVoiceVersion? = nil) -> Bool {
+        let text = phrase(String(words.suffix(180)))
+        // An unfinished restart needs room. Once the learner has continued,
+        // "I mean" alone says nothing about whether they withdrew a claim.
+        let restart = version?.uses022Teaching == true ? #"\bi mean\b[\p{P}\s]*$"# : #"\bi mean\b"#
+        return matches(text, restart) ||
+            matches(text, #"\b(?:i (?:meant|take that back|was wrong)|no (?:wait|actually|that's wrong)|let me (?:correct|change) that|ich meinte|ich korrigiere)\b"#)
     }
 
     static func adjustment(_ words: String) -> Adjustment? {
@@ -194,6 +198,9 @@ nonisolated enum TutorSpeechRouting {
         let statement = text.replacingOccurrences(of: #"^(?:(?:well|so|um|uh|oh|actually|okay|ähm|also) )+"#,
                                                   with: "", options: .regularExpression)
         if matches(statement, #"\b(?:we|i) (?:haven't|have not|hadn't|had not|never|have never|didn't|did not) (?:really |even |ever |yet )*(?:worked on|covered|learned|learnt|done|studied|seen|gone over|been taught|talked about|heard of) (?:that|this|it|these|those)(?: one| topic| term| concept)?(?: before| yet| in class| at all| so far)*$|\bdas haben wir (?:noch )?nicht (?:gemacht|gelernt|behandelt)$"#) {
+            return .unfamiliar
+        }
+        if matches(statement, #"\b(?:learn|teach|explain|start|go over)(?: \w+){0,5} from (?:scratch|the beginning|the basics)$"#) {
             return .unfamiliar
         }
         if matches(statement, #"^(?:(?:i(?:'m| am) )?(?:(?:really|quite|entirely) )?not sure|(?:i )?(?:don't know|do not know|have no idea|can't remember)|no idea|i(?:'ve| have) never heard of (?:this|that|it)(?: before)?|(?:this|that) is new to me|ich bin (?:mir )?nicht sicher|ich weiß (?:es )?nicht|keine ahnung|das kenne ich nicht|no lo sé|je ne sais pas|non lo so|não sei)$"#) {
@@ -418,7 +425,7 @@ nonisolated enum TutorSpeechRouting {
 
     /// Allow a silent option for Live. This neither switches tasks nor
     /// assesses an answer. Don't release it on the first token of a request.
-    static func canOfferNextTask(_ text: String, complete: Bool) -> Bool {
+    static func canOfferNextTask(_ text: String, complete: Bool, requireAttempt: Bool = false) -> Bool {
         let caption = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = caption.last, !"?？؟…,:;—–".contains(last), !caption.hasSuffix(".."),
               complete || ".!。！".contains(last) else { return false }
@@ -434,8 +441,19 @@ nonisolated enum TutorSpeechRouting {
               !requestsNextLine(value, tutor: false) else { return false }
         if let signal = adjustment(value), signal != .distinction && signal != .example { return false }
         var words = value.trimmingCharacters(in: CharacterSet(charactersIn: ".!。！？?… "))
+        if requireAttempt {
+            // A greeting can otherwise hide a request from the checks below.
+            words = words.replacingOccurrences(of: #"^(?:(?:hey|hi|hello|hallo|sorry)[\s.!…—–-]+)+"#,
+                                               with: "", options: .regularExpression)
+        }
+        words = words
             .replacingOccurrences(of: #"^(?:(?:well|right|so|oh|um|uh|yeah|okay|ok|actually|maybe|like|also|ähm|ja) )+"#,
                                   with: "", options: .regularExpression)
+        if requireAttempt {
+            let request = #"^(?:teach me|walk me through|(?:i (?:need|want|would like)|i'd like) (?:help|to learn|you to)|(?:what|where|why|how)'s)\b"#
+            guard !words.isEmpty, !matches(words, request),
+                  !matches(words, #"(?:\p{L}-| (?:my|our|your|is|are|was|were|if))$"#) else { return false }
+        }
         // A learner can think aloud and then give an answer in the same
         // caption. Only the new statement can release the silent option.
         if matches(words, #"^(?:how (?:can|could|would) i (?:tell|know)|what (?:exactly )?(?:do you mean|are you asking)|(?:that|this|your|the) question (?:makes no sense|doesn't make (?:any )?sense))\b"#) {
@@ -473,6 +491,10 @@ nonisolated enum TutorSpeechRouting {
         return matches(last, #"^(?:is (?:that|this|it|my (?:work|answer|model)) (?:good|correct|right|okay|ok|enough)|does (?:that|this|it) (?:work|look (?:good|right|correct))|ist (?:das|es) (?:so )?(?:richtig|gut)|stimmt das)(?: now| so)?$"#)
     }
 
+    static func isMuteCommand(_ reply: String) -> Bool {
+        matches(reply, #"^(?:(?:please|can you|could you|bitte) )?(?:mute me|(?:mute|turn off) (?:my |the )?(?:mic|microphone)|mikrofon stummschalten)(?: please| bitte)?$"#)
+    }
+
     static func isConversationControl(_ text: String) -> Bool {
         if sessionControl(text) != nil || asksForTime(text) { return true }
         guard text.utf16.count <= 140 else { return false }
@@ -482,11 +504,11 @@ nonisolated enum TutorSpeechRouting {
             "got it", "i get it", "makes sense", "that makes sense", "alles klar", "danke",
             "verstanden", "hey", "hi", "hello", "hallo", "um", "uh", "hmm", "mhm"].contains(reply) { return true }
         let stop = #"stop (?:voice|voice mode|listening|sharing|sharing (?:the |my )?(?:board|photo|camera)|video|the camera)"#
-        let call = #"end (?:voice|voice mode|the call)|hang up|disconnect voice|turn off (?:video|(?:my |the )?(?:camera|microphone))"#
-        let mute = #"mute (?:me|(?:my |the )?(?:mic|microphone))|flag this moment|mark this moment for diagnostics"#
-        let german = "markiere diese stelle|sprachmodus beenden|leg auf|freigabe beenden|kamera aus|mikrofon stummschalten"
-        let commands = [stop, call, mute, german].joined(separator: "|")
-        return matches(reply, #"^(?:(?:please|can you|could you|bitte) )?(?:"# + commands + #")(?: please| bitte)?$"#)
+        let call = #"end (?:voice|voice mode|the call)|hang up|disconnect voice|turn off (?:video|(?:my |the )?camera)"#
+        let flag = "flag this moment|mark this moment for diagnostics"
+        let german = "markiere diese stelle|sprachmodus beenden|leg auf|freigabe beenden|kamera aus"
+        let commands = [stop, call, flag, german].joined(separator: "|")
+        return isMuteCommand(reply) || matches(reply, #"^(?:(?:please|can you|could you|bitte) )?(?:"# + commands + #")(?: please| bitte)?$"#)
     }
 
     private static func respondsToPractice(_ reply: String) -> Bool {
@@ -508,7 +530,7 @@ nonisolated enum TutorSpeechRouting {
     /// Only considered when Live has requested delegation. A word like
     /// “graph” or “study” in the learner's explanation is never enough.
     static func needsTool(_ text: String, awaitingProblem: Bool, practiceOffered: Bool, inDetour: Bool,
-                          hasPaper: Bool = false) -> Bool {
+                          hasPaper: Bool = false, topicOverviews: Bool = false) -> Bool {
         let reply = phrase(text).trimmingCharacters(in: CharacterSet(charactersIn: ".!?。！？"))
         guard !reply.isEmpty else { return false }
         if practiceOffered && !inDetour && !text.contains(where: { "?？".contains($0) }) && respondsToPractice(reply) { return true }
@@ -517,7 +539,7 @@ nonisolated enum TutorSpeechRouting {
         if awaitingProblem { return !skipsGoal(text) }
         // Keep punctuation until after identifying the requested action.
         // A separate clause may ask for a visual after a clarification.
-        if workspaceAction(text, tutor: false, hasPaper: hasPaper) != nil { return true }
+        if workspaceAction(text, tutor: false, hasPaper: hasPaper, topicOverviews: topicOverviews) != nil { return true }
         if hasPaper, discussingSketch(text) { return false }
         guard !matches(reply, #"\b(?:don't|do not|never mind|nevermind|cancel that|forget it|doch nicht|vergiss es)\b"#) else { return false }
         let intro = #"^(?:(?:please|hey|well|yes|sure|okay|ok) )?"#
@@ -563,7 +585,7 @@ nonisolated enum TutorSpeechRouting {
     }
 
     private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|visually|in writing)\b"#
-    private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
+    private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
 
     /// An early journal flush only. Keep the entire caption for routing so
     /// a later cancellation or a quote can still invalidate the request.
@@ -590,10 +612,36 @@ nonisolated enum TutorSpeechRouting {
         return workspaceAction(text, tutor: false) == .illustrate
     }
 
-    // Both the tutor's intention and the learner's direct request are
-    // meaningful. A mention, a quotation or an invitation alone isn't.
-    // Evaluate the final request even if it follows a different question.
-    static func workspaceAction(_ words: String, tutor: Bool, hasPaper: Bool = false) -> WorkspaceAction? {
+    private static let spokenOverview = #"\b(?:(?:(?:just|only) )?out loud|(?:just |only )?(?:verbally|orally)|in words only|(?:no|without|not)(?: a| the| on| on the)? (?:table|visual|screen|display)|just say|(?:we|i)(?:'ve| have)? (?:already |just )?(?:done|covered|learned|discussed|missed|did wrong|got wrong)|(?:let me|i want to) try (?:it )?first|my (?:progress|performance|results|mistakes|scores|feedback|grades|abilities|options)|the feedback)\b"#
+
+    // A named list or overview is an explicit request to keep a reference
+    // in view. Narrating an example, imagining a sound or quoting a request
+    // must not change the workspace.
+    static func requestsOverview(_ words: String) -> Bool {
+        guard words.utf16.count <= 420 else { return false }
+        let text = phrase(words)
+        guard !matches(text, spokenOverview),
+              !matches(text, #"["“”«»]|\b(?:don't|do not|not|never mind|nevermind|actually no|forget it|cancel|interactive|editable|sortable|draggable)\b"#)
+        else { return false }
+        let lead = #"^(?:(?:ok|okay|well|so|yes|please|now|first|just|actually|hey|um|uh|wait) ){0,5}(?:(?:can|could|would|will) you )?(?:(?:please|just|also|like|maybe|um|uh) ){0,4}"#
+        let ask = #"(?:(?:give|show|make|write|display|put(?: up)?|bring up) (?:me |us )?|(?:compare|summari[sz]e) |(?:can|could) (?:i|we) (?:please |just )?(?:see|get|have) |i'd like (?:to see )?|i (?:need|want) )(?:like |just )?"#
+        // Keep named and numbered requests aligned with tutor-overview.ts.
+        // Allow a short qualifier after a count, never an arbitrary clause.
+        let qualifier = #"(?:(?:all(?: of)?|the|these|those|different|main|other) ){0,4}(?:[\p{L}-]{2,36}'s )?"#
+        let numbered = #"(?:\d+|two|three|four|five|six) (?:(?!(?:and|or|to|of|for|my|our|your|more|other) )[\p{L}-]{2,36}(?:'s)? ){0,2}"#
+        let kinds = qualifier + "(?:" + numbered + #")?(?:stages|phases|types|kinds|terms|concepts|theories|categories|differences|ideas)\b"#
+        let examples = #"(?:(?:one |concrete |short |an? )?examples? (?:of|for) (?:each of )?)(?:each (?:stage|phase|type|kind|term|concept|theory|category|idea)\b|"# + kinds + ")"
+        let members = "(?:" + kinds + "|" + examples + ")"
+        let list = #"list (?:out )?"# + members
+        let table = #"(?:list of |table (?:of |with |about |comparing |listing |that compares |(?:showing|that shows|where (?:i|we) can see) (?:what )?))"#
+        let reference = #"(?:(?:an?|the) (?:(?:quick|brief|small|short|simple|visual|little) )?)?(?:overview\b|comparison table\b|"# + table + members + ")"
+        let inTable = kinds + #" (?:side by side )?in a (?:small |comparison )?table\b"#
+        return matches(text, lead + "(?:" + list + "|" + ask + "(?:" + reference + "|" + inTable + "))")
+    }
+
+    // Evaluate a workspace request even if it follows a different question.
+    static func workspaceAction(_ words: String, tutor: Bool, hasPaper: Bool = false,
+                                topicOverviews: Bool = false) -> WorkspaceAction? {
         // A missing prefix in a truncated caption must not make a quoted
         // command look like a standalone imperative.
         // Keep clause boundaries here. The general speech normalizer
@@ -605,10 +653,18 @@ nonisolated enum TutorSpeechRouting {
         if spoken.contains("next "), requestsNextLine(words, tutor: tutor) { return nil }
         guard !text.isEmpty, !text.contains(where: { "“”\"„«»".contains($0) }),
               !matches(spoken, #"(?:^|[\s:])'(?!cause\b)\p{L}|\b(?:if i (?:say|ask)|(?:said|asked|says|reads?)[: ]+)(?:\s*)(?:can|could|would|will) you\b"#),
-              !matches(spoken, #"\b(?:never mind|nevermind|cancel that|forget it|actually (?:no|don't)|(?:don'?t|do not|never|not|not to)(?: want (?:you )?to)? (?:please |just |actually |like )*(?:draw|show|change|plot|clear|hide|display|make|create|move|shift|graph|give|bring|highlight|sketch|put|write|open|add|reveal|build|generate|visuali[sz]e)|without (?:a |the )?(?:graph|diagram)|doch nicht|vergiss es|nicht (?:zeigen|zeichnen))\b"#)
+              !matches(spoken, #"\b(?:never mind|nevermind|cancel that|forget it|actually (?:no|don't)|(?:don'?t|do not|never|not|not to)(?: want (?:you )?to)? (?:please |just |actually |like )*(?:draw|show|change|plot|clear|hide|display|make|create|move|shift|graph|give|bring|highlight|sketch|put|write|open|restore|reopen|go back|return to|pull|add|reveal|build|generate|visuali[sz]e)|without (?:a |the )?(?:graph|diagram)|doch nicht|vergiss es|nicht (?:zeigen|zeichnen))\b"#)
         else { return nil }
         if tutor && (announcesWorkspace(words) || matches(text, #"\b(?:do you want|would you like|shall i|should i|i could|if you want)\b"#)) { return nil }
-        let previous = #"(?:graph|plot|board|chart|diagram|sketch|drawing|visual|illustration|equation|table|screen|workspace|activity|builder|one)"#
+        let reference = !tutor && topicOverviews && matches(spoken, #"\b(?:overview|list|table)\b"#)
+        if reference {
+            if matches(spoken, spokenOverview) { return nil }
+            if matches(spoken, #"^(?:(?:please|now|hey) )*(?:can|could) (?:i|we) (?:please )?(?:see|have|get) (?:that|the|this) (?:list|overview|table) (?:back|again)\b"#) {
+                return .restore
+            }
+        }
+        let previous = #"(?:graph|plot|board|chart|diagram|sketch|drawing|visual|illustration|equation|table|screen|workspace|activity|builder|one"# +
+            (reference ? "|overview|list)" : ")")
         if matches(spoken, #"(?:^|[.!?]\s*)(?:(?:now|okay|please|can you|can we|let's|let me|we'll|i'll) )*(?:show|reopen|return to|go back to|bring back|back to) (?:me )?(?:the |our )?(?:current|main) (?:exercise|task|problem|board|graph|question)\b"#) {
             return .exercise
         }
@@ -633,17 +689,22 @@ nonisolated enum TutorSpeechRouting {
         if !tutor, matches(text, #"\b(?:(?:can|could) i|let me|i want to) (?:try |just )?(?:balance (?:this|that|the) (?:reaction|equation)|(?:edit|change|adjust) (?:these|the) coefficients)(?: myself| here| on (?:the )?board)?[.!?]*$"#) {
             return .illustrate
         }
-        let object = #"(?:(?:a|an|the|this|that|our|previous|last|old|original|earlier|main|current) )*(?:graph|diagram|board|exercise|example|visual|illustration|plot|canvas|sketch|drawing|workspace|activity|builder)"#
+        let object = #"(?:(?:a|an|the|this|that|our|previous|last|old|original|earlier|main|current) )*(?:graph|diagram|board|exercise|example|visual|illustration|plot|canvas|sketch|drawing|workspace|activity|builder"# +
+            (reference ? "|overview|list|table)" : ")")
         if matches(text, lead + #"(?:go back to|bring back|return to|restore|reopen|show (?:me )?(?:the )?(?:previous|last|original|earlier)) "# + object + #"(?: again| please)?[.!?]*$"#) {
             return .restore
         }
         if matches(text, lead + #"(?:clear|dismiss|hide|remove|close|put away) "# + object + #"(?: now| please)?[.!?]*$"#) {
             return .clear
         }
+        if !tutor, matches(spoken, #"^(?:please )?(?:let me|can i|could i|i'd like to) (?:just )?(?:select|tap|pick|choose|highlight) (?:a |an |the )?(?:excerpt|phrase|row|data point|bar)(?: here| on (?:the |this )?(?:graph|chart|table|passage)| myself| please)?[.!?]*$"#) {
+            return .illustrate
+        }
+        if reference, requestsOverview(words) { return .illustrate }
         // A request for controls may describe the intended gesture
         // without ever naming a picture. Require an explicit request
         // or offer to create them. Leave narration of edits alone.
-        let controls = #"(?:\b(?:draggable|movable|moveable|drag[- ]and[- ]drop|interactive|editable|writable)\b|\b(?:a way to|(?:where|so|that|which|something|pieces|items|board|canvas) (?:i|we|you) can) (?:move|drag|link|connect|arrange|rearrange|sort|group|reorder|edit|draw|write)\b)"#
+        let controls = #"(?:\b(?:draggable|movable|moveable|drag[- ]and[- ]drop|interactive|editable|writable|sliders?|steppers?|selectable (?:phrases?|excerpts?|rows?))\b|\b(?:a way to|(?:where|so|that|which|something|pieces|items|board|canvas) (?:i|we|you) can) (?:move|drag|link|connect|arrange|rearrange|sort|group|reorder|edit|draw|write|select (?:a |an |the )?(?:row|excerpt|phrase|point)|tap (?:a |the )?(?:row|bar|point))\b)"#
         let create = tutor
             ? lead + #"(?:give|make|build|create|set up|prepare|show|open|put up) "#
             : #"(?:^|[.!?;]\s*| )(?:(?:can|could|would|will) you (?:please |just |like |also )*(?:give|make|build|create|set up|prepare|show|open|put up)|(?:can|could) (?:i|we) (?:get|have|use|try)|please (?:give|make|create|set up)) "#
@@ -661,7 +722,15 @@ nonisolated enum TutorSpeechRouting {
             return .illustrate
         }
         let action = #"(?:show|make|create|generate|bring up|open|put|write|add|shift|adjust|update|hide|reveal|build|display|label|overlay|superimpose|mark)\b"#
-        let draw = #"(?:draw|sketch|plot|visuali[sz]e|graph|highlight|annotate) (?!theory\b|device\b|conclusions?\b|shows?\b|means?\b|represents?\b|of\b|is\b|has\b)"#
+        // "I can also, like, visualize the sound" describes the learner's
+        // thinking. A comma or "also" alone is no request for a diagram.
+        let visualize = #"visuali[sz]e \S"#
+        let request = #"(?:^|[.!?。！？]\s*)(?:(?:well|ok|okay|so|please|now|just) )*"#
+        let directed = #"\b(?:(?:can|could|would|will) (?:you|we)|help me|let's|i want you to) (?:please |also |just |quickly )*"#
+        if tutor ? matches(text, lead + visualize) : matches(spoken, "(?:" + request + "|" + directed + ")" + visualize) {
+            return .illustrate
+        }
+        let draw = #"(?:draw|sketch|plot|graph|highlight|annotate) (?!theory\b|device\b|conclusions?\b|shows?\b|means?\b|represents?\b|of\b|is\b|has\b)"#
         if matches(text, lead + draw) || matches(text, lead + action + #"[^.!?。！？]{0,160}"# + graphic) { return .illustrate }
         if matches(text, lead + #"(?:(?:move|shift|translate) (?:it|this|that) (?:up|down|left|right)|(?:point to|mark) (?:the )?(?:point|row|item|step) [\p{L}\d_]{1,8})\b"#) {
             return .illustrate

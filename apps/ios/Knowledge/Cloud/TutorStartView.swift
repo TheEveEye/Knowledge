@@ -8,7 +8,6 @@ struct TutorStartView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searching = false
     @State private var search = ""
-    @State private var browseHeight: CGFloat?
     @State private var recommendationTap = 0
     @State private var draft: TutorStartDraft
     @State private var initializedTeaching = false
@@ -27,9 +26,13 @@ struct TutorStartView: View {
     }
 
     init(subjectID: UUID, gap: TutorStartCatalog.Gap, sourceIDs: [UUID]) {
+        self.init(subjectID: subjectID, gapID: gap.id, sourceIDs: sourceIDs)
+    }
+
+    init(subjectID: UUID, gapID: TutorStartCatalog.Gap.ID, sourceIDs: [UUID]) {
         self.subjectID = subjectID
-        self.draft = TutorStartDraft(focus: .init(), objectiveID: gap.objectiveID, mode: .gaps,
-                                     gapID: gap.id, sourceIDs: Set(sourceIDs))
+        self.draft = TutorStartDraft(focus: .init(), objectiveID: gapID.objectiveID, mode: .gaps,
+                                     gapID: gapID, sourceIDs: Set(sourceIDs))
     }
 
     /// A guided review can point back to an earlier exercise. Keep the
@@ -64,9 +67,6 @@ struct TutorStartView: View {
     }
     private var currentChoices: TutorStartController.SubjectChoices? { launch.recommendations(for: request) }
     private var catalog: TutorStartCatalog? { launch.catalog(for: request) }
-    private var action: Action? { launch.action }
-    private var catalogError: String? { launch.catalogError }
-    private var actionError: (kind: Action, message: String)? { launch.actionError }
 
     private func submit(_ kind: Action) {
         launch.submit(kind, in: library, subjectID: subjectID, start: startDraft,
@@ -102,16 +102,6 @@ struct TutorStartView: View {
     var body: some View {
         let key = request
         VStack(spacing: 0) {
-            browseHeader
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if !filtering, height > 0 { browseHeight = height }
-                }
-                .frame(height: filtering ? browseHeight : nil, alignment: .bottom)
-                .frame(height: filtering ? 0 : nil, alignment: .bottom)
-                .clipped()
-                .opacity(filtering ? 0 : 1)
-                .allowsHitTesting(!filtering)
-                .accessibilityHidden(filtering)
             if draft.mode == .topic {
                 topics
             } else {
@@ -134,13 +124,23 @@ struct TutorStartView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: filtering)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if !filtering {
+                Group {
+                    if typeSize.isAccessibilitySize { modes.pickerStyle(.menu) }
+                    else { modes.pickerStyle(.segmented) }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: filtering)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !searching { launchBar }
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
-        .disabled(action != nil || !available)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .disabled(launch.action != nil || !available)
         .navigationTitle("Tutor")
         .navigationSubtitle(draft.mode == .topic ? focusTitle ?? library.activeSubject?.name ?? "" : library.activeSubject?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -152,12 +152,12 @@ struct TutorStartView: View {
                     } label: {
                         Label("Recent sessions", systemImage: "clock.arrow.circlepath")
                     }
-                    .disabled(action != nil || !available)
+                    .disabled(launch.action != nil || !available)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Session options", systemImage: "slider.horizontal.3") { sheet = .options }
-                    .disabled(action != nil || !available)
+                    .disabled(launch.action != nil || !available)
             }
         }
         .sheet(item: $sheet) { page in sheetContent(page) }
@@ -188,23 +188,6 @@ struct TutorStartView: View {
         .onDisappear { launch.cancel() }
     }
 
-    // The picker and suggestions leave together. The same native search
-    // field stays focused while it travels into the space they occupied.
-    private var browseHeader: some View {
-        VStack(spacing: 0) {
-            Group {
-                if typeSize.isAccessibilitySize { modes.pickerStyle(.menu) }
-                else { modes.pickerStyle(.segmented) }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            if draft.mode == .topic {
-                recommendations
-                    .padding(.bottom, 10)
-            }
-        }
-    }
-
     private var modes: some View {
         Picker("Session type", selection: $draft.mode) {
             Text("Topic").tag(TutorStartDraft.Mode.topic)
@@ -233,46 +216,53 @@ struct TutorStartView: View {
     }
 
     private var topics: some View {
-        VStack(spacing: 0) {
-            TutorStartSearchBar(text: $search, editing: $searching)
-                .padding(.horizontal, 8)
-                .background(Color(uiColor: .systemGroupedBackground))
-            if !searching, let catalog, !canStart(catalog), catalogError == nil {
-                lessonAvailability(catalog)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-            }
-            ScrollViewReader { proxy in
-                List {
-                    if let catalogError, sheet == nil {
-                        catalogFailure(catalogError)
+        ScrollViewReader { proxy in
+            List {
+                Section {
+                    VStack(spacing: 0) {
+                        if !filtering {
+                            recommendations.padding(.bottom, 10)
+                        }
+                        TutorStartSearchBar(text: $search, editing: $searching)
+                            .padding(.horizontal, 8)
+                        if !searching, let catalog, !startDraft.canStart(catalog), launch.catalogError == nil {
+                            lessonAvailability(catalog)
+                                .padding(.horizontal)
+                                .padding(.bottom, 8)
+                        }
                     }
-                    TutorStartFocusRows(index: library.conceptIndex, focus: startDraft.focus, search: search,
-                                        recommendationTap: recommendationTap, scrollToConcept: {
-                        proxy.scrollTo($0, anchor: .center)
-                    }) {
-                        selectTopic($0)
-                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .contentMargins(.top, 0, for: .scrollContent)
-                .scrollContentBackground(.hidden)
-                .scrollDismissesKeyboard(.immediately)
-                .frame(minHeight: 88)
+                .listSectionMargins(.all, 0)
+                if let catalogError = launch.catalogError, sheet == nil {
+                    catalogFailure(catalogError)
+                }
+                TutorStartFocusRows(index: library.conceptIndex, focus: startDraft.focus, search: search,
+                                    recommendationTap: recommendationTap, scrollToConcept: {
+                    proxy.scrollTo($0, anchor: .center)
+                }) {
+                    selectTopic($0)
+                }
             }
+            .contentMargins(.top, 0, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
         }
     }
 
     @ViewBuilder private var recommendations: some View {
         if let currentChoices, !currentChoices.items.isEmpty {
             TutorStartRecommendations(choices: currentChoices.items, selected: draft.focus.conceptID,
-                                      active: !filtering && sheet == nil && action == nil && launch.destination == nil) { item in
+                                      active: !filtering && sheet == nil && launch.action == nil && launch.destination == nil) { item in
                 selectTopic(.init(conceptID: item.id), objectiveID: item.objectiveID)
             }
         }
     }
 
     private func selectTopic(_ focus: TutorStartDraft.Focus, objectiveID: String? = nil) {
-        guard available, action == nil, sheet == nil, launch.destination == nil else { return }
+        guard available, launch.action == nil, sheet == nil, launch.destination == nil else { return }
         searching = false
         draft.chooseFocus(focus)
         draft.objectiveID = objectiveID
@@ -288,12 +278,6 @@ struct TutorStartView: View {
         .disabled(launch.loading)
     }
 
-    private func canStart(_ catalog: TutorStartCatalog) -> Bool {
-        if draft.mode == .gaps { return draft.gap(in: catalog) != nil }
-        guard let id = startDraft.filter.objectiveID else { return !catalog.objectives.isEmpty }
-        return catalog.objectives.contains { $0.id == id }
-    }
-
     @ViewBuilder private var sessionSetup: some View {
         if draft.restricted {
             let count = draft.sourceIDs.count
@@ -301,7 +285,7 @@ struct TutorStartView: View {
                 sheet = .options
             }
         }
-        if let catalogError {
+        if let catalogError = launch.catalogError {
             catalogFailure(catalogError)
         } else if let catalog {
             newSession(catalog)
@@ -311,19 +295,19 @@ struct TutorStartView: View {
         if draft.mode == .gaps {
             Button("Change topic") { sheet = .focus }
         }
-        if let actionError, actionError.kind != .prepare { InlineErrorMessage(message: actionError.message) }
+        if let error = launch.actionError, error.kind != .prepare { InlineErrorMessage(message: error.message) }
     }
 
     // Older imports may have no prepared lesson for a manually chosen topic.
     // Keep generation and its funding choice in Session options.
     @ViewBuilder private func lessonAvailability(_ catalog: TutorStartCatalog) -> some View {
-        if draft.restricted {
+        if !catalog.objectives.isEmpty {
+            Button("Choose an available goal") { sheet = .options }
+        } else if draft.restricted {
             Text("No lesson matches these sources.").foregroundStyle(.secondary)
             Button("Change sources") { sheet = .options }
         } else if catalog.missingSources == true {
             Text("Import a source or wait for the current import to finish.").foregroundStyle(.secondary)
-        } else if !catalog.objectives.isEmpty {
-            Button("Choose an available goal") { sheet = .options }
         } else if !catalog.pendingConceptIDs.isEmpty {
             let jobID = launch.job(for: startDraft.filter)
             let preparing = jobID != nil && library.jobs.contains {
@@ -380,12 +364,12 @@ struct TutorStartView: View {
 
     @ViewBuilder private var launchBar: some View {
         VStack(spacing: 8) {
-            if draft.mode == .topic, let actionError, actionError.kind != .prepare {
+            if draft.mode == .topic, let actionError = launch.actionError, actionError.kind != .prepare {
                 InlineErrorMessage(message: actionError.message)
             }
-            if let catalog, catalogError == nil, canStart(catalog) {
+            if let catalog, launch.catalogError == nil, startDraft.canStart(catalog) {
                 startButtons
-            } else if draft.mode == .topic, catalog == nil, catalogError == nil {
+            } else if draft.mode == .topic, catalog == nil, launch.catalogError == nil {
                 ActionProgressLabel(title: "Loading lesson…", isBusy: true)
                     .frame(minHeight: 52)
             }
@@ -405,40 +389,50 @@ struct TutorStartView: View {
             HStack(spacing: 12) {
                 primaryStart(voiceAvailable ? .voice : .text)
                 if voiceAvailable {
-                    Button { submit(.text) } label: {
-                        Image(systemName: "keyboard")
-                            .font(.title3)
-                            .foregroundStyle(Color.primary)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .opacity(action == .text ? 0 : 1)
-                            .overlay {
-                                if action == .text { ProgressView().controlSize(.small) }
-                            }
+                    if draft.mode == .topic, !library.conceptIndex.hierarchy.roots.isEmpty {
+                        alternateStart(.randomVoice, symbol: "shuffle", label: launch.audioReview
+                                       ? "Record voice with a random topic" : "Start voice with a random topic")
+                            .accessibilityValue(library.activeSubject?.name ?? "")
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel(action == .text ? "Starting text session" : "Start with text")
-                    .accessibilityValue(launchFocus)
+                    alternateStart(.text, symbol: "keyboard", label: "Start with text")
+                        .accessibilityValue(launchFocus)
                 }
             }
             .controlSize(.large)
         }
     }
 
+    private func alternateStart(_ kind: Action, symbol: String, label: String) -> some View {
+        Button { submit(kind) } label: {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(Color.primary)
+                .frame(minWidth: 26, minHeight: 26)
+                .opacity(launch.action == kind ? 0 : 1)
+                .overlay {
+                    if launch.action == kind { ProgressView().controlSize(.small) }
+                }
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(launch.action == kind ? "Starting Tutor" : label)
+        .help(label)
+    }
+
     private func primaryStart(_ kind: Action) -> some View {
-        let title = kind == .voice ? "Start with voice" : "Start with text"
+        let title = kind == .voice ? (launch.audioReview ? "Start and record" : "Start with voice") : "Start with text"
         return Button { submit(kind) } label: {
             HStack(spacing: 8) {
                 Image(systemName: kind == .voice ? "waveform" : "keyboard")
-                    .opacity(action == kind ? 0 : 1)
+                    .opacity(launch.action == kind ? 0 : 1)
                     .frame(minWidth: 24)
                     .overlay {
-                        if action == kind { ProgressView().controlSize(.small).tint(.black) }
+                        if launch.action == kind { ProgressView().controlSize(.small).tint(.black) }
                     }
                     .accessibilityHidden(true)
                 ZStack {
-                    Text(title).opacity(action == kind ? 0 : 1)
-                    Text("Starting…").opacity(action == kind ? 1 : 0)
+                    Text(title).opacity(launch.action == kind ? 0 : 1)
+                    Text("Starting…").opacity(launch.action == kind ? 1 : 0)
                 }
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
@@ -447,7 +441,7 @@ struct TutorStartView: View {
             .frame(maxWidth: .infinity, minHeight: 26)
         }
         .buttonStyle(.borderedProminent)
-        .accessibilityLabel(action == kind ? "Starting Tutor" : title)
+        .accessibilityLabel(launch.action == kind ? "Starting Tutor" : title)
         .accessibilityValue(launchFocus)
     }
 
@@ -457,10 +451,10 @@ struct TutorStartView: View {
         let jobID = launch.job(for: startDraft.filter)
         return TutorStartPreparation(
             count: catalog.pendingConceptIDs.count,
-            funding: TutorStartController.configured(selection, in: library) ? library.aiSelectionSummary(selection.json) : nil,
+            funding: TutorStartController.configured(selection, in: library) ? library.aiSelectionSummary(selection.json, includeModel: false) : nil,
             jobID: jobID,
-            submitting: action == .prepare,
-            blocked: launch.catalog(for: request) == nil,
+            submitting: launch.action == .prepare,
+            blocked: !available,
             conflict: launch.conflictingJob == startDraft.filter
         ) {
             submit(.prepare)
@@ -470,21 +464,24 @@ struct TutorStartView: View {
     @ViewBuilder private func sheetContent(_ page: Sheet) -> some View {
         switch page {
         case .options:
-            TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics) {
-                if let catalog, draft.mode != .gaps || catalog.objectives.isEmpty {
-                    if draft.mode == .topic, !catalog.objectives.isEmpty { launchGoal(catalog) }
+            TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics, audioReview: $launch.audioReview) {
+                if draft.mode == .topic, let catalog, !catalog.objectives.isEmpty { launchGoal(catalog) }
+            } preparation: {
+                if let error = launch.catalogError {
+                    Section("Lesson setup") { catalogFailure(error) }
+                } else if let catalog, draft.mode != .gaps || catalog.objectives.isEmpty {
                     if !draft.restricted, !catalog.pendingConceptIDs.isEmpty {
                         Section("Lesson setup") {
                             preparationControl(catalog)
-                            if let actionError, actionError.kind == .prepare {
+                            if let actionError = launch.actionError, actionError.kind == .prepare {
                                 InlineErrorMessage(message: actionError.message)
                             }
                         }
                     }
                 }
             }
-            .disabled(action != nil)
-            .interactiveDismissDisabled(action != nil)
+            .disabled(launch.action != nil)
+            .interactiveDismissDisabled(launch.action != nil)
         case .account:
             CloudChatGPTAccountView()
         case .focus:
@@ -515,24 +512,25 @@ struct TutorStartView: View {
         NavigationStack {
             content()
                 .navigationBarTitleDisplayMode(.inline)
-                .disabled(action != nil || !available)
+                .disabled(launch.action != nil || !available)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { sheet = nil }.disabled(action != nil)
+                        Button("Cancel") { sheet = nil }.disabled(launch.action != nil)
                     }
                 }
         }
-        .interactiveDismissDisabled(action != nil)
+        .interactiveDismissDisabled(launch.action != nil)
     }
 
     @ViewBuilder private func launchGoal(_ catalog: TutorStartCatalog) -> some View {
         let current = catalog.objectives.first { $0.id == draft.objectiveID }
         let missing = draft.objectiveID != nil && current == nil
-        Section(guidedTopic ? "Starting goal" : "Learning goal") {
+        let continuing = followsPrevious && !missing
+        let label = guidedTopic ? "Starting goal" : "Learning goal"
+        Group {
             if catalog.objectives.count == 1, let goal = catalog.objectives.first {
-                Text(followsPrevious ? followUp?.next ?? goal.title : goal.title)
-                    .foregroundStyle(Color.primary)
-                if !followsPrevious, let reason = catalog.practiceReason(for: goal) {
+                LabeledContent(label, value: continuing ? followUp?.next ?? goal.title : goal.title)
+                if !continuing, let reason = catalog.practice(for: goal)?.reason {
                     Text(reason).font(.subheadline).foregroundStyle(.secondary)
                 }
                 if missing {
@@ -543,9 +541,8 @@ struct TutorStartView: View {
                 NavigationLink {
                     TutorStartGoalChoices(catalog: catalog, starting: guidedTopic, selected: $draft.objectiveID)
                 } label: {
-                    let title = followsPrevious ? followUp?.next ?? current?.title : current?.title
-                    Text(title ?? (missing ? "Choose another goal" : "Let Tutor choose"))
-                        .foregroundStyle(Color.primary)
+                    let title = continuing ? followUp?.next ?? current?.title : current?.title
+                    LabeledContent(label, value: title ?? (missing ? "Choose another goal" : "Let Tutor choose"))
                 }
             }
         }

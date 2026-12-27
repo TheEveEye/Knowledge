@@ -2,7 +2,15 @@ import Foundation
 
 @MainActor
 final class KnowledgeAccountClient {
-    let origin = "https://knowledge.kiwiapps.dev"
+    private struct Profile: Decodable { let user: KnowledgeUser }
+    // The local scheme targets the loopback origin already configured by
+    // infra/compose/development.yaml. Never accept arbitrary origins.
+    #if DEBUG && targetEnvironment(simulator)
+    static let isLocal = ProcessInfo.processInfo.environment["KNOWLEDGE_LOCAL_API"] == "1"
+    #else
+    static let isLocal = false
+    #endif
+    let origin = KnowledgeAccountClient.isLocal ? "http://127.0.0.1:8088" : "https://knowledge.kiwiapps.dev"
     private let session: URLSession
 
     init() {
@@ -37,17 +45,15 @@ final class KnowledgeAccountClient {
     }
 
     func signIn(email: String, password: String) async throws -> KnowledgeCredentials {
-        struct Result: Decodable { let user: KnowledgeUser }
         let (data, response) = try await request(path: "/api/auth/sign-in/email", body: ["email": email, "password": password])
         guard let token = response.value(forHTTPHeaderField: "set-auth-token"), !token.isEmpty, token.count <= 4096,
-              let result = try? JSONDecoder().decode(Result.self, from: data), result.user.emailVerified else {
+              let result = try? JSONDecoder().decode(Profile.self, from: data), result.user.emailVerified else {
             throw KnowledgeAccountError.invalidResponse
         }
         return KnowledgeCredentials(origin: origin, token: token, user: result.user)
     }
 
     func refresh(_ credentials: KnowledgeCredentials) async throws -> KnowledgeCredentials {
-        struct Profile: Decodable { let user: KnowledgeUser }
         guard credentials.origin == origin else { throw KnowledgeAccountError.invalidResponse }
         let (data, response) = try await request(path: "/api/me", token: credentials.token)
         guard let profile = try? JSONDecoder().decode(Profile.self, from: data), profile.user.id == credentials.user.id else {
@@ -102,7 +108,7 @@ final class KnowledgeAccountClient {
             if code == "OTP_EXPIRED" { throw KnowledgeAccountError.expiredCode }
             if code == "INVALID_OTP" { throw KnowledgeAccountError.invalidCode }
             if code == "TOO_MANY_ATTEMPTS" { throw KnowledgeAccountError.codeAttemptsExceeded }
-            if response.statusCode == 503 || response.statusCode >= 500 { throw KnowledgeAccountError.unavailable }
+            if response.statusCode >= 500 { throw KnowledgeAccountError.unavailable }
             if response.statusCode == 400 || response.statusCode == 422 { throw KnowledgeAccountError.invalidInput }
             throw KnowledgeAccountError.invalidResponse
         }
@@ -110,7 +116,7 @@ final class KnowledgeAccountClient {
     }
 }
 
-// Credentials are sent only to the configured HTTPS origin, never through redirects.
+// Credentials stay on the configured origin. Never follow redirects.
 nonisolated final class KnowledgeRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

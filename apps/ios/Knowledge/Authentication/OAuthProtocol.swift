@@ -48,7 +48,7 @@ nonisolated enum OAuthProtocol {
               components.user == nil, components.password == nil, components.fragment == nil,
               components.query == nil else { throw AuthenticationError.invalidResponse }
         components.queryItems = [
-            URLQueryItem(name: "client_id", value: "dynamic_agent_client"),
+            URLQueryItem(name: "client_id", value: request.registeredClientID ?? "dynamic_agent_client"),
             URLQueryItem(name: "ext_agent_host_id", value: request.hostID),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "redirect_uri", value: redirectURI.absoluteString),
@@ -64,7 +64,7 @@ nonisolated enum OAuthProtocol {
         return url
     }
 
-    static func callback(from target: String, attempt: OAuthAttempt) throws -> OAuthCallback {
+    static func callback(from target: String, attempt: OAuthAttempt, registeredClientID: String?) throws -> OAuthCallback {
         guard target.hasPrefix("/"), !target.hasPrefix("//"),
               let components = URLComponents(string: "http://127.0.0.1" + target),
               components.percentEncodedPath == callbackPath, components.fragment == nil else {
@@ -79,9 +79,10 @@ nonisolated enum OAuthProtocol {
         guard query["error"] == nil, let code = query["code"], !code.isEmpty else {
             throw AuthenticationError.invalidCallback
         }
-        guard let clientID = query["client_id"], ChatGPTConfiguration.validClientID(clientID) else {
+        guard let clientID = query["client_id"] ?? registeredClientID, ChatGPTConfiguration.validClientID(clientID) else {
             throw AuthenticationError.incompleteRegistration
         }
+        if let registeredClientID, clientID != registeredClientID { throw AuthenticationError.invalidCallback }
         return .authorization(code: code, clientID: clientID)
     }
 

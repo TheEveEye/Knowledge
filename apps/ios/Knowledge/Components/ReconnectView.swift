@@ -19,6 +19,7 @@ struct ReconnectView: View {
             .disabled(isConnecting)
             if let switchAccount {
                 Button("Sign in with another account", action: switchAccount)
+                    .disabled(isConnecting)
             }
         }
     }

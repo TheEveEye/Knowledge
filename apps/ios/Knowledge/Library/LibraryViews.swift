@@ -1,11 +1,5 @@
 import SwiftUI
 
-nonisolated struct RecallDestination: Hashable {
-    let subjectID: UUID
-    /// A topic scope includes its descendants. No topic selects the entire subject.
-    let topicID: UUID?
-}
-
 /// Reports the detail column to the app-level overlay, above split-view chrome.
 struct SubjectChatPlacement {
     let bounds: Anchor<CGRect>
@@ -54,10 +48,11 @@ struct SubjectSettingsView: View {
                         .onSubmit(save)
                 } header: { Text("Subject name") }
                 if let error { Section { InlineErrorMessage(message: error) } }
-                if let current = library.subjects.first(where: { $0.id == subjectID }), current.name != capturedName {
+                if let current = library.subjects.first(where: { $0.id == subjectID }),
+                   current.name != capturedName || (didCaptureVersion && current.version != expectedVersion) {
                     Section {
                         LabeledContent("Current saved name", value: current.name)
-                        Button("Review latest version") { capturedName = current.name; expectedVersion = current.version }
+                        Button("Review latest version") { capturedName = current.name; expectedVersion = current.version; error = nil }
                     }
                 }
                 if didResetProgress {
@@ -98,7 +93,7 @@ struct SubjectSettingsView: View {
             Button("Reset learning progress", role: .destructive, action: resetLearningProgress)
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This permanently clears learning progress, review schedules, answers and session history for “\(originalName)” across all topics and learning methods. Your notes, sources and prepared questions are kept. This can’t be undone.")
+            Text("This clears Recall progress and review schedules for “\(capturedName)” and ends active Recall sessions. Your session history, Tutor progress, notes, sources and prepared questions are kept. This can’t be undone.")
         }
         .alert("Delete subject?", isPresented: $showDeleteConfirmation) {
             Button("Delete subject", role: .destructive, action: delete)
@@ -113,7 +108,7 @@ struct SubjectSettingsView: View {
         let input = name, version = expectedVersion
         cloudCommand("save") {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())", method: "PATCH", fields: ["name": .string(input), "expectedVersion": .number(version)])
-            try await library.refresh(); dismiss()
+            library.scheduleRefresh(); dismiss()
         }
     }
 
@@ -121,9 +116,8 @@ struct SubjectSettingsView: View {
         let version = library.subjects.first { $0.id == subjectID }?.version ?? expectedVersion
         cloudCommand("reset") {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/reset", fields: ["expectedVersion": .number(version)])
-            try await library.refresh()
-            if let latest = library.subjects.first(where: { $0.id == subjectID }), latest.name == capturedName { expectedVersion = latest.version }
             didResetProgress = true
+            library.scheduleRefresh()
         }
     }
 
@@ -131,7 +125,7 @@ struct SubjectSettingsView: View {
         let version = library.subjects.first { $0.id == subjectID }?.version ?? expectedVersion
         cloudCommand("delete") {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())", method: "DELETE", fields: ["expectedVersion": .number(version)])
-            library.select(nil); try await library.refresh(); dismiss()
+            library.select(nil); library.scheduleRefresh(); dismiss()
         }
     }
     private func cloudCommand(_ action: String, operation: @escaping @MainActor () async throws -> Void) {
@@ -159,6 +153,7 @@ struct EvidenceView: View {
     private struct Source {
         let title: String
         let segments: [SourceSegment]
+        let isPhoto: Bool
     }
     var body: some View {
         NavigationStack {
@@ -168,9 +163,23 @@ struct EvidenceView: View {
                         let segment = sources[reference.sourceID]?.segments.first { $0.id == reference.segmentID }
                         Text(reference.quote.isEmpty ? segment?.text ?? "" : reference.quote).textSelection(.enabled)
                         if let segment {
-                            DisclosureGroup("Full passage") { Text(segment.text).textSelection(.enabled) }
+                            if let parent = sources[reference.sourceID]?.segments.first(where: { $0.id == segment.reading.text("parentID") }) {
+                                Text(parent.text).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if !segment.uncertainty.isEmpty { ReviewFlag(text: segment.uncertainty) }
+                            if !reference.quote.isEmpty, reference.quote != segment.text {
+                                DisclosureGroup("Full passage") { Text(segment.text).textSelection(.enabled) }
+                            }
+                            if let page = segment.page, let source = sources[reference.sourceID] {
+                                CloudSourceRegion(sourceID: reference.sourceID, page: page, isPhoto: source.isPhoto, segment: segment)
+                            }
+                            NavigationLink("View in source") {
+                                CloudSourcePassagesView(sourceID: reference.sourceID.uuidString.lowercased(), focus: segment.id)
+                            }
                             Text(segment.locationLabel).font(.caption).foregroundStyle(.secondary)
-                        } else { Text("This original passage is unavailable.").foregroundStyle(.secondary) }
+                        } else if sources[reference.sourceID] != nil {
+                            Text("This original passage is unavailable.").foregroundStyle(.secondary)
+                        }
                     } header: { Text(sources[reference.sourceID]?.title ?? "Source") }
                 }
                 if let error { InlineErrorMessage(message: error) }
@@ -179,16 +188,19 @@ struct EvidenceView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
         .task {
-            do {
-                for sourceID in Set(presentation.references.map(\.sourceID)) {
+            for sourceID in Set(presentation.references.map(\.sourceID)) where sources[sourceID] == nil {
+                do {
                     let path = "/api/v1/sources/" + sourceID.uuidString.lowercased()
                     let source = try await library.client.json(path)
                     let passages = try await library.client.pages(CloudJSON.self, path: path + "/passages")
-                    let segments = passages.map { SourceSegment(id: $0.text("id"), page: $0.value("page") == .null ? nil : $0.value("page").int,
-                        section: $0.value("section").string, text: $0.text("text")) }
-                    sources[sourceID] = Source(title: source.text("title"), segments: segments)
+                    try Task.checkCancellation()
+                    let segments = passages.map(SourceSegment.init)
+                    sources[sourceID] = Source(title: source.text("title"), segments: segments, isPhoto: source.text("kind") == "images")
+                } catch {
+                    if Task.isCancelled { return }
+                    self.error = "Some supporting passages could not be loaded."
                 }
-            } catch { self.error = "Some supporting passages could not be loaded." }
+            }
         }
     }
 }
@@ -199,5 +211,8 @@ struct ReviewFlag: View {
 }
 
 nonisolated extension SourceSegment {
-    var locationLabel: String { ([page.map { "Page \($0)" }, section].compactMap { $0 }).joined(separator: " · ") }
+    var locationLabel: String {
+        [page.map { "Page \($0)" }, section, isTranscription ? "Transcription" : nil,
+         isTranscription ? reading.text("role").capitalized : nil].compactMap { $0 }.joined(separator: " · ")
+    }
 }

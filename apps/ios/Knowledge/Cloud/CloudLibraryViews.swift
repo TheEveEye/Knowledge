@@ -79,45 +79,62 @@ struct CloudLibraryView: View {
     @State private var account = false
     @State private var search = ""
     @State private var chatExpanded = false
-    private enum Selection: Hashable { case subject(UUID), importJob(UUID, subjectID: UUID) }
+    private enum Selection: Hashable { case subject(UUID), importJob(UUID, subjectID: UUID), study(StudyRoute) }
     @State private var selection: Selection?
-    @State private var pendingSession: CloudDailyStudy.Session?
+    @State private var compactStudy: StudyRoute?
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+
     private var selectedSubjectID: UUID? {
-        switch selection { case .subject(let id), .importJob(_, let id): id; case nil: nil }
+        switch selection {
+        case .subject(let id), .importJob(_, let id): id
+        case .study(let route): route.subjectID
+        case nil: nil
+        }
     }
+
+    private func openStudy(_ route: StudyRoute) {
+        if horizontalSizeClass == .compact {
+            compactStudy = route
+            return
+        }
+        selection = .study(route)
+        compactColumn = .detail
+    }
+
+    private func closeStudy() {
+        if compactStudy != nil {
+            compactStudy = nil
+            return
+        }
+        selection = nil
+        compactColumn = .sidebar
+    }
+
+    private func studyRoot(_ route: StudyRoute) -> some View {
+        StudyDestinationView(route: route, close: closeStudy)
+            .navigationDestination(for: StudyRoute.self) { target in
+                StudyDestinationView(route: target)
+            }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     var body: some View {
         @Bindable var library = library
-        NavigationSplitView {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
             List(selection: $selection) {
-                if let study = library.study, !library.subjects.isEmpty {
-                    CloudDailyStudyView(study: study) { session in
-                        pendingSession = session
-                        selection = .subject(session.subjectID)
-                    }
+                if !library.subjects.isEmpty {
+                    CloudDailyStudyView(open: openStudy)
                 }
                 Section("Subjects") {
                     if library.subjects.isEmpty {
-                        ContentUnavailableView("Build your knowledge", systemImage: "books.vertical",
-                            description: Text("Create a subject, then import notes to turn them into concepts and connections."))
                         Button("Create a subject", systemImage: "plus") { newSubject = true }
                     }
                     ForEach(library.subjects) { subject in
                         NavigationLink(value: Selection.subject(subject.id)) {
-                            LabeledContent {
-                                if let count = library.study?.subjects.first(where: { $0.subjectID == subject.id }) {
-                                    Group {
-                                        if count.due > 0 && count.new > 0 { Text("\(count.due) due · \(count.new) new") }
-                                        else if count.due > 0 { Text("\(count.due) due") }
-                                        else if count.new > 0 { Text("\(count.new) new") }
-                                        else { Text("Up to date") }
-                                    }
-                                    .foregroundStyle(.secondary)
-                                }
-                            } label: { Label(subject.name, systemImage: "book.closed") }
+                            Label(subject.name, systemImage: "book.closed")
                         }
                     }
                 }
@@ -135,8 +152,14 @@ struct CloudLibraryView: View {
                 }
             }
             .navigationTitle("Knowledge")
+            // Push from the library on a phone so each Back pops just one
+            // topic or session without changing the split view's selection.
+            .navigationDestination(item: $compactStudy, destination: studyRoot)
             .refreshable {
-                do { try await library.refresh(forceSubject: false) }
+                do {
+                    try await library.refresh(forceSubject: false)
+                    library.studyChanged()
+                }
                 catch is CancellationError { }
                 catch { library.message = error.localizedDescription }
             }
@@ -149,14 +172,18 @@ struct CloudLibraryView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Account", systemImage: "person.crop.circle") { account = true } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Sessions", systemImage: "clock.arrow.circlepath") { openStudy(.sessions) }
+                }
                 ToolbarItem(placement: .primaryAction) { Button("New subject", systemImage: "plus") { newSubject = true } }
             }
         } detail: {
             Group {
                 switch selection {
                 case .subject(let id):
-                    if library.activeSubjectID == id, library.loadedSubjectID == id, let subject = library.subjects.first(where: { $0.id == id }) { CloudSubjectView(subject: subject, search: $search, pendingSession: $pendingSession) }
-                    else { ProgressView("Loading subject…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                    CloudSubjectView(subjectID: id, search: $search)
+                case .study(let route):
+                    NavigationStack { studyRoot(route) }
                 case .importJob(let id, let subjectID):
                     if library.activeSubjectID == subjectID { NavigationStack { CloudImportReviewView(importID: id.uuidString.lowercased()) } }
                     else { ProgressView("Loading your draft…").frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -192,13 +219,17 @@ struct CloudLibraryView: View {
             }
         }
         .onChange(of: selection) {
-            if pendingSession?.subjectID != selectedSubjectID { pendingSession = nil }
             chatExpanded = false; search = ""
             if case .importJob = selection {
                 if library.activeSubjectID != selectedSubjectID { library.select(selectedSubjectID, loadSnapshot: false) }
             } else { library.select(selectedSubjectID) }
         }
+        .onChange(of: compactStudy) {
+            if compactStudy == nil, selection == nil, library.activeSubjectID != nil { library.select(nil) }
+        }
         .onChange(of: library.activeSubjectID) { _, id in
+            guard compactStudy == nil else { return }
+            if case .study = selection { return }
             if selectedSubjectID != id { selection = id.map { .subject($0) } }
         }
         .modifier(ImportChatHost())
@@ -207,6 +238,10 @@ struct CloudLibraryView: View {
         .errorAlert("Knowledge", message: $library.message)
     }
 }
+private enum SubjectDetail: Hashable {
+    case concept(UUID), source(String), jobs
+}
+
 struct CloudSubjectView: View {
     private struct ImportDestination: Hashable {
         let id: String
@@ -214,157 +249,142 @@ struct CloudSubjectView: View {
     private struct MapDestination: Hashable {
         let subjectID: UUID
     }
-    private struct TutorDestination: Hashable {
-        let subjectID: UUID
-        let topicID: UUID?
-    }
 
-    let subject: CloudSubject
+    let subjectID: UUID
     @Binding var search: String
-    @Binding var pendingSession: CloudDailyStudy.Session?
     @Environment(CloudLibraryStore.self) private var library
     @State private var importing = false
     @State private var settings = false
     @State private var history = false
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
-    private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subject.id.uuidString.lowercased() }
+    private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subjectID.uuidString.lowercased() }
     var body: some View {
-        let index = library.conceptIndex
-        let concepts = index.concepts
-        let hierarchy = index.hierarchy
-        let topics = hierarchy.topics
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the detail stack in place if the first snapshot arrives mid-push.
+        let subjectName = library.subjects.first(where: { $0.id == subjectID })?.name ?? ""
+        let isLoaded = library.activeSubjectID == subjectID && library.loadedSubjectID == subjectID
         NavigationStack(path: $path) {
             List {
-                if !concepts.isEmpty {
-                    Section("Study") {
-                        NavigationLink(value: TutorDestination(subjectID: subject.id, topicID: nil)) {
-                            Label {
-                                Text("Tutor").font(.headline).padding(.vertical, 4)
-                            } icon: {
-                                Image(systemName: "graduationcap").font(.title2).foregroundStyle(.indigo)
-                            }
-                        }
-                        NavigationLink(value: RecallDestination(subjectID: subject.id, topicID: nil)) {
-                            Label {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Recall").font(.headline)
-                                    if let session = library.study?.sessions.first(where: { $0.subjectID == subject.id && $0.topicID == nil }) {
-                                        Text(session.remaining == 1 ? "1 item left" : "\(session.remaining) items left")
-                                            .font(.subheadline).foregroundStyle(.secondary)
-                                    } else if let count = library.study?.subjects.first(where: { $0.subjectID == subject.id }) {
-                                        Text("\(count.due) due · \(count.new) new").font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            } icon: {
-                                Image(systemName: "brain.head.profile").font(.title2).foregroundStyle(.orange)
-                            }
-                        }
-                        NavigationLink(value: MapDestination(subjectID: subject.id)) {
-                            CloudConceptMapLabel()
-                        }
-                    }
-                }
-                CloudSubjectRecallPreparationSection()
-                if !library.drafts.filter({ $0.text("status") != "saved" }).isEmpty {
-                    Section("Draft imports") {
-                        ForEach(library.drafts.filter { $0.text("status") != "saved" }, id: \.cloudID) { draft in
-                            NavigationLink(value: ImportDestination(id: draft.text("id"))) {
-                                CloudImportLabel(draft: draft)
-                            }
-                            .cloudDraftDiscard(draft)
-                        }
-                    }
-                }
-                if !query.isEmpty {
-                    let matches = index.rows.filter { $0.searchText.localizedCaseInsensitiveContains(query) }
-                    Section("Concepts · \(matches.count)") {
-                        if matches.isEmpty { ContentUnavailableView.search(text: search) }
-                        ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
-                    }
-                } else {
-                    if !hierarchy.roots.isEmpty {
-                        Section("Topics") {
-                            ForEach(hierarchy.roots) { node in
-                                CloudTopicBranch(node: node, concepts: concepts, expandedIDs: $expandedTopics) { topic in
-                                    path.append(RecallDestination(subjectID: subject.id, topicID: topic.id))
-                                } onTutor: { topic in
-                                    path.append(TutorDestination(subjectID: subject.id, topicID: topic.id))
-                                }
-                            }
-                        }
-                    }
-                    if !hierarchy.unsortedIDs.isEmpty {
-                        Section("Unsorted · \(hierarchy.unsortedIDs.count)") {
-                            ForEach(concepts.filter { hierarchy.unsortedIDs.contains($0.id) }) { concept in CloudConceptRow(concept: concept) }
-                        }
-                    }
-                }
-                if concepts.isEmpty && topics.isEmpty && search.isEmpty {
-                    Section("Concepts") {
-                        ContentUnavailableView("Add your first notes", systemImage: "doc.badge.plus",
-                            description: Text("Import a searchable PDF or text, then review the concepts before saving."))
-                        Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
-                    }
-                }
-                if !library.sources.isEmpty {
-                    Section("Sources") {
-                        ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { source in
-                            NavigationLink { CloudSourcePassagesView(sourceID: source.text("id")) } label: { Label(source.text("title"), systemImage: "doc.text") }
-                        }
-                    }
-                }
+                if isLoaded { subjectRows }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .overlay {
+                if !isLoaded { ProgressView("Loading subject…") }
             }
             .contentMargins(.bottom, 68, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
             .ignoresSafeArea(.keyboard, edges: .bottom)
-            .navigationTitle(subject.name)
+            .navigationTitle(subjectName)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Subject", systemImage: "ellipsis") {
+                        let topics = library.conceptIndex.hierarchy.topics
                         Button("Expand all", systemImage: "rectangle.expand.vertical") { expandedTopics = Set(topics.map(\.id)) }.disabled(topics.isEmpty)
                         Button("Collapse all", systemImage: "rectangle.compress.vertical") { expandedTopics = [] }.disabled(topics.isEmpty)
                         Divider()
                         Button("History", systemImage: "clock.arrow.circlepath") { history = true }
-                        NavigationLink { CloudJobsView() } label: { Label("Background work", systemImage: "arrow.triangle.2.circlepath") }
+                        NavigationLink(value: SubjectDetail.jobs) { Label("Background work", systemImage: "arrow.triangle.2.circlepath") }
                         Button("Subject settings", systemImage: "gearshape") { settings = true }
                     }
+                    .disabled(!isLoaded)
                 }
-                ToolbarItem(placement: .topBarTrailing) { Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }.labelStyle(.iconOnly) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
+                        .labelStyle(.iconOnly)
+                        .disabled(!isLoaded)
+                }
             }
-            .sheet(isPresented: $importing) { NewImportView(subjectID: subject.id) }
-            .sheet(isPresented: $history) { NavigationStack { CloudHistoryView(subjectID: subject.id) } }
-            .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subject.id, name: subject.name).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
-            .navigationDestination(for: RecallDestination.self) { destination in
-                CloudRecallView(subjectID: destination.subjectID, topicID: destination.topicID)
-            }
-            .navigationDestination(for: TutorDestination.self) { destination in
-                TutorStartView(subjectID: destination.subjectID, topicID: destination.topicID)
-            }
+            .sheet(isPresented: $importing) { NewImportView(subjectID: subjectID) }
+            .sheet(isPresented: $history) { NavigationStack { CloudHistoryView(subjectID: subjectID) } }
+            .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subjectID, name: subjectName).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
             .navigationDestination(for: MapDestination.self) { destination in
                 CloudConceptMapView(subjectID: destination.subjectID)
             }
             .navigationDestination(for: ImportDestination.self) { destination in
                 CloudImportReviewView(importID: destination.id)
             }
-            .navigationDestination(for: CloudDailyStudy.Session.self) { session in
-                if session.voice { CloudRecallVoiceScreen(sessionID: session.id) }
-                else { CloudRecallSessionScreen(sessionID: session.id) }
+            .navigationDestination(for: SubjectDetail.self) { destination in
+                switch destination {
+                case .concept(let id):
+                    if let row = library.conceptIndex.byID[id] { CloudEntryView(entity: row.concept) }
+                    else { ContentUnavailableView("Concept unavailable", systemImage: "book.closed") }
+                case .source(let id): CloudSourcePassagesView(sourceID: id)
+                case .jobs: CloudJobsView()
+                }
             }
-        }
-        .onChange(of: pendingSession, initial: true) { _, session in
-            guard let session, session.subjectID == subject.id else { return }
-            path = NavigationPath([session])
-            pendingSession = nil
+            .navigationDestination(for: StudyRoute.self) { destination in
+                StudyDestinationView(route: destination)
+            }
         }
         .onAppear {
             expandedTopics = Set((UserDefaults.standard.string(forKey: expansionKey) ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) })
         }
         .onChange(of: expandedTopics) { _, ids in UserDefaults.standard.set(ids.map { $0.uuidString.lowercased() }.sorted().joined(separator: ","), forKey: expansionKey) }
-        .anchorPreference(key: SubjectChatBoundsKey.self, value: .bounds) { SubjectChatPlacement(bounds: $0, isSubjectRoot: path.isEmpty) }
+        .anchorPreference(key: SubjectChatBoundsKey.self, value: .bounds) {
+            isLoaded ? SubjectChatPlacement(bounds: $0, isSubjectRoot: path.isEmpty) : nil
+        }
+    }
+
+    @ViewBuilder private var subjectRows: some View {
+        let index = library.conceptIndex
+        let concepts = index.concepts
+        let hierarchy = index.hierarchy
+        let topics = hierarchy.topics
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !concepts.isEmpty && query.isEmpty {
+            CloudDailyStudyView(subjectID: subjectID) { path.append($0) }
+            Section("Material") {
+                NavigationLink(value: MapDestination(subjectID: subjectID)) { CloudConceptMapLabel() }
+            }
+        }
+        let drafts = library.drafts.filter { $0.text("status") != "saved" }
+        if !drafts.isEmpty {
+            Section("Draft imports") {
+                ForEach(drafts, id: \.cloudID) { draft in
+                    NavigationLink(value: ImportDestination(id: draft.text("id"))) {
+                        CloudImportLabel(draft: draft)
+                    }
+                    .cloudDraftDiscard(draft)
+                }
+            }
+        }
+        if !query.isEmpty {
+            let matches = index.rows.filter { $0.searchText.localizedCaseInsensitiveContains(query) }
+            Section("Concepts · \(matches.count)") {
+                if matches.isEmpty { ContentUnavailableView.search(text: search) }
+                ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
+            }
+        } else {
+            if !hierarchy.roots.isEmpty {
+                Section("Topics") {
+                    ForEach(hierarchy.roots) { node in
+                        CloudTopicBranch(node: node, expandedIDs: $expandedTopics) { tool, topic in
+                            path.append(StudyRoute.tool(tool, .init(subjectID: subjectID, topicID: topic.id)))
+                        }
+                    }
+                }
+            }
+            if !hierarchy.unsortedIDs.isEmpty {
+                Section("Unsorted · \(hierarchy.unsortedIDs.count)") {
+                    ForEach(hierarchy.unsortedIDs.compactMap { index.byID[$0] }) { row in CloudConceptRow(concept: row.concept) }
+                }
+            }
+        }
+        if concepts.isEmpty && topics.isEmpty && query.isEmpty {
+            Section("Concepts") {
+                ContentUnavailableView("Add your first notes", systemImage: "doc.badge.plus")
+                Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
+            }
+        }
+        if !library.sources.isEmpty {
+            Section("Sources") {
+                ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { source in
+                    NavigationLink(value: SubjectDetail.source(source.text("id"))) { Label(source.text("title"), systemImage: "doc.text") }
+                }
+            }
+        }
     }
 }
 struct CloudConceptLabel: View {
@@ -385,15 +405,14 @@ struct CloudConceptRow: View {
     @State private var moving = false
     private var placement: CloudEntity? { library.entries.first { $0.kind == "placement" && !$0.isRetired && $0.text("conceptID").lowercased() == concept.id.uuidString.lowercased() } }
     var body: some View {
-        NavigationLink { CloudEntryView(entity: concept) } label: { CloudConceptLabel(concept: concept, path: path) }
+        NavigationLink(value: SubjectDetail.concept(concept.id)) { CloudConceptLabel(concept: concept, path: path) }
             .listRowBackground(ProficiencyRowBackground(value: library.displayProficiency(concept.id).value))
             .accessibilityValue(library.displayProficiency(concept.id).accessibilityValue)
             .contextMenu {
                 Button("Move to topic", systemImage: "folder") { moving = true }
-                if let placement {
+                if let placement, let version = library.displayedSubjectVersion {
                     let locked = placement.fields["isLocked"]?.flag ?? false
                     Button(locked ? "Unlock placement" : "Lock placement", systemImage: locked ? "lock.open" : "lock") {
-                        guard let version = library.activeSubject?.version else { return }
                         library.perform("lock-" + concept.id.uuidString) {
                             _ = try await library.mutate("/api/v1/subjects/\(concept.subjectID.uuidString.lowercased())/placements/\(concept.id.uuidString.lowercased())", method: "PUT", fields: ["expectedVersion": .number(version), "topicID": placement.fields["topicID"] ?? .null, "locked": .bool(!locked)])
                         }
@@ -409,16 +428,16 @@ struct CloudMoveConceptTopicView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var version = 0
-    private var topics: [TopicRecord] { library.entries.filter { $0.kind == "topic" && !$0.isRetired }.map { TopicRecord(id: $0.id, parentTopicID: UUID(uuidString: $0.text("parentID")), name: $0.title, sortOrder: $0.fields["sortOrder"]?.int ?? 0) } }
     var body: some View {
+        let topics = library.conceptIndex.hierarchy.topics
         NavigationStack {
             List {
                 Section { Text(concept.title).font(.headline) }
-                if version != library.activeSubject?.version {
+                if version != library.displayedSubjectVersion {
                     Section("Current saved placement") {
                         let placement = library.entries.first { $0.kind == "placement" && !$0.isRetired && $0.text("conceptID").lowercased() == concept.id.uuidString.lowercased() }
                         Text(TopicTree.path(for: placement.flatMap { UUID(uuidString: $0.text("topicID")) }, topics: topics))
-                        Button("Review latest placement") { version = library.activeSubject?.version ?? version }
+                        Button("Review latest placement") { version = library.displayedSubjectVersion ?? version }
                     }
                 }
                 Section("Choose a topic") {
@@ -430,46 +449,51 @@ struct CloudMoveConceptTopicView: View {
             }
             .navigationTitle("Move concept")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear { version = library.activeSubject?.version ?? 0 }
+            .onAppear { version = library.displayedSubjectVersion ?? 0 }
         }.cloudConnectionGate()
     }
     private func choice(_ name: String, id: UUID?) -> some View {
         CloudActionButton(name, key: "move-" + concept.id.uuidString + "-" + (id?.uuidString ?? "unsorted")) {
             _ = try await library.mutate("/api/v1/subjects/\(concept.subjectID.uuidString.lowercased())/placements/\(concept.id.uuidString.lowercased())", method: "PUT", fields: ["expectedVersion": .number(version), "topicID": id.map { .string($0.uuidString.lowercased()) } ?? .null, "locked": .bool(true)])
             dismiss()
-        }.disabled(version != library.activeSubject?.version || library.busyActions.contains { $0.hasPrefix("move-" + concept.id.uuidString + "-") })
+        }.disabled(version != library.displayedSubjectVersion || library.busyActions.contains { $0.hasPrefix("move-" + concept.id.uuidString + "-") })
     }
 }
 struct CloudTopicBranch: View {
     let node: TopicLibraryNode
-    let concepts: [CloudEntity]
     @Binding var expandedIDs: Set<UUID>
-    let onPractice: (TopicRecord) -> Void
-    let onTutor: (TopicRecord) -> Void
+    let study: (StudyTool, TopicRecord) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var renaming = false
     @State private var name = ""
     @State private var version = 0
     @State private var renameError: String?
+    private var actions: some View {
+        ForEach(StudyTool.allCases, id: \.self) { tool in
+            Button(tool.name, systemImage: tool.icon) { study(tool, node.topic) }
+        }
+    }
     var body: some View {
         DisclosureGroup(isExpanded: Binding(get: { expandedIDs.contains(node.id) }, set: { if $0 { expandedIDs.insert(node.id) } else { expandedIDs.remove(node.id) } })) {
-            ForEach(node.children) { child in
-                CloudTopicBranch(node: child, concepts: concepts, expandedIDs: $expandedIDs, onPractice: onPractice, onTutor: onTutor)
+            if node.conceptCount > 0 {
+                Menu("Study this topic", systemImage: "book") { actions }
+                    .frame(minHeight: 44)
             }
-            ForEach(concepts.filter { node.conceptIDs.contains($0.id) }) { concept in CloudConceptRow(concept: concept) }
+            ForEach(node.children) { child in
+                CloudTopicBranch(node: child, expandedIDs: $expandedIDs, study: study)
+            }
+            ForEach(node.conceptIDs.compactMap { library.conceptIndex.byID[$0] }) { row in CloudConceptRow(concept: row.concept) }
             if node.conceptCount == 0 { Text("No concepts yet").foregroundStyle(.secondary) }
         } label: {
             HStack { Label(node.topic.name, systemImage: "folder"); Spacer(); ProficiencyRowLabel(proficiency: library.displayProficiency(node.id, topic: true)); Text(node.conceptCount.formatted()).foregroundStyle(.secondary).monospacedDigit() }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(node.topic.name), \(node.conceptCount) concepts")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button("Practice", systemImage: "brain.head.profile") { onPractice(node.topic) }.tint(.orange)
-                    Button("Tutor", systemImage: "graduationcap") { onTutor(node.topic) }.tint(.indigo)
+                    if node.conceptCount > 0 { actions }
                 }
                 .contextMenu {
-                    Button("Tutor", systemImage: "graduationcap") { onTutor(node.topic) }
-                    Button("Practice", systemImage: "brain.head.profile") { onPractice(node.topic) }
-                    Button("Rename topic", systemImage: "pencil") { name = node.topic.name; version = library.activeSubject?.version ?? 0; renameError = nil; renaming = true }
+                    if node.conceptCount > 0 { actions }
+                    Button("Rename topic", systemImage: "pencil") { name = node.topic.name; version = library.displayedSubjectVersion ?? 0; renameError = nil; renaming = true }
                 }
         }
         .listRowBackground(ProficiencyRowBackground(value: library.displayProficiency(node.id, topic: true).value))
@@ -477,32 +501,46 @@ struct CloudTopicBranch: View {
         .alert("Rename topic", isPresented: $renaming) {
             TextField("Topic name", text: $name)
             Button("Cancel", role: .cancel) { }
-            Button(version == library.activeSubject?.version ? "Save" : "Save using latest version") {
+            Button(version == library.displayedSubjectVersion ? "Save" : "Save using latest version") {
                 guard let subjectID = library.activeSubjectID else { return }
-                let input = name, expectedVersion = library.activeSubject?.version ?? version
+                let input = name, expectedVersion = library.displayedSubjectVersion ?? version
                 library.perform("rename-topic-" + node.id.uuidString, reportError: { renameError = $0; renaming = true }) {
                     _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/entries/\(node.id.uuidString.lowercased())", method: "PATCH", fields: ["expectedVersion": .number(expectedVersion), "fields": .object(["name": .string(input)])])
                 }
             }
         } message: {
             if let renameError { Text(renameError) }
-            if version != library.activeSubject?.version { Text("Current saved name: " + (library.entries.first { $0.id == node.id }?.title ?? node.topic.name)) }
+            if version != library.displayedSubjectVersion { Text("Current saved name: " + (library.entries.first { $0.id == node.id }?.title ?? node.topic.name)) }
         }
     }
 }
 struct CloudEntryView: View {
-    @ScaledMetric(relativeTo: .body) private var conceptBottomMargin: CGFloat = 68
     let entity: CloudEntity
     @Environment(CloudLibraryStore.self) private var library
+    @State private var study = CloudStudyLoader()
     @State private var editing = false
     @State private var text = ""
     @State private var name = ""
     @State private var aliases = ""
     @State private var editingVersion = 0
+    @State private var baseline: CloudEntity?
     @State private var evidence: EvidencePresentation?
     private var saved: CloudEntity { library.entries.first { $0.id == entity.id } ?? entity }
-    private var field: String { saved.kind == "topic" ? "name" : saved.kind == "fact" ? "statement" : "explanation" }
+    private var field: String { saved.kind == "fact" ? "statement" : "explanation" }
+
+    private func aliasText(_ entry: CloudEntity) -> String {
+        (entry.fields["aliases"]?.array ?? []).compactMap(\.string).joined(separator: "\n")
+    }
+
+    private func review(_ entry: CloudEntity, version: Int) {
+        if !editing || text == baseline?.text(field) { text = entry.text(field) }
+        if !editing || name == baseline?.text("name") { name = entry.text("name") }
+        if !editing || aliases == baseline.map(aliasText) { aliases = aliasText(entry) }
+        baseline = entry
+        editingVersion = version
+    }
     var body: some View {
+        let studyRequest = study.request(for: saved, in: library)
         List {
             if saved.kind == "concept" {
                 ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases) { evidence = saved.evidencePresentation }
@@ -511,6 +549,11 @@ struct CloudEntryView: View {
                         NavigationLink {
                             TutorStartView(subjectID: saved.subjectID, conceptID: saved.id)
                         } label: { Label("Tutor", systemImage: "graduationcap") }
+                        if library.supportsPractice {
+                            NavigationLink {
+                                PracticeCatalogView(scope: .init(subjectID: saved.subjectID, conceptID: saved.id))
+                            } label: { Label("Practice this concept", systemImage: StudyTool.practice.icon) }
+                        }
                         NavigationLink {
                             CloudConceptMapView(subjectID: saved.subjectID, initialConceptID: saved.id)
                         } label: {
@@ -518,12 +561,14 @@ struct CloudEntryView: View {
                         }
                     }
                 }
+                if let studyRequest { CloudStudyResources(loader: study, request: studyRequest, evidence: $evidence) }
                 CloudConceptTopicSection(concept: saved)
                 CloudConceptRecallSection(concept: saved)
                 CloudSavedInterpretationsSection(concept: saved, evidence: $evidence)
                 Section("Facts") {
                     ForEach(library.entries.filter { $0.kind == "fact" && !$0.isRetired && $0.text("conceptID").lowercased() == saved.id.uuidString.lowercased() }) { fact in
-                        SavedFactRow(kind: fact.text("kind"), statement: fact.text("statement"), qualifications: fact.text("qualifications"),
+                        SavedFactRow(kind: fact.text("kind"), origin: fact.text("origin"), backgroundNote: fact.fields["background"]?.text("text"),
+                            statement: fact.text("statement"), qualifications: fact.text("qualifications"),
                             isUserEdited: !fact.protectedFields.isEmpty, reviewNote: fact.fields["reviewNote"]?.string) { evidence = fact.evidencePresentation }
                             .contextMenu { NavigationLink("Edit fact") { CloudEntryView(entity: fact) } }
                     }
@@ -552,20 +597,38 @@ struct CloudEntryView: View {
             }
             if !saved.text("reviewNote").isEmpty { Section("Review note") { Text(saved.text("reviewNote")) } }
             if let original = saved.fields["original"], original != .null { Section("Original wording") { Text(original.text("statement").isEmpty ? original.text("explanation") : original.text("statement")) } }
-            if saved.kind != "concept", let suggestion = saved.fields["resolutionSuggestion"], suggestion != .null {
-                Section(suggestion.text("basis") == "generalKnowledge" ? "AI-inferred · Not externally verified" : "Suggested from note context") { Text(suggestion.text("suggestedName")); Text(suggestion.text("rationale")) }
-            }
         }
-        .contentMargins(.bottom, saved.kind == "concept" ? conceptBottomMargin : nil, for: .scrollContent)
         .navigationTitle(saved.kind == "concept" ? saved.title : saved.kind.capitalized)
+        // The list exists before any study rows do. An empty Group cannot start their request.
+        .task(id: studyRequest) { await study.load(studyRequest, in: library) }
+        .task(id: library.invalidationID(for: saved.subjectID)) {
+            guard saved.kind == "concept", !saved.isRetired else { return }
+            do { try await library.loadRecallMaterials(for: saved.subjectID, force: true) }
+            catch is CancellationError {}
+            catch { library.message = error.localizedDescription }
+        }
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
         .task { await library.refreshForNavigation() }
-        .toolbar { Button("Edit") { editingVersion = library.activeSubject?.version ?? 0; text = saved.text(field); name = saved.text("name"); aliases = (saved.fields["aliases"]?.array ?? []).compactMap(\.string).joined(separator: "\n"); editing = true } }
+        .toolbar {
+            Button("Edit") {
+                guard let version = library.displayedSubjectVersion else { return }
+                review(saved, version: version)
+                editing = true
+            }
+        }
         .sheet(isPresented: $editing) {
             NavigationStack {
                 Form {
-                    if editingVersion != library.activeSubject?.version {
-                        Section("Current saved wording") { Text(saved.text(field)); CloudActionButton("Review latest version", key: "reviewEntry") { try await library.refresh(); editingVersion = library.activeSubject?.version ?? editingVersion } }
+                    if let version = library.displayedSubjectVersion, editingVersion != version {
+                        let latest = saved
+                        Section("Current saved wording") {
+                            if latest.kind == "concept" {
+                                LabeledContent("Name", value: latest.text("name"))
+                                LabeledContent("Aliases", value: aliasText(latest))
+                            }
+                            Text(latest.text(field))
+                            Button("Review latest version") { review(latest, version: version) }
+                        }
                     }
                     if saved.kind == "concept" { TextField("Name", text: $name); Section("Aliases") { TextEditor(text: $aliases).frame(minHeight: 80) } }
                     TextEditor(text: $text).frame(minHeight: 180)
@@ -574,11 +637,21 @@ struct CloudEntryView: View {
                         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
                         ToolbarItem(placement: .confirmationAction) {
                             CloudActionButton("Save", key: "editEntry", toolbarProgress: true) {
-                                guard let subject = library.activeSubject else { return }
-                                var changes: [String: CloudJSON] = [field: .string(text)]
-                                if saved.kind == "concept" { changes["name"] = .string(name); changes["aliases"] = .array(aliases.split(separator: "\n").map { .string(String($0).trimmingCharacters(in: .whitespaces)) }.filter { $0 != .string("") }) }
-                                _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/entries/\(saved.id.uuidString.lowercased())", method: "PATCH", fields: ["expectedVersion": .number(editingVersion), "fields": .object(changes)]); editing = false
+                                guard let baseline, baseline.subjectID == library.loadedSubjectID, editingVersion == library.displayedSubjectVersion else { return }
+                                var changes: [String: CloudJSON] = [:]
+                                if text != baseline.text(field) { changes[field] = .string(text) }
+                                if baseline.kind == "concept" {
+                                    if name != baseline.text("name") { changes["name"] = .string(name) }
+                                    if aliases != aliasText(baseline) {
+                                        changes["aliases"] = .array(aliases.split(separator: "\n").map { .string(String($0).trimmingCharacters(in: .whitespaces)) }.filter { $0 != .string("") })
+                                    }
+                                }
+                                if !changes.isEmpty {
+                                    _ = try await library.mutate("/api/v1/subjects/\(baseline.subjectID.uuidString.lowercased())/entries/\(baseline.id.uuidString.lowercased())", method: "PATCH", fields: ["expectedVersion": .number(editingVersion), "fields": .object(changes)])
+                                }
+                                editing = false
                             }
+                            .disabled(editingVersion != library.displayedSubjectVersion)
                         }
                     }
             }.cloudConnectionGate()

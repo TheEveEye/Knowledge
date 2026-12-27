@@ -28,7 +28,7 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
             case .number:
                 guard let number = Int(value), String(number) == value else { return false }
                 return number >= min && number <= max
-            case .text: return value.utf16.count <= TutorBoardWork.maxCellLength && !value.contains("\0")
+            case .text: return value.unicodeScalars.count <= TutorBoardWork.maxCellLength && !value.contains("\0")
             }
         }
     }
@@ -40,6 +40,7 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
     let groups: [Group]
     let pieces: [Piece]
     let fields: [Field]
+    let workspace: PracticeWorkspace?
 
     /// Inventory index is stable even when two instances look identical.
     var inventory: [String] {
@@ -47,13 +48,19 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
     }
 
     var empty: State {
-        State(groups: groups.map { _ in [] }, links: [], fields: fields.map { _ in "" })
+        State(groups: groups.map { _ in [] }, links: [], fields: fields.map { _ in "" },
+              answers: workspace?.fields.map { _ in [] })
     }
 
     func copyNumber(_ id: Int) -> Int? {
         let names = inventory
         guard links != .none, names.indices.contains(id), names.count(where: { $0 == names[id] }) > 1 else { return nil }
-        return names[...id].count { $0 == names[id] }
+        // Literal labels such as “A #1” reserve that name in the link menu.
+        var number = 0
+        for label in names[...id] where label == names[id] {
+            repeat { number += 1 } while names.contains("\(label) #\(number)")
+        }
+        return number
     }
 
     func name(_ id: Int) -> String {
@@ -64,16 +71,25 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
         var groups: [[Int]]
         var links: [TutorBoard.Edge]
         var fields: [String]
+        var answers: PracticeDraft?
 
         var wire: CloudJSON {
-            .object([
+            var value: [String: CloudJSON] = [
                 "groups": .array(groups.map { .array($0.map { .number($0) }) }),
                 "links": .array(links.map { .object(["from": .number($0.from), "to": .number($0.to)]) }),
                 "fields": .array(fields.map(CloudJSON.string))
-            ])
+            ]
+            if let answers { value["answers"] = .array(answers.map { .array($0.map(CloudJSON.string)) }) }
+            return .object(value)
         }
 
         func fits(_ ui: TutorActivity) -> Bool {
+            if let workspace = ui.workspace {
+                guard ui.layout == .list, ui.links == .none, ui.groups.isEmpty, ui.pieces.isEmpty, ui.fields.isEmpty,
+                      groups.isEmpty, links.isEmpty, fields.isEmpty, let answers else { return false }
+                return workspace.fits(answers)
+            }
+            guard answers == nil else { return false }
             guard ui.pieces.count <= 12, ui.groups.count <= 8, ui.fields.count <= 4,
                   ui.groups.isEmpty == ui.pieces.isEmpty, !ui.groups.isEmpty || !ui.fields.isEmpty,
                   ui.pieces.allSatisfy({ (1...24).contains($0.count) }),
@@ -174,15 +190,24 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
 
         func summary(_ ui: TutorActivity, since prior: Self?) -> String {
             guard fits(ui), prior != self else { return "" }
+            if let workspace = ui.workspace, let answers {
+                var lines: [String] = []
+                if prior == nil, let data = try? JSONEncoder().encode(workspace) {
+                    lines.append(String(decoding: data, as: UTF8.self))
+                }
+                for (i, field) in workspace.fields.enumerated() where answers[i] != prior?.answers?[i] {
+                    lines.append(field.label + ": " + field.describe(answers[i], figure: workspace.figure))
+                }
+                return lines.joined(separator: "\n")
+            }
             let names = ui.inventory
-            func name(_ i: Int) -> String { ui.name(i) }
             var lines: [String] = []
             if !ui.groups.isEmpty {
                 if prior == nil {
                     lines.append("\(ui.layout.rawValue), links \(ui.links.rawValue).")
                 }
                 for (i, ids) in groups.enumerated() {
-                    let members = ids.map(name).joined(separator: ui.layout == .sequence ? " → " : ", ")
+                    let members = ids.map(ui.name).joined(separator: ui.layout == .sequence ? " → " : ", ")
                     let counts = ui.pieces.compactMap { p -> String? in
                         let count = ids.count { names[$0] == p.label }
                         return count > 0 ? "\(p.label) × \(count)" : nil
@@ -196,7 +221,7 @@ nonisolated struct TutorActivity: Codable, Equatable, Sendable {
                 let counts = ui.pieces.map { p in "\(p.label) × \(available.count { names[$0] == p.label })" }
                 lines.append("Remaining: " + counts.joined(separator: ", "))
                 if ui.links != .none {
-                    let edges = links.map { name($0.from) + (ui.links == .directed ? " → " : " ↔ ") + name($0.to) }
+                    let edges = links.map { ui.name($0.from) + (ui.links == .directed ? " → " : " ↔ ") + ui.name($0.to) }
                     lines.append("Links: " + (edges.isEmpty ? "none" : edges.joined(separator: ", ")))
                 }
             }

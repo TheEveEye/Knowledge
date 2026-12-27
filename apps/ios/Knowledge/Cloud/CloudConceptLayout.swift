@@ -79,9 +79,7 @@ nonisolated struct CloudConceptLayout: Sendable {
                 points[i] = CGPoint(x: radius * cos(angle), y: radius * sin(angle))
                 cursor += 1
             }
-            if group.count > 1 {
-                try relax(group, neighbors: neighbors, points: &points, shifts: &shifts)
-            }
+            try relax(group, neighbors: neighbors, points: &points, shifts: &shifts)
             var frame = CGRect.null
             for i in group {
                 frame = frame.union(CGRect(x: points[i].x - 1, y: points[i].y - 1, width: 2, height: 2))

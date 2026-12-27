@@ -4,6 +4,11 @@ import Foundation
 /// event. Keep this independent of delegation, playback and diagnostic capture.
 @MainActor
 final class TutorLiveTranscript {
+    struct Caption: Identifiable, Equatable {
+        let id: UUID
+        let text: String
+    }
+
     nonisolated struct Phrase: Sendable {
         let id: UUID
         let streamID: UUID
@@ -75,16 +80,23 @@ final class TutorLiveTranscript {
         var crossed: UUID?
         var acknowledgments: [Acknowledgment] = []
         var acknowledgmentEvents: [String] = []
-        var briefOverlap = false
+        var confirmationID: UUID?
+        var briefOverlap: Bool { confirmationID != nil }
         var publishedVisualRequest = false
 
         // The first word on the other channel can precede the end of a
         // sentence. Preserve that word, but do not turn it into a question
         // or split the learner's answer around an "Exactly".
         private var shortText: String? {
-            guard units <= 32, end - start <= 600 else { return nil }
-            return parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard units <= 32, end - start <= 1_000 else { return nil }
+            let value = parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 .replacing("‑", with: "-")
+            return end - start <= 600 || role == "tutor" && Self.murmur(value) ? value : nil
+        }
+
+        private static func murmur(_ text: String) -> Bool {
+            ["mm", "mhm", "mm-hm", "mm-hmm", "mm hm", "mm hmm", "mhmm", "mmhm", "mmhmm"]
+                .contains(text.trimmingCharacters(in: CharacterSet(charactersIn: ".!。！")))
         }
 
         var incompleteMurmur: Bool {
@@ -124,7 +136,7 @@ final class TutorLiveTranscript {
         var firstWord: String? {
             guard let shortText else { return nil }
             let words = shortText.trimmingCharacters(in: CharacterSet(charactersIn: ".!,:;—–。！"))
-            if role == "tutor", ["mm-hm", "mm-hmm", "mm hm", "mm hmm", "mhmm", "mmhm", "mmhmm"].contains(words) {
+            if role == "tutor", Self.murmur(words) {
                 return "mhm"
             }
             guard !words.isEmpty, words.allSatisfy(\.isLetter) else { return nil }
@@ -135,13 +147,11 @@ final class TutorLiveTranscript {
             guard !ambiguous, !reordered else { return false }
             if role == "student" { return listenerAcknowledgment }
             guard let shortText else { return false }
-            if role == "tutor" {
-                // A short confirmation can span two words and a separate
-                // colon. Match the entire utterance, never a prefix of help.
-                let phrase = shortText.trimmingCharacters(in: CharacterSet(charactersIn: ".!:。！"))
-                    .replacing("’", with: "'")
-                if Self.confirmations.contains(phrase) { return true }
-            }
+            // A short confirmation can span two words and a separate
+            // colon. Match the entire utterance, never a prefix of help.
+            let phrase = shortText.trimmingCharacters(in: CharacterSet(charactersIn: ".!:。！"))
+                .replacing("’", with: "'")
+            if Self.confirmations.contains(phrase) { return true }
             guard let firstWord else { return false }
             // “Right, but…” is a possible correction. A new clause or
             // question from the tutor is never a neutral backchannel.
@@ -186,12 +196,12 @@ final class TutorLiveTranscript {
             guard single || Self.confirmations.contains(word) else { return false }
             // A dash can introduce a restatement or a correction. Revoke
             // the exception when the next fragment disputes the answer.
-            let lead = following.prefix(2).map(\.text).joined().lowercased()
+            let lead = following.lazy.flatMap { $0.text }
                 .drop(while: { $0.isWhitespace || ".,!:;—–".contains($0) })
             guard lead.first.map({ !"?？؟".contains($0) }) ?? true,
                   !["but", "except", "however", "actually", "no", "not", "wait", "aber", "nein", "nicht"]
-                    .contains(String(lead.prefix(while: \.isLetter))) else { return false }
-            let answer = learner.parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    .contains(String(lead.prefix(while: \.isLetter)).lowercased()) else { return false }
+            let answer = learner.text
             guard !TutorSpeechRouting.isConversationControl(answer) else { return false }
             let simple = single && !spoken.contains(where: { ":—–".contains($0) })
             // Punctuation on a request to check a model must not turn
@@ -210,8 +220,7 @@ final class TutorLiveTranscript {
             // no unfinished clause, backchannel, guess or trailing question.
             guard simple, learner.crossed == nil, learner.overlaps.isEmpty, prefix.count == 1,
                   learner.end > learner.start, learner.end - learner.start <= 2_500,
-                  learner.parts.allSatisfy({ $0.end > $0.start }), word != "okay",
-                  !TutorSpeechRouting.listenerAcknowledgment(answer) else { return false }
+                  learner.parts.allSatisfy({ $0.end > $0.start }), word != "okay" else { return false }
             let clean = answer.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!。！"))
             return clean.wholeMatch(of: /(?:(?:minus|negative) )?(?:[+\-−]?\d+(?:[.,]\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|null|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)/) != nil
         }
@@ -258,11 +267,23 @@ final class TutorLiveTranscript {
             let reply = other.briefAcknowledgment || comma
             guard reply || other.firstWord != nil else { return false }
             let tail = parts.suffix(4).map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let next = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A neutral murmur can split two clauses even when automatic
+            // punctuation closed the first. Require actual connecting words,
+            // not a standalone comma, a confirmation or a new request.
+            if role == "student", !ambiguous, !reordered, overlaps.isEmpty, crossed == nil,
+               other.briefAcknowledgment, other.firstWord == "mhm", other.overlaps.isEmpty,
+               other.start >= start, other.start - end <= 900, time - max(end, other.end) <= 900,
+               let last = tail.last, !"?？؟".contains(last) {
+                let clause = next.drop(while: { $0.isWhitespace || ",.".contains($0) })
+                let link = clause.prefix(while: \.isLetter).lowercased()
+                if ["and", "but", "because", "which", "whereas", "und", "aber", "weil"].contains(link),
+                   !TutorSpeechRouting.isConversationControl(String(clause)) { return true }
+            }
             guard let last = tail.last, !".!?。！？".contains(last) else { return false }
             if role == "tutor" {
                 return reply && other.start >= start && time - end <= 1_200 && acknowledgments.count < 8
             }
-            let next = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if let word = other.firstWord, next.first == "," && ["that", "and", "so", "then"].contains(word) { return true }
             // Measure the short gaps *around* the acknowledgment. Its
             // duration is speech and shouldn't count as student silence.
@@ -362,10 +383,14 @@ final class TutorLiveTranscript {
             return tail
         }
 
+        var text: String {
+            parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
         mutating func take(_ streamID: UUID) -> Phrase? {
             guard dirty else { return nil }
             dirty = false
-            let text = parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = self.text
             guard !text.isEmpty else { return nil }
             revision += 1
             let tail = cleanSuffix(of: text)
@@ -381,6 +406,17 @@ final class TutorLiveTranscript {
     private var drafts: [Draft] = []
     private var eventIDs = Set<String>()
     private var possibleMarkers: [String: [Part]] = [:]
+
+    // Read the assembled output without publishing a phrase. Reordered
+    // fragments and revisions belong to the same turn. A brief “mm-hm”
+    // in the middle of the learner's answer shouldn't displace the question.
+    var tutorCaption: Caption? {
+        guard let turn = drafts.last(where: { $0.role == "tutor" }),
+              !turn.briefAcknowledgment, !turn.incompleteMurmur,
+              !turn.incompleteConfirmation, !turn.confirmationBeforeClause else { return nil }
+        let text = turn.text
+        return text.isEmpty ? nil : Caption(id: turn.id, text: text)
+    }
 
     // A follow-up can be audible before its revision enters the journal.
     // Wait for that existing publication, never an extra silence interval.
@@ -413,6 +449,11 @@ final class TutorLiveTranscript {
               let lower = Int(exactly: start.rounded(.down)),
               let upper = Int(exactly: end.rounded(.up)), upper > closedThrough else { return }
         let part = Part(eventID: eventID, start: lower, end: upper, text: text)
+        let other = role == "student" ? "tutor" : "student"
+        if let marker = possibleMarkers[other]?.first, lower - marker.start > 1_500 {
+            drainMarker(for: other)
+            guard self.streamID == streamID else { return }
+        }
         // Live can interleave the pieces of “[laugh]” with actual words on
         // the other channel. Hold only an isolated, bounded possible marker
         // for its own speaker. Never discard unknown or unfinished brackets.
@@ -565,10 +606,13 @@ final class TutorLiveTranscript {
             // including the first word that originally sounded neutral.
             drafts[index - 1].crossed = nil
         }
-        let onset = interrupted ? drafts[position - 1].start : expanded ? drafts[index].start : lower
-        let through = expanded ? drafts[index].end : upper
-        for i in drafts.indices where (!separator || expanded) && i != index && drafts[i].role != role &&
+        for i in drafts.indices where i != index && drafts[i].role != role &&
             drafts[i].crossed != drafts[index].id && drafts[index].crossed != drafts[i].id {
+            // A correction can arrive one syllable at a time after the overlapping confirmation.
+            let revisit = expanded || drafts[i].confirmationID == drafts[index].id
+            guard !separator || revisit else { continue }
+            let onset = interrupted ? drafts[position - 1].start : revisit ? drafts[index].start : lower
+            let through = revisit ? drafts[index].end : upper
             if drafts[i].start < through && drafts[i].end > onset {
                 let tutor = role == "tutor" ? index : i
                 let student = role == "student" ? index : i
@@ -581,9 +625,11 @@ final class TutorLiveTranscript {
                     }
                     if !drafts[student].briefOverlap { onBriefOverlap?() }
                     if !drafts[student].briefOverlap { drafts[student].dirty = true }
-                    drafts[student].briefOverlap = true
+                    let confirmationID = drafts[tutor].id
+                    drafts[student].confirmationID = confirmationID
                     continue
                 }
+                if drafts[student].confirmationID == drafts[tutor].id { drafts[student].confirmationID = nil }
                 let otherStart = drafts[i].start, otherEnd = drafts[i].end
                 let otherID = drafts[i].id, currentID = drafts[index].id
                 drafts[i].markOverlap(with: currentID, from: onset, through: through)
@@ -645,11 +691,10 @@ final class TutorLiveTranscript {
     private func matchesSignoff(_ draft: Draft) -> Bool {
         guard !draft.ambiguous, !draft.reordered else { return false }
         if draft.overlapThrough != nil {
-            let text = draft.parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let tail = draft.cleanSuffix(of: text) else { return false }
-            return matchesClosingLine(tail)
+            guard let tail = draft.cleanSuffix(of: draft.text) else { return false }
+            return matchesFinalLine(tail, expected: signoff)
         }
-        return matchesClosingLine(draft.parts.suffix(80).map(\.text).joined())
+        return matchesFinalLine(draft.parts.suffix(80).map(\.text).joined(), expected: signoff)
     }
 
     func canSettleReply(_ phrase: Phrase) -> Bool {
@@ -657,7 +702,7 @@ final class TutorLiveTranscript {
         guard let tail = phrase.cleanTail, let boundary = phrase.cleanTailAfterMs,
               phrase.startMs <= boundary, boundary < phrase.endMs,
               tail.last.map({ ".!。！".contains($0) }) == true else { return false }
-        return matchesClosingLine(tail)
+        return matchesFinalLine(tail, expected: signoff)
     }
 
     func isCurrentCommand(_ phrase: Phrase) -> Bool {
@@ -666,13 +711,32 @@ final class TutorLiveTranscript {
             !last.ambiguous && !last.reordered && !last.briefOverlap && last.overlapThrough == nil && possibleMarkers.isEmpty
     }
 
-    private func matchesClosingLine(_ text: String) -> Bool {
-        matchesFinalLine(text, expected: signoff)
+    private func settledAnswer(_ learner: Draft, endingAt offset: Double) -> String? {
+        guard possibleMarkers.isEmpty, learner.role == "student", !learner.dirty,
+              Double(learner.end) == offset.rounded(.up), !learner.ambiguous,
+              !learner.reordered, learner.overlapThrough == nil else { return nil }
+        return learner.text
+    }
+
+    // A provider boundary can publish the complete turn before Live replies.
+    // Never use a partial delegation, overlapping audio or an earlier turn.
+    func delegatedAnswer(endingAt offset: Double) -> String? {
+        guard let learner = drafts.last, learner.revision > 0, !learner.briefOverlap,
+              learner.end <= delegatedThrough else { return nil }
+        return settledAnswer(learner, endingAt: offset)
+    }
+
+    // A first Tutor word may still be a backchannel inside the answer.
+    func answeredTurn(endingAt offset: Double) -> String? {
+        guard let reply = drafts.last, reply.role == "tutor", reply.revision == 0,
+              let learner = lastSpeaker(in: drafts.dropLast()), learner.crossed != reply.id,
+              !reply.mayInterrupt(learner) else { return nil }
+        return settledAnswer(learner, endingAt: offset)
     }
 
     private func matchesFinalLine(_ text: String, expected: String?) -> Bool {
         guard let expected, !expected.isEmpty, expected.utf8.count <= 400 else { return false }
-        let sentence = text
+        let sentence = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { ".!。！？?؟\n".contains($0) }).last.map(String.init) ?? ""
         func normalized(_ text: String) -> String {
             text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: ".!。！")))
@@ -742,8 +806,7 @@ final class TutorLiveTranscript {
         for i in (0..<(drafts.count - 1)).reversed() where enclosesAcknowledgment(at: i) {
             guard includeLast || i + 2 < drafts.count || drafts[i].end - drafts[i + 1].end > 400 else { continue }
             let reaction = drafts.remove(at: i + 1)
-            let text = reaction.parts.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            drafts[i].acknowledgments.append(Acknowledgment(text: text, startMs: reaction.start, endMs: reaction.end))
+            drafts[i].acknowledgments.append(Acknowledgment(text: reaction.text, startMs: reaction.start, endMs: reaction.end))
             drafts[i].acknowledgmentEvents.append(contentsOf: reaction.parts.map(\.eventID).filter { !$0.isEmpty })
             drafts[i].crossed = nil
             drafts[i].dirty = true
@@ -788,9 +851,8 @@ final class TutorLiveTranscript {
         if closing {
             closedThrough = max(closedThrough, delegatedThrough)
         } else if drafts.last?.dirty == true {
-            // Persistence fallback only. Conversation, commands and tool
-            // dispatch never wait for this timer. A continuation revises
-            // this same phrase, even if delivery stalled past the timer.
+            // Idle publication can deliver an unpunctuated Finish request.
+            // A later continuation still revises this same phrase.
             idle = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard !Task.isCancelled, let self, self.streamID == streamID else { return }

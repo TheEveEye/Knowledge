@@ -16,11 +16,10 @@ import UniformTypeIdentifiers
 
     private(set) var source: Source?
     private(set) var preview: CGImage?
-    private(set) var error: String?
     var isLoading: Bool { source != nil && preview == nil }
 
     @ObservationIgnored var onFrame: (@MainActor (CGImage) -> Void)?
-    @ObservationIgnored var onStop: (@MainActor () -> Void)?
+    @ObservationIgnored var onStop: (@MainActor (String?) -> Void)?
     @ObservationIgnored private let camera = TutorMediaCamera()
     @ObservationIgnored private var generation: UUID?
     @ObservationIgnored private var feed: Task<Void, Never>?
@@ -36,28 +35,28 @@ import UniformTypeIdentifiers
         case .authorized: allowed = true
         case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
         case .restricted:
-            fail(id, "Camera access is restricted on this device.")
+            endSharing(id, message: "Camera access is restricted on this device.")
             return
         default: allowed = false
         }
         guard generation == id else { return }
         guard !Task.isCancelled else { stop(); return }
         guard allowed else {
-            fail(id, "Allow camera access for Knowledge in Settings to share your work.")
+            endSharing(id, message: "Allow camera access for Knowledge in Settings to share your work.")
             return
         }
         let (frames, continuation) = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingNewest(1))
         feed = Task { [weak self, camera] in
             guard !Task.isCancelled else { return }
             guard await camera.start(id, frames: continuation) else {
-                self?.fail(id, "The rear camera is unavailable. Try sharing a photo instead.")
+                self?.endSharing(id, message: "The rear camera is unavailable. Try sharing a photo instead.")
                 return
             }
             for await image in frames {
                 guard !Task.isCancelled, self?.generation == id else { return }
                 self?.accept(image)
             }
-            self?.fail(id, "Camera sharing was interrupted. Turn it on again to resume.")
+            self?.endSharing(id, message: "Camera sharing was interrupted. Turn it on again to resume.")
         }
     }
 
@@ -72,7 +71,7 @@ import UniformTypeIdentifiers
         photo = nil
         guard !Task.isCancelled else { stop(); return }
         guard let image else {
-            fail(id, "Couldn’t load that photo. Try another image.")
+            endSharing(id, message: "Couldn’t load that photo. Try another image.")
             return
         }
         accept(image)
@@ -91,7 +90,6 @@ import UniformTypeIdentifiers
         }
         source = nil
         preview = nil
-        error = nil
     }
 
     private func begin(_ requested: Source) -> UUID? {
@@ -101,9 +99,7 @@ import UniformTypeIdentifiers
         generation = id
         source = requested
         background = NotificationCenter.default.addObserver(for: UIApplication.DidEnterBackgroundMessage.self) { [weak self] _ in
-            guard let self, generation == id else { return }
-            stop()
-            onStop?()
+            self?.endSharing(id, message: nil)
         }
         return id
     }
@@ -113,11 +109,11 @@ import UniformTypeIdentifiers
         onFrame?(image)
     }
 
-    private func fail(_ id: UUID, _ message: String) {
+    private func endSharing(_ id: UUID, message: String?) {
         guard generation == id else { return }
-        stop()
-        error = message
-        onStop?()
+        // Flush pending speech while it still belongs to this visual source.
+        onStop?(message)
+        if generation == id { stop() }
     }
 
     @concurrent private static func thumbnail(_ item: PhotosPickerItem) async throws -> CGImage? {

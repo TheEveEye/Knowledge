@@ -13,15 +13,19 @@ nonisolated enum TutorGraphNumber {
     }
 
     static func slope(_ edge: TutorBoard.Edge, in positions: [TutorBoardWork.Position], locale: Locale) -> String {
-        TutorBoardWork.slope(of: edge, in: positions) { value in
-            let result = label(value, locale: locale)
-            let scale = abs(value)
-            if scale == 0 { return result }
-            let step = scale < 0.001 || scale >= 100_000 ? pow(10.0, floor(log10(scale)) - 4.0) : 0.000001
-            guard step.isFinite, step > 0 else { return "≈" + result }
-            let rounded = (value / step).rounded() * step
-            return abs(rounded - value) > 4 * value.ulp ? "≈" + result : result
-        }
+        guard positions.indices.contains(edge.from), positions.indices.contains(edge.to) else { return "unavailable" }
+        let run = positions[edge.to].x - positions[edge.from].x
+        let rise = positions[edge.to].y - positions[edge.from].y
+        if run == 0 { return rise == 0 ? "undefined (same point)" : "undefined (vertical)" }
+        let value = rise / run
+        guard value.isFinite else { return "out of range" }
+        let result = label(value, locale: locale)
+        let scale = abs(value)
+        if scale == 0 { return result }
+        let step = scale < 0.001 || scale >= 100_000 ? pow(10.0, floor(log10(scale)) - 4.0) : 0.000001
+        guard step.isFinite, step > 0 else { return "≈" + result }
+        let rounded = (value / step).rounded() * step
+        return abs(rounded - value) > 4 * value.ulp ? "≈" + result : result
     }
 }
 
@@ -41,9 +45,7 @@ struct TutorBoardGraph: View {
     @Environment(\.locale) private var locale
 
     private var indices: Range<Int> { 0..<min(board.points.count, positions.count) }
-    private var coincident: Bool {
-        board.drawing?.track?.kind == .secant && positions.count == 2 && positions[0] == positions[1]
-    }
+    private var coincident: Bool { board.coincidentSecant(in: positions) }
     private var edges: [TutorBoard.Edge] {
         coincident ? [] : board.edges.filter { indices.contains($0.from) && indices.contains($0.to) }
     }
@@ -197,6 +199,10 @@ struct TutorBoardGraph: View {
         ForEach(indices, id: \.self) { index in
             let point = board.points[index]
             let motion = board.motion(index)
+            let track = board.drawing?.track
+            let samples = track?.index == index ? track?.samples : nil
+            let minimumX = samples?.first?.x ?? axes.xMin
+            let maximumX = samples?.last?.x ?? axes.xMax
             let x = number(positions[index].x)
             let y = number(positions[index].y)
             let separator = locale.decimalSeparator == "," ? " | " : ", "
@@ -227,8 +233,8 @@ struct TutorBoardGraph: View {
                     motion == .vertical ? "Change y only" : motion == .horizontal ? "Change x only" : "Change coordinates")
                 .accessibilityValue(original)
                 .accessibilityActions {
-                    if motion.changesX && positions[index].x < axes.xMax { Button("Move right") { nudge(index, dx: axes.step) } }
-                    if motion.changesX && positions[index].x > axes.xMin { Button("Move left") { nudge(index, dx: -axes.step) } }
+                    if motion.changesX && positions[index].x < maximumX { Button("Move right") { nudge(index, dx: axes.step) } }
+                    if motion.changesX && positions[index].x > minimumX { Button("Move left") { nudge(index, dx: -axes.step) } }
                     if motion.changesY && positions[index].y < axes.yMax { Button("Move up") { nudge(index, dy: axes.step) } }
                     if motion.changesY && positions[index].y > axes.yMin { Button("Move down") { nudge(index, dy: -axes.step) } }
                 }
@@ -295,7 +301,11 @@ struct TutorBoardGraph: View {
             return (0...count).map { (first + Double($0)) * spacing }.filter { $0 >= lower && $0 <= upper }
         }
         let spacing = max(1, ceil((upper - lower) / (axes.step * Double(count)))) * axes.step
-        return (0..<count).map { lower + Double($0) * spacing }.filter { $0 < upper } + [upper]
+        return (0..<count).map { index in
+            let offset = Double(index) * spacing
+            let tick = lower + offset
+            return index > 0 && abs(tick) <= 2 * max(lower.ulp, offset.ulp) ? 0 : tick
+        }.filter { $0 < upper } + [upper]
     }
 
     private func stroke(_ line: Path, series: TutorBoard.Plot.Series, index: Int, in context: inout GraphicsContext) {
@@ -332,7 +342,7 @@ struct TutorBoardGraph: View {
 
     private func endpoints(_ a: CGPoint, _ b: CGPoint, rect: CGRect) -> (CGPoint, CGPoint) {
         let dx = b.x - a.x, dy = b.y - a.y
-        guard board.drawing?.extend == true, max(abs(dx), abs(dy)) > 0.0001 else { return (a, b) }
+        guard board.drawing?.extend == true, dx != 0 || dy != 0 else { return (a, b) }
         var low = -CGFloat.infinity, high = CGFloat.infinity
         for (value, delta, minValue, maxValue) in [(a.x, dx, rect.minX, rect.maxX), (a.y, dy, rect.minY, rect.maxY)] where delta != 0 {
             let first = (minValue - value) / delta, last = (maxValue - value) / delta

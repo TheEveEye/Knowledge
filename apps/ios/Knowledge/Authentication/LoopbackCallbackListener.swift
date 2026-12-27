@@ -9,15 +9,18 @@ import Network
     }
 
     let attempt: OAuthAttempt
+    private let registeredClientID: String?
     var onFailure: (@MainActor (AuthenticationError) -> Void)?
     private var listener: NWListener?
     private var startContinuation: CheckedContinuation<URL, any Error>?
     private var connections: [UUID: Connection] = [:]
     private var pendingCallback: OAuthCallback?
-    private var acceptedCallback = false
     private var port: UInt16?
 
-    init(attempt: OAuthAttempt) { self.attempt = attempt }
+    init(attempt: OAuthAttempt, registeredClientID: String?) {
+        self.attempt = attempt
+        self.registeredClientID = registeredClientID
+    }
 
     func start() async throws -> URL {
         guard listener == nil else { throw AuthenticationError.invalidResponse }
@@ -122,12 +125,11 @@ import Network
                     send(OAuthProtocol.response(status: "404 Not Found"), id: id)
                     return
                 }
-                let callback = try OAuthProtocol.callback(from: target, attempt: attempt)
-                guard !acceptedCallback else { send(OAuthProtocol.response(status: "409 Conflict"), id: id); return }
+                let callback = try OAuthProtocol.callback(from: target, attempt: attempt, registeredClientID: registeredClientID)
+                guard pendingCallback == nil else { send(OAuthProtocol.response(status: "409 Conflict"), id: id); return }
                 // The native bridge can complete immediately; make the private result available first.
-                acceptedCallback = true
                 pendingCallback = callback
-                send(OAuthProtocol.response(status: "302 Found", location: OAuthProtocol.bridgeURL(attemptID: attempt.bridgeID)), id: id)
+                send(OAuthProtocol.response(status: "302 Found", location: OAuthProtocol.bridgeURL(attemptID: attempt.bridgeID)), id: id, redirect: true)
             } else if complete {
                 close(id)
             } else {
@@ -142,11 +144,17 @@ import Network
         }
     }
 
-    private func send(_ data: Data, id: UUID) {
+    private func send(_ data: Data, id: UUID, redirect: Bool = false) {
         guard let connection = connections[id] else { return }
-        connection.socket.send(content: data, completion: .contentProcessed({ @Sendable [weak self] _ in
+        connection.socket.send(content: data, completion: .contentProcessed({ @Sendable [weak self] error in
             let target = self
-            Task { @MainActor in target?.close(id) }
+            Task { @MainActor in
+                guard let target else { return }
+                target.close(id)
+                if redirect, error != nil, target.listener != nil, target.pendingCallback != nil {
+                    target.fail(.browserUnavailable)
+                }
+            }
         }))
     }
 

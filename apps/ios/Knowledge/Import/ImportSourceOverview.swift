@@ -1,6 +1,3 @@
-import Foundation
-
-/// Source structure is available before any model response and stays fixed throughout the import.
 nonisolated struct ImportSourceSection: Sendable, Identifiable {
     let id: String
     let title: String
@@ -44,11 +41,11 @@ nonisolated struct ImportSourceSummary: Sendable, Identifiable {
         return progress.sourceSections.map { section in
             let cards = cardsBySection[section.id] ?? []
             var seen: Set<String> = []
-            var sample: [ImportConceptFeedEntry] = []
+            var sample: [String] = []
             for card in cards {
-                guard let name = card.name?.normalizedWhitespace, !name.isEmpty,
-                      seen.insert(name.normalizedName).inserted else { continue }
-                sample.append(card)
+                let name = card.name.normalizedWhitespace
+                guard !name.isEmpty, seen.insert(name.normalizedName).inserted else { continue }
+                sample.append(name)
                 if sample.count == 3 { break }
             }
             let batches = section.batchIndices.compactMap { batchesByIndex[$0] }
@@ -61,13 +58,12 @@ nonisolated struct ImportSourceSummary: Sendable, Identifiable {
                     status = .needsReview
                 } else if batches.contains(where: { $0.reviewSegmentIDs == nil }) {
                     // Legacy examples can prove a warning, but cannot rule one out.
-                    status = cards.contains(where: { $0.validation == .needsReview }) ? .needsReview : .saved
+                    status = cards.contains(where: \.needsReview) ? .needsReview : .saved
                 } else { status = .checked }
             } else if !isRunning { status = .paused }
             else if !active.isEmpty { status = active.allSatisfy(\.isChecking) ? .checking : .reading }
             else { status = .waiting }
-            return .init(id: section.id, title: section.title, status: status,
-                examples: sample.compactMap { $0.name?.normalizedWhitespace })
+            return .init(id: section.id, title: section.title, status: status, examples: sample)
         }
     }
 }

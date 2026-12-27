@@ -33,7 +33,7 @@ final class ChatGPTAPIClient {
         return try tokenResponse(data)
     }
 
-    func verifyIdentity(idToken: String, clientID: String, nonce: String?) async throws -> ChatGPTIdentity {
+    func verifyIdentity(idToken: String, clientID: String, nonce: String) async throws -> (identity: ChatGPTIdentity, expiresAt: Date) {
         guard ChatGPTConfiguration.validClientID(clientID), idToken.utf8.count <= 65_536,
               let header = try? tokenHeader(idToken), header.alg == "RS256",
               header.crit?.isEmpty != false, header.b64 != false,
@@ -61,13 +61,14 @@ final class ChatGPTAPIClient {
               payload.exp.isFinite, payload.iat.isFinite,
               payload.exp > timestamp - 5, payload.iat <= timestamp + 5, payload.exp > payload.iat,
               payload.nbf.map({ $0.isFinite && $0 <= timestamp + 5 }) ?? true,
-              nonce.map({ payload.nonce == $0 }) ?? true,
+              payload.nonce == nonce,
               payload.azp.map({ $0 == clientID }) ?? true,
               payload.aud.values.count <= 1 || payload.azp == clientID else {
             throw AuthenticationError.invalidIdentity
         }
-        return ChatGPTIdentity(issuer: payload.iss, subject: payload.sub,
-                               name: payload.name, email: payload.email, picture: payload.picture)
+        let identity = ChatGPTIdentity(issuer: payload.iss, subject: payload.sub,
+                                       name: payload.name, email: payload.email, picture: payload.picture)
+        return (identity, Date(timeIntervalSince1970: payload.exp))
     }
 
     private func discovery() async throws -> Discovery {
@@ -134,10 +135,14 @@ final class ChatGPTAPIClient {
             try Task.checkCancellation()
         } catch is CancellationError { throw AuthenticationError.canceled }
         catch let error as URLError where error.code == .cancelled { throw AuthenticationError.canceled }
-        catch { throw AuthenticationError.http(0, nil) }
+        catch { throw AuthenticationError.http }
         guard let response = result.1 as? HTTPURLResponse, response.url == endpoint else { throw AuthenticationError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else {
-            throw AuthenticationError.http(response.statusCode, safeErrorCode(result.0))
+            if result.0.count <= 1_048_576, let json = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any] {
+                let code = (json["error"] as? String) ?? (json["error"] as? [String: Any])?["code"] as? String
+                if code == "invalid_client" { throw AuthenticationError.oauth("invalid_client") }
+            }
+            throw AuthenticationError.http
         }
         guard result.0.count <= 1_048_576 else { throw AuthenticationError.invalidResponse }
         return (result.0, response)
@@ -149,7 +154,7 @@ final class ChatGPTAPIClient {
             throw AuthenticationError.invalidResponse
         }
         let scopes = Array(Set(scope.split(whereSeparator: \.isWhitespace).map(String.init))).sorted()
-        guard response.idToken?.isEmpty == false else { throw AuthenticationError.invalidIdentity }
+        guard let idToken = response.idToken, !idToken.isEmpty else { throw AuthenticationError.invalidIdentity }
         let requiresAccess = scopes.contains("offline_access") || scopes.contains(ChatGPTConfiguration.planScope)
         let access = response.accessToken
         var expiry: Date?
@@ -161,17 +166,9 @@ final class ChatGPTAPIClient {
             }
             expiry = Date.now.addingTimeInterval(expires)
         } else if requiresAccess || access != nil { throw AuthenticationError.invalidResponse }
-        return ChatGPTCredentials(idToken: response.idToken, accessToken: access,
+        return ChatGPTCredentials(idToken: idToken, accessToken: access,
             refreshToken: response.refreshToken, expiresAt: expiry, scopes: scopes,
             receivedAt: .now)
-    }
-
-    private func safeErrorCode(_ data: Data) -> String? {
-        guard data.count <= 1_048_576, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let code = (json["error"] as? String) ?? (json["error"] as? [String: Any])?["code"] as? String
-        guard let code, code.utf8.count <= 96,
-              code.range(of: "^[a-z][a-z0-9_]*$", options: .regularExpression) != nil else { return nil }
-        return code
     }
 
     private func trustedEndpoint(_ url: URL) -> Bool {

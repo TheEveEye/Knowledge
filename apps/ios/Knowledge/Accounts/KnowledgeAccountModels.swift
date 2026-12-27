@@ -5,7 +5,6 @@ nonisolated struct KnowledgeUser: Codable, Sendable, Equatable, Identifiable {
     let name: String
     let email: String
     let emailVerified: Bool
-    let image: String?
 
     var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? email : name }
 }

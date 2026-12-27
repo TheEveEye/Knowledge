@@ -19,22 +19,6 @@ extension CloudLibraryStore {
     }
 }
 
-struct CloudSubjectRecallPreparationSection: View {
-    @Environment(CloudLibraryStore.self) private var library
-    var body: some View {
-        if let job = library.currentJob(kind: "prepareRecall") {
-            Section {
-                if job.text("status") == "running" { ActionProgressLabel(title: "Preparing Recall questions…", isBusy: true) }
-                else { Label(job.text("status") == "queued" ? "Recall preparation queued" : "Recall preparation paused", systemImage: "brain.head.profile") }
-                if let message = job.value("error").string { InlineErrorMessage(message: message) }
-                CloudActionButton(["running", "queued"].contains(job.text("status")) ? "Pause preparation" : "Prepare Recall", key: "recall-preparation-" + job.text("id")) {
-                    try await library.controlJob(job.text("id"), action: ["running", "queued"].contains(job.text("status")) ? "pause" : "retry", expectedSelection: job.value("selection"))
-                }
-            }
-        }
-    }
-}
-
 struct CloudSavedInterpretationsSection: View {
     let concept: CloudEntity
     @Binding var evidence: EvidencePresentation?
@@ -56,6 +40,7 @@ struct CloudSavedInterpretationsSection: View {
         return result
     }
     var body: some View {
+        let items = self.items
         if !items.isEmpty {
             Section("AI-assisted interpretations") {
                 ForEach(items) { item in
@@ -66,7 +51,7 @@ struct CloudSavedInterpretationsSection: View {
                             Button("View supporting note context") { evidence = .init(references: item.suggestion.evidence) }.buttonStyle(.borderless)
                         }
                         CloudActionButton("Undo saved suggestion", key: "undo-suggestion-" + item.id) {
-                            guard let version = library.activeSubject?.version else { return }
+                            guard let version = library.displayedSubjectVersion else { return }
                             _ = try await library.mutate("/api/v1/subjects/\(concept.subjectID.uuidString.lowercased())/entries/\(concept.id.uuidString.lowercased())/suggestions/\(item.sourceID)/undo", fields: ["expectedVersion": .number(version), "wordingIndex": item.index.map { .number($0) } ?? .null])
                         }.buttonStyle(.borderless)
                     }.padding(.vertical, 4)
@@ -96,15 +81,14 @@ struct CloudConceptTopicSection: View {
     @State private var moving = false
     private var key: String { "lock-" + concept.id.uuidString }
     private var placement: CloudEntity? { library.entries.first { $0.kind == "placement" && !$0.isRetired && $0.text("conceptID").lowercased() == concept.id.uuidString.lowercased() } }
-    private var topics: [TopicRecord] { library.entries.filter { $0.kind == "topic" && !$0.isRetired }.map { .init(id: $0.id, parentTopicID: UUID(uuidString: $0.text("parentID")), name: $0.title, sortOrder: $0.fields["sortOrder"]?.int ?? 0) } }
     var body: some View {
         Section("Topic") {
-            Text(TopicTree.path(for: placement.flatMap { UUID(uuidString: $0.text("topicID")) }, topics: topics)).foregroundStyle(.secondary)
+            Text(TopicTree.path(for: placement.flatMap { UUID(uuidString: $0.text("topicID")) }, topics: library.conceptIndex.hierarchy.topics)).foregroundStyle(.secondary)
             Button("Move to topic", systemImage: "folder") { moving = true }
                 .sheet(isPresented: $moving) { CloudMoveConceptTopicView(concept: concept) }
             if let placement {
                 Toggle(isOn: Binding(get: { placement.fields["isLocked"]?.flag ?? false }, set: { locked in
-                    guard let version = library.activeSubject?.version else { return }
+                    guard let version = library.displayedSubjectVersion else { return }
                     library.perform(key) {
                         _ = try await library.mutate("/api/v1/subjects/\(concept.subjectID.uuidString.lowercased())/placements/\(concept.id.uuidString.lowercased())", method: "PUT", fields: ["expectedVersion": .number(version), "topicID": placement.fields["topicID"] ?? .null, "locked": .bool(locked)])
                     }
@@ -124,21 +108,31 @@ struct CloudConceptRecallSection: View {
             !entry.isRetired && (entry.text("conceptID").lowercased() == concept.id.uuidString.lowercased() ||
                 [entry.text("fromConceptID").lowercased(), entry.text("toConceptID").lowercased()].contains(concept.id.uuidString.lowercased()))
         }.map { $0.id.uuidString.lowercased() })
-        return library.recall.value("materials").array.filter { ids.contains($0.text("entityID").lowercased()) && $0.value("current").flag && !$0.value("target").value("excluded").flag }.map { $0.value("target") }.filter { $0 != .null }
+        return library.recall.value("materials").array.compactMap { material in
+            let target = material.value("target")
+            guard material.text("status") == "ready", material.value("current").flag,
+                  ids.contains(material.text("entityID").lowercased()), target != .null, !target.value("excluded").flag else { return nil }
+            return target
+        }
     }
     var body: some View {
-        Group {
-            if !targets.isEmpty {
-                Section("Recall") {
-                    LabeledContent("Assessed coverage", value: "\(targets.filter { $0.value("assessed").flag }.count) of \(targets.count) targets")
-                    LabeledContent("Due for review", value: targets.filter { $0.value("due").flag }.count.formatted())
-                }
+        let targets = self.targets
+        if !targets.isEmpty {
+            Section("Recall") {
+                LabeledContent("Assessed coverage", value: "\(targets.filter { $0.value("assessed").flag }.count) of \(targets.count) targets")
+                LabeledContent("Due for review", value: targets.filter { $0.value("due").flag }.count.formatted())
+                    .task(id: targets) {
+                        // Only the server knows whether a scheduled target is still in its exposure cooldown.
+                        let dueDates = targets.compactMap { CloudDates.date($0.text("dueAt")) }
+                        do {
+                            for date in Set(dueDates).sorted() where date > Date() {
+                                try await Task.sleep(for: .seconds(max(2, date.timeIntervalSinceNow + 1)))
+                                try await library.loadRecallMaterials(for: concept.subjectID, force: true)
+                            }
+                        } catch is CancellationError { }
+                        catch { library.message = error.localizedDescription }
+                    }
             }
-        }
-        .task(id: library.invalidationID(for: concept.subjectID)) {
-            do { try await library.loadRecallMaterials(for: concept.subjectID) }
-            catch is CancellationError { }
-            catch { library.message = error.localizedDescription }
         }
     }
 }

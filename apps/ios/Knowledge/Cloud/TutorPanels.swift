@@ -5,6 +5,7 @@ enum TutorPanel: String, Identifiable {
     case progress = "Goal and progress"
     case preferences = "Session settings"
     case diagnostics = "Diagnostics"
+    case audioReview = "Audio review"
     var id: String { rawValue }
 }
 
@@ -15,6 +16,7 @@ struct TutorPanelView: View {
     @State private var scope: String
     @State private var practice: String
     @State private var feedback: String
+    @State private var voiceOptions: TutorVoiceOptions
 
     init(panel: TutorPanel, model: TutorSessionController) {
         self.panel = panel
@@ -23,11 +25,14 @@ struct TutorPanelView: View {
         self.scope = settings.scope
         self.practice = settings.practice
         self.feedback = settings.feedback
+        self.voiceOptions = model.voiceOptions
     }
 
     var body: some View {
         if panel == .diagnostics {
             TutorDiagnosticsView(model: model)
+        } else if panel == .audioReview {
+            TutorAudioReviewView(model: model)
         } else {
             NavigationStack {
                 content
@@ -41,27 +46,34 @@ struct TutorPanelView: View {
                             }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button {
-                                    model.submit(.preferences, extra: ["preferences": .object([
-                                        "scope": .string(scope), "practice": .string(practice), "feedback": .string(feedback)
-                                    ])])
+                                    if !teachingModified {
+                                        model.applyVoiceOptions(voiceOptions)
+                                        dismiss()
+                                        return
+                                    }
+                                    let settings = TutorTeachingSettings(scope: scope, practice: practice, feedback: feedback)
+                                    model.submit(.preferences, extra: ["preferences": settings.json])
                                 } label: {
                                     ActionProgressLabel(title: "Apply", isBusy: model.action == .preferences, busyTitle: "Applying…")
                                 }
-                                .disabled(!model.canAct || model.tooLong || !modified)
+                                .disabled(!model.canAct || (teachingModified ? model.tooLong : voiceOptions == model.voiceOptions))
                             }
                         } else {
                             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                         }
                     }
                     .onChange(of: model.action) { old, new in
-                        if panel == .preferences, old == .preferences, new == nil, model.error == nil { dismiss() }
+                        if panel == .preferences, old == .preferences, new == nil, model.error == nil {
+                            model.applyVoiceOptions(voiceOptions)
+                            dismiss()
+                        }
                     }
             }
             .interactiveDismissDisabled(panel == .preferences && model.action == .preferences)
         }
     }
 
-    private var modified: Bool {
+    private var teachingModified: Bool {
         let settings = model.lesson.settings
         return scope != settings.scope || practice != settings.practice || feedback != settings.feedback
     }
@@ -81,12 +93,27 @@ struct TutorPanelView: View {
                 }
                 .disabled(model.action == .preferences)
                 Section {
-                    LabeledContent("Sources", value: model.lesson.restricted ? "Selected notes only" : "Supplement as needed")
-                    if !model.lesson.restricted { LabeledContent("Voice", value: "GPT Live 1.2") }
-                    if let version = model.lesson.settings.voiceVersion {
-                        LabeledContent("Tutor version", value: version.title)
+                    if !model.lesson.restricted {
+                        NavigationLink {
+                            TutorVoiceSettings(options: $voiceOptions, inCall: model.voice.active || model.voice.connecting)
+                        } label: {
+                            LabeledContent("Tutor voice", value: voiceOptions.summary)
+                        }
+                        .disabled(model.action == .preferences)
                     }
-                    LabeledContent("Teaching model", value: "GPT-6.1 Terra · Medium")
+                    LabeledContent("Sources", value: model.lesson.restricted ? "Selected notes only" : "Supplement as needed")
+                }
+                Section {
+                    NavigationLink("Developer settings") {
+                        Form {
+                            if !model.lesson.restricted { LabeledContent("Voice", value: "GPT Live 1.2") }
+                            if let version = model.lesson.settings.voiceVersion {
+                                LabeledContent("Tutor version", value: version.title)
+                            }
+                            LabeledContent("Teaching model", value: "GPT-6.1 Terra · Medium")
+                        }
+                        .navigationTitle("Developer settings")
+                    }
                 }
                 if let error = model.error { InlineErrorMessage(message: error) }
             }
@@ -105,7 +132,7 @@ private struct TutorConversation: View {
         ScrollViewReader { reader in
             List(dialogue) { message in
                 VStack(alignment: .leading) {
-                    Text(message.role == "tutor" ? "Tutor" : message.isTranscript ? "You · Transcript" : "You")
+                    Text(message.role == "tutor" ? "Tutor" : message.isLive ? "You · Live" : message.action == "voice" ? "You · Transcript" : "You")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     Text(message.text).textSelection(.enabled)
@@ -117,7 +144,7 @@ private struct TutorConversation: View {
                         Label("Supplementary explanation", systemImage: "book").font(.footnote).foregroundStyle(.secondary)
                     }
                     if model.canRevise(message) {
-                        Button("Correct transcript", systemImage: "pencil") { correction = message }
+                        Button(message.isLive ? "Correct answer" : "Correct transcript", systemImage: "pencil") { correction = message }
                             .buttonStyle(.borderless)
                     }
                     if !message.citations.isEmpty {
@@ -142,10 +169,10 @@ private struct TutorConversation: View {
             }
         }
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
-        .confirmationDialog(correction?.isLive == true ? "Correct this transcript?" : "Return to this question?", isPresented: Binding(
+        .confirmationDialog(correction?.isLive == true ? "Correct this answer?" : "Return to this question?", isPresented: Binding(
             get: { correction != nil }, set: { if !$0 { correction = nil } }
         ), titleVisibility: .visible, presenting: correction) { message in
-            Button("Edit transcript") {
+            Button(message.isLive ? "Edit answer" : "Edit transcript") {
                 guard model.canRevise(message) else { return }
                 model.revise(message)
                 dismiss()
@@ -153,7 +180,7 @@ private struct TutorConversation: View {
             Button("Cancel", role: .cancel) {}
         } message: { message in
             if message.isLive {
-                Text("Tutor will withdraw this answer from your progress and open it as a draft.")
+                Text("Tutor will reopen this answer as a draft and withdraw any assessment based on it.")
             } else {
                 Text("Tutor will withdraw the reply and any progress it recorded. You can edit what it heard before sending again.")
             }
@@ -285,7 +312,7 @@ struct TutorProgressContent: View {
         if !parts.current.isEmpty {
             Section("Partly shown") {
                 ForEach(parts.current) { part in
-                    TutorPartialNote(model: model, part: part)
+                    TutorPartialNote(model: model, part: part, summarized: inRecap(part.summary ?? ""))
                 }
             }
         }
@@ -365,10 +392,12 @@ struct TutorProgressContent: View {
                    let suggestion = lesson.practiceSuggestion, !suggestion.isEmpty, !inRecap(suggestion) {
                     Text(suggestion)
                 }
+                PracticeHandoff(target: lesson.practiceTarget)
+                    .disabled(model.action != nil || model.retryingAssessments)
                 NavigationLink {
                     TutorStartView(continuing: lesson)
                 } label: {
-                    Label("Try a new example", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Continue with Tutor", systemImage: StudyTool.tutor.icon)
                 }
                 .disabled(model.action != nil || model.retryingAssessments)
             } header: {
@@ -385,7 +414,8 @@ struct TutorProgressContent: View {
         let symbol = observation.result != "met" ? "circle.dotted" : observation.assisted ? "lifepreserver" : "checkmark.circle"
         let summarized = inRecap(observation.reason)
         return VStack(alignment: .leading) {
-            Label(item.label, systemImage: symbol)
+            Label(TutorSession.Progress.label(result: observation.result, assisted: observation.assisted,
+                                              caseKind: observation.caseKind), systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
             Text(observation.reason.isEmpty || summarized ? item.meaning : observation.reason)
             if let comparison = lesson.comparison(for: item.criterionID, version: observation.version) {
@@ -503,7 +533,7 @@ private func goalStatus(demonstrated: Int, assisted: Int, developing: Int, revis
     if developing > 0 { counts.append(developing == 1 ? "1 skill partly shown" : "\(developing) skills partly shown") }
     if pending > 0 { counts.append("\(pending) pending review") }
     if unresolved > 0 { counts.append("\(unresolved) unassessed") }
-    return counts.isEmpty ? "No evidence recorded" : counts.joined(separator: " · ")
+    return counts.isEmpty ? "No assessment recorded" : counts.joined(separator: " · ")
 }
 
 private struct TutorEarlierGoalLink: View {
@@ -546,12 +576,13 @@ private struct TutorGoalSummary: View {
             }
         }
         return switch step.kind {
-        case "demonstrated": "Shown independently"
+        case "demonstrated": step.singleTask == true ? "Shown independently on one task" : "Shown independently"
         case "assisted": "Shown with help"
         case "developing": "Partly shown"
         case "revisit": "Worth revisiting"
         case "skipped": "Skipped"
         case "pending": "Review pending"
+        case "unassessed": "No assessment recorded"
         case "unavailable": "Goal changed"
         default: "No conclusion yet"
         }
@@ -575,14 +606,15 @@ private struct TutorGoalSummary: View {
 private struct TutorPartialNote: View {
     let model: TutorSessionController
     let part: TutorSession.PartialObservation
+    var summarized = false
 
     var body: some View {
         let summary = part.summary.flatMap { $0.isEmpty ? nil : $0 }
         let words = part.evidence.joined(separator: " · ")
         VStack(alignment: .leading) {
-            if let summary {
+            if let summary, !summarized {
                 Text(summary).textSelection(.enabled)
-            } else {
+            } else if summary == nil {
                 // Older sessions only retained the evidence itself. The
                 // full rubric would imply the learner showed every part.
                 Text("“\(words.count > 120 ? String(words.prefix(117)) + "…" : words)”").textSelection(.enabled)

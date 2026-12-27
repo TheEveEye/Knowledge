@@ -66,8 +66,8 @@ nonisolated struct CloudSubjectSnapshot: Sendable {
 }
 
 extension CloudClient {
-    func subjectSnapshot(_ subject: CloudSubject, reviewingImportID: String? = nil, confirmed: CloudSubjectSnapshot? = nil,
-                         confirmedDraft: CloudJSON? = nil) async throws -> CloudSubjectSnapshot {
+    func subjectSnapshot(_ subject: CloudSubject, reviewingImportID: String?, confirmed: CloudSubjectSnapshot?,
+                         confirmedDraft: CloudJSON?) async throws -> CloudSubjectSnapshot {
         var parameters: [String] = []
         var knownDraft: CloudJSON?
         if let reviewingImportID {
@@ -128,12 +128,11 @@ private nonisolated struct CloudSubjectSnapshotResponse: Decodable, Sendable {
 nonisolated struct CloudDailyStudy: Decodable, Sendable {
     struct Count: Decodable, Sendable {
         let subjectID: UUID
-        let due, new, availableDue, availableNew: Int
+        let due: Int
     }
-    struct Session: Decodable, Identifiable, Hashable, Sendable {
+    struct Session: Decodable, Sendable {
         let id: String
         let subjectID: UUID
-        let topicID: UUID?
         let topicName: String?
         let voice: Bool
         let remaining: Int

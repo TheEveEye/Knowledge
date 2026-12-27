@@ -18,7 +18,7 @@ import SwiftUI
                 self.continuation = continuation
                 do {
                     let attempt = try OAuthAttempt.make()
-                    let listener = LoopbackCallbackListener(attempt: attempt)
+                    let listener = LoopbackCallbackListener(attempt: attempt, registeredClientID: request.registeredClientID)
                     self.listener = listener
                     listener.onFailure = { [weak self] error in self?.finish(.failure(error)) }
                     timeoutTask = Task { [weak self] in
@@ -74,9 +74,8 @@ import SwiftUI
     }
 
     private func browserCompleted(_ callbackURL: URL, attempt: OAuthAttempt, redirectURI: URL) {
-        guard continuation != nil, listener?.attempt.bridgeID == attempt.bridgeID else { return }
+        guard continuation != nil, let listener, listener.attempt.bridgeID == attempt.bridgeID else { return }
         do {
-            guard let listener else { throw AuthenticationError.invalidCallback }
             switch try listener.consumeCallback(bridgeURL: callbackURL) {
             case .denied(let error): finish(.failure(AuthenticationError.oauth(error)))
             case .authorization(let code, let clientID):

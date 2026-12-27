@@ -24,6 +24,7 @@ struct TutorBoardView: View {
 
 enum TutorBoardAction {
     case activity(TutorActivity.State, replacing: TutorActivity.State)
+    case editingWorkspace(Bool)
     case select(Int)
     case coefficient(Int, Int)
     case chooseSource(Int?)
@@ -46,7 +47,6 @@ private struct TutorBoardEdits {
     var canRedo: Bool { index + 1 < values.count }
 
     mutating func record(from before: TutorBoardWork, to after: TutorBoardWork) {
-        guard before != after else { return }
         if values.isEmpty || values[index] != before {
             values = [before]
         } else {
@@ -69,8 +69,8 @@ private struct TutorBoardEdits {
     }
 }
 
-private extension TutorBoardWork {
-    var withoutInk: Self {
+extension TutorBoardWork {
+    nonisolated var withoutInk: Self {
         var copy = self
         copy.strokes = []
         return copy
@@ -98,12 +98,14 @@ private struct TutorBoardWorkspace: View {
     @Environment(\.displayScale) private var displayScale
     @State private var math: TutorBoardMath?
     @State private var editing: TutorBoardEditor.Target?
+    @State private var originalWorkspace: TutorBoardWork?
     @State private var sourceIndex: Int?
     @State private var showGiven = false
     @State private var drawingMode: Bool?
     @State private var clearing = false
     @State private var stroke: [TutorBoardWork.Position] = []
     @State private var undoneStrokes: [[TutorBoardWork.Position]] = []
+    @State private var redoBase: [[TutorBoardWork.Position]] = []
     @State private var edits = TutorBoardEdits()
     @State private var moving: (index: Int, position: TutorBoardWork.Position)?
     @State private var paperSize = CGSize.zero
@@ -165,11 +167,16 @@ private struct TutorBoardWorkspace: View {
             }
         }
         .onChange(of: clearing) { updateInteraction() }
-        .onChange(of: work.withoutInk) { _, value in edits.invalidateIfReplaced(by: value) }
-        .onChange(of: sourceIndex) { updateInteraction() }
+        .onChange(of: work.withoutInk) { _, value in
+            if originalWorkspace == nil { edits.invalidateIfReplaced(by: value) }
+        }
+        .onChange(of: work.strokes) { _, strokes in
+            if strokes != redoBase { undoneStrokes.removeAll() }
+        }
         .onChange(of: editable) {
             if !editable {
                 editing = nil
+                finishWorkspaceEdit()
                 sourceIndex = nil
                 clearing = false
                 resetGesture()
@@ -177,6 +184,7 @@ private struct TutorBoardWorkspace: View {
             }
         }
         .onDisappear {
+            finishWorkspaceEdit()
             sourceIndex = nil
             resetGesture()
             updateInteraction()
@@ -212,6 +220,7 @@ private struct TutorBoardWorkspace: View {
     }
 
     private func toggleDrawing() {
+        finishWorkspaceEdit()
         resetGesture()
         drawingMode = !drawing
         updateInteraction()
@@ -219,8 +228,19 @@ private struct TutorBoardWorkspace: View {
 
     private func commit(_ updated: TutorBoardWork) {
         guard editable, updated != work else { return }
-        edits.record(from: work.withoutInk, to: updated.withoutInk)
+        if originalWorkspace == nil { edits.record(from: work.withoutInk, to: updated.withoutInk) }
         work = updated
+    }
+
+    // One drag or text edit should take one Undo. The lesson holds new
+    // voice turns until editing ends, just as it does for a graph gesture.
+    private func finishWorkspaceEdit() {
+        guard let originalWorkspace else { return }
+        self.originalWorkspace = nil
+        let current = work.withoutInk
+        if current != originalWorkspace, current.fits(board) {
+            edits.record(from: originalWorkspace, to: current)
+        }
     }
 
     private func restore(redo: Bool) {
@@ -232,7 +252,7 @@ private struct TutorBoardWorkspace: View {
     // Only the endpoints of a gesture leave this view. In particular a voice
     // reply must not replace a task between touch-down and the binding commit.
     private func updateInteraction() {
-        let active = moving != nil || !stroke.isEmpty || editing != nil || sourceIndex != nil || clearing
+        let active = moving != nil || !stroke.isEmpty || editing != nil || originalWorkspace != nil || sourceIndex != nil || clearing
         guard active != reportedInteraction else { return }
         reportedInteraction = active
         onInteractionChange(active)
@@ -243,16 +263,20 @@ private struct TutorBoardWorkspace: View {
             if drawing {
                 Button {
                     guard let last = work.strokes.last else { return }
+                    if work.strokes != redoBase { undoneStrokes.removeAll() }
                     undoneStrokes.append(last)
                     work.strokes.removeLast()
+                    redoBase = work.strokes
                 } label: {
                     Label("Undo last stroke", systemImage: "arrow.uturn.backward")
                         .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 }
                 .disabled(work.strokes.isEmpty || !stroke.isEmpty)
                 Button {
-                    guard work.strokes.count < TutorBoardWork.maxStrokes, let restored = undoneStrokes.popLast() else { return }
+                    guard work.strokes == redoBase, work.strokes.count < TutorBoardWork.maxStrokes,
+                          let restored = undoneStrokes.popLast() else { return }
                     work.strokes.append(restored)
+                    redoBase = work.strokes
                 } label: {
                     Label("Redo stroke", systemImage: "arrow.uturn.forward")
                         .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
@@ -298,7 +322,6 @@ private struct TutorBoardWorkspace: View {
                 }
             }
         }
-        // Keep individual actions independent inside a single List row.
         .buttonStyle(.borderless)
     }
 
@@ -306,6 +329,12 @@ private struct TutorBoardWorkspace: View {
         guard editable else { return }
         defer { updateInteraction() }
         switch action {
+        case .editingWorkspace(let active):
+            if active {
+                if originalWorkspace == nil { originalWorkspace = work.withoutInk }
+            } else {
+                finishWorkspaceEdit()
+            }
         case .activity(let next, let previous):
             guard !drawing, let ui = board.ui, work.activity == previous, next.fits(ui) else { return }
             var updated = work

@@ -5,7 +5,10 @@ import Observation
 /// start screen. Reading recommendations never creates a session or microphone.
 @MainActor @Observable
 final class TutorStartController {
-    enum Action: Equatable { case voice, text, prepare }
+    enum Action: Equatable {
+        case voice, randomVoice, text, prepare
+        var startsVoice: Bool { self == .voice || self == .randomVoice }
+    }
     struct Destination: Hashable {
         let sessionID: UUID
         let startVoice: Bool
@@ -49,6 +52,9 @@ final class TutorStartController {
     @ObservationIgnored private var operation: Task<Void, Never>?
     var destination: Destination?
     var diagnostics = true
+    // Temporary default for internal Tutor trials in every configuration.
+    private static let defaultAudioReview = true
+    var audioReview = TutorStartController.defaultAudioReview
     var loading: Bool { loadingID != nil }
 
     static func available(_ library: CloudLibraryStore, subjectID: UUID) -> Bool {
@@ -73,7 +79,7 @@ final class TutorStartController {
     }
 
     func catalog(for key: Request) -> TutorStartCatalog? {
-        guard let loaded, loaded.request == key, key.revisionID == loaded.catalog.revisionID else { return nil }
+        guard let loaded, loaded.request == key else { return nil }
         return loaded.catalog
     }
 
@@ -109,6 +115,15 @@ final class TutorStartController {
         return library.connections.contains { UUID(uuidString: $0.cloudID) == id && $0.text("status") == "active" }
     }
 
+    private func read(_ query: Request, in library: CloudLibraryStore) async throws -> TutorStartCatalog {
+        var fields = query.filter.fields
+        fields["query"] = .string("")
+        let versions = TutorVoiceVersion.allCases.map(\.rawValue).joined(separator: ",")
+        let data = try await library.client.data(query.path + "/tutor/catalog?voiceVersions=" + versions, method: "POST", body: .object(fields))
+        try Task.checkCancellation()
+        return try await CloudCoding.decode(TutorStartCatalog.self, data: data)
+    }
+
     func load(_ key: Request, in library: CloudLibraryStore) async {
         guard let revision = key.revisionID else { return }
         let id = UUID()
@@ -117,27 +132,17 @@ final class TutorStartController {
         func current() -> Bool {
             !Task.isCancelled && loadingID == id && request(library, subjectID: key.subjectID, filter: key.filter) == key
         }
-        func read(_ query: Request) async throws -> TutorStartCatalog {
-            var fields = query.filter.fields
-            fields["query"] = .string("")
-            let data = try await library.client.data(query.path + "/tutor/catalog", method: "POST", body: .object(fields))
-            try Task.checkCancellation()
-            return try await CloudCoding.decode(TutorStartCatalog.self, data: data)
-        }
         do {
-            let result = try await read(key)
+            let result = try await read(key, in: library)
             guard current() else { return }
-            guard result.revisionID == revision else {
-                library.scheduleRefresh()
-                throw CloudFailure(code: "VERSION_CONFLICT", message: "The subject changed. Reload its learning objectives.")
-            }
+            try library.checkObjectiveRevision(result.revisionID, expected: revision)
             loaded = (key, result)
             catalogError = nil
             let whole = key.wholeSubject
             if key != whole && choices?.key == whole { return }
             // Failure to fetch optional recommendations leaves the verified
             // selection usable. Never cache a partial result as the whole subject.
-            let extra = key == whole ? nil : try? await read(whole)
+            let extra = key == whole ? nil : try? await read(whole, in: library)
             guard current() else { return }
             let source = extra?.revisionID == revision ? extra : nil
             let catalog = source ?? result
@@ -151,54 +156,102 @@ final class TutorStartController {
         }
     }
 
+    // The whole-subject catalog is ranked and capped. Shuffle populated folders
+    // directly so large topics and highly ranked goals get no extra weight.
+    private func randomTopic(for key: Request, in library: CloudLibraryStore) async throws
+        -> (id: UUID, catalog: TutorStartCatalog)? {
+        let hierarchy = library.conceptIndex.hierarchy
+        let topics = Set(hierarchy.placements.values.compactMap(\.topicID))
+            .intersection(hierarchy.topics.map(\.id))
+        for id in topics.shuffled() {
+            try Task.checkCancellation()
+            var candidate = key
+            candidate.filter = .init(focus: .init(topicID: id), objectiveID: nil, sourceIDs: key.filter.sourceIDs)
+            let result = try await read(candidate, in: library)
+            try Task.checkCancellation()
+            try library.checkObjectiveRevision(result.revisionID, expected: key.revisionID)
+            if !result.objectives.isEmpty { return (id, result) }
+        }
+        return nil
+    }
+
     func submit(_ kind: Action, in library: CloudLibraryStore, subjectID: UUID,
                 start: TutorStartDraft, continuing: UUID?) {
         let key = request(library, subjectID: subjectID, filter: start.filter)
         let selection = library.selection(for: kind == .prepare ? "preparation" : "chat").forTutor
-        guard action == nil, let revision = key.revisionID, let catalog = catalog(for: key),
+        guard action == nil, let revision = key.revisionID, let current = catalog(for: key),
               catalogError == nil, Self.configured(selection, in: library),
               start.sourceIDs.count <= TutorStartDraft.sourceLimit else { return }
-        let endpoint: String
-        var fields: [String: CloudJSON]
-        if kind == .prepare {
-            guard !start.restricted, !catalog.pendingConceptIDs.isEmpty else { return }
-            endpoint = key.path + "/objectives/prepare"
-            fields = [
-                "selection": selection.json,
-                "topicID": start.filter.focus.topicID.map { .string($0.uuidString.lowercased()) } ?? .null,
-                "conceptIDs": .array(catalog.pendingConceptIDs.prefix(12).map { .string($0.uuidString.lowercased()) })
-            ]
-        } else {
-            guard kind != .voice || library.apiEnabled && !start.restricted,
-                  let body = start.sessionFields(catalog: catalog, selection: selection) else { return }
-            endpoint = key.path + "/tutor/sessions?view=session"
-            fields = body
-            fields["curveControls"] = .bool(true)
-            fields["activityControls"] = .bool(true)
-            fields["diagnostics"] = .bool(diagnostics)
-            if !start.restricted { fields["voiceVersion"] = .string(library.tutorVoiceVersion.rawValue) }
-            if let continuing { fields["continueFrom"] = .string(continuing.uuidString.lowercased()) }
-            else if start.mode == .topic { fields["guidedTopic"] = .bool(true) }
-        }
         actionError = nil
         conflictingJob = nil
         action = kind
-        let needsTeaching = kind != .prepare && (start.mode == .gaps || continuing != nil)
-        let preparation = kind == .voice ? TutorLiveTransport.prepare() : nil
+        let tappedAt = ContinuousClock.now
         operation = Task {
-            var handedOff = false
             defer {
-                if !handedOff { preparation?.cancel() }
                 if !Task.isCancelled { action = nil; operation = nil }
             }
             do {
                 try Task.checkCancellation()
+                var start = start
+                var catalog = current
+                let continuing = kind == .randomVoice ? nil : continuing
+                if kind == .randomVoice {
+                    guard start.mode == .topic, !start.restricted, library.apiEnabled else { return }
+                    guard let lesson = try await randomTopic(for: key, in: library) else {
+                        actionError = (kind, "No topics are ready for a voice lesson yet.")
+                        return
+                    }
+                    guard request(library, subjectID: subjectID, filter: key.filter) == key,
+                          library.selection(for: "chat").forTutor == selection else { refresh(); return }
+                    start.focus = .init(topicID: lesson.id)
+                    start.objectiveID = nil
+                    catalog = lesson.catalog
+                }
+                let endpoint: String
+                var fields: [String: CloudJSON]
+                if kind == .prepare {
+                    guard !start.restricted, !catalog.pendingConceptIDs.isEmpty else { return }
+                    endpoint = key.path + "/objectives/prepare"
+                    fields = [
+                        "selection": selection.json,
+                        "topicID": start.filter.focus.topicID.map { .string($0.uuidString.lowercased()) } ?? .null,
+                        "conceptIDs": .array(catalog.pendingConceptIDs.prefix(12).map { .string($0.uuidString.lowercased()) })
+                    ]
+                } else {
+                    guard !kind.startsVoice || library.apiEnabled && !start.restricted,
+                          let body = start.sessionFields(catalog: catalog, selection: selection) else { return }
+                    endpoint = key.path + "/tutor/sessions?view=session"
+                    fields = body
+                    fields["curveControls"] = .bool(true)
+                    fields["activityControls"] = .bool(true)
+                    if library.supportsPractice { fields["workspaceControls"] = .bool(true) }
+                    fields["diagnostics"] = .bool(diagnostics)
+                    if kind.startsVoice && !start.restricted && audioReview { fields["audioReview"] = .bool(true) }
+                    if !start.restricted {
+                        let version = library.tutorVoiceVersion
+                        if catalog.voiceVersions?.contains(version.rawValue) ?? !version.usesLiveTeacher {
+                            fields["voiceVersion"] = .string(version.rawValue)
+                        } else if library.hasSavedTutorVersion {
+                            throw CloudFailure(code: "UNSUPPORTED_TUTOR_VERSION", message: "Choose a supported Tutor version in Developer settings or update the server.")
+                        }
+                    }
+                    if let continuing { fields["continueFrom"] = .string(continuing.uuidString.lowercased()) }
+                    else if start.mode == .topic { fields["guidedTopic"] = .bool(true) }
+                }
+                let needsTeaching = kind != .prepare && (start.mode == .gaps || continuing != nil)
+                let preparation = kind.startsVoice ? TutorLiveTransport.prepare(startedAt: tappedAt) : nil
+                var handedOff = false
+                defer { if !handedOff { preparation?.cancel() } }
                 let result = try await library.mutate(endpoint, fields: fields, streaming: needsTeaching)
                 try Task.checkCancellation()
                 guard Self.available(library, subjectID: subjectID) else { return }
                 if kind == .prepare {
-                    guard let id = UUID(uuidString: result.text("jobID")) else { throw KnowledgeAccountError.invalidResponse }
-                    submittedJob = (start.filter, id)
+                    if result["jobID"] == .null {
+                        submittedJob = nil
+                    } else {
+                        guard let id = UUID(uuidString: result.text("jobID")) else { throw KnowledgeAccountError.invalidResponse }
+                        submittedJob = (start.filter, id)
+                    }
                     library.scheduleRefresh()
                     refresh()
                     return
@@ -209,12 +262,13 @@ final class TutorStartController {
                 try Task.checkCancellation()
                 guard Self.available(library, subjectID: subjectID), library.displayedRevisionID == revision,
                       destination == nil, library.selection(for: "chat").forTutor == selection,
-                      kind != .voice || library.apiEnabled else { refresh(); return }
+                      !kind.startsVoice || library.apiEnabled else { refresh(); return }
                 opening = initial
                 voicePreparation = preparation
                 handedOff = true
                 diagnostics = true
-                destination = Destination(sessionID: id, startVoice: kind == .voice)
+                audioReview = Self.defaultAudioReview
+                destination = Destination(sessionID: id, startVoice: kind.startsVoice)
             } catch {
                 guard !Task.isCancelled, Self.available(library, subjectID: subjectID) else { return }
                 if (error as? CloudFailure)?.code == "OBJECTIVES_ACTIVE" { conflictingJob = start.filter }

@@ -16,6 +16,10 @@ nonisolated struct ConceptPlacementRecord: Sendable {
 nonisolated enum TopicTree {
     static func path(for id: UUID?, topics: [TopicRecord]) -> String {
         let byID = Dictionary(topics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return path(for: id, byID: byID)
+    }
+
+    static func path(for id: UUID?, byID: [UUID: TopicRecord]) -> String {
         var names: [String] = [], visited: Set<UUID> = [], cursor = id
         while let value = cursor, visited.insert(value).inserted, let topic = byID[value] {
             names.insert(topic.name, at: 0); cursor = topic.parentTopicID

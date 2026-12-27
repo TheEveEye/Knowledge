@@ -15,7 +15,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
     // and still benefit from support on another in the same concept.
     enum Filter: String, CaseIterable, Sendable {
         case all = "All concepts"
-        case visited = "Tutor sessions"
+        case visited = "Study sessions"
         case independent = "Independent work"
         case supported = "With help"
         case discussed = "Shown in conversation"
@@ -30,6 +30,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
         let conceptID: UUID?
         let conceptIDs: [UUID]
         let sessionCount: Int
+        let tool: StudyTool?
         let sessionID: UUID
         let finished: Bool
         let observations: [Observation]
@@ -70,11 +71,13 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
     struct Example: Decodable, Sendable {
         let sessionID: UUID
         let version: Int
+        let origin: String?
     }
 
     struct Observation: Decodable, Sendable {
         let criterionID: String
         let sessionID: UUID
+        let origin: String?
         let version: Int
         let result: String
         let assisted: Bool
@@ -170,7 +173,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
         if marks.contains(.supported) { return "Skill shown with help" }
         if marks.contains(.revisit) { return "Skill worth checking again" }
         if marks.contains(.discussed) { return "Shown in conversation" }
-        return total == 1 ? "1 Tutor session" : "\(total) Tutor sessions"
+        return total == 1 ? "1 study session" : "\(total) study sessions"
     }
 
     func hasResults(for filter: Filter) -> Bool {
@@ -184,6 +187,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
 
 enum TutorMapDestination: Hashable {
     case session(UUID)
+    case independent(UUID)
     case practice(concept: UUID, objective: String)
     case work(session: UUID, version: Int)
 }
@@ -197,7 +201,7 @@ struct TutorMapObservation: View {
             if let history = observation.history {
                 Label(history, systemImage: (observation.independentCases ?? 0) > 0 ? "checkmark.circle" : "text.bubble")
             }
-            Text(observation.history == nil ? observation.title : "Latest attempt · \(observation.title)")
+            Text(observation.title)
                 .foregroundStyle(.secondary)
             if observation.assisted, let support = observation.support, !support.isEmpty {
                 Label(TutorSession.supportLabel(support), systemImage: "lifepreserver")
@@ -205,22 +209,24 @@ struct TutorMapObservation: View {
             }
             if observation.hasSample {
                 Button {
-                    open(.work(session: observation.sessionID, version: observation.version))
+                    open(observation.origin == "practice" ? .independent(observation.sessionID) :
+                         .work(session: observation.sessionID, version: observation.version))
                 } label: {
-                    Label("View latest work", systemImage: "doc.text.magnifyingglass").frame(minHeight: 44)
+                    Label("View work", systemImage: "doc.text.magnifyingglass").frame(minHeight: 44)
                 }
             }
             if let earlier = observation.priorIndependent,
                earlier.sessionID != observation.sessionID || earlier.version != observation.version {
                 Button {
-                    open(.work(session: earlier.sessionID, version: earlier.version))
+                    open(earlier.origin == "practice" ? .independent(earlier.sessionID) :
+                         .work(session: earlier.sessionID, version: earlier.version))
                 } label: {
                     Label("View earlier independent work", systemImage: "clock.arrow.circlepath").frame(minHeight: 44)
                 }
             }
             if observation.revisit == true || !observation.hasSample {
                 Button {
-                    open(.session(observation.sessionID))
+                    open(observation.origin == "practice" ? .independent(observation.sessionID) : .session(observation.sessionID))
                 } label: {
                     Label("Review in session", systemImage: "text.bubble").frame(minHeight: 44)
                 }

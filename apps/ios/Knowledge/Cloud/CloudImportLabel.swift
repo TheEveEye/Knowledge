@@ -24,7 +24,6 @@ struct CloudImportLabel: View {
             return switch summary.text("status") {
             case "review": "Ready to review"
             case "failed", "blocked": "Needs attention"
-            case "saved": "Saved"
             default: "Ready to resume"
             }
         }

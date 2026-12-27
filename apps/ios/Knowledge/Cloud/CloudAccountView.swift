@@ -7,6 +7,7 @@ import SwiftUI
     var selections: [String: CloudSelection] = [:]
     var useDefaultModels = true
     var error: String?
+    private(set) var modelError: String?
     private(set) var busy = false
     private(set) var loadingModels = false
     private(set) var savingControl: String?
@@ -21,7 +22,7 @@ import SwiftUI
         version = library.preferences.value("version"); values = library.preferences.value("values").object
         selections = Dictionary(uniqueKeysWithValues: roles.map { ($0, library.selection(for: $0)) })
         useDefaultModels = values["useDefaultModels"]?.flag ?? roles.allSatisfy {
-            let selection = library.selection(for: $0), expected = defaults(for: $0, funding: selection)
+            let selection = self.selection($0), expected = defaults(for: $0, funding: selection)
             return selection.model == expected.model && selection.reasoning == expected.reasoning
         }
     }
@@ -42,37 +43,50 @@ import SwiftUI
         selections[role]?.reasoning = reasoning; save(library, control: role + "Reasoning")
     }
     func selectConnection(_ id: UUID, library: CloudLibraryStore) async throws {
+        let previous = selections
+        error = nil
         for role in roles { var value = selection(role); value.funding = "chatgpt"; value.connectionID = id; selections[role] = value }
-        try await persist(library); try await reloadModels(library)
+        do { try await persist(library) }
+        catch {
+            selections = previous
+            requiresReview = (error as? CloudFailure)?.code == "VERSION_CONFLICT"
+            throw error
+        }
+        await reloadModels(library)
     }
-    func setFunding(_ funding: String, library: CloudLibraryStore) {
-        for role in roles { var value = selection(role); value.funding = funding; if funding == "api" { value.connectionID = nil }; selections[role] = value }
-        save(library, reload: true, control: "funding")
+    func useAPI(_ library: CloudLibraryStore) {
+        for role in roles { selections[role]?.funding = "api"; selections[role]?.connectionID = nil }
+        save(library, control: "funding")
     }
-    func save(_ library: CloudLibraryStore, reload: Bool = false, control: String = "retry") {
+    func save(_ library: CloudLibraryStore, control: String = "retry") {
         guard !busy else { return }; busy = true; savingControl = control; error = nil
         Task {
             defer { busy = false; savingControl = nil }
-            do { try await persist(library); if reload { try await reloadModels(library) } }
+            do {
+                try await persist(library)
+                if control == "funding" || control == "retry" { await reloadModels(library) }
+            }
             catch is CancellationError { }
             catch { self.error = error.localizedDescription; requiresReview = (error as? CloudFailure)?.code == "VERSION_CONFLICT" }
         }
     }
-    func reloadSaved(_ library: CloudLibraryStore) {
+    func reloadSaved(_ library: CloudLibraryStore) async {
         loaded = false; load(library); requiresReview = false; error = nil
+        if funding == "api" || connectionID != nil { await reloadModels(library) }
     }
-    func reloadModels(_ library: CloudLibraryStore) async throws {
-        guard !loadingModels else { return }; loadingModels = true
+    func reloadModels(_ library: CloudLibraryStore) async {
+        guard !loadingModels else { return }; loadingModels = true; modelError = nil
         defer { loadingModels = false }
-        try await library.loadModels(selection: selection("import"))
+        do { try await library.loadModels(selection: selection("import")) }
+        catch is CancellationError { }
+        catch { modelError = error.localizedDescription }
     }
     private func persist(_ library: CloudLibraryStore) async throws {
         var next = values; next["useDefaultModels"] = .bool(useDefaultModels)
         next["aiSelection"] = selection("import").json
         for role in roles { next[role + "Selection"] = selection(role).json }
-        let response = try await library.mutate("/api/v1/preferences", method: "PUT", fields: ["expectedVersion": version, "values": .object(next)])
-        version = response.value("version"); values = next
-        try await library.refresh()
+        try await library.savePreferences(next, expectedVersion: version)
+        version = .number(version.int + 1); values = next; requiresReview = false
     }
     private func defaults(for role: String, funding: CloudSelection) -> CloudSelection {
         var value = funding; value.model = role == "assessment" ? "gpt-6.1-terra" : "gpt-6-luna"
@@ -85,14 +99,18 @@ struct CloudChatGPTAccountView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.webAuthenticationSession) private var webSession
-    @State private var authentication = AuthenticationStore()
+    private var authentication: AuthenticationStore { library.client.account.chatGPTAuthorization }
     @State private var settings = CloudAISettings()
     @State private var connecting = false
-    @State private var pendingConnection: StoredChatGPTAccount?
-    @State private var selecting = false
+    @State private var selecting: String?
+    @State private var pendingDisconnect: CloudJSON?
     @State private var error: String?
-    private var active: CloudJSON? { library.connections.first { $0.text("id").lowercased() == settings.connectionID?.uuidString.lowercased() && $0.text("status") == "active" } }
-    private var busy: Bool { connecting || selecting || settings.busy || settings.loadingModels }
+    private var connections: [CloudJSON] { library.connections.filter { $0.text("status") == "active" } }
+    private var active: CloudJSON? { connections.first { $0.cloudID.lowercased() == settings.connectionID?.uuidString.lowercased() } }
+    private var busy: Bool {
+        connecting || authentication.operationInProgress || selecting != nil || settings.busy || settings.loadingModels ||
+            library.busyActions.contains { $0.hasPrefix("disconnect-") }
+    }
 
     var body: some View {
         NavigationStack {
@@ -105,49 +123,45 @@ struct CloudChatGPTAccountView: View {
                     }
                 }
                 if active != nil || settings.funding == "api" { modelSettings }
-                if library.apiEnabled {
-                    Section("AI funding") {
-                        Picker(selection: Binding(get: { settings.funding }, set: { settings.setFunding($0, library: library) })) {
-                            Text("ChatGPT plan").tag("chatgpt")
-                            Text("Server API allowance").tag("api")
-                        } label: { ActionProgressLabel(title: "Use", isBusy: settings.savingControl == "funding") }.disabled(busy)
-                    }
-                }
+                if library.apiEnabled { Section("AI funding") { fundingPicker } }
                 Section("ChatGPT connections") {
-                    ForEach(library.connections.filter { $0.text("status") == "active" }, id: \.cloudID) { connection in
+                    ForEach(connections, id: \.cloudID) { connection in
                         Button {
-                            guard let id = UUID(uuidString: connection.text("id")) else { return }
-                            selecting = true; error = nil
-                            Task {
-                                defer { selecting = false }
-                                do { try await settings.selectConnection(id, library: library) }
-                                catch { self.error = error.localizedDescription }
-                            }
+                            selectConnection(connection.cloudID, control: connection.cloudID)
                         } label: {
                             HStack {
                                 connectionRow(connection); Spacer()
-                                if selecting && settings.connectionID?.uuidString.lowercased() == connection.text("id").lowercased() { ProgressView() }
+                                if library.busyActions.contains(disconnectKey(connection)) {
+                                    ActionProgressLabel(title: "Disconnecting…", isBusy: true)
+                                } else if selecting == connection.cloudID { ProgressView() }
                                 else if connection.text("id").lowercased() == settings.connectionID?.uuidString.lowercased() {
                                     Image(systemName: "checkmark").foregroundStyle(.primary).accessibilityLabel("Selected account")
                                 }
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(busy)
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) { disconnectButton(connection) }
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) { disconnectButton(connection) }
+                        .disabled(busy)
                     }
                     if library.selfHostedEnabled {
                         Button(action: connect) {
                             ActionProgressLabel(
-                                title: connecting ? "Connecting to ChatGPT…" : pendingConnection != nil ? "Retry connecting to ChatGPT" : (library.connections.contains { $0.text("status") == "active" } ? "Add another ChatGPT connection" : "Connect ChatGPT"),
+                                title: connecting ? "Connecting to ChatGPT…" : authentication.retryClientID != nil ? "Retry connecting to ChatGPT" : (connections.isEmpty ? "Connect ChatGPT" : "Add another ChatGPT connection"),
                                 isBusy: connecting
                             )
                             .lineLimit(connecting ? 1 : nil)
                         }.disabled(busy)
                     }
                 }
-                if let message = error ?? settings.error {
+                if let message = error ?? settings.error ?? settings.modelError {
                     Section {
                         InlineErrorMessage(message: message)
-                        if settings.requiresReview { Button("Reload saved settings") { settings.reloadSaved(library) }.disabled(busy) }
-                        else if settings.error != nil {
+                        if settings.requiresReview {
+                            Button { error = nil; Task { await settings.reloadSaved(library) } } label: {
+                                ActionProgressLabel(title: "Reload saved settings", isBusy: settings.loadingModels)
+                            }.disabled(busy)
+                        } else if error == nil, settings.error != nil {
                             Button { settings.save(library) } label: {
                                 ActionProgressLabel(title: "Retry saving settings", isBusy: settings.savingControl == "retry")
                             }.disabled(busy)
@@ -156,28 +170,72 @@ struct CloudChatGPTAccountView: View {
                 }
                 if let active {
                     Section {
-                        CloudActionButton("Disconnect ChatGPT", key: "disconnect-" + active.text("id")) { try await disconnect(active) }
-                            .foregroundStyle(.red).disabled(busy)
+                        Button("Disconnect ChatGPT", role: .destructive) { pendingDisconnect = active }
+                            .disabled(busy)
                     }
                 }
                 ForEach(library.connections.filter { $0.value("revocationPending").flag }, id: \.cloudID) { connection in
                     Section {
-                        CloudActionButton("Retry disconnecting " + connection.text("label"), key: "disconnect-" + connection.text("id")) { try await disconnect(connection) }.disabled(busy)
+                        CloudActionButton("Retry disconnecting " + connection.text("label"), key: disconnectKey(connection)) { try await disconnect(connection) }.disabled(busy)
                     }
                 }
             }
             .navigationTitle("ChatGPT connection")
             .navigationBarTitleDisplayMode(.inline)
+            .alert(disconnectTitle, isPresented: Binding(
+                get: { pendingDisconnect != nil },
+                set: { if !$0 { pendingDisconnect = nil } }
+            ), presenting: pendingDisconnect) { connection in
+                Button("Cancel", role: .cancel) {}
+                Button("Disconnect", role: .destructive) {
+                    error = nil
+                    library.perform(disconnectKey(connection), reportError: { error = $0 }) {
+                        try await disconnect(connection)
+                    }
+                }
+            } message: { connection in
+                let identity = connection.value("identity")
+                let account = identity.value("email").string ?? identity.text("name")
+                let label = connection.text("label")
+                let description = account.isEmpty || account == label ? label : "\(account) (\(label))"
+                Text("Knowledge will disconnect \(description). Running and queued tasks using this connection will stop.")
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
             .task {
-                authentication.setWebAuthenticationSession(webSession)
                 settings.load(library)
                 if active != nil || settings.funding == "api" {
-                    do { try await settings.reloadModels(library) } catch { self.error = error.localizedDescription }
+                    await settings.reloadModels(library)
                 }
             }
         }.interactiveDismissDisabled(busy).cloudConnectionGate()
     }
+    private var fundingPicker: some View {
+        let selected = settings.funding == "api" ? "api" : active?.cloudID ?? "chatgpt"
+        let accounts = connections
+        return Picker(selection: Binding(get: { selected }, set: { choice in
+            if choice == "api" { error = nil; settings.useAPI(library) }
+            else { selectConnection(choice, control: "funding") }
+        })) {
+            if selected == "chatgpt" { Text("ChatGPT plan").tag("chatgpt") }
+            ForEach(accounts, id: \.cloudID) { connection in
+                Text(accounts.count == 1 ? "ChatGPT plan" : "ChatGPT plan · " + connection.text("label")).tag(connection.cloudID)
+            }
+            Text("Server API allowance").tag("api")
+        } label: {
+            ActionProgressLabel(title: "Use", isBusy: settings.savingControl == "funding" || selecting == "funding")
+        }.disabled(busy)
+    }
+
+    private func selectConnection(_ key: String, control: String) {
+        guard let id = UUID(uuidString: key) else { return }
+        selecting = control; error = nil
+        Task {
+            defer { selecting = nil }
+            do { try await settings.selectConnection(id, library: library) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
     private var modelSettings: some View {
         Section("Default models") {
             Toggle(isOn: Binding(get: { settings.useDefaultModels }, set: { settings.setDefaults($0, library: library) })) {
@@ -190,11 +248,9 @@ struct CloudChatGPTAccountView: View {
                 reasoningPicker("Question reasoning", role: "preparation")
                 modelPicker("Recall assessment", role: "assessment")
                 reasoningPicker("Assessment reasoning", role: "assessment")
-                ReloadModelsButton(isLoading: settings.loadingModels) {
-                    do { try await settings.reloadModels(library); error = nil }
-                    catch { self.error = error.localizedDescription }
-                }
             }.disabled(settings.useDefaultModels || busy)
+            ReloadModelsButton(isLoading: settings.loadingModels) { await settings.reloadModels(library) }
+                .disabled(busy || (settings.useDefaultModels && settings.modelError == nil))
         }
     }
     private func modelPicker(_ title: String, role: String) -> some View {
@@ -218,28 +274,40 @@ struct CloudChatGPTAccountView: View {
     }
     private func connect() {
         connecting = true; error = nil
+        let authentication = self.authentication
+        authentication.setWebAuthenticationSession(webSession)
         Task {
             defer { connecting = false }
-            if pendingConnection == nil {
-                pendingConnection = await authentication.signIn()
-            }
-            guard let connection = pendingConnection, let credentials = connection.credentials,
-                  let access = credentials.accessToken, let refresh = credentials.refreshToken, let identity = credentials.idToken,
-                  let expiry = credentials.expiresAt, credentials.planEnabled else { error = authentication.message ?? "Authorize ChatGPT plan access to connect."; return }
             do {
-                let result = try await library.mutate("/api/v1/ai/connections/handoff", fields: [
-                    "clientID": .string(connection.clientID), "label": .string(connection.label), "accessToken": .string(access), "refreshToken": .string(refresh), "idToken": .string(identity),
-                    "expiresAt": .number((expiry.timeIntervalSince1970 * 1000).rounded(.down)), "scopes": .array(credentials.scopes.map { .string($0) })
-                ])
-                try authentication.relinquishCloudConnection(connection.clientID)
-                pendingConnection = nil
-                try await library.refresh()
-                if let id = UUID(uuidString: result.text("id")) { try await settings.selectConnection(id, library: library) }
+                let id = try await authentication.connect(existingLabels: Set(library.connections.map { $0.text("label") })) { connection, credentials in
+                    guard let access = credentials.accessToken, let refresh = credentials.refreshToken,
+                          let expiry = credentials.expiresAt, credentials.planEnabled else { throw AuthenticationError.invalidResponse }
+                    let result = try await library.mutate("/api/v1/ai/connections/handoff", fields: [
+                        "clientID": .string(connection.clientID), "label": .string(connection.label), "accessToken": .string(access), "refreshToken": .string(refresh), "idToken": .string(credentials.idToken),
+                        "expiresAt": .number((expiry.timeIntervalSince1970 * 1000).rounded(.down)), "scopes": .array(credentials.scopes.map { .string($0) })
+                    ])
+                    guard let id = UUID(uuidString: result.text("id")) else { throw AuthenticationError.invalidResponse }
+                    return id
+                }
+                guard let id else { error = authentication.message; return }
+                library.scheduleRefresh()
+                try await settings.selectConnection(id, library: library)
             } catch { self.error = error.localizedDescription }
         }
     }
+    private var disconnectTitle: LocalizedStringKey {
+        if let pendingDisconnect, pendingDisconnect.cloudID == active?.cloudID {
+            return "Disconnect your selected ChatGPT account?"
+        }
+        return "Disconnect ChatGPT?"
+    }
+    private func disconnectKey(_ connection: CloudJSON) -> String { "disconnect-" + connection.cloudID }
+    private func disconnectButton(_ connection: CloudJSON) -> some View {
+        Button("Disconnect") { pendingDisconnect = connection }
+            .tint(.red)
+    }
     private func disconnect(_ connection: CloudJSON) async throws {
         let result = try await library.mutate("/api/v1/ai/connections/" + connection.text("id"), method: "DELETE", fields: ["expectedVersion": connection.value("version")])
-        if !result.value("revoked").flag { error = "This connection is disabled in Knowledge. Remote revocation was not confirmed; disconnect it in ChatGPT settings." }
+        error = result.value("revoked").flag ? nil : "This connection is disabled in Knowledge. Remote revocation was not confirmed. Disconnect it in ChatGPT settings."
     }
 }

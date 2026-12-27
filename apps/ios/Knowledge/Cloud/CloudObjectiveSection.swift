@@ -19,7 +19,7 @@ struct CloudObjectiveSection: View {
         let job = library.currentJob(kind: "prepareObjectives")
         Section {
             if let index {
-                let objectives = goals(in: index)
+                let objectives = index.goals(for: concept.id, activity: activity)
                 ForEach(objectives) { objective in
                     objectiveRow(objective).id(objective.id + objective.version)
                 }
@@ -51,26 +51,6 @@ struct CloudObjectiveSection: View {
         }
     }
 
-    private func goals(in index: CloudObjectiveIndex) -> [CloudLearningObjective] {
-        let visible = index.byConcept[concept.id] ?? []
-        guard let activity else { return visible }
-        // Equivalent goals can be bound to different proofs. Prefer the
-        // student's actual version in this list, keeping separate histories
-        // inspectable if they have worked on both.
-        let visited = index.sourceObjectives.filter {
-            ($0.conceptID == concept.id || $0.conceptIDs.contains(concept.id)) && activity.goal($0) != nil
-        }
-        guard !visited.isEmpty else { return visible }
-        let first = visited.filter {
-            guard let goal = activity.goal($0) else { return false }
-            return goal.evidence.contains(.independent) || goal.unassistedDiscussion
-        }
-        let practiced = Set(visited.map(\.id))
-        let shown = Set(first.map(\.id))
-        let remaining = CloudLearningObjective.displayChoices(visited + visible).filter { !practiced.contains($0.id) }
-        return first + visited.filter { !shown.contains($0.id) } + remaining
-    }
-
     private func objectiveRow(_ objective: CloudLearningObjective) -> some View {
         let recent = activity?.goal(objective)
         let prerequisites = objective.prerequisiteConceptIDs.compactMap { graph.concepts[$0] }
@@ -89,7 +69,7 @@ struct CloudObjectiveSection: View {
                 }
                 if let recent {
                     Button {
-                        open(.session(recent.sessionID))
+                        open(recent.tool == .practice ? .independent(recent.sessionID) : .session(recent.sessionID))
                     } label: {
                         Label {
                             Text(recent.finished ? "Review last session" : "Resume last session").foregroundStyle(Color.primary)
@@ -107,6 +87,9 @@ struct CloudObjectiveSection: View {
                     } icon: { Image(systemName: "graduationcap") }
                     .frame(minHeight: 44)
                 }
+                PracticeHandoff(target: .init(scope: .init(subjectID: concept.subjectID, conceptID: concept.id),
+                                              objectiveID: objective.id, objectiveVersion: objective.version),
+                                title: "Practice this goal")
                 Text("Success criteria").font(.subheadline.weight(.semibold))
                 ForEach(objective.criteria) { criterion in
                     VStack(alignment: .leading, spacing: 4) {
@@ -151,8 +134,8 @@ struct CloudObjectiveSection: View {
                 if let state = recent?.state, state.lastObservedAt != nil {
                     TutorProficiencySummary(proficiency: state)
                 } else if let recent {
-                    Label(recent.sessionCount == 1 ? "1 Tutor session" : "\(recent.sessionCount) Tutor sessions",
-                          systemImage: "graduationcap")
+                    Label(recent.sessionCount == 1 ? "1 study session" : "\(recent.sessionCount) study sessions",
+                          systemImage: recent.tool?.icon ?? "graduationcap")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -206,10 +189,7 @@ struct CloudObjectiveSection: View {
 
     @ViewBuilder private func preparation(retrying: Bool) -> some View {
         let selection = library.selection(for: "preparation").forTutor
-        let connection = library.connections.first {
-            UUID(uuidString: $0.text("id")) == selection.connectionID && $0.text("status") == "active"
-        }
-        if selection.funding == "api" ? library.apiEnabled : connection != nil {
+        if TutorStartController.configured(selection, in: library) {
             let subjectID = concept.subjectID
             let topicID = library.conceptIndex.hierarchy.placements[concept.id]?.topicID
             VStack(alignment: .leading, spacing: 4) {

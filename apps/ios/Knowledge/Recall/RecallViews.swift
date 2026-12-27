@@ -70,6 +70,7 @@ struct RecallOverviewCards: View {
 struct RecallSessionContent: View {
     let controller: CloudRecallController
     var isHistory = false
+    var backToPractice: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var showsSource = false
     @State private var challenge: Challenge?
@@ -155,7 +156,7 @@ struct RecallSessionContent: View {
             if !isHistory, controller.state.episode != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Session", systemImage: "ellipsis") {
-                        Button("Save and leave", systemImage: "pause") { controller.interrupt(message: "Assessment paused. Retry when you resume."); dismiss() }
+                        Button("Leave session", systemImage: "pause") { controller.interrupt(message: "Assessment paused. Retry when you resume."); dismiss() }
                         Button("Skip question", systemImage: "forward.end") { answerFocused = false; controller.skip() }
                             .disabled(controller.isRequesting || controller.canRetryRequest)
                         Button("Question has a problem", systemImage: "flag") { reason = ""; challenge = .question }
@@ -191,7 +192,7 @@ struct RecallSessionContent: View {
                         TextField(item == .assessment ? "What should the tutor reconsider?" : "What's wrong with this question?", text: $reason, axis: .vertical)
                             .lineLimit(3...8)
                     } footer: {
-                        Text(item == .assessment ? "Initial answer rechecks independent recall. Whole conversation rechecks completion including follow-ups, without upgrading the initial recall credit. Earlier dispute reasons are kept for the selected scope." : "This question will be excluded from practice until you restore or regenerate it. No failure is recorded.")
+                        Text(item == .assessment ? "Initial answer rechecks independent recall. Whole conversation includes follow-ups, but only evidence from your first answer counts toward independent recall. Earlier dispute reasons are kept for the selected scope." : "This question will be excluded from practice until you restore it. No failure is recorded.")
                     }
                 }
                 .navigationTitle(item == .assessment ? "Disagree with assessment" : "Report question")
@@ -204,7 +205,7 @@ struct RecallSessionContent: View {
                             if item == .assessment { controller.disagree(reason: reason, scope: reconsiderationScope) }
                             else { controller.skip(problem: reason.trimmed) }
                             challenge = nil
-                        }.disabled(reason.trimmed.isEmpty || reason.count > 2000)
+                        }.disabled(reason.trimmed.isEmpty || reason.trimmed.unicodeScalars.count > 2000)
                     }
                 }
             }
@@ -237,14 +238,14 @@ struct RecallSessionContent: View {
         case "feedback":
             let last = controller.state.targetPosition.map { $0.current == $0.total } == true
             RecallActionButton(
-                title: last ? "Complete session" : "Next question", systemImage: last ? "checkmark" : "arrow.right",
+                title: last ? "Complete session" : "Continue", systemImage: last ? "checkmark" : "arrow.right",
                 isBusy: controller.isRequesting && ["/advance", "/unknown", "/finish"].contains(controller.requestAction),
                 busyTitle: controller.requestLabel
             ) { controller.next() }
             .primaryAction()
             .disabled(revealingSource || editingAnswer || controller.isRequesting || controller.canRetryRequest)
         default:
-            if episode.pendingOperation == "explain" { explanationActions }
+            if episode.phase == "awaitingExplanation" { explanationActions }
             else { gradingActions }
         }
     }
@@ -262,7 +263,6 @@ struct RecallSessionContent: View {
                                     .frame(height: 5)
                             }
                         }.accessibilityHidden(true)
-                        if episode.isRelearning { Text("Revisit").font(.caption).foregroundStyle(.secondary) }
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -275,7 +275,7 @@ struct RecallSessionContent: View {
         } footer: {
             if !episode.question.hasCompleteCoverage {
                 Text("This saved question predates coverage verification. You can finish this session, but it won't change your review schedule. Update the question bank afterward; your history is kept.")
-            } else if episode.isRelearning { Text("You saw this answer earlier in this session. This revisit won't count as independent recall.") }
+            }
         }
         ForEach(episode.turns) { turn in
             Section(turn.kind == .initial ? "Your answer" : "Follow-up") {
@@ -311,7 +311,7 @@ struct RecallSessionContent: View {
 
     private var explanationActions: some View {
         actionLayout {
-            if controller.isRequesting || controller.error == nil {
+            if controller.isRequesting || controller.canRetryRequest {
                 RecallActionButton(
                     title: "Retry explanation",
                     isBusy: controller.isRequesting, busyTitle: "Preparing…"
@@ -388,7 +388,7 @@ struct RecallSessionContent: View {
             if let retractions = assessment?.creditRetractions {
                 ForEach(retractions, id: \.criterionID) { Text($0.reason).font(.footnote).foregroundStyle(.secondary) }
             }
-            if episode.question.answerInput.isRecognition {
+            if episode.question.input.isRecognition {
                 Text("This answer uses provided choices or a scale, so it earns less credit than independent recall.").font(.caption).foregroundStyle(.secondary)
             }
             if let bindings = episode.question.bindings, bindings.count > 1 {
@@ -410,7 +410,7 @@ struct RecallSessionContent: View {
         }
         if episode.canAdjustReviewEffort {
             Section("Effort (optional)") {
-                RecallEffortButtons(selection: episode.effort, select: controller.setEffort)
+                RecallEffortButtons(selection: episode.effort, select: controller.setEffort, layout: actionLayout)
             }
         }
         Section {
@@ -443,7 +443,7 @@ struct RecallSessionContent: View {
     @ViewBuilder private var summary: some View {
         Section {
             Label("Session complete", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold))
-            sessionDistribution(needsPractice: controller.state.needsPractice)
+            sessionDistribution
             LabeledContent("Questions completed", value: controller.state.completed.formatted())
             LabeledContent("Independent recall", value: controller.state.independent.formatted())
             if let additional = controller.state.additionalRecalled, additional > 0 {
@@ -457,18 +457,29 @@ struct RecallSessionContent: View {
                 LabeledContent("Skipped or unassessed", value: controller.state.skipped.formatted())
             }
         }
-        if !isHistory {
+        if let backToPractice {
             Section {
-                Button("Done") { dismiss() }
+                Button("Back to Practice", systemImage: "arrow.uturn.backward", action: backToPractice)
             }
+        } else if let id = controller.linkedPracticeID {
+            Section {
+                NavigationLink {
+                    PracticeSessionScreen(sessionID: id)
+                } label: {
+                    Label("View practice", systemImage: StudyTool.practice.icon)
+                }
+                if !isHistory { Button("Done") { dismiss() } }
+            }
+        } else if !isHistory {
+            PracticeAfterRecall(sessionID: controller.sessionID) { Button("Done") { dismiss() } }
         }
     }
 
-    @ViewBuilder private func sessionDistribution(needsPractice: Int) -> some View {
+    @ViewBuilder private var sessionDistribution: some View {
         let segments: [(title: String, count: Int, color: Color)] = [
             ("Independent recall", controller.state.independent, .accentColor),
             ("With help or on a revisit", controller.state.supported, RecallProficiencyColor.color(for: 0.5)),
-            ("Need another review", needsPractice, RecallProficiencyColor.color(for: 0)),
+            ("Need another review", controller.state.needsPractice, RecallProficiencyColor.color(for: 0)),
             ("Skipped or unassessed", controller.state.skipped, .gray)
         ]
         let visible = segments.filter { $0.count > 0 }
@@ -557,11 +568,9 @@ private struct RecallGrade: View {
 private struct RecallEffortButtons: View {
     let selection: RecallEffort?
     let select: (RecallEffort?) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let layout: AnyLayout
 
     var body: some View {
-        let layout = dynamicTypeSize >= .xxxLarge
-            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             ForEach([RecallEffort.veryDifficult, .easy], id: \.self) { effort in
                 effortButton(effort)

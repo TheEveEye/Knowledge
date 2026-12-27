@@ -1,10 +1,9 @@
 import AVFAudio
 import Foundation
-import OSLog
 @preconcurrency import WebRTC
 
-/// Recall's media transport. Application state and all SDK control calls are
-/// main-actor owned; SDK delegates copy values and enqueue ordered main callbacks.
+/// Recall's media transport. SDK delegates copy values and enqueue ordered
+/// main callbacks. VoiceAudioSession owns blocking audio configuration.
 @MainActor final class NativeRecallAudio: NSObject {
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
@@ -24,20 +23,17 @@ import OSLog
     private var echoTail: Task<Void, Never>?
     private var stopped = false
     private var started = false
-    private var audioActivated = false
+    private let audioSession = VoiceAudioSession()
     private var audioRunning = false
     private var paused = false
     private var muted = false
     private var listening = false
-    private var interrupted = false
     private var armed = false
-    private var playing = false
     private var tutorSpeaking = false
     private var playingResponseID: String?
     private var turnID = ""
     private var responseTurns: [String: String] = [:]
     private let openedAt = ContinuousClock.now
-    private let logger = Logger(subsystem: "dev.kiwiapps.Knowledge", category: "VoiceAudio")
 
     init(connect: @escaping (String) async throws -> CloudJSON,
          receive: @escaping (String, CloudJSON) -> Void, diagnostics: @escaping (CloudJSON) -> Void) {
@@ -46,10 +42,6 @@ import OSLog
 
     func start() {
         guard connectionTask == nil, !stopped else { return }
-        deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
-            self?.fail("Voice connection timed out. Start voice again.")
-        }
         connectionTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -57,22 +49,14 @@ import OSLog
                     fail("Allow microphone access for Knowledge in Settings to use voice."); return
                 }
                 try Task.checkCancellation(); guard !stopped else { return }
+                deadline = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    self?.fail("Voice connection timed out. Start voice again.")
+                }
                 let audio = RTCAudioSession.sharedInstance()
                 audio.add(self)
-                audio.useManualAudio = true; audio.isAudioEnabled = false
-                audio.lockForConfiguration()
-                do {
-                    let configuration = RTCAudioSessionConfiguration()
-                    configuration.category = AVAudioSession.Category.playAndRecord.rawValue
-                    configuration.mode = AVAudioSession.Mode.voiceChat.rawValue
-                    configuration.categoryOptions = [.defaultToSpeaker, .allowBluetoothHFP]
-                    configuration.sampleRate = 48_000; configuration.ioBufferDuration = 0.01
-                    configuration.inputNumberOfChannels = 1; configuration.outputNumberOfChannels = 1
-                    RTCAudioSessionConfiguration.setWebRTC(configuration)
-                    try audio.setConfiguration(configuration, active: true)
-                    audioActivated = true
-                    audio.unlockForConfiguration()
-                } catch { audio.unlockForConfiguration(); throw error }
+                try await audioSession.activate()
+                guard !stopped else { return }
                 let configuration = RTCConfiguration()
                 configuration.sdpSemantics = .unifiedPlan
                 let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
@@ -142,12 +126,7 @@ import OSLog
         audioRunning = false
         channel?.delegate = nil; channel?.close(); channel = nil
         peer?.delegate = nil; peer?.close(); peer = nil; microphone = nil; speaker = nil
-        if audioActivated {
-            let audio = RTCAudioSession.sharedInstance()
-            audio.isAudioEnabled = false; audio.lockForConfiguration()
-            do { try audio.setActive(false) } catch { logger.error("Native voice audio deactivation failed") }
-            audio.unlockForConfiguration(); audioActivated = false
-        }
+        audioSession.release()
     }
     func setMuted(_ value: Bool) { muted = value; updateTracks() }
     func setPaused(_ value: Bool) { paused = value; updateTracks() }
@@ -155,15 +134,12 @@ import OSLog
         listening = value
         let finishedSpeaking = self.tutorSpeaking && !tutorSpeaking
         self.tutorSpeaking = tutorSpeaking
-        if id != turnID { turnID = id; armed = false; interrupted = false }
+        if id != turnID { turnID = id; armed = false }
         if finishedSpeaking { holdEchoTail() }
-        updateTracks()
-    }
-    func interruptPlayback() {
-        interrupted = true; playing = false; playingResponseID = nil; holdEchoTail()
+        else { updateTracks() }
     }
     func preparePlayback(turnID id: String) -> Bool {
-        guard started, audioRunning, !stopped, !paused, !interrupted, !id.isEmpty, id == turnID, speaker != nil, peer?.connectionState == .connected else { return false }
+        guard started, audioRunning, !stopped, !paused, !id.isEmpty, id == turnID, speaker != nil, peer?.connectionState == .connected else { return false }
         echoTail?.cancel(); echoTail = nil
         armed = true; updateTracks(); return true
     }
@@ -180,18 +156,18 @@ import OSLog
     func routeChanged() { updateTracks(); snapshot("route_changed") }
     private func finishPlayback(responseID: String) {
         guard playingResponseID == responseID else { return }
-        playingResponseID = nil; playing = false
+        playingResponseID = nil
         holdEchoTail()
     }
     private func updateTracks() {
-        let enabled = !stopped && !muted && !paused && listening && !tutorSpeaking && !playing && echoTail == nil
+        let enabled = !stopped && !muted && !paused && listening && !tutorSpeaking && playingResponseID == nil && echoTail == nil
         let changed = microphone != nil && microphone?.isEnabled != enabled
         microphone?.isEnabled = enabled
-        speaker?.isEnabled = !stopped && !paused && !interrupted && armed
+        speaker?.isEnabled = !stopped && !paused && armed
         if changed { snapshot("microphone_gate") }
     }
     private func readyIfPossible() {
-        guard !started, !stopped, audioActivated, audioRunning, RTCAudioSession.sharedInstance().isAudioEnabled,
+        guard !started, !stopped, audioSession.active, audioRunning, RTCAudioSession.sharedInstance().isAudioEnabled,
               peer?.connectionState == .connected, channel?.readyState == .open, speaker != nil else { return }
         started = true; deadline?.cancel(); deadline = nil
         snapshot("connected"); receive("started", .null)
@@ -199,7 +175,7 @@ import OSLog
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self, !stopped else { return }
-                if playing { snapshot("playback_sample") }
+                if playingResponseID != nil { snapshot("playback_sample") }
             }
         }
     }
@@ -233,7 +209,7 @@ import OSLog
         case "output_audio_buffer.started":
             let id = value.text("response_id")
             guard responseTurns[id] == turnID else { speaker?.isEnabled = false; return }
-            playingResponseID = id; playing = true
+            playingResponseID = id
             echoTail?.cancel(); echoTail = nil
             updateTracks()
             snapshot("playback_started")
@@ -251,13 +227,13 @@ import OSLog
             "phase": .string(phase), "elapsedMs": .number(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15),
             "transport": .string("native-webrtc"),
             "audioDeviceRunning": .bool(audioRunning),
-            "speakerEchoGuard": .bool(tutorSpeaking || playing || echoTail != nil), "automaticInterruption": .bool(false),
+            "speakerEchoGuard": .bool(tutorSpeaking || playingResponseID != nil || echoTail != nil), "automaticInterruption": .bool(false),
             "echoCancellationRequested": .bool(true), "noiseSuppressionRequested": .bool(true), "autoGainControlRequested": .bool(true),
             // VPIO is selected by the native audio device. Do not manufacture
             // unsupported echo metrics or equate configuration with effectiveness.
             "echoCancellation": .null, "noiseSuppression": .null, "autoGainControl": .null,
             "microphoneEnabled": .bool(microphone?.isEnabled == true), "outputMuted": .bool(speaker?.isEnabled != true),
-            "tutorPlaying": .bool(playing), "paused": .bool(paused), "userMuted": .bool(muted), "serverListening": .bool(listening),
+            "tutorPlaying": .bool(playingResponseID != nil), "paused": .bool(paused), "userMuted": .bool(muted), "serverListening": .bool(listening),
             "statsAvailable": .bool(false), "echoReturnLoss": .null, "echoReturnLossEnhancement": .null
         ]
         guard let peer else { diagnostics(.object(fields)); return }

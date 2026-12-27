@@ -34,18 +34,12 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
         }
         let parts: [Part]?
         let criterionID: String
-        let opportunities: Int
         let independent: Int
-        let supported: Int
-        let discussed: Int
         let discussedIndependently: Int
-        let discussedWithHelp: Int
         let discussedTransfer: Bool
         let discussedRetention: Bool
         let transfer: Bool
         let retention: Bool
-        let revisit: Bool
-        let lastObservedAt: String?
         let latest: Link?
         let best: Link?
         let earlier: Link?
@@ -81,7 +75,7 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
 
         var conversationProgress: String? {
             if discussedRetention && discussedTransfer {
-                return "In conversation you applied this without help in a new setting and after a delay."
+                return "In conversation you applied this in a new setting without help. You also showed it again at least a day after an earlier success."
             }
             if discussedRetention { return "At least a day later you showed this again in conversation without help." }
             if discussedTransfer { return "In conversation you applied this in a new situation without help." }
@@ -101,12 +95,11 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
         let originalApplication: Bool?
         let assisted: Bool
         let support: [String]?
-        let caseKind: String
         let hasSample: Bool
         var id: String { "\(sessionID)-\(version)" }
         var date: Date? { observedAt.flatMap(CloudDates.date) }
         var independent: Bool {
-            !assisted && ((origin == "submission" && result == "met") || (origin == "conversation" && result == "understood"))
+            !assisted && ((origin != "conversation" && result == "met") || (origin == "conversation" && result == "understood"))
         }
 
         var label: String {
@@ -235,7 +228,11 @@ struct TutorSkillHistory: View {
                         ForEach(skill.links(including: difficulty)) { item in
                             if item.hasSample {
                                 NavigationLink {
-                                    TutorExampleView(sessionID: item.sessionID, version: item.version)
+                                    if item.origin == "practice" {
+                                        PracticeSessionScreen(sessionID: item.sessionID)
+                                    } else {
+                                        TutorExampleView(sessionID: item.sessionID, version: item.version)
+                                    }
                                 } label: {
                                     attempt(item)
                                 }
@@ -254,6 +251,7 @@ struct TutorSkillHistory: View {
 
     private func attempt(_ item: TutorProficiency.Link) -> some View {
         VStack(alignment: .leading) {
+            if item.origin == "practice" { Label("Practice", systemImage: StudyTool.practice.icon).font(.subheadline) }
             Text(item.label)
             if item.assisted, let support = item.support, !support.isEmpty {
                 Text(TutorSession.supportLabel(support)).font(.subheadline).foregroundStyle(.secondary)

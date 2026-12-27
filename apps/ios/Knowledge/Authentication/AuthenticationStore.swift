@@ -7,7 +7,10 @@ import SwiftUI
 final class AuthenticationStore {
     private var accounts: [StoredChatGPTAccount] = []
     private(set) var message: String?
-    private var operationInProgress = false
+    private(set) var retryClientID: String?
+    private(set) var confirmedConnectionID: UUID?
+    private var identityExpiry: Date?
+    private(set) var operationInProgress = false
 
     @ObservationIgnored private let storage = KeychainCredentialStore()
     @ObservationIgnored private let client = ChatGPTAPIClient()
@@ -17,52 +20,72 @@ final class AuthenticationStore {
         browser.webAuthenticationSession = session
     }
 
-    /// The server owns rotation after a successful authenticated handoff. Do not revoke this grant.
-    func relinquishCloudConnection(_ clientID: String) throws {
-        guard var saved = accounts.first(where: { $0.clientID == clientID }) else { return }
-        saved.credentials = nil; saved.pendingRefresh = nil
-        try storage.saveAccount(saved)
-        try storage.clearLegacyActiveAccountID()
-        upsert(saved); message = nil
-    }
-
-    /// Only a new authorization can be handed to the server.
-    func signIn() async -> StoredChatGPTAccount? {
+    func connect(existingLabels: Set<String>, handoff: (StoredChatGPTAccount, ChatGPTCredentials) async throws -> UUID) async throws -> UUID? {
         guard !operationInProgress else { return nil }
         operationInProgress = true
         defer { operationInProgress = false }
         message = nil
-        return await Task { [weak self] () -> StoredChatGPTAccount? in
-            guard let self else { return nil }
-            do {
-                let hostID = try storage.hostID()
-                try storage.clearLegacyRegistrationID()
-                try Task.checkCancellation()
-                let endpoint = try await client.authorizationEndpoint()
-                try Task.checkCancellation()
-                let authorization = try await browser.authorize(.init(
-                    authorizationEndpoint: endpoint, hostID: hostID))
-                try Task.checkCancellation()
-                let response = try await client.exchange(authorization)
-                guard let token = response.idToken else { throw AuthenticationError.invalidResponse }
-                let identity = try await client.verifyIdentity(idToken: token, clientID: authorization.clientID, nonce: authorization.nonce)
-                try Task.checkCancellation()
-                let existing = accounts.first { $0.clientID == authorization.clientID }
-                if let existing, existing.identity.issuer != identity.issuer || existing.identity.subject != identity.subject {
-                    throw AuthenticationError.invalidIdentity
-                }
-                let label = existing?.label ?? "Account \((accounts.compactMap { Int($0.label.dropFirst(8)) }.max() ?? 0) + 1)"
-                let account = StoredChatGPTAccount(clientID: authorization.clientID, identity: identity, label: label, credentials: response)
-                try storage.saveAccount(account)
+        if confirmedConnectionID == nil {
+            var pending = accounts.first { $0.clientID == retryClientID }
+            if pending?.credentials == nil { pending = await signIn(existingLabels: existingLabels) }
+            guard var account = pending, let credentials = account.credentials else { return nil }
+            do { confirmedConnectionID = try await handoff(account, credentials) }
+            catch let failure as CloudFailure where failure.code == "INVALID_CONNECTION" && identityExpiry.map({ $0 <= Date() }) == true {
+                account.credentials = nil
                 upsert(account)
-                return account
-            } catch {
-                if !(error is CancellationError), error as? AuthenticationError != .canceled {
-                    message = safeMessage(error)
-                }
-                return nil
+                try storage.saveAccount(account)
+                throw failure
             }
-        }.value
+            // The server owns the grant now. Retry only local cleanup if a Keychain write fails.
+            account.credentials = nil
+            upsert(account)
+        }
+        guard let id = confirmedConnectionID, let saved = accounts.first(where: { $0.clientID == retryClientID }) else {
+            throw AuthenticationError.invalidResponse
+        }
+        try storage.saveAccount(saved)
+        try storage.clearLegacyActiveAccountID()
+        confirmedConnectionID = nil
+        retryClientID = nil
+        identityExpiry = nil
+        return id
+    }
+
+    /// Only a new authorization can be handed to the server.
+    private func signIn(existingLabels: Set<String>) async -> StoredChatGPTAccount? {
+        do {
+            let hostID = try storage.hostID()
+            try storage.clearLegacyRegistrationID()
+            try Task.checkCancellation()
+            let endpoint = try await client.authorizationEndpoint()
+            try Task.checkCancellation()
+            let authorization = try await browser.authorize(.init(
+                authorizationEndpoint: endpoint, hostID: hostID, registeredClientID: retryClientID))
+            retryClientID = authorization.clientID
+            try Task.checkCancellation()
+            let response = try await client.exchange(authorization)
+            let verified = try await client.verifyIdentity(idToken: response.idToken, clientID: authorization.clientID, nonce: authorization.nonce)
+            try Task.checkCancellation()
+            let existing = accounts.first { $0.clientID == authorization.clientID }
+            if let existing, existing.identity.issuer != verified.identity.issuer || existing.identity.subject != verified.identity.subject {
+                throw AuthenticationError.invalidIdentity
+            }
+            let labels = existingLabels.union(accounts.map(\.label))
+            var number = 1
+            while labels.contains("Account \(number)") { number += 1 }
+            let label = existing?.label ?? "Account \(number)"
+            let usable = response.planEnabled && response.refreshToken?.isEmpty == false && response.expiresAt != nil
+            let account = StoredChatGPTAccount(clientID: authorization.clientID, identity: verified.identity, label: label, credentials: usable ? response : nil)
+            try storage.saveAccount(account)
+            identityExpiry = verified.expiresAt
+            upsert(account)
+            if !usable { message = "Authorize ChatGPT plan access to connect." }
+            return account
+        } catch {
+            if error as? AuthenticationError == .oauth("invalid_client") { retryClientID = nil }
+            if !(error is CancellationError), error as? AuthenticationError != .canceled { message = safeMessage(error) }
+            return nil
+        }
     }
 
     private func upsert(_ account: StoredChatGPTAccount) {

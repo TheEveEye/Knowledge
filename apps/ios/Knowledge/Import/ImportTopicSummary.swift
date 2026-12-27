@@ -7,14 +7,12 @@ nonisolated struct ImportTopicSummary: Sendable, Identifiable {
     let conceptIDs: [UUID]
     let examples: [String]
 
-    static func make(topics: [TopicRecord], placements: [ConceptPlacementRecord],
+    static func make(topics byID: [UUID: TopicRecord], placements: [UUID: ConceptPlacementRecord],
         concepts: [(id: UUID, name: String)]) -> [Self] {
-        let byID = Dictionary(topics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let assigned = Dictionary(placements.map { ($0.conceptID, $0.topicID) }, uniquingKeysWith: { first, _ in first })
         var grouped: [UUID: [(id: UUID, name: String)]] = [:]
         var unsorted: [(id: UUID, name: String)] = []
         for concept in concepts {
-            var cursor = assigned[concept.id] ?? nil
+            var cursor = placements[concept.id]?.topicID
             var root: UUID?
             var visited: Set<UUID> = []
             while let id = cursor, visited.insert(id).inserted, let topic = byID[id] {
@@ -24,7 +22,7 @@ nonisolated struct ImportTopicSummary: Sendable, Identifiable {
             if let root { grouped[root, default: []].append(concept) }
             else { unsorted.append(concept) }
         }
-        let ordered = topics.sorted {
+        let ordered = byID.values.sorted {
             if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
             return $0.id.uuidString < $1.id.uuidString
         }

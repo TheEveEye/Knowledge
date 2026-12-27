@@ -1,7 +1,6 @@
 import AVFAudio
 import CoreGraphics
 import Foundation
-import OSLog
 import UIKit
 @preconcurrency import WebRTC
 
@@ -16,7 +15,7 @@ import UIKit
         let board: RTCRtpTransceiver
     }
 
-    let startedAt = ContinuousClock.now
+    let startedAt: ContinuousClock.Instant
     let channelID: Int?
     private enum State { case available, claimed, closed }
     private var state = State.available
@@ -25,8 +24,9 @@ import UIKit
     private var expiry: Task<Void, Never>?
     private var backgroundObserver: NotificationCenter.ObservationToken?
 
-    fileprivate init(channelID: Int?) {
+    fileprivate init(channelID: Int?, startedAt: ContinuousClock.Instant) {
         self.channelID = channelID
+        self.startedAt = startedAt
         guard UIApplication.shared.applicationState == .active else { state = .closed; return }
         backgroundObserver = NotificationCenter.default.addObserver(for: UIApplication.DidEnterBackgroundMessage.self) { [weak self] _ in
             self?.cancel()
@@ -152,8 +152,7 @@ import UIKit
     private var board: RTCRtpTransceiver?
     private var video: TutorLiveVideo?
     private var muted = false
-    private var sharingRequested = false
-    private var audioActivated = false
+    private let audioSession = VoiceAudioSession()
     private var audioRunning = false
     // The idle timer belongs to the application, not to an individual scene.
     // A previous connection can still be draining when its successor starts.
@@ -166,8 +165,9 @@ import UIKit
     private var iceWaiter: CheckedContinuation<Void, Error>?
     private var iceDeadline: Task<Void, Never>?
     private var firstAudio: Task<Void, Never>?
+    private var firstAudioStart: ContinuousClock.Instant?
     private var startedAt = ContinuousClock.now
-    private var setupStep = "microphone permission"
+    private var setupStep = "audio session activation"
     private var lastEventAt: ContinuousClock.Instant?
     private var outageAt: ContinuousClock.Instant?
     private var peerReady = false
@@ -196,8 +196,8 @@ import UIKit
     isolated deinit { finish() }
 
     static let eventChannelID = 4
-    static func prepare(negotiated: Bool = true) -> TutorLivePreparation {
-        TutorLivePreparation(channelID: negotiated ? eventChannelID : nil)
+    static func prepare(negotiated: Bool = true, startedAt: ContinuousClock.Instant) -> TutorLivePreparation {
+        TutorLivePreparation(channelID: negotiated ? eventChannelID : nil, startedAt: startedAt)
     }
 
     func start(preparation pending: TutorLivePreparation) {
@@ -235,8 +235,11 @@ import UIKit
                 fail("Tutor took too long to connect. Try again.", cause: "Timeout waiting for " + setupStep)
             }
             do {
-                setupStep = "audio session activation"
-                try configureAudio()
+                observeAudioInterruptions()
+                try await audioSession.activate()
+                guard phase == .connecting else { return }
+                guard UIApplication.shared.applicationState != .background else { enteredBackground(); return }
+                RTCAudioSession.sharedInstance().add(self)
                 diagnostic("Audio session configured")
                 try await negotiate(pending)
             } catch {
@@ -269,7 +272,7 @@ import UIKit
     }
 
     private func audioStarted(_ label: String) {
-        guard phase == .connecting || phase == .active, audioActivated, !audioRunning else { return }
+        guard phase == .connecting || phase == .active, audioSession.active, !audioRunning else { return }
         audioRunning = true
         audioReadiness?.cancel()
         audioReadiness = nil
@@ -467,9 +470,11 @@ import UIKit
     }
 
     /// Passive startup measurements only. No PCM or raw report enters diagnostics.
-    private func observeFirstAudio(from start: ContinuousClock.Instant = .now) {
-        guard phase == .active, disconnected == nil, !muted, let peer, shouldMeasureFirstAudio?() == true else { return }
+    private func observeFirstAudio() {
+        guard let start = firstAudioStart, phase == .active, disconnected == nil, !muted,
+              let peer, shouldMeasureFirstAudio?() == true else { return }
         guard start.duration(to: .now) < .seconds(25) else {
+            firstAudioStart = nil
             diagnostic("No positive incoming audio energy observed during startup")
             return
         }
@@ -499,13 +504,14 @@ import UIKit
                     diagnostic("First audio samples released by WebRTC jitter buffer")
                 }
                 if positive {
+                    firstAudioStart = nil
                     receive("transport.firstAudio", .object(["message": .string(
                         "First inbound audio energy observed · \(elapsedMS) ms since voice tap.")]))
                     return
                 }
                 firstAudio = Task { [weak self] in
                     do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                    self?.observeFirstAudio(from: start)
+                    self?.observeFirstAudio()
                 }
             }
         }
@@ -520,7 +526,6 @@ import UIKit
 
     func setSharing(_ enabled: Bool) {
         guard phase != .closing, phase != .closed else { return }
-        sharingRequested = enabled
         guard enabled else {
             video?.stop()
             video = nil
@@ -557,27 +562,7 @@ import UIKit
         }
     }
 
-    private func configureAudio() throws {
-        let session = RTCAudioSession.sharedInstance()
-        guard !session.useManualAudio || !session.isAudioEnabled else {
-            throw CloudFailure(code: "audio_in_use", message: "End your other voice session before starting Tutor.")
-        }
-        session.lockForConfiguration()
-        defer { session.unlockForConfiguration() }
-        let configuration = RTCAudioSessionConfiguration()
-        configuration.category = AVAudioSession.Category.playAndRecord.rawValue
-        configuration.mode = AVAudioSession.Mode.voiceChat.rawValue
-        configuration.categoryOptions = [.defaultToSpeaker, .allowBluetoothHFP]
-        configuration.sampleRate = 48_000
-        configuration.ioBufferDuration = 0.01
-        configuration.inputNumberOfChannels = 1
-        configuration.outputNumberOfChannels = 1
-        RTCAudioSessionConfiguration.setWebRTC(configuration)
-        try session.setConfiguration(configuration, active: true)
-        audioActivated = true
-        session.useManualAudio = true
-        session.isAudioEnabled = false
-        session.add(self)
+    private func observeAudioInterruptions() {
         // A system deactivation is a privacy boundary, even if the WebRTC
         // delegate has not yet reported the interruption. Never restart a
         // microphone or a paid call when the system suggests resuming.
@@ -717,7 +702,6 @@ import UIKit
             audio?.receiver.track?.isEnabled = true
             RTCAudioSession.sharedInstance().isAudioEnabled = true
             checkAudioStartup()
-            if sharingRequested { setSharing(true) }
             guard phase == .active else { return }
         case "session.closed":
             // The provider may include arbitrary text in its final event.
@@ -730,11 +714,14 @@ import UIKit
         }
         lastEventAt = .now
         receive(type, event)
-        if type == "session.started" { observeFirstAudio() }
+        if type == "session.started", phase == .active {
+            firstAudioStart = .now
+            observeFirstAudio()
+        }
     }
 
     private func videoFailed() {
-        guard phase == .active, sharingRequested else { return }
+        guard phase == .active else { return }
         setSharing(false)
         receive("transport.videoError", .object(["message": .string("Sharing stopped. You can keep talking or try sharing again.")]))
     }
@@ -751,6 +738,8 @@ import UIKit
         case .disconnected where disconnected == nil:
             // The same receiver can survive a temporary loss of connectivity.
             receiverEpoch = UUID()
+            firstAudio?.cancel()
+            firstAudio = nil
             outageAt = .now
             diagnostic("WebRTC peer temporarily disconnected")
             disconnected = Task { [weak self] in
@@ -771,6 +760,7 @@ import UIKit
                 let millis = Int(outageAt.duration(to: .now) / .milliseconds(1))
                 diagnostic("WebRTC peer recovered on the same connection after \(millis) ms")
                 self.outageAt = nil
+                observeFirstAudio()
             } else if !peerReady {
                 diagnostic("WebRTC peer connected")
             }
@@ -815,6 +805,7 @@ import UIKit
         deactivationObserver = nil
         firstAudio?.cancel()
         firstAudio = nil
+        firstAudioStart = nil
         shouldMeasureFirstAudio = nil
         connection?.cancel()
         connection = nil
@@ -833,16 +824,8 @@ import UIKit
         audio?.sender.track = nil
         audio?.receiver.track?.isEnabled = false
         audio = nil
-        guard audioActivated else { return }
-        audioActivated = false
-        let session = RTCAudioSession.sharedInstance()
-        session.remove(self)
-        session.isAudioEnabled = false
-        session.lockForConfiguration()
-        defer { session.unlockForConfiguration() }
-        do { try session.setActive(false) } catch {
-            Logger(subsystem: "dev.kiwiapps.Knowledge", category: "TutorAudio").error("Couldn’t deactivate Tutor audio")
-        }
+        if audioSession.active { RTCAudioSession.sharedInstance().remove(self) }
+        audioSession.release()
     }
 
     private func finish() {

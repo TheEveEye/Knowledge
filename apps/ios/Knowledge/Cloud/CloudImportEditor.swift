@@ -152,12 +152,14 @@ import Observation
             var ids = Set(draft.reviewedPassageIDs)
             if reviewed { ids.insert(id) } else { ids.remove(id) }
             draft.reviewedPassageIDs = ids.sorted()
-            baseline.reviewedPassageIDs = draft.reviewedPassageIDs
         }
     }
     func reloadSaved() throws {
         guard !saving else { return }
         let row = library.drafts.first { $0.text("id") == importID } ?? .null
+        guard row.text("status") == "review", row.value("version").int > version else {
+            throw CloudFailure(code: "VERSION_CONFLICT", message: "Refresh the saved draft before replacing your changes.")
+        }
         draft = try Self.decode(row); baseline = draft; version = row.value("version").int
         pending = nil; dirty = false; requiresReview = false; error = nil
     }
@@ -221,15 +223,17 @@ import Observation
         for value in after.concepts {
             guard let old = concepts[value.id] else { continue }
             let oldStatus = old.resolutionSuggestion?.status, status = value.resolutionSuggestion?.status
-            let resolution: String? = status == oldStatus ? nil : status == .applied ? "apply" : status == .dismissed ? "dismiss" : oldStatus == .dismissed ? "restore" : "undo"
+            let reapplied = status == .applied && oldStatus == .applied
+                && value.resolutionSuggestion?.previousName != old.resolutionSuggestion?.previousName
+            let resolution: String? = status == oldStatus && !reapplied ? nil : status == .applied ? "apply" : status == .dismissed ? "dismiss" : oldStatus == .dismissed ? "restore" : "undo"
             var fields: [String: CloudJSON] = [:]
             if value.name != old.name && resolution == nil { fields["name"] = .string(value.name) }
             // Multiple suggestion actions and edits can share one debounce window.
             // Restore the intermediate state, then send the exact final name after
             // the action, even if a custom edit returned to the original name.
             if status == .applied, oldStatus == .dismissed { append(value.id, fields: [:], selected: nil, resolution: "restore") }
-            if status == .dismissed, oldStatus == .applied { append(value.id, fields: [:], selected: nil, resolution: "undo") }
-            if resolution == "apply", let previous = value.resolutionSuggestion?.previousName, previous != old.name {
+            if reapplied || (status == .dismissed && oldStatus == .applied) { append(value.id, fields: [:], selected: nil, resolution: "undo") }
+            if resolution == "apply", let previous = value.resolutionSuggestion?.previousName, reapplied || previous != old.name {
                 fields["name"] = .string(previous)
             }
             let finalName = resolution != nil && (value.name != old.name || status == .applied || oldStatus == .applied) ? value.name : nil

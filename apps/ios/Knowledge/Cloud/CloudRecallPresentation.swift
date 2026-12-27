@@ -53,8 +53,7 @@ import Foundation
         result.supported = summary.value("supported").int; result.needsPractice = summary.value("needsPractice").int
         result.skipped = summary.value("skipped").int; result.additionalRecalled = summary.value("additionalRecalled").int
         let episode = raw.value("episode")
-        let preservesAnswer = session.value("finished").flag && raw.text("mode") != "voice" &&
-            (episode.value("assessmentPending").flag || !episode.value("turns").array.isEmpty || episode.value("draft") != .null)
+        let preservesAnswer = episode.value("assessmentPending").flag || !episode.value("turns").array.isEmpty || episode.value("draft") != .null
         if !preservesAnswer { result.lastReviewEventID = UUID(uuidString: raw.text("lastEventID")) }
         guard !session.value("finished").flag, value.value("question") != .null else { return result }
         let wireQuestion = value.value("question")
@@ -69,7 +68,8 @@ import Foundation
         let key = targetID.uuidString.lowercased()
         let question = try question(wireQuestion, targetID: key, library: library,
                                     bank: sources.sources(for: wireQuestion, target: key, library: library))
-        var current = RecallEpisode(targetID: targetID, question: question, isRelearning: episode.value("isRelearning").flag)
+        var current = RecallEpisode(targetID: targetID, question: question)
+        current.voiceAssistanceBeforeAnswer = episode.value("voiceAssistanceBeforeAnswer").flag
         let assessments = episode.value("assessments").array, turns = episode.value("turns").array
         current.turns = try turns.enumerated().map { index, turn in
             let input = try input(turn.value("input"))
@@ -82,7 +82,18 @@ import Foundation
         current.phase = episode.value("assessmentPending").flag ? "awaiting" : current.turns.isEmpty || current.lastAssessment?.followUp != nil ? "answer" : "feedback"
         current.initialSourceRevealed = episode.value("sourceRevealed").flag; current.disputed = episode.value("disputed").flag
         current.effort = RecallEffort(rawValue: episode.text("effort")); current.explanation = episode.value("explanation").string
-        if episode.value("initialOverride") != .null { current.initialOverride = try assessment(episode.value("initialOverride")) }
+        let override = episode.value("initialOverride")
+        if override != .null {
+            // Older sessions stored only the judgment here. Match it to its graded record.
+            if override.value("outcome") == .null, !override.object.isEmpty,
+               let grade = assessments.last(where: { grade in
+                   override.object.allSatisfy { grade.value($0.key) == $0.value }
+               }) {
+                current.initialOverride = try assessment(grade)
+            } else {
+                current.initialOverride = try assessment(override)
+            }
+        }
         if let dispute = episode.value("disputes").array.last { current.reconsiderationScope = .init(rawValue: dispute.text("scope")) }
         if episode.value("draft") != .null {
             let draft = episode.value("draft"), input = try input(draft.value("input"))

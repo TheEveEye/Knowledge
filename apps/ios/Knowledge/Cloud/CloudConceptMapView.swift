@@ -134,7 +134,7 @@ struct CloudConceptMapView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Map options", systemImage: "ellipsis") {
                     Toggle(isOn: $showActivity) {
-                        ActionProgressLabel(title: "Show Tutor activity", systemImage: "graduationcap",
+                        ActionProgressLabel(title: "Show study activity", systemImage: "graduationcap",
                                             isBusy: loadingActivity, busyTitle: "Loading activity…")
                     }
                     Button("Model settings", systemImage: "slider.horizontal.3") { settings = true }
@@ -162,6 +162,8 @@ struct CloudConceptMapView: View {
             switch target {
             case .session(let id):
                 TutorSessionView(subjectID: subjectID, sessionID: id, startVoice: false)
+            case .independent(let id):
+                PracticeSessionScreen(sessionID: id)
             case .practice(let concept, let objective):
                 TutorStartView(subjectID: subjectID, conceptID: concept, objectiveID: objective)
             case .work(let session, let version):
@@ -171,7 +173,8 @@ struct CloudConceptMapView: View {
         .task(id: revisionID) {
             guard let revisionID, graph?.revisionID != revisionID else { return }
             guard let updated = try? await CloudConceptGraph.build(revisionID: revisionID,
-                concepts: library.conceptIndex.concepts, entries: library.entries),
+                concepts: library.conceptIndex.concepts, entries: library.entries,
+                placements: library.conceptIndex.hierarchy.placements),
                 !Task.isCancelled, self.revisionID == revisionID else { return }
             history.removeAll { updated.concepts[$0] == nil }
             if let selectedID, updated.concepts[selectedID] == nil {
@@ -182,7 +185,7 @@ struct CloudConceptMapView: View {
         }
         .task(id: key) { await loadObjectives(key) }
         .task(id: activityKey) { await loadActivity(activityKey) }
-        .alert("Couldn’t load Tutor activity", isPresented: Binding(
+        .alert("Couldn’t load study activity", isPresented: Binding(
             get: { activityError != nil }, set: { if !$0 { activityError = nil } }
         )) {
             Button("Retry") { showActivity = true }
@@ -328,10 +331,7 @@ struct CloudConceptMapView: View {
             try Task.checkCancellation()
             guard request == key else { return }
             guard index.subjectID == subjectID else { throw KnowledgeAccountError.invalidResponse }
-            guard index.revisionID == revision else {
-                library.scheduleRefresh()
-                throw CloudFailure(code: "VERSION_CONFLICT", message: "The subject changed. Reload its learning objectives.")
-            }
+            try library.checkObjectiveRevision(index.revisionID, expected: revision)
             objectives = index
             objectiveError = nil
         } catch is CancellationError {
@@ -421,7 +421,8 @@ private struct CloudConceptFocus<Objectives: View>: View {
                 if !facts.isEmpty {
                     DisclosureGroup("Facts · \(facts.count)") {
                         ForEach(facts) { fact in
-                            SavedFactRow(kind: fact.text("kind"), statement: fact.text("statement"),
+                            SavedFactRow(kind: fact.text("kind"), origin: fact.text("origin"),
+                                         backgroundNote: fact.fields["background"]?.text("text"), statement: fact.text("statement"),
                                          qualifications: fact.text("qualifications"), isUserEdited: !fact.protectedFields.isEmpty,
                                          reviewNote: fact.fields["reviewNote"]?.string) { evidence = fact.evidencePresentation }
                         }
@@ -469,7 +470,7 @@ private struct CloudMapBrowser: View {
         let matches = ordered(results, query: query)
         NavigationStack {
             List(matches) { row in
-                let goals = objectives?.byConcept[row.id] ?? []
+                let goals = objectives?.goals(for: row.id, activity: activity) ?? []
                 let proficiency = library.displayProficiency(row.id)
                 Button { select(row.id) } label: {
                     VStack(alignment: .leading, spacing: 4) {
@@ -485,7 +486,7 @@ private struct CloudMapBrowser: View {
                         if let evidence = activity?.label(for: row.id, matching: filter) {
                             Label(evidence, systemImage: "graduationcap").font(.caption).foregroundStyle(.secondary)
                         }
-                        if !query.isEmpty, let goal = goals.first(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+                        if !query.isEmpty, let goal = goals.first(where: { $0.title.localizedStandardContains(query) }) {
                             Label(goal.title, systemImage: "target").font(.callout)
                         } else if !goals.isEmpty {
                             Text(goals.count == 1 ? "1 objective" : "\(goals.count) objectives")
@@ -511,7 +512,7 @@ private struct CloudMapBrowser: View {
             .overlay {
                 if matches.isEmpty {
                     if filter != .all && query.isEmpty {
-                        ContentUnavailableView("No matching Tutor activity", systemImage: "graduationcap")
+                        ContentUnavailableView("No matching study activity", systemImage: "graduationcap")
                     } else { ContentUnavailableView.search(text: search) }
                 }
             }
@@ -520,7 +521,7 @@ private struct CloudMapBrowser: View {
                 if let activity, activity.hasResults(for: .visited) || filter != .all {
                     ToolbarItem(placement: .primaryAction) {
                         Menu("Filter concepts", systemImage: "line.3.horizontal.decrease.circle") {
-                            Picker("Tutor activity", selection: $filter) {
+                            Picker("Study activity", selection: $filter) {
                                 ForEach(TutorMapActivity.Filter.allCases.filter { $0 == filter || activity.hasResults(for: $0) }, id: \.self) { choice in
                                     Text(choice.rawValue).tag(choice)
                                 }

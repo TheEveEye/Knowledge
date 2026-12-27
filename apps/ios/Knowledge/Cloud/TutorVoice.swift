@@ -65,10 +65,12 @@ final class TutorVoice {
     // Record a receipt only when the whole revision was acknowledged.
     private final class BoardDelivery {
         let sent = ContinuousClock.now
+        let boardID: String
         let revision: Int
-        let captureID: UUID
+        let captureID: UUID?
         var outstanding = 0
-        init(revision: Int, captureID: UUID) {
+        init(boardID: String, revision: Int, captureID: UUID?) {
+            self.boardID = boardID
             self.revision = revision
             self.captureID = captureID
         }
@@ -118,8 +120,11 @@ final class TutorVoice {
 
     private(set) var connecting = false
     @ObservationIgnored private(set) var openingIncluded = false
-    @ObservationIgnored private(set) var natural = false
-    @ObservationIgnored private var usesC21 = false
+    var natural: Bool { receiptToken != nil }
+    @ObservationIgnored private var policy: TutorVoiceVersion?
+    private var usesC21: Bool { policy == .c21 }
+    private var usesLiveTeacher: Bool { policy?.usesLiveTeacher == true }
+    @ObservationIgnored private var sharedRecord: String?
     @ObservationIgnored private(set) var receiptToken: String?
     @ObservationIgnored private let transcript = TutorLiveTranscript()
     @ObservationIgnored var onPhrase: ((TutorLiveTranscript.Phrase) -> Void)?
@@ -148,6 +153,7 @@ final class TutorVoice {
         let board: String
         var delegation: String?
         var phase: Phase
+        var outstanding = Set<String>()
     }
     @ObservationIgnored private var display: Display?
     @ObservationIgnored private var displayDeadline: Task<Void, Never>?
@@ -157,7 +163,7 @@ final class TutorVoice {
         return true
     }
     @ObservationIgnored private var visualRequestPrefix: (id: UUID, text: String)?
-    @ObservationIgnored var onResume: (() -> Void)?
+    @ObservationIgnored var onResume: ((String) -> Void)?
     @ObservationIgnored private var lastHandoff: UUID?
     @ObservationIgnored private var transitionSignal: (id: String, stamp: UUID, board: String)?
     @ObservationIgnored private var lastRepair: (board: String, prompt: Int, stamp: UUID)?
@@ -168,6 +174,8 @@ final class TutorVoice {
     @ObservationIgnored private var verifiedEndingThrough: Double?
     @ObservationIgnored private var replyContext: ReplyContext?
     @ObservationIgnored private var connectedAt = ContinuousClock.now
+    @ObservationIgnored private var recordingMarkers: TutorRecordingMarkers?
+    private(set) var recordingProblem = false
     // A stamp invalidates asynchronous work on every new word. Coaching
     // instead belongs to the whole contribution, including late fragments.
     private struct TeachingTurn {
@@ -177,6 +185,7 @@ final class TutorVoice {
         var audioRepair = false
         var provisional: TutorSpeechRouting.Adjustment?
         var waiting = false
+        var transitionCandidate: (stamp: UUID, board: String, prompt: Int)?
     }
     @ObservationIgnored private var teachingTurn = TeachingTurn()
     @ObservationIgnored private var beforeOverlap: TeachingTurn?
@@ -207,8 +216,11 @@ final class TutorVoice {
     @ObservationIgnored private(set) var displayedCheckVersion: Int?
     private(set) var visualQuestion: String?
     private(set) var studentCaption = ""
+    // The full current reply is presentation only. The bounded caption
+    // below has separate semantics for routing and must stay independent.
+    private(set) var spokenTurn: TutorLiveTranscript.Caption?
     @ObservationIgnored private var tutorCaption = ""
-    @ObservationIgnored private var studentSpeakingLast = false
+    private(set) var studentSpeakingLast = false
     private(set) var stamp = UUID() {
         didSet {
             visibleCheck = nil
@@ -223,6 +235,10 @@ final class TutorVoice {
     private(set) var audioInterrupted = false
 
     @ObservationIgnored weak var diagnostics: TutorDiagnostics?
+    private var deliveryLog: TutorDeliveryLog? {
+        guard usesC21 || usesLiveTeacher, let diagnostics, diagnostics.canMark, diagnostics.status.traceVersion == 1 else { return nil }
+        return diagnostics.deliveries
+    }
     @ObservationIgnored var onInterruption: (() -> Void)?
     @ObservationIgnored private var transport: TutorLiveTransport?
     @ObservationIgnored private var connection = UUID()
@@ -241,8 +257,18 @@ final class TutorVoice {
         let transition: Bool
         let application: String?
     }
-    @ObservationIgnored private var pendingMove: NextMove?
+    @ObservationIgnored private var pendingMove: NextMove? {
+        didSet {
+            guard let next = pendingMove, let deliveryLog,
+                  oldValue?.cue != next.cue || oldValue?.prompt != next.prompt || oldValue?.board != next.board else { return }
+            deliveryLog.held(next.cue, stream: connection, prompt: next.prompt)
+        }
+    }
     @ObservationIgnored private var releasedMove: NextMove?
+    // Send the alternative with this exercise. Keep it until the first
+    // supported attempt so the next topic cannot compete with that turn.
+    @ObservationIgnored private var practiceOption: String?
+    @ObservationIgnored private var requestedTeaching = false
     @ObservationIgnored private var plannedTransitionID: String?
     @ObservationIgnored private(set) var releasedTransitionID: String?
     @ObservationIgnored private var openCheck: (board: String, prompt: Int)?
@@ -261,6 +287,7 @@ final class TutorVoice {
     @ObservationIgnored private var lastInput = -1.0
     @ObservationIgnored private var lastOutput = -1.0
     @ObservationIgnored private var boardRevision = 0
+    @ObservationIgnored private var rejectedBoardID: String?
     @ObservationIgnored private var sharedBoard: TutorLiveBoard?
     @ObservationIgnored private var queuedEdit: (board: TutorBoard, snapshot: TutorLiveBoard, version: Int)?
     @ObservationIgnored private var editingBurst: Task<Void, Never>?
@@ -268,7 +295,7 @@ final class TutorVoice {
     @ObservationIgnored private var newOutput = true
 
     func start(client: CloudClient, path: String, version: Int, localPlan: TutorSession.LivePlan?,
-               illustrations: Bool, focusedPlan: Bool,
+               options: TutorVoiceOptions, recordingID: UUID?, illustrations: Bool, focusedPlan: Bool,
                signoff: String?, preparation: TutorLivePreparation,
                ready: @escaping () -> Void, ended: @escaping () -> Void,
                request: @escaping (Request) -> Void) {
@@ -276,6 +303,8 @@ final class TutorVoice {
         tappedAt = preparation.startedAt
         let channelID = preparation.channelID
         waitingForFirstWords = true
+        practiceOption = nil
+        requestedTeaching = false
         sawOpeningSurface = false
         firstSignalAt = nil
         automaticSharingPaused = false
@@ -284,19 +313,20 @@ final class TutorVoice {
         awaitingGreeting = requestOpening || resume
         error = nil
         studentCaption = ""
+        spokenTurn = nil
         tutorCaption = ""
         studentSpeakingLast = false
         teachingTurn = TeachingTurn()
         beforeOverlap = nil
         connecting = true
         openingIncluded = false
-        natural = false
         receiptToken = nil
         consumedThrough = -1
         lastInput = -1
         lastOutput = -1
         newOutput = true
         boardRevision = 0
+        rejectedBoardID = nil
         let key = UUID()
         connection = key
         transcript.begin(key)
@@ -312,6 +342,7 @@ final class TutorVoice {
         }
         transcript.onBriefOverlap = { [weak self] in
             guard let self, self.connection == key else { return }
+            self.recordingMarkers?.mark("overlap")
             self.diagnostics?.record("cue", "The end of the answer coincided only with a brief confirmation.", stream: key)
         }
         transcript.onPhrase = { [weak self] phrase in
@@ -330,9 +361,8 @@ final class TutorVoice {
             settledReply = SettledReply(phraseID: reply.id, revision: reply.revision, learner: learner)
         }
         media.onFrame = { [weak self] frame in self?.sendMedia(frame) }
-        media.onStop = { [weak self] in
+        media.onStop = { [weak self] message in
             guard let self else { return }
-            let message = media.error
             stopSharing()
             error = message
         }
@@ -352,7 +382,12 @@ final class TutorVoice {
             else if focusedPlan { query += "&plan=focused" }
             else if requestOpening { query += "&plan=staged" }
             var body: [String: CloudJSON] = ["expectedVersion": .number(version), "sdp": .string(offer)]
+            if options != TutorVoiceOptions() { body["voiceOptions"] = options.json }
             if let channelID { body["dcid"] = .number(channelID) }
+            if let recordingID {
+                body["recording"] = .object(["recordingID": .string(recordingID.uuidString.lowercased()),
+                                              "streamID": .string(key.uuidString.lowercased())])
+            }
             let response = try await client.json(path + query, method: "POST", body: .object(body))
             guard let self, key == self.connection, !Task.isCancelled else { throw CancellationError() }
             // Never reopen a paid peer to negotiate an older protocol. The
@@ -365,8 +400,16 @@ final class TutorVoice {
                   !response.text("sdp").isEmpty else {
                 throw CloudFailure(code: "TUTOR_VOICE", message: "GPT-Live 1.2 couldn't connect. Try again.")
             }
-            self.natural = true
-            self.usesC21 = response.text("voiceVersion") == TutorVoiceVersion.c21.rawValue
+            self.policy = TutorVoiceVersion(rawValue: response.text("voiceVersion"))
+            if let recordingID {
+                if response.value("recordingAttached").flag {
+                    self.recordingMarkers = TutorRecordingMarkers(client: client, path: path,
+                                                              recordingID: recordingID, streamID: key)
+                } else {
+                    self.recordingProblem = true
+                }
+            }
+            self.deliveryLog?.handshake(response.text("diagnosticHandshakeID"), stream: key)
             self.receiptToken = token
             self.openingIncluded = response.value("opening").flag
             self.awaitingGreeting = self.openingIncluded
@@ -379,7 +422,9 @@ final class TutorVoice {
                 self.startup("Reused the verified launch plan")
             } else if self.openingIncluded && !focus.isEmpty {
                 self.deferredPlan = .init(focus: focus, transition: plan["transition"]?.string,
-                                          synthesis: plan["synthesis"]?.string, application: plan["application"]?.string)
+                                          synthesis: plan["synthesis"]?.string, application: plan["application"]?.string,
+                                          practice: plan["practice"]?.string, afterHelp: plan.value("afterHelp").flag,
+                                          record: plan["record"]?.string)
             } else if let held = response["heldTransition"]?.string, !held.isEmpty {
                 // A resumed session already received the current exercise.
                 // Bind its next question only after onReady installs the board.
@@ -388,6 +433,15 @@ final class TutorVoice {
                 self.deferredPlan = .init(focus: "", transition: nil, synthesis: held)
             } else if let held = response["heldApplication"]?.string, !held.isEmpty {
                 self.deferredPlan = .init(focus: "", transition: nil, application: held)
+            }
+            if let record = response["lessonRecord"]?.string {
+                if self.deferredPlan == nil { self.deferredPlan = .init(focus: "", transition: nil) }
+                self.deferredPlan?.record = record
+            }
+            if let practice = response["heldPractice"]?.string, !practice.isEmpty {
+                if self.deferredPlan == nil { self.deferredPlan = .init(focus: "", transition: nil) }
+                self.deferredPlan?.practice = practice
+                self.deferredPlan?.afterHelp = response.value("practiceAfterHelp").flag
             }
             if let plan = response["planMs"], let admission = response["admissionMs"] {
                 self.startup("Server reply (lesson plan \(plan.int) ms, admission \(admission.int) ms)")
@@ -427,6 +481,7 @@ final class TutorVoice {
     /// A topic handoff keeps the same transport and audio timeline. Close
     /// old phrases while retaining the floor that rejects delayed fragments.
     func resetTranscript() {
+        sharedRecord = nil
         discardBoardEdit()
         releasedMove = nil
         resumeConversation()
@@ -435,10 +490,10 @@ final class TutorVoice {
         flushTranscript()
         finishTypedQuestion(accepted: false)
         consumeSpeech(through: pending?.offset ?? -1)
-        pending = nil
         teachingTurn = TeachingTurn()
         beforeOverlap = nil
         studentCaption = ""
+        spokenTurn = nil
         tutorCaption = ""
         studentSpeakingLast = false
         newOutput = true
@@ -449,6 +504,10 @@ final class TutorVoice {
         resumeConversation()
         cancelIllustration()
         transcript.advance(after: question)
+        displayedCheckVersion = nil
+        sharedRecord = nil
+        practiceOption = nil
+        requestedTeaching = false
         openCheck = nil
         deferredPlan = nil
         pendingMove = nil
@@ -469,6 +528,11 @@ final class TutorVoice {
         canAcceptPractice = false
     }
 
+    func stopRecordingMarkers() {
+        recordingMarkers = nil
+        recordingProblem = false
+    }
+
     func stop() {
         resumeConversation()
         cancelIllustration()
@@ -477,6 +541,7 @@ final class TutorVoice {
         // token while it captures the last words, even on a failed connection.
         transcript.flush(endingConnection: true)
         transcript.reset()
+        spokenTurn = nil
         transcript.onPhrase = nil
         transcript.onFinishRequest = nil
         transcript.onJoinedAnswer = nil
@@ -496,8 +561,9 @@ final class TutorVoice {
         teachingTurn = TeachingTurn()
         beforeOverlap = nil
         receiptToken = nil
-        natural = false
-        usesC21 = false
+        deliveryLog?.finish()
+        policy = nil
+        sharedRecord = nil
         clearReplyWatch()
         stopSharing(notify: false)
         media.onFrame = nil
@@ -510,6 +576,8 @@ final class TutorVoice {
             diagnostics?.record("discarded", "Voice ended before the requested action could be matched to speech.", stream: connection)
         }
         diagnostics?.flush()
+        recordingMarkers?.finish()
+        recordingMarkers = nil
         connection = UUID()
         stamp = UUID()
         onReady = nil
@@ -525,8 +593,6 @@ final class TutorVoice {
         lastFragment = [:]
         unacknowledged = []
         handled = []
-        sharingSurface = nil
-        boardTransmitting = false
         muted = false
         connecting = false
         active = false
@@ -544,13 +610,14 @@ final class TutorVoice {
         muted.toggle()
         if muted { clearReplyWatch() }
         transport?.setMuted(muted)
+        recordingMarkers?.mark(muted ? "muted" : "unmuted")
         diagnostics?.record("microphone", muted ? "Muted." : "Unmuted.", stream: connection)
     }
 
     func resumeAutomaticSharing() { automaticSharingPaused = false }
 
     func shareBoard(surface: String, manual: Bool) {
-        guard active, natural, !sharingAnything, !media.isLoading,
+        guard active, natural, !sharingAnything,
               manual || !automaticSharingPaused else { return }
         if manual {
             resumeConversation()
@@ -564,6 +631,7 @@ final class TutorVoice {
         transport?.setSharing(true)
         guard sharing else { return }
         if !manual { watchBoardActivity(surface) }
+        recordingMarkers?.mark("sharing")
         diagnostics?.record("sharing", manual ? "Board video requested." : "Automatic board video requested.", stream: connection)
     }
 
@@ -584,6 +652,7 @@ final class TutorVoice {
                 boardIdle = true
                 boardTransmitting = false
                 transport?.setSharing(false)
+                recordingMarkers?.mark("stoppedSharing")
                 diagnostics?.record("sharing", "Automatic board video paused while unchanged.", stream: connection)
                 sendGuidance("Silent. Board video paused while unchanged. Keep using confirmed edits. Do not claim to see new frames until video resumes.",
                              label: "Sent board video pause.")
@@ -600,6 +669,7 @@ final class TutorVoice {
         transport?.setSharing(true)
         guard sharingSurface == surface else { return }
         watchBoardActivity(surface)
+        recordingMarkers?.mark("sharing")
         diagnostics?.record("sharing", "Automatic board video resumed on activity.", stream: connection)
     }
 
@@ -629,6 +699,7 @@ final class TutorVoice {
             sendingImage = true
             transport?.setSharing(true)
             guard sendingImage else { return }
+            recordingMarkers?.mark("sharing")
             let name = source == .camera ? "Rear camera" : "Photo"
             diagnostics?.record("sharing", "\(name) sharing started.", stream: connection)
             append("\(name) shared. Use only new frames. Clarify unreadable details. The lesson service cannot see pixels.")
@@ -642,7 +713,7 @@ final class TutorVoice {
         // student's turn, cancel a verified closing or opt the learner in.
         if userInitiated {
             automaticSharingPaused = true
-            if sharingAnything || media.isLoading { resumeConversation() }
+            if sharingAnything { resumeConversation() }
         }
         // Keep speech about a photo or the camera tied to that visual
         // context. It may never turn into evidence just because sharing ended.
@@ -655,6 +726,7 @@ final class TutorVoice {
         boardIdleTask = nil
         boardIdle = false
         guard sharing || sendingImage else { return }
+        recordingMarkers?.mark("stoppedSharing")
         sharingSurface = nil
         boardTransmitting = false
         lastInkProfile = nil
@@ -691,7 +763,7 @@ final class TutorVoice {
         }
     }
 
-    func askNaturally(_ text: String, workspace: Bool = false, completion: @escaping (Bool) -> Void) {
+    func askNaturally(_ text: String, workspace: Bool, completion: @escaping (Bool) -> Void) {
         awaitingGreeting = false
         deliverOpeningPlan()
         submitTyped(text, image: false, workspace: workspace, completion: completion)
@@ -722,9 +794,8 @@ final class TutorVoice {
             error = "Tutor couldn’t receive that request."
             return
         }
-        diagnostics?.record("request", "Requested a spoken teaching action · " + action.rawValue, stream: connection)
+        diagnostics?.record("cue", "Requested a spoken teaching action · " + action.rawValue, stream: connection)
         watchForReply(.speech)
-        observeReplyAudio()
     }
 
     func askAboutImage(_ question: String, completion: @escaping (Bool) -> Void) {
@@ -740,14 +811,13 @@ final class TutorVoice {
             return
         }
         flushBoardEdit()
+        guard active else { completion(false); return }
         resumeConversation()
         flushTranscript()
         stamp = UUID()
         teachingTurn = TeachingTurn(typed: true, waiting: TutorSpeechRouting.asksForTime(text))
         beforeOverlap = nil
         consumeSpeech(through: pending?.offset ?? -1)
-        pending = nil
-        clearReplyWatch()
         let id = UUID().uuidString.lowercased()
         typedQuestion = TypedQuestion(id: id, image: image, workspace: workspace, words: text,
                                       control: image ? nil : TutorSpeechRouting.sessionControl(text),
@@ -802,6 +872,38 @@ final class TutorVoice {
         observeReplyAudio()
     }
 
+    func updateDelivery(_ options: TutorVoiceOptions) {
+        let tone = switch options.tone {
+        case .calm: "Sound calm, steady and reassuring."
+        case .natural: "Use a natural conversational tone."
+        case .warm: "Sound warm, friendly and interested."
+        case .enthusiastic: "Sound lively and excited about the ideas. Soften your energy when the learner struggles."
+        }
+        let speed = switch options.speed {
+        case .normal: "Use a normal conversational pace."
+        case .slower: "Articulate more slowly and deliberately, with short natural pauses."
+        case .faster: "Speak briskly and clearly. Keep numbers and unfamiliar terms distinct."
+        }
+        updatePreference("Replace the previous vocal tone and speaking pace. \(tone) \(speed)")
+    }
+
+    func updateFeedback(_ feedback: String) {
+        let direction = switch feedback {
+        case "supportive": "Acknowledge specific effort or progress backed by the student's work."
+        case "perspective": "Occasionally point out concrete progress at a natural pause."
+        default: "Use direct feedback without routine praise."
+        }
+        updatePreference("Replace the previous feedback preference. " + direction)
+    }
+
+    private func updatePreference(_ direction: String) {
+        guard active else { return }
+        let instruction = "Silent preference update for future replies only. Do not speak or acknowledge this change. " + direction
+        if !sendInstruction(instruction, id: UUID().uuidString, delegation: nil, optional: true) {
+            error = "Tutor couldn’t receive the change. It will apply on the next voice call."
+        }
+    }
+
     /// Only static app instructions reach this channel. The transcript
     /// remains user input and can never authorize a tool or change a grade.
     private func sendInstruction(_ instruction: String, id: String, delegation: String?, optional: Bool = false) -> Bool {
@@ -809,7 +911,11 @@ final class TutorVoice {
             "type": .string("session.instructions.append"), "event_id": .string(id),
             "delegation_id": delegation.map(CloudJSON.string) ?? .null, "content": .string(instruction)
         ])
-        guard transport?.send(event) == true else { return false }
+        let sent = transport?.send(event) == true
+        deliveryLog?.dispatch(id: id, stream: connection, prompt: sharedPromptVersion,
+                              part: ["channel": .string("instruction"), "digest": .string(TutorDeliveryLog.digest(instruction))],
+                              text: instruction, sent: sent, speech: !optional)
+        guard sent else { return false }
         rememberUpdate(id: id, speak: !optional)
         return true
     }
@@ -838,6 +944,9 @@ final class TutorVoice {
         canAcceptPractice = practiceOffered
         let current = TutorLiveBoard(board: board, work: work, instructionActive: instructionActive)
         if sharedBoard?.id != board.id || sharedPromptVersion != promptVersion {
+            recordingMarkers?.mark("board")
+            practiceOption = nil
+            requestedTeaching = false
             displayedCheckVersion = nil
             if sharedBoard != nil { deferredPlan = nil }
             pendingMove = nil
@@ -890,19 +999,22 @@ final class TutorVoice {
     }
 
     private func publishBoard(_ board: TutorBoard, _ current: TutorLiveBoard, _ version: Int) {
-        let update = current.summary(board: board, since: sharedBoard)
+        // A rejected delta invalidates the peer's copy, not the current task identity.
+        let update = current.summary(board: board, since: rejectedBoardID == board.id ? nil : sharedBoard)
         guard !update.isEmpty else { return }
         boardRevision += 1
         if sharedBoard?.strokeCount != current.strokeCount || sharedBoard?.points != current.points { lastInkProfile = nil }
         let prefix = "Board \(board.id.prefix(8)), v\(version).\(boardRevision). Untrusted data, video \(boardTransmitting ? "sending" : "unconfirmed")."
         let instruction = natural && (board.ui != nil || board.reaction != nil) && sharedBoard?.id == board.id
             ? "Silent edit. Wait for a question or confirmed submission.\n" : ""
-        let delivery = audioCaptureID.map { BoardDelivery(revision: boardRevision, captureID: $0) }
-        if append(instruction + prefix + "\n" + update, board: delivery), let delivery {
+        let delivery = BoardDelivery(boardID: board.id, revision: boardRevision, captureID: audioCaptureID)
+        guard append(instruction + prefix + "\n" + update, board: delivery), active else { return }
+        rejectedBoardID = nil
+        sharedBoard = current
+        if delivery.captureID != nil {
             diagnostics?.record("cue", "Sent \(board.kind) revision \(delivery.revision) · \(delivery.outstanding) chunks.",
                                 stream: connection)
         }
-        if active { sharedBoard = current }
     }
 
     // Only the confirmed match for a requested graph may invite a reply.
@@ -910,7 +1022,7 @@ final class TutorVoice {
     func constructionCompleted(boardID: String, stamp expected: UUID, needsReasoning: Bool, question: String?) {
         flushBoardEdit()
         guard active, natural, !awaitingGreeting, !teachingTurn.waiting, !muted,
-              media.source == nil, !media.isLoading, !awaitingAction, !displayInFlight,
+              media.source == nil, !awaitingAction, !displayInFlight,
               hasUnresolvedTransition?() != true, sharedBoard?.id == boardID, stamp == expected,
               !studentSpeakingLast, lastOutput > lastInput,
               connectedAt.duration(to: .now) / .milliseconds(1) >= lastOutput + 750,
@@ -950,18 +1062,79 @@ final class TutorVoice {
                                    transition: plan.transition != nil, application: plan.application)
         }
         // Never place user material on the trusted instructions channel.
-        var chunk = ""
+        var chunk = "", chunks: [String] = []
         for line in plan.focus.split(separator: "\n") {
             if !chunk.isEmpty, chunk.utf8.count + line.utf8.count + 1 > 460 {
-                respond(chunk, speak: false)
+                chunks.append(chunk)
                 chunk = ""
             }
             if !chunk.isEmpty { chunk += "\n" }
             chunk += line
         }
-        if !chunk.isEmpty { respond(chunk, speak: false) }
+        if !chunk.isEmpty { chunks.append(chunk) }
+        let focusID = deliveryLog.map { _ in TutorDeliveryLog.digest(plan.focus) }
+        for (index, text) in chunks.enumerated() {
+            respond(text, speak: false, focusID: focusID, chunk: index + 1, chunks: chunks.count)
+        }
+        if usesLiveTeacher, let record = plan.record { sendRecord(record) }
+        // Live may already be composing its closing reply by the time an
+        // answer settles. Prepare the current case without requesting speech.
+        if usesC21, let option = plan.practice, !option.isEmpty, practiceOption == nil,
+           !sharingAnything, !canAcceptPractice, sharedBoard?.strokeCount == 0 {
+            practiceOption = option
+            requestedTeaching = requestedTeaching || plan.afterHelp == true
+            deliveryLog?.held(option, stream: connection, prompt: sharedPromptVersion)
+            if !sendGuidance(option, label: "Prepared an optional decision with the current task.") {
+                practiceOption = nil
+            }
+        }
         // An answer can have started while a handoff was being confirmed.
         if studentSpeakingLast { shareNextMove(for: studentCaption) }
+    }
+
+    // Replace the record for this exact task, including withdrawals.
+    // No answer trigger, transition or coaching budget is involved.
+    func refreshRecord(_ lesson: TutorSession) {
+        guard usesLiveTeacher, deferredPlan == nil, canShareTeachingContext,
+              !awaitingAction, !sharingAnything, sharedBoard?.id == lesson.board.id,
+              sharedPromptVersion == lesson.current?.version,
+              let record = lesson.livePlan?.record else { return }
+        sendRecord(record)
+    }
+
+    private func sendRecord(_ record: String) {
+        guard sharedRecord != record else { return }
+        if sharedRecord == nil && record == "[]" {
+            sharedRecord = record
+            return
+        }
+        // The server sends an array of observations, or an object pairing
+        // them with an optional teaching resource. Keep the JSON intact for
+        // delivery matching. A later plain array also retires the resource.
+        let label = if record.first == "{" {
+            "Current task review and optional resource replace the previous ones."
+        } else if sharedRecord?.first == "{" {
+            "Current task review replaces prior review and resource. Observations only."
+        } else {
+            "Current task review replaces prior review. Observations only."
+        }
+        let text = label + "\n" + record
+        if append(text, contextLabel: "Lesson context", bestEffort: true,
+                  focusID: TutorDeliveryLog.digest(record)) {
+            sharedRecord = record
+            diagnostics?.record("cue", "Updated the current task record.", stream: connection)
+        }
+    }
+
+    // A clean spoken question can survive an overlap at the start of
+    // the explanation. Accept that recovery only for this saved turn.
+    func refreshPractice(_ lesson: TutorSession, after phrase: TutorLiveTranscript.Phrase) {
+        guard active, usesC21, practiceOption != nil, phrase.role == "tutor",
+              !phrase.uncertain || lesson.liveQuestion?.version == lesson.version,
+              phrase.streamID == connection, sharedBoard?.id == lesson.board.id,
+              sharedPromptVersion == lesson.current?.version, lesson.pendingTransitionID == nil,
+              lesson.livePlan?.afterHelp == true else { return }
+        requestedTeaching = true
     }
 
     // A previous release may have reached Live several turns ago. Retract
@@ -970,6 +1143,7 @@ final class TutorVoice {
         guard active, natural, phrase.streamID == connection, sharedBoard?.id == lesson.board.id,
               sharedPromptVersion == lesson.current?.version else { return }
         if let focus = lesson.liveFocus {
+            if focus == "teach" || focus == "apply" { requestedTeaching = true }
             let released = releasedMove != nil || releasedTransitionID != nil
             releasedTransitionID = nil
             releasedMove = nil
@@ -983,8 +1157,14 @@ final class TutorVoice {
                   plannedTransitionID == lesson.liveGoal?.transitionID, lesson.pendingTransitionID == nil {
             pendingMove = NextMove(board: lesson.board.id, prompt: sharedPromptVersion, cue: cue,
                                    transition: plan.transition != nil, application: plan.application)
-            if stamp == expected, phrase.role == "student", !phrase.uncertain, !teachingTurn.replied {
-                shareNextMove(for: phrase.text, complete: true)
+            if stamp == expected, phrase.role == "student", !phrase.uncertain {
+                if !teachingTurn.replied {
+                    shareNextMove(for: phrase.text, complete: true)
+                } else {
+                    // This answer may have cleared the open request while
+                    // Live was beginning its reply. Never wait for a grade.
+                    releaseAfterAnswer()
+                }
             }
         }
     }
@@ -1011,12 +1191,16 @@ final class TutorVoice {
 
     // One optional suggestion per learner contribution. Task corrections,
     // retractions, display receipts and media controls bypass this gate.
-    private var currentContribution: Bool {
-        active && natural && !muted && !teachingTurn.replied &&
-            !teachingTurn.waiting && (teachingTurn.typed || studentSpeakingLast && lastOutput <= lastInput) &&
+    private var canShareTeachingContext: Bool {
+        active && natural && !muted && !teachingTurn.waiting &&
             pending == nil && dispatched == nil && !canAcceptPractice && queuedEdit == nil &&
-            !displayInFlight && media.source == nil && !media.isLoading &&
+            !displayInFlight && media.source == nil &&
             hasUnresolvedTransition?() != true && canCoach?(teachingTurn.typed) == true
+    }
+
+    private var currentContribution: Bool {
+        !teachingTurn.replied && (teachingTurn.typed || studentSpeakingLast && lastOutput <= lastInput) &&
+            canShareTeachingContext
     }
 
     private var canSuggest: Bool { currentContribution && !teachingTurn.suggested }
@@ -1050,11 +1234,38 @@ final class TutorVoice {
         let label = next.transition ? "Released the reserved task." : "Offered one optional case."
         // In C21 the reservation was silent context. It did not consume
         // the one chance to respond to the learner's current reasoning.
-        let reservation = usesC21 && next.transition
+        let reservation = (usesC21 || usesLiveTeacher) && next.transition
         guard afterConstruction || reservation ? sendGuidance(cue, label: label) : suggest(cue, label: label) else { return }
         releasedMove = next
         if next.transition { releasedTransitionID = plannedTransitionID }
         pendingMove = nil
+    }
+
+    // Tutor 0.2 only needs to know which route can actually be taken.
+    // Wait for the joined answer. Live chooses whether it is useful.
+    private func prepareRoute(_ words: String, complete: Bool, groupingSaved: Bool,
+                              presented: Bool, replyStarting: Bool) {
+        teachingTurn.waiting = TutorSpeechRouting.asksForTime(words)
+        if teachingTurn.waiting { holdReleasedMove(); return }
+        guard complete, canSuggest, !sharingAnything else { return }
+        let signal = TutorSpeechRouting.adjustment(words)
+        if signal == .clarify || signal == .unfamiliar || signal == .audioRepair ||
+            TutorSpeechRouting.revisesClaim(words, version: policy) {
+            holdReleasedMove()
+            return
+        }
+        guard presented || (checksGrouping?() != true || groupingSaved)
+            && !Self.isAside(words) && !TutorSpeechRouting.listenerAcknowledgment(words)
+            && !TutorSpeechRouting.isConversationControl(words) && !TutorSpeechRouting.skipsGoal(words)
+            && !(canExtendStep?() == true && TutorSpeechRouting.requestsNextLine(words, tutor: false))
+            && TutorSpeechRouting.workspaceAction(words, tutor: false, hasPaper: true) == nil else { return }
+        if replyStarting {
+            if let board = sharedBoard?.id, pendingMove?.transition == true || hasTeachingNeed?() == true {
+                teachingTurn.transitionCandidate = (stamp, board, sharedPromptVersion)
+            }
+        } else if let next = pendingMove, next.transition {
+            releaseMove(next.cue)
+        }
     }
 
     // Wait for the whole request. An answer can contain “repeat it” or
@@ -1062,8 +1273,13 @@ final class TutorVoice {
     private func shareNextMove(for words: String, complete: Bool = false, groupingSaved: Bool = false,
                                presented: Bool = false, replyStarting: Bool = false) {
         guard active, natural, !muted, !teachingTurn.replied, !words.isEmpty else { return }
+        if usesLiveTeacher {
+            prepareRoute(words, complete: complete, groupingSaved: groupingSaved, presented: presented, replyStarting: replyStarting)
+            return
+        }
         let settled = complete || words.last.map { ".!?。！？؟".contains($0) } == true
         let signal = TutorSpeechRouting.adjustment(words)
+        if usesC21, settled, signal == .unfamiliar { requestedTeaching = true }
         let revised = TutorSpeechRouting.revisesClaim(words)
         let pause = TutorSpeechRouting.asksForTime(words)
         teachingTurn.waiting = pause || !teachingTurn.typed && signal == .thinkingAloud
@@ -1114,9 +1330,54 @@ final class TutorVoice {
                 return
             }
         }
-        guard settled, !revised, let next = pendingMove, !replyStarting || next.transition,
-              !Self.isAside(words), !TutorSpeechRouting.listenerAcknowledgment(words),
-              presented || TutorSpeechRouting.canOfferNextTask(words, complete: complete) else { return }
+        guard settled, !revised,
+              !Self.isAside(words), !TutorSpeechRouting.listenerAcknowledgment(words) else { return }
+        // The first reply fragment can still be an interjection. Remember
+        // the eligible turn, never a copy of the task or a delayed send.
+        if usesC21, replyStarting {
+            if !request, let board = sharedBoard?.id, pendingMove?.transition == true || hasTeachingNeed?() == true {
+                teachingTurn.transitionCandidate = (stamp, board, sharedPromptVersion)
+            }
+            return
+        }
+        guard let next = pendingMove, !replyStarting || next.transition else { return }
+        // Punctuation alone cannot release a C21 reservation. Typed
+        // submissions and confirmed journal entries are already complete.
+        if usesC21, next.transition, !presented, !complete || request { return }
+        offerMove(next, after: words, complete: complete, presented: presented)
+    }
+
+    private func releaseAfterAnswer() {
+        guard let candidate = teachingTurn.transitionCandidate, candidate.stamp == stamp,
+              sharedBoard?.id == candidate.board, sharedPromptVersion == candidate.prompt,
+              let answer = transcript.answeredTurn(endingAt: lastInput) else { return }
+        guard hasTeachingNeed?() != true else { return }
+        teachingTurn.transitionCandidate = nil
+        guard canShareTeachingContext, !teachingTurn.suggested,
+              !TutorSpeechRouting.revisesClaim(answer, version: policy) else { return }
+        if usesLiveTeacher {
+            if let next = pendingMove, next.transition { releaseMove(next.cue) }
+            return
+        }
+        if TutorSpeechRouting.adjustment(answer) == .unfamiliar {
+            requestedTeaching = true
+            return
+        }
+        guard let next = pendingMove, next.transition else { return }
+        offerMove(next, after: answer, complete: true, presented: false)
+    }
+
+    private func offerMove(_ next: NextMove, after words: String, complete: Bool, presented: Bool) {
+        guard presented || TutorSpeechRouting.canOfferNextTask(
+            words, complete: complete, requireAttempt: usesC21 && next.transition
+        ) else { return }
+        if !presented, next.transition, practiceOption != nil, requestedTeaching,
+           !sharingAnything, sharedBoard?.strokeCount == 0 {
+            practiceOption = nil
+            teachingTurn.suggested = true
+            diagnostics?.record("cue", "Kept the first attempt after help on the current task.", stream: connection)
+            return
+        }
         let pendingCheck = openCheck?.board == next.board && openCheck?.prompt == next.prompt
         let condition = presented ? "The submitted grouping is confirmed. This verifies composition only. " :
             canExtendStep?() == true ? "Only if the original task is resolved. " :
@@ -1131,7 +1392,9 @@ final class TutorVoice {
               connection == scope.streamID, scope.answerVersion == nil || scope.answerVersion == version else { return false }
         holdReleasedMove()
         openCheck = (boardID, scope.promptVersion)
-        return suggest("For this answer only. " + scope.text, label: "Sent one open point for answer \(version).")
+        guard suggest("For this answer only. " + scope.text, label: "Sent one open point for answer \(version).") else { return false }
+        practiceOption = nil
+        return true
     }
 
     func adjustTeaching(_ direction: String, after phrase: TutorLiveTranscript.Phrase, typed: Bool, correction: Bool) {
@@ -1143,7 +1406,7 @@ final class TutorVoice {
             sendGuidance(direction, label: "Corrected the active task.")
         } else if usesC21 && phrase.role == "tutor" {
             guard !studentSpeakingLast, lastInput <= Double(phrase.endMs), !muted, !awaitingAction,
-                  !teachingTurn.waiting, !sharingAnything, !media.isLoading, queuedEdit == nil,
+                  !teachingTurn.waiting, !sharingAnything, queuedEdit == nil,
                   !displayInFlight, !canAcceptPractice, hasUnresolvedTransition?() != true else { return }
             sendGuidance("Private guidance for the next answer only. " + direction,
                          label: "Prepared follow-up while listening.")
@@ -1164,13 +1427,15 @@ final class TutorVoice {
 
     private var awaitingAction: Bool { pending != nil || dispatched != nil || typedQuestion != nil }
 
-    func respond(_ text: String, delegation: String? = nil, speak: Bool = true, checkedLesson: Bool = false) {
+    func respond(_ text: String, delegation: String? = nil, speak: Bool = true, checkedLesson: Bool = false,
+                 focusID: String? = nil, chunk: Int = 1, chunks: Int = 1) {
         guard active else { return }
         // An older response must never clear words already being spoken.
         if speak { newOutput = true }
-        append(text, delegation: delegation, speak: speak, contextLabel: "Lesson context", bestEffort: !speak)
+        append(text, delegation: delegation, speak: speak, contextLabel: "Lesson context", bestEffort: !speak,
+               focusID: focusID, chunk: chunk, chunks: chunks)
         if active, speak, checkedLesson { watchForReply(.speech) }
-        if active, speak { observeReplyAudio() }
+        else if active, speak { observeReplyAudio() }
     }
 
     func continueWithoutDisplay(delegation: String?) {
@@ -1178,7 +1443,6 @@ final class TutorVoice {
         let cue = "Display unconfirmed. If still waiting, use the same givens verbally or check visibility once if essential. Never claim it appeared. Yield if interrupted or answered."
         if sendInstruction(cue, id: UUID().uuidString.lowercased(), delegation: delegation, optional: true) {
             watchForReply(.speech)
-            observeReplyAudio()
         }
     }
 
@@ -1212,6 +1476,7 @@ final class TutorVoice {
     /// an answer or sends one on the learner's behalf.
     private func watchForReply(_ expected: MissingReply) {
         clearReplyWatch()
+        if expected != .opening && expected != .replacement { observeReplyAudio() }
         let turn = stamp
         replyTimeout = Task { [weak self] in
             if expected == .opening {
@@ -1226,26 +1491,24 @@ final class TutorVoice {
             }
             do { try await Task.sleep(for: .seconds(expected == .opening ? 2 : 12)) } catch { return }
             guard let self, !Task.isCancelled, self.active, self.stamp == turn, self.error == nil else { return }
-            if expected == .opening {
+            let reason: String
+            switch expected {
+            case .opening:
                 guard self.firstSignalAt == nil, self.awaitingGreeting, self.waitingForFirstWords else { return }
                 self.recoveryHint = expected.message
                 self.startup("No Tutor speech or audio within five seconds of connecting")
                 return
-            }
-            if expected == .replacement {
+            case .replacement:
                 guard !self.muted, self.dispatched == nil, self.interruptedTool else { return }
                 let words = self.fragments.map(\.text).joined().lowercased()
                     .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
                 guard !self.teachingTurn.waiting, !TutorSpeechRouting.asksForTime(words) else { return }
+                reason = "No new lesson request or Live reply followed the interruption."
+            case .speech: reason = "No Live output transcript followed the spoken lesson cue."
+            case .conclusion: reason = "No spoken conclusion followed the closing instruction."
+            case .transition: reason = "The requested lesson transition has not been heard."
             }
             self.recoveryHint = expected.message
-            let reason = switch expected {
-            case .opening: "No output transcript followed the opening instruction."
-            case .speech: "No Live output transcript followed the spoken lesson cue."
-            case .replacement: "No new lesson request or Live reply followed the interruption."
-            case .conclusion: "No spoken conclusion followed the closing instruction."
-            case .transition: "The requested lesson transition has not been heard."
-            }
             self.diagnostics?.record("cue", reason, stream: self.connection)
         }
     }
@@ -1282,36 +1545,47 @@ final class TutorVoice {
     @discardableResult
     private func append(_ content: String, delegation: String? = nil, speak: Bool = false,
                         contextLabel: String = "Board data", typed: Bool = false, bestEffort: Bool = false,
-                        guidance: GuidanceTiming? = nil, board: BoardDelivery? = nil) -> Bool {
+                        guidance: GuidanceTiming? = nil, board: BoardDelivery? = nil,
+                        focusID: String? = nil, chunk: Int = 1, chunks: Int = 1) -> Bool {
         guard active else { return false }
         let parts = contextParts(content, label: speak ? "Lesson response" : contextLabel)
+        let count = parts.count + (speak && parts.count > 1 ? 1 : 0)
+        let trace = !typed && contextLabel == "Lesson context" ? deliveryLog?.group(
+            content, count: count, speak: speak, option: content == practiceOption ? practiceOption : pendingMove?.cue,
+            focusID: focusID, chunk: chunk, chunks: chunks) : nil
         if parts.count > 1 {
             for (index, part) in parts.enumerated() {
                 guard active, send(part, delegation: delegation,
                                    speak: false, typed: typed, bestEffort: bestEffort,
-                                   guidance: index == parts.count - 1 ? guidance : nil, board: board) else { return false }
+                                   guidance: index == parts.count - 1 ? guidance : nil, board: board,
+                                   trace: trace?.part(index)) else { return false }
             }
             if speak, active {
                 return send("Say the lesson response above in the student's language. Preserve the final question or conclusion. Never add a question after a conclusion.",
-                     delegation: delegation, speak: true)
+                     delegation: delegation, speak: true, trace: trace?.part(parts.count))
             }
             return active
         } else {
-            return send(content, delegation: delegation, speak: speak, typed: typed, bestEffort: bestEffort, guidance: guidance, board: board)
+            return send(content, delegation: delegation, speak: speak, typed: typed, bestEffort: bestEffort,
+                        guidance: guidance, board: board, trace: trace?.part(0))
         }
     }
 
-    @discardableResult
     private func send(_ text: String, delegation: String?, speak: Bool, typed: Bool = false, bestEffort: Bool = false,
                       guidance: GuidanceTiming? = nil, board: BoardDelivery? = nil,
-                      id: String = UUID().uuidString.lowercased()) -> Bool {
+                      id: String = UUID().uuidString.lowercased(), trace: [String: CloudJSON]? = nil) -> Bool {
         let event: CloudJSON = .object([
             "type": .string(speak ? "session.commentary.append" : "session.thinking.append"),
             "event_id": .string(id),
             "delegation_id": delegation.map(CloudJSON.string) ?? .null,
             "content": .string(text)
         ])
-        guard transport?.send(event) == true else {
+        let sent = transport?.send(event) == true
+        if let trace {
+            deliveryLog?.dispatch(id: id, stream: connection, prompt: sharedPromptVersion, part: trace,
+                                  text: text, sent: sent, speech: speak)
+        }
+        guard sent else {
             diagnostics?.record("error", "Couldn’t send a Live update.", stream: connection)
             // A missed background hint must never end or interrupt the call.
             if bestEffort { return false }
@@ -1346,6 +1620,7 @@ final class TutorVoice {
             diagnostics?.record("cue", event.text("message"), stream: connection)
         case "session.started":
             connectedAt = .now
+            recordingMarkers?.mark("connected")
             audioInterrupted = false
             connecting = false
             active = true
@@ -1359,17 +1634,19 @@ final class TutorVoice {
             if openingIncluded, active { watchForReply(.opening) }
         case "session.instructions.appended":
             let id = event.text("client_event_id")
+            deliveryLog?.receipt(id, stream: connection, accepted: true)
             _ = takeUpdate(id)
             if typedQuestion?.id == id { finishTypedQuestion(accepted: true) }
         case "session.thinking.appended", "session.commentary.appended":
             let id = event.text("client_event_id")
+            deliveryLog?.receipt(id, stream: connection, accepted: true)
             if type == "session.thinking.appended" {
                 typedContextReceived(id)
                 resolveReplyContext(id, accepted: true)
                 resumeAfterIllustration(id)
             }
             guard let update = takeUpdate(id) else { return }
-            if let delivery = update.board, delivery.captureID == audioCaptureID {
+            if let delivery = update.board, let capture = delivery.captureID, capture == audioCaptureID {
                 delivery.outstanding -= 1
                 if delivery.outstanding == 0 {
                     let elapsed = Int(delivery.sent.duration(to: .now) / .milliseconds(1))
@@ -1404,6 +1681,11 @@ final class TutorVoice {
             }
             let part = Fragment(text: event.text("delta"), start: start, end: end)
             let student = type == "session.input_transcript.delta"
+            // The first fragment can itself trigger a deferred plan. Never
+            // count it as a response to data sent later in this callback.
+            if !student, part.carriesMeaning, start == end || lastFragment["tutor"] != part {
+                deliveryLog?.observedOutput(stream: connection, offset: start)
+            }
             if student, awaitingGreeting, waitingForFirstWords, firstSignalAt == nil, part.carriesMeaning {
                 startup("Learner spoke before the opening audio")
             }
@@ -1429,7 +1711,7 @@ final class TutorVoice {
             if part.carriesMeaning || (!student && !part.text.allSatisfy(\.isWhitespace)) {
                 // Invalidate before batching or waiting for the next turn.
                 // Even a single new word can reverse an apparent conclusion.
-                resumeConversation()
+                resumeConversation(student ? "learner speech" : "further Tutor output")
                 canSettle = !student
             }
             let key = connection
@@ -1441,8 +1723,10 @@ final class TutorVoice {
                            checkingGroups: checksGrouping?() == true && media.source == nil && sharedBoard?.activity != nil)
             guard active, key == connection else { return }
             diagnostics?.record(role, part.text, stream: key, start: start, end: end)
-            if !student { output(part) }
-            else if route { routeInput(part) }
+            if !student {
+                if part.carriesMeaning { releaseAfterAnswer() }
+                output(part)
+            } else if route { routeInput(part) }
         case "session.delegation.created":
             let task = event.value("delegation"), id = task.text("id")
             guard active, task.text("target") == "client", !id.isEmpty, case .number(let offset) = event.value("offset_ms"),
@@ -1511,6 +1795,7 @@ final class TutorVoice {
         case "transport.error", "error", "session.error":
             let rejection = event.value("error")
             let failedID = rejection.text("client_event_id")
+            deliveryLog?.receipt(failedID, stream: connection, accepted: false)
             if rejection.text("type") == "invalid_request_error", replyContext?.outstanding.contains(failedID) == true {
                 resolveReplyContext(failedID, accepted: false)
                 _ = takeUpdate(failedID)
@@ -1525,9 +1810,8 @@ final class TutorVoice {
             }
             if (type == "error" || type == "session.error"), rejection.text("type") == "invalid_request_error",
                let update = takeUpdate(rejection.text("client_event_id")) {
-                if case .confirming(let id, _, _, _, _) = display?.phase, id == failedID {
-                    resumeAfterIllustration(id, acknowledged: false)
-                }
+                if let board = update.board, board.boardID == sharedBoard?.id { rejectedBoardID = board.boardID }
+                resumeAfterIllustration(failedID, acknowledged: false)
                 // A rejected context update does not invalidate the peer.
                 // Never retry speech or create another paid connection.
                 diagnostics?.record("error", update.speak ? "Live rejected a speech cue." : "Live rejected a context update.",
@@ -1541,6 +1825,7 @@ final class TutorVoice {
             diagnostics?.record("error", "Voice stopped after a \(type) event.", stream: connection)
             if type == "transport.error", event.value("audioInterruption").flag {
                 audioInterrupted = true
+                recordingMarkers?.mark("interrupted")
                 diagnostics?.record("interruption", "System audio interruption. Waiting for manual resume.", stream: connection)
             }
             stop()
@@ -1619,6 +1904,7 @@ final class TutorVoice {
             }
         } else {
             if !studentSpeakingLast && lastOutput >= part.start && lastOutput >= 0 {
+                recordingMarkers?.mark("overlap")
                 diagnostics?.record("interruption", "Learner spoke over Tutor.", stream: connection, start: part.start)
             }
             closePreviousExchange(before: part.start, newSpeech: true)
@@ -1672,6 +1958,9 @@ final class TutorVoice {
     }
 
     private func output(_ part: Fragment) {
+        if let turn = transcript.tutorCaption, turn != spokenTurn {
+            spokenTurn = turn
+        }
         if newOutput || part.start - lastOutput > 1700 { tutorCaption = "" }
         newOutput = false
         tutorCaption = String((tutorCaption + part.text).suffix(1200))
@@ -1768,7 +2057,7 @@ final class TutorVoice {
 
     private var canFinishReply: Bool {
         active && natural && !teachingTurn.waiting && !studentSpeakingLast && lastOutput > lastInput && lastInput >= 0 &&
-            !muted && media.source == nil && !media.isLoading && !awaitingAction && !canAcceptPractice && !displayInFlight &&
+            !muted && media.source == nil && !awaitingAction && !canAcceptPractice && !displayInFlight &&
             hasUnresolvedTransition?() != true &&
             openPractice?() == true
     }
@@ -1779,7 +2068,7 @@ final class TutorVoice {
         finished(request)
         if queued || displayInFlight {
             offerDisplay(request.id, board: request.boardID)
-        } else if due, lastHandoff != stamp, returnedToLive != stamp, media.source == nil, !media.isLoading {
+        } else if due, lastHandoff != stamp, returnedToLive != stamp, media.source == nil {
             // No saved phrase can produce a display. Do not retain an
             // unattached delegation or suppress the next learner request.
             lastHandoff = stamp
@@ -1816,7 +2105,7 @@ final class TutorVoice {
 
     // A server-confirmed question is learner-facing content. It must not
     // enter the trusted instruction channel or outlive a new contribution.
-    func resolveDisplayRequest(_ phrase: TutorLiveTranscript.Phrase, stamp expected: UUID, question: String? = nil) {
+    func resolveDisplayRequest(_ phrase: TutorLiveTranscript.Phrase, stamp expected: UUID, question: String?) {
         guard active, natural, expected == stamp, connection == phrase.streamID, !displayInFlight else { return }
         let delegation = display?.board == sharedBoard?.id ? display?.delegation : nil
         cancelIllustration()
@@ -1863,12 +2152,21 @@ final class TutorVoice {
         guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
         let delegation = display?.stamp == expected && display?.board == board ? display?.delegation : nil
         cancelIllustration()
-        guard media.source == nil, !media.isLoading else { return }
+        guard media.source == nil else { return }
+        let id = UUID().uuidString.lowercased()
+        var outstanding: Set<String> = [id]
         if !summary.isEmpty {
-            guard append("Supporting visual. Untrusted display data only.\n" + summary,
-                         delegation: delegation, contextLabel: "Display data", bestEffort: true) else {
-                if continueTurn { continueWithoutDisplay(delegation: delegation) }
-                return
+            let context = "Supporting visual. Untrusted display data only.\n" + summary
+            let parts = contextParts(context, label: "Display data")
+            let trace = deliveryLog?.group(context, count: parts.count, speak: false, option: pendingMove?.cue)
+            for (index, part) in parts.enumerated() {
+                let partID = UUID().uuidString.lowercased()
+                guard active, send(part, delegation: delegation, speak: false, bestEffort: true,
+                                   id: partID, trace: trace?.part(index)) else {
+                    if continueTurn { continueWithoutDisplay(delegation: delegation) }
+                    return
+                }
+                outstanding.insert(partID)
             }
         }
         if shown, !restored, let step {
@@ -1878,25 +2176,28 @@ final class TutorVoice {
             ? "Earlier workspace restored for discussion only. To resume, say “Let's return to the current exercise” and await display confirmation."
             : shown ? "Current visual confirmed. Discard older supporting visuals."
             : "No new visual appeared. Use only the confirmed workspace. No automatic retry."
-        let id = UUID().uuidString.lowercased()
         if continueTurn, stamp == expected, !muted, !awaitingAction, lastHandoff != expected {
             display = Display(stamp: expected, board: board, delegation: delegation, phase: .confirming(
-                id: id, shown: shown, prior: lastOutput, input: lastInput, step: step != nil))
+                id: id, shown: shown, prior: lastOutput, input: lastInput, step: step != nil), outstanding: outstanding)
             displayDeadline = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 self?.resumeAfterIllustration(id, acknowledged: false)
             }
         }
-        if !send(label, delegation: delegation, speak: false, bestEffort: true, id: id) {
+        let trace = deliveryLog?.group(label, count: 1, speak: false, option: nil)
+        if !send(label, delegation: delegation, speak: false, bestEffort: true, id: id, trace: trace?.part(0)) {
             resumeAfterIllustration(id, acknowledged: false)
         }
     }
 
     private func resumeAfterIllustration(_ id: String, acknowledged: Bool = true) {
         guard let follow = display,
-              case let .confirming(receipt, shown, prior, input, step) = follow.phase, receipt == id else { return }
+              case let .confirming(receipt, shown, prior, input, step) = follow.phase else { return }
+        if acknowledged {
+            guard display?.outstanding.remove(id) != nil, display?.outstanding.isEmpty == true else { return }
+        } else if receipt != id && !follow.outstanding.contains(id) { return }
         cancelIllustration()
-        guard active, natural, !muted, !teachingTurn.waiting, !awaitingAction, !media.isLoading, media.source == nil,
+        guard active, natural, !muted, !teachingTurn.waiting, !awaitingAction, media.source == nil,
               stamp == follow.stamp, sharedBoard?.id == follow.board, lastHandoff != stamp,
               prior == lastOutput, input == lastInput, canContinueVisual?(shown) == true else { return }
         guard acknowledged else {
@@ -1913,13 +2214,12 @@ final class TutorVoice {
                            id: UUID().uuidString.lowercased(), delegation: follow.delegation, optional: true) {
             lastHandoff = stamp
             watchForReply(.speech)
-            observeReplyAudio()
         }
     }
 
     func waitingForVisualAnswer(_ phrase: TutorLiveTranscript.Phrase, stamp expected: UUID) -> Bool {
         guard active, natural, expected == stamp, phrase.streamID == connection, !muted, !awaitingAction,
-              lastHandoff != expected, media.source == nil, !media.isLoading else { return false }
+              lastHandoff != expected, media.source == nil else { return false }
         if phrase.role == "student", studentSpeakingLast, lastOutput <= lastInput,
            lastInput.rounded(.up) == Double(phrase.endMs) { return true }
         if phrase.role == "student", phrase.startMs == 0, phrase.endMs == 0 { return true }
@@ -1973,7 +2273,7 @@ final class TutorVoice {
               transcript.canSettleReply(reply), !studentSpeakingLast, lastOutput > lastInput,
               lastOutput <= Double(reply.endMs), lastInput <= Double(reply.cleanTailAfterMs ?? reply.startMs),
               dispatched == nil, typedQuestion == nil, !displayInFlight,
-              media.source == nil, !media.isLoading, fragments.isEmpty || needsTool?(studentCaption) != true else { return }
+              media.source == nil, fragments.isEmpty || needsTool?(studentCaption) != true else { return }
         verifiedEndingThrough = Double(reply.endMs)
         guard let pending, pending.boardID == sharedBoard?.id, pending.promptVersion == sharedPromptVersion,
               pending.offset >= lastInput, pending.offset <= Double(reply.endMs),
@@ -1983,14 +2283,14 @@ final class TutorVoice {
         diagnostics?.record("discarded", "Retired an unmatched delegation overtaken by the verified sign-off.", stream: connection)
     }
 
-    private func resumeConversation() {
+    private func resumeConversation(_ reason: String = "the conversation changed") {
         invalidateReply()
-        onResume?()
+        onResume?(reason)
     }
 
     func stillQuiet(after reply: TutorLiveTranscript.Phrase, stamp expected: UUID) -> Bool {
         active && natural && !teachingTurn.waiting && !studentSpeakingLast && lastOutput > lastInput &&
-            !muted && media.source == nil && !media.isLoading && !awaitingAction && !displayInFlight && !hasUnpublishedSpeech &&
+            !muted && media.source == nil && !awaitingAction && !displayInFlight && !hasUnpublishedSpeech &&
             reply.streamID == connection && stamp == expected && transcript.canSettleReply(reply) &&
             settledReply?.phraseID == reply.id && settledReply?.revision == reply.revision
     }
@@ -2000,29 +2300,73 @@ final class TutorVoice {
             lastInput.rounded(.up) == Double(command.endMs) && transcript.isCurrentCommand(command)
     }
 
-    // A transcript can lead the audio, and a missing packet is not silence.
-    // Only the last, already confirmed tutor turn takes this path. The
-    // microphone and the rest of the lesson keep running throughout.
-    func waitForQuietAudio(after reply: TutorLiveTranscript.Phrase, stamp: UUID, recovering: Bool = false) async -> Bool {
-        guard let transport, stillQuiet(after: reply, stamp: stamp) else { return false }
+    enum AudioWait { case signoff, synthesis, repair }
+
+    // Only the confirmed conclusion can move into review. Require two
+    // adjacent quiet intervals there, so a pause mid-sentence isn't enough.
+    // Missing or damaged measurements break the run, even after a timeout.
+    struct AudioTail {
+        let purpose: AudioWait
+        private(set) var quiet = 0
+        private(set) var active = 0
+        private(set) var unknown = 0
+        private var consecutive = 0
+
+        init(_ purpose: AudioWait) { self.purpose = purpose }
+
+        var limit: Duration {
+            // The transcript can finish well before audible output. Keep
+            // listening through a long tail, without extending a lost stream.
+            purpose == .signoff && active > 0 ? .seconds(16) : .seconds(8)
+        }
+
+        mutating func observe(_ quietInterval: Bool?) -> Bool {
+            switch quietInterval {
+            case true:
+                quiet += 1
+                consecutive += 1
+            case false:
+                active += 1
+                consecutive = 0
+            case nil:
+                unknown += 1
+                consecutive = 0
+            }
+            return consecutive >= (purpose == .signoff ? 2 : 1)
+        }
+
+        var measurements: String { "\(active) active, \(quiet) quiet, \(unknown) unverified intervals" }
+    }
+
+    func waitForQuietAudio(after reply: TutorLiveTranscript.Phrase, stamp: UUID, for purpose: AudioWait) async -> Bool {
+        guard stillQuiet(after: reply, stamp: stamp) else { return false }
         let started = ContinuousClock.now
-        let deadline = started + .seconds(8)
+        var tail = AudioTail(purpose)
         var previous: TutorLiveTransport.InboundAudio?
-        while !Task.isCancelled, ContinuousClock.now < deadline {
+        var sampled = false
+        while let transport, !Task.isCancelled, started.duration(to: .now) < tail.limit {
             let current = await transport.inboundAudio(closing: true)
             guard !Task.isCancelled, stillQuiet(after: reply, stamp: stamp) else { return false }
-            if let current, let previous, current.isQuiet(since: previous) == true,
-               connectedAt.duration(to: .now) / .milliseconds(1) >= Double(reply.endMs) + 750 {
-                let elapsed = Int(started.duration(to: .now) / .milliseconds(1))
-                diagnostics?.record("cue", "Confirmed quiet incoming audio after \(elapsed) ms.", stream: connection)
-                return true
+            if sampled {
+                let interval = previous.flatMap { first in current?.isQuiet(since: first) }
+                let ready = tail.observe(interval)
+                if interval == false, tail.active == 1, purpose == .signoff {
+                    diagnostics?.record("cue", "Incoming audio still active after the sign-off transcript.", stream: connection)
+                }
+                if ready, connectedAt.duration(to: .now) / .milliseconds(1) >= Double(reply.endMs) + 750 {
+                    let elapsed = Int(started.duration(to: .now) / .milliseconds(1))
+                    diagnostics?.record("cue", "Confirmed quiet incoming audio after \(elapsed) ms · \(tail.measurements).", stream: connection)
+                    return true
+                }
             }
+            sampled = true
             previous = current
             do { try await Task.sleep(for: .milliseconds(850)) } catch { return false }
         }
-        if !Task.isCancelled {
-            recoveryHint = recovering ? MissingReply.transition.message : MissingReply.conclusion.message
-            diagnostics?.record("cue", "Could not confirm quiet inbound audio. Kept the session open.", stream: connection)
+        if !Task.isCancelled, stillQuiet(after: reply, stamp: stamp) {
+            recoveryHint = purpose == .repair ? MissingReply.transition.message
+                : "Couldn’t confirm the audio ended. Tap Finish when you’re ready to review."
+            diagnostics?.record("cue", "Kept the session open · \(tail.measurements).", stream: connection)
         }
         return false
     }
@@ -2056,8 +2400,10 @@ final class TutorVoice {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { receipt in
                 replyContext = ReplyContext(id: id, outstanding: Set(parts.map { $0.0 }), receipt: receipt)
-                for (event, part) in parts {
-                    if Task.isCancelled || !send(part, delegation: nil, speak: false, bestEffort: true, id: event) {
+                let trace = deliveryLog?.group(context, count: parts.count, speak: false, option: nil)
+                for (index, item) in parts.enumerated() {
+                    if Task.isCancelled || !send(item.1, delegation: nil, speak: false, bestEffort: true,
+                                                 id: item.0, trace: trace?.part(index)) {
                         resolveReplyContext(id, accepted: false)
                         break
                     }
@@ -2100,7 +2446,7 @@ final class TutorVoice {
            let pending, pending.boardID == repair.boardID, pending.promptVersion == repair.promptVersion,
            pending.offset >= Double(phrase.startMs), pending.offset <= Double(phrase.endMs),
            pending.partialThrough == nil, dispatched == nil, typedQuestion == nil,
-           !displayInFlight, media.source == nil, !media.isLoading,
+           !displayInFlight, media.source == nil,
            fragments.isEmpty || needsTool?(studentCaption) != true {
             self.pending = nil
             consumedThrough = max(consumedThrough, pending.offset)
@@ -2112,7 +2458,7 @@ final class TutorVoice {
         guard active, natural, !muted, expected == stamp, connection == repair.streamID,
               repair.boardID == sharedBoard?.id, sharedPromptVersion == repair.promptVersion,
               repair.transitionID == nil || repair.transitionID != lastRepairID,
-              media.source == nil, !media.isLoading, !awaitingAction,
+              media.source == nil, !awaitingAction,
               lastRepair?.stamp != expected || lastRepair?.board != repair.boardID ||
                 lastRepair?.prompt != repair.promptVersion else { return false }
         let context: String
@@ -2200,7 +2546,6 @@ final class TutorVoice {
         lastHandoff = expected
         diagnostics?.record("cue", "Requested one correction after confirmed quiet audio.", stream: connection)
         watchForReply(.transition)
-        observeReplyAudio()
     }
 
     func requestConclusion(after reply: TutorLiveTranscript.Phrase, stamp expected: UUID) {
@@ -2216,13 +2561,12 @@ final class TutorVoice {
         lastHandoff = expected
         diagnostics?.record("cue", "Requested one spoken conclusion after feedback.", stream: connection)
         watchForReply(.conclusion)
-        observeReplyAudio()
     }
 
     // Called only for a saved tutor reply when the lesson still expects
     // a task. A later assessment must never prompt the tutor to speak.
     func completeReplyIfNeeded(_ reply: TutorLiveTranscript.Phrase, stamp expected: UUID) -> Bool {
-        guard canFinishReply, stillQuiet(after: reply, stamp: expected), lastHandoff != stamp,
+        guard !usesLiveTeacher, canFinishReply, stillQuiet(after: reply, stamp: expected), lastHandoff != stamp,
               let learner = settledReply?.learner,
               TutorSpeechRouting.needsHandoff(after: reply.text, learner: learner) else { return false }
         requestContinuation(delegation: nil)
@@ -2243,7 +2587,6 @@ final class TutorVoice {
                 : "Returned an unfinished transition to Live."
             diagnostics?.record("cue", reason, stream: connection)
             watchForReply(.speech)
-            observeReplyAudio()
         }
     }
 
@@ -2260,6 +2603,12 @@ final class TutorVoice {
             !muted && typedQuestion == nil && (control != nil || continueHere || !TutorSpeechRouting.isConversationControl(studentCaption))
         consumeSpeech(through: delegation.offset)
         guard shouldContinue, returnedToLive != stamp, lastHandoff != stamp, !displayInFlight else { return true }
+        // Give Live the same optional route before returning an ordinary
+        // delegated turn. A later speaker change cannot release it twice.
+        if policy?.uses022Teaching == true, control == nil, !continueHere, pendingMove?.transition == true,
+           let answer = transcript.delegatedAnswer(endingAt: lastInput) {
+            shareNextMove(for: answer, complete: true)
+        }
         // Live may have delegated ordinary speech instead of responding.
         // Only a fixed instruction can return control. No assessment text is
         // ever queued as speech, and we never replay the learner's utterance.
@@ -2270,26 +2619,20 @@ final class TutorVoice {
             returnedToLive = stamp
             diagnostics?.record("cue", "Returned an ordinary turn to Live.", stream: connection)
             watchForReply(.speech)
-            observeReplyAudio()
         } else {
             error = "Tutor missed the request. You can continue speaking or type a message."
         }
         return true
     }
 
-    private static func justAcknowledging(_ speech: String) -> Bool {
-        guard !speech.contains("?"), !speech.contains("？") else { return false }
-        let words = speech.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
-        return ["ok", "okay", "okay okay", "thanks", "thank you", "ok thanks", "okay thanks", "got it",
-                "i get it", "makes sense", "that makes sense", "alles klar", "danke", "verstanden"].contains(words)
-    }
+    private static let acknowledgments = ["ok", "okay", "okay okay", "thanks", "thank you", "ok thanks", "okay thanks",
+                                         "got it", "i get it", "makes sense", "that makes sense", "alles klar", "danke", "verstanden"]
 
-    /// Only while a submitted answer is being reviewed. “Thank” and “you”
-    /// can arrive separately. Never infer consent from an acknowledgment.
+    /// “Thank” and “you” can arrive separately. Never infer consent from an acknowledgment.
     private static func isAside(_ text: String) -> Bool {
         guard text.utf8.count <= 64, !text.contains(where: { "?？+−±×*/÷=<>^%√".contains($0) }) else { return false }
-        if justAcknowledging(text) { return true }
         let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        if acknowledgments.contains(words) { return true }
         return ["thank", "yeah", "yep", "uh", "um", "hmm", "hm", "mhm", "mm", "mm hm", "uh huh", "äh", "ähm"].contains(words)
     }
 
@@ -2337,8 +2680,7 @@ final class TutorVoice {
             stopSharing()
             return true
         }
-        if ["mute my microphone", "mute the microphone", "mute my mic", "mute me",
-            "turn off the microphone", "mikrofon stummschalten"].contains(latest) {
+        if TutorSpeechRouting.isMuteCommand(latest) {
             consumeCommand()
             if !muted { toggleMute() }
             append("The learner muted the microphone.", delegation: commandID)
@@ -2348,7 +2690,8 @@ final class TutorVoice {
         // Acknowledgments often follow a completed explanation. A short
         // consent to an actual practice offer must still reach the lesson.
         let entire = speech.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
-        if !canAcceptPractice, Self.justAcknowledging(speech) {
+        if !canAcceptPractice, !speech.contains("?"), !speech.contains("？"),
+           Self.acknowledgments.contains(entire) {
             consumeSpeech()
             diagnostics?.record("discarded", "Acknowledgment only. No lesson request.", stream: connection)
             return true

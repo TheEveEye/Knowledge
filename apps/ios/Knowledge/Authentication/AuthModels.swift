@@ -15,7 +15,7 @@ nonisolated enum ChatGPTConfiguration {
 nonisolated enum AuthenticationError: Error, LocalizedError, Equatable {
     case canceled, timedOut, invalidCallback, incompleteRegistration
     case invalidIdentity, invalidResponse, browserUnavailable, storage(Int32)
-    case oauth(String), http(Int, String?)
+    case oauth(String), http
 
     var errorDescription: String? {
         switch self {
@@ -44,7 +44,7 @@ nonisolated struct ChatGPTIdentity: Codable, Sendable, Equatable {
 }
 
 nonisolated struct ChatGPTCredentials: Codable, Sendable, Equatable {
-    var idToken: String?
+    let idToken: String
     var accessToken: String?
     var refreshToken: String?
     var expiresAt: Date?
@@ -54,19 +54,17 @@ nonisolated struct ChatGPTCredentials: Codable, Sendable, Equatable {
     var planEnabled: Bool { accessToken != nil && scopes.contains(ChatGPTConfiguration.planScope) }
 }
 
-nonisolated struct StoredChatGPTAccount: Codable, Sendable, Equatable, Identifiable {
+nonisolated struct StoredChatGPTAccount: Codable, Sendable, Equatable {
     let clientID: String
     let identity: ChatGPTIdentity
     var label: String
     var credentials: ChatGPTCredentials?
-    // Persist rotated tokens before network-dependent identity verification can fail.
-    var pendingRefresh: ChatGPTCredentials? = nil
-    var id: String { clientID }
 }
 
 nonisolated struct OAuthBrowserRequest: Sendable {
     let authorizationEndpoint: URL
     let hostID: String
+    let registeredClientID: String?
 }
 
 nonisolated struct OAuthAuthorization: Sendable {

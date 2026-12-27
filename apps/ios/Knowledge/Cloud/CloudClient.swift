@@ -33,18 +33,18 @@ import Foundation
         guard let response = response as? HTTPURLResponse else { throw KnowledgeAccountError.invalidResponse }
         try account.acceptCloudRenewal(response.value(forHTTPHeaderField: "set-auth-token"), userID: userID)
         // Successful bodies are decoded once, off the main actor, by the caller.
-        let failure = (200..<300).contains(response.statusCode) ? nil : data.flatMap { try? JSONDecoder().decode(CloudJSON.self, from: $0) }
+        if (200..<300).contains(response.statusCode) { return }
+        let failure = data.flatMap { try? JSONDecoder().decode(CloudJSON.self, from: $0) }
         if response.statusCode == 401, failure == nil || failure?.text("code") == "UNAUTHORIZED" {
             account.cloudSessionEnded(userID: userID); throw KnowledgeAccountError.unauthorized
         }
-        guard (200..<300).contains(response.statusCode) else {
-            let body = failure
-            throw CloudFailure(code: body?.text("code") ?? "CONNECTION", message: body?.text("message") ?? "Knowledge could not complete this request. Try again.")
-        }
+        throw CloudFailure(code: failure?.text("code") ?? "CONNECTION", message: failure?.text("message") ?? "Knowledge could not complete this request. Try again.")
     }
-    func data(_ path: String, method: String = "GET", body: CloudJSON? = nil, bytes: Data? = nil, importMetadata: CloudJSON? = nil) async throws -> Data {
+    func data(_ path: String, method: String = "GET", body: CloudJSON? = nil, bytes: Data? = nil,
+              importMetadata: CloudJSON? = nil, timeout: TimeInterval? = nil) async throws -> Data {
         try Task.checkCancellation()
         var request = try request(path, method: method, body: body, bytes: bytes)
+        if let timeout { request.timeoutInterval = timeout }
         if let importMetadata {
             request.setValue(try JSONEncoder().encode(importMetadata).base64EncodedString(), forHTTPHeaderField: "X-Knowledge-Import")
         }
@@ -62,12 +62,16 @@ import Foundation
         guard data.count <= 32 * 1024 * 1024 else { throw KnowledgeAccountError.invalidResponse }
         return data
     }
-    func json(_ path: String, method: String = "GET", body: CloudJSON? = nil) async throws -> CloudJSON {
-        let data = try await data(path, method: method, body: body)
+    func json(_ path: String, method: String = "GET", body: CloudJSON? = nil, timeout: TimeInterval? = nil) async throws -> CloudJSON {
+        let data = try await data(path, method: method, body: body, timeout: timeout)
         let result = try await CloudCoding.decode(CloudJSON.self, data: data)
         guard !closed, account.user?.id == userID else { throw CancellationError() }; return result
     }
-    func decoded<T: Decodable & Sendable>(_ type: T.Type, path: String) async throws -> T { let result = try await CloudCoding.decode(type, data: data(path)); guard !closed, account.user?.id == userID else { throw CancellationError() }; return result }
+    func decoded<T: Decodable & Sendable>(_ type: T.Type, path: String, method: String = "GET", body: CloudJSON? = nil) async throws -> T {
+        let result = try await CloudCoding.decode(type, data: data(path, method: method, body: body))
+        guard !closed, account.user?.id == userID else { throw CancellationError() }
+        return result
+    }
     func pages<T: Decodable & Sendable>(_ type: T.Type, path: String) async throws -> [T] {
         var result: [T] = [], cursor: String?, seen: Set<String> = []
         repeat {

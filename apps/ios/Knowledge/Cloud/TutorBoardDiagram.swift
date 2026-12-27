@@ -38,6 +38,10 @@ struct TutorBoardDiagram: View {
     private func layers(_ edges: [TutorBoard.Edge]) -> [[Int]] {
         var remaining = Array(board.items.indices)
         let linear = remaining.map { [$0] }
+        // A shared bend can hide the link between a branch and a merge.
+        for edge in edges where edges.contains(where: { $0.from == edge.from && $0.to != edge.to }) {
+            if edges.contains(where: { $0.to == edge.to && $0.from != edge.from }) { return linear }
+        }
         var rows: [[Int]] = []
         while !remaining.isEmpty {
             let row = remaining.filter { item in

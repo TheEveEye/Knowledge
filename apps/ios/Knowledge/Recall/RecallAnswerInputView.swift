@@ -21,13 +21,15 @@ struct RecallAnswerInputView: View {
         update(.init(order: result))
     }
     var body: some View {
-        answerControls
-            .onChange(of: response?.order, initial: true) { _, value in
-                // The displayed order is an answer even before the learner moves an item.
-                if input.kind == .ordering, value == nil, isEnabled {
-                    update(.init(order: order))
+        if input.isValid {
+            answerControls
+                .onChange(of: input.kind == .ordering && response?.order == nil && isEnabled, initial: true) { _, initialize in
+                    // The displayed order is an answer even before the learner moves an item.
+                    if initialize { update(.init(order: order)) }
                 }
-            }
+        } else {
+            InlineErrorMessage(message: "This question’s answer options are invalid.")
+        }
     }
 
     @ViewBuilder private var answerControls: some View {

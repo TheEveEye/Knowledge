@@ -22,6 +22,18 @@ nonisolated struct SourceSegment: Sendable, Equatable, Identifiable {
     let page: Int?
     let section: String?
     let text: String
+    let reading: CloudJSON
+
+    init(_ value: CloudJSON) {
+        id = value.text("id")
+        page = value.value("page") == .null ? nil : value.value("page").int
+        section = value.value("section").string
+        text = value.text("text")
+        reading = value.value("reading")
+    }
+
+    var isTranscription: Bool { reading.text("method") == "vision" }
+    var uncertainty: String { reading.text("uncertainty") }
 }
 
 nonisolated struct EvidenceReference: Decodable, Sendable, Equatable {
@@ -106,10 +118,6 @@ nonisolated struct ImportDraft: Sendable {
     var passagesNeedingReview: [CoverageDecision] {
         let reviewed = Set(reviewedPassageIDs)
         return coverage.filter { $0.disposition == .uncertain && !reviewed.contains($0.segmentID) }
-    }
-
-    func isPassageReviewed(_ segmentID: String) -> Bool {
-        reviewedPassageIDs.contains(segmentID)
     }
 }
 

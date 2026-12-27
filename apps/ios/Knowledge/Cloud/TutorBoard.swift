@@ -148,6 +148,10 @@ nonisolated struct TutorBoard: Codable, Equatable, Sendable, Identifiable {
     var displaysSlopes: Bool { kind == "graph" && !edges.isEmpty && showSlopes != false }
     var connectsIdeas: Bool { kind == "connections" }
 
+    func coincidentSecant(in positions: [TutorBoardWork.Position]) -> Bool {
+        drawing?.track?.kind == .secant && positions.count == 2 && positions[0] == positions[1]
+    }
+
     var visibleEdges: [Edge] {
         if kind == "diagram" && edges.isEmpty {
             return items.indices.dropFirst().map { .init(from: $0 - 1, to: $0) }
@@ -238,15 +242,6 @@ nonisolated struct TutorBoardWork: Codable, Equatable, Sendable {
         strokes = []
         links = board.connectsIdeas ? [] : nil
         activity = board.ui?.empty
-    }
-
-    static func slope(of edge: TutorBoard.Edge, in positions: [Position], format: (Double) -> String) -> String {
-        guard positions.indices.contains(edge.from), positions.indices.contains(edge.to) else { return "unavailable" }
-        let run = positions[edge.to].x - positions[edge.from].x
-        let rise = positions[edge.to].y - positions[edge.from].y
-        if run == 0 { return rise == 0 ? "undefined (same point)" : "undefined (vertical)" }
-        let value = rise / run
-        return value.isFinite ? format(value) : "out of range"
     }
 
     /// Once the stroke fills up, drop the least pronounced bend. Keeping both ends

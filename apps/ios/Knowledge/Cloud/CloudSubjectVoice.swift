@@ -13,9 +13,7 @@ import WebKit
     let selection: CloudSelection
     let history: [CloudJSON]
     var receive: (String, CloudJSON) -> Void
-    var lookup: () async throws -> String
-    private let recallSessionID: String?
-    private var recallConnect: ((String) async throws -> CloudJSON)?
+    var lookup: (Int) async throws -> String
     @ObservationIgnored private weak var web: WKWebView?
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var permissionTask: Task<Void, Never>?
@@ -25,20 +23,18 @@ import WebKit
     @ObservationIgnored private var diagnosticSamples: [CloudJSON] = []
     @ObservationIgnored private var diagnosticUpload: Task<Void, Never>?
     @ObservationIgnored private var native: NativeRecallAudio?
-    var usesWebKit: Bool { native == nil }
-    private var page: URL { URL(string: client.origin + (recallSessionID == nil ? "/api/subject-voice" : "/api/recall-voice"))! }
+    private var page: URL { URL(string: client.origin + "/api/subject-voice")! }
 
     init(client: CloudClient, subjectID: UUID, selection: CloudSelection, history: [CloudJSON],
-         receive: @escaping (String, CloudJSON) -> Void, lookup: @escaping () async throws -> String) {
+         receive: @escaping (String, CloudJSON) -> Void, lookup: @escaping (Int) async throws -> String) {
         self.client = client; self.subjectID = subjectID; self.selection = selection; self.history = history
         self.receive = receive; self.lookup = lookup
-        self.recallSessionID = nil
     }
     init(client: CloudClient, recallSessionID: String, receive: @escaping (String, CloudJSON) -> Void,
          connect: @escaping (String) async throws -> CloudJSON) {
-        self.client = client; self.recallSessionID = recallSessionID
+        self.client = client
         self.subjectID = nil; self.selection = .init(); self.history = []
-        self.receive = receive; self.lookup = { throw CancellationError() }; self.recallConnect = connect
+        self.receive = receive; self.lookup = { _ in throw CancellationError() }
         super.init()
         let audio = NativeRecallAudio(connect: { [weak self] sdp in
             guard let self, active else { throw CancellationError() }
@@ -58,7 +54,6 @@ import WebKit
         native = audio; audio.start()
     }
     func makeView() -> WKWebView {
-        guard usesWebKit else { return WKWebView(frame: .zero) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.allowsInlineMediaPlayback = true
@@ -85,20 +80,13 @@ import WebKit
         web?.setMicrophoneCaptureState(.none, completionHandler: nil)
         web?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
     }
-    func setMuted(_ muted: Bool) { if let native { native.setMuted(muted); return }; web?.evaluateJavaScript("window.subjectVoice?.mute(\(muted ? "true" : "false"))", completionHandler: nil) }
-    func setPaused(_ paused: Bool) { if let native { native.setPaused(paused); return }; web?.evaluateJavaScript("window.subjectVoice?.pause(\(paused ? "true" : "false"))", completionHandler: nil) }
+    func setMuted(_ muted: Bool) { native?.setMuted(muted) }
+    func setPaused(_ paused: Bool) { native?.setPaused(paused) }
     func setListening(_ listening: Bool, turnID: String, tutorSpeaking: Bool) {
-        if let native { native.setListening(listening, turnID: turnID, tutorSpeaking: tutorSpeaking); return }
-        guard let encoded = try? JSONEncoder().encode(turnID), let literal = String(data: encoded, encoding: .utf8) else { return }
-        web?.evaluateJavaScript("window.subjectVoice?.listen(\(listening ? "true" : "false"), \(literal))", completionHandler: nil)
+        native?.setListening(listening, turnID: turnID, tutorSpeaking: tutorSpeaking)
     }
-    func interruptPlayback() { if let native { native.interruptPlayback(); return }; web?.evaluateJavaScript("window.subjectVoice?.interrupt()", completionHandler: nil) }
-    func preparePlayback(turnID: String) async throws -> Bool {
-        if let native { return native.preparePlayback(turnID: turnID) }
-        guard active, let web, let encoded = try? JSONEncoder().encode(turnID),
-              let literal = String(data: encoded, encoding: .utf8) else { return false }
-        let prepared = try await web.evaluateJavaScript("window.subjectVoice?.preparePlayback(\(literal))") as? Bool
-        return active && prepared == true
+    func preparePlayback(turnID: String) -> Bool {
+        native?.preparePlayback(turnID: turnID) ?? false
     }
     private func observeAudio() {
         guard audioObservers.isEmpty else { return }
@@ -112,15 +100,13 @@ import WebKit
             let disconnected = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             Task { @MainActor [weak self] in
                 guard let self, active, !connecting else { return }
-                if let native { native.routeChanged() }
-                else { logAudioDiagnostics(.object(["phase": .string("route_changed")])) }
+                native?.routeChanged()
                 guard disconnected else { return }
                 fail("The audio device disconnected. Check the audio output and start voice again.")
             }
         })
     }
     private func logAudioDiagnostics(_ value: CloudJSON) {
-        guard recallSessionID != nil else { return }
         let phases = ["capture", "connected", "playback_sample", "speech_started", "speech_confirmed", "playback_started", "route_changed", "microphone_gate"]
         guard phases.contains(value.text("phase")) else { return }
         let keys: Set<String> = ["transport", "audioDeviceRunning", "speakerEchoGuard", "automaticInterruption", "elapsedMs", "echoCancellationRequested", "noiseSuppressionRequested", "autoGainControlRequested",
@@ -206,7 +192,7 @@ import WebKit
               let raw = message.body as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: raw), data.count <= 100_000,
               let body = try? JSONDecoder().decode(CloudJSON.self, from: data) else { replyHandler(nil, "Voice connection ended."); return }
         let type = body.text("type")
-        if type == "audioDiagnostics" { logAudioDiagnostics(body.value("diagnostics")); replyHandler([:], nil); return }
+        if type == "audioDiagnostics" { replyHandler([:], nil); return }
         if type == "started" { connecting = false; observeAudio(); receive(type, body); replyHandler([:], nil); return }
         if ["transcript", "error", "ended"].contains(type) {
             receive(type, body); replyHandler([:], nil)
@@ -219,23 +205,13 @@ import WebKit
             defer { tasks[id] = nil }
             do {
                 if type == "connect" {
-                    if let recallConnect {
-                        let result = try await recallConnect(body.text("sdp"))
-                        try Task.checkCancellation(); guard active else { throw CancellationError() }
-                        if let recallSessionID, let id = UUID(uuidString: result.text("voiceID")) {
-                            diagnosticPath = "/api/v1/recall/sessions/\(recallSessionID)/voice/\(id.uuidString.lowercased())/diagnostics"
-                            uploadDiagnostics()
-                        }
-                        replyHandler(["sdp": result.text("sdp")], nil)
-                        return
-                    }
                     guard let subjectID else { throw CancellationError() }
                     let result = try await client.json("/api/v1/subjects/\(subjectID.uuidString.lowercased())/voice", method: "POST",
                         body: .object(["sdp": body.value("sdp"), "messages": .array(history)]))
                     try Task.checkCancellation(); guard active else { throw CancellationError() }
                     replyHandler(["sdp": result.text("sdp")], nil)
                 } else {
-                    let text = try await lookup()
+                    let text = try await lookup(body.value("offset").int)
                     try Task.checkCancellation(); guard active else { throw CancellationError() }
                     replyHandler(["text": text], nil)
                 }

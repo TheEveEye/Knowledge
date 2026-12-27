@@ -4,17 +4,19 @@ struct CloudHistoryView: View {
     let subjectID: UUID
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
-    @State private var revisions: [CloudJSON] = []
+    @State private var revisions: [CloudJSON]?
     @State private var error: String?
     var body: some View {
         List {
             if let error { InlineErrorMessage(message: error) }
-            if revisions.isEmpty, error == nil { ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Saved imports and changes to this subject appear here.")) }
-            ForEach(revisions, id: \.cloudID) { revision in
-                NavigationLink { CloudRevisionView(subjectID: subjectID, revisionID: revision.text("id")) } label: {
-                    LibraryRevisionRow(title: revision.text("title"), date: CloudDates.date(revision.text("createdAt")), summary: revision.text("summary"), isUndone: revisions.contains { $0.text("undoesRevisionID") == revision.text("id") })
+            if let revisions {
+                if revisions.isEmpty, error == nil { ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Saved imports and changes to this subject appear here.")) }
+                ForEach(revisions, id: \.cloudID) { revision in
+                    NavigationLink { CloudRevisionView(subjectID: subjectID, revisionID: revision.text("id")) } label: {
+                        LibraryRevisionRow(title: revision.text("title"), date: CloudDates.date(revision.text("createdAt")), summary: revision.text("summary"), isUndone: revisions.contains { $0.text("undoesRevisionID") == revision.text("id") })
+                    }
                 }
-            }
+            } else if error == nil { ActionProgressLabel(title: "Loading history…", isBusy: true) }
         }.navigationTitle("History")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task(id: library.invalidationID(for: subjectID)) { do { revisions = try await library.client.pages(CloudJSON.self, path: "/api/v1/subjects/\(subjectID.uuidString.lowercased())/history").filter { $0.text("origin") != "baseline" }.sorted { $0.text("createdAt") > $1.text("createdAt") }; error = nil } catch is CancellationError { } catch { self.error = error.localizedDescription } }
@@ -25,12 +27,13 @@ struct CloudRevisionView: View {
     let revisionID: String
     @Environment(CloudLibraryStore.self) private var library
     @State private var revision = CloudJSON.null
-    @State private var conflicts: [CloudJSON] = []
+    private var conflicts: [CloudJSON] { revision.value("undoDecision").value("conflicts").array }
     @State private var choices: [String: CloudJSON] = [:]
-    @State private var reviewVersion: CloudJSON = .null
+    private var reviewVersion: CloudJSON { revision.value("undoDecision").value("subjectVersion") }
+    private var needsNewReview: Bool { !conflicts.isEmpty && reviewVersion.int != library.activeSubject?.version }
     @State private var error: String?
     @State private var evidence: EvidencePresentation?
-    @State private var confirmUndo = false
+    @State private var pendingUndo: [String: CloudJSON]?
     private var undoJob: CloudJSON { revision.value("undoJob") }
     private var undoPending: Bool { ["queued", "running", "paused", "blocked"].contains(undoJob.text("status")) }
     private var undoKey: String { "undo-import-" + revisionID }
@@ -52,8 +55,13 @@ struct CloudRevisionView: View {
                     }.disabled(!["paused", "blocked"].contains(undoJob.text("status")) || library.busyActions.contains(undoKey))
                 }
                 else if revision.text("origin") == "import" {
-                    Button(role: .destructive) { confirmUndo = true } label: { ActionProgressLabel(title: "Undo import", isBusy: library.busyActions.contains(undoKey)) }
-                        .disabled(library.busyActions.contains(undoKey) || (!conflicts.isEmpty && conflicts.contains { choices[$0.text("id")] == nil }))
+                    Button(role: .destructive) {
+                        guard let subject = library.activeSubject, subject.id == subjectID else { return }
+                        pendingUndo = ["expectedVersion": .number(subject.version), "choices": .object(needsNewReview ? [:] : choices)]
+                    } label: {
+                        ActionProgressLabel(title: needsNewReview ? "Restart undo" : "Undo import", isBusy: library.busyActions.contains(undoKey))
+                    }
+                    .disabled(library.busyActions.contains(undoKey) || (!needsNewReview && conflicts.contains { choices[$0.cloudID] == nil }))
                 }
             }
             ForEach(["concept", "fact", "connection", "topic", "placement"], id: \.self) { kind in
@@ -76,38 +84,52 @@ struct CloudRevisionView: View {
                     }
                 }
             }
-            ForEach(conflicts, id: \.cloudID) { conflict in
-                Section {
-                    Text(conflict.text("reason")).font(.callout).foregroundStyle(.secondary)
-                    LibraryReviewChoiceRow(title: "Keep current wording", text: library.reviewText(conflict.value("current"), field: conflict.text("field")), selected: choices[conflict.text("id")] == .string("current")) { choices[conflict.text("id")] = .string("current") }
-                    LibraryReviewChoiceRow(title: "Use earlier wording", text: library.reviewText(conflict.value("incoming"), field: conflict.text("field")), selected: choices[conflict.text("id")] == .string("incoming")) { choices[conflict.text("id")] = .string("incoming") }
+            if !isUndone, !undoPending, !needsNewReview {
+                ForEach(conflicts, id: \.cloudID) { conflict in
+                    conflictSection(conflict)
                 }
-            }
-            if !conflicts.isEmpty, reviewVersion.int != library.activeSubject?.version {
-                CloudActionButton("Review latest changes", key: "reviewUndo") { try await library.refresh(); choices = [:]; try await refreshRevision() }
             }
             if let error { InlineErrorMessage(message: error) }
         }.navigationTitle(revision.text("title"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
-            .confirmationDialog("Undo this import?", isPresented: $confirmUndo, titleVisibility: .visible) {
+            .confirmationDialog("Undo this import?", isPresented: Binding(
+                get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }
+            ), titleVisibility: .visible, presenting: pendingUndo) { fields in
                 Button("Undo import", role: .destructive) { library.perform(undoKey) {
-                    guard let subject = library.activeSubject else { return }
-                    _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/history/\(revisionID)/undo", fields: ["expectedVersion": reviewVersion == .null ? .number(subject.version) : reviewVersion, "choices": .object(choices)])
+                    guard library.activeSubjectID == subjectID else { return }
+                    _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/history/\(revisionID)/undo", fields: fields)
                     try await refreshRevision()
                 } }
-            } message: { Text("Later edits and information used by later notes will be kept.") }
+            } message: { _ in
+                Text(needsNewReview ? "The subject changed. This discards earlier choices and undoes the import if no conflicts remain." : "Later edits and information used by later notes will be kept.")
+            }
             .task(id: library.invalidationID(for: subjectID)) { do { try await refreshRevision() } catch is CancellationError { } catch { self.error = error.localizedDescription } }
     }
     private func refreshRevision() async throws {
         let latest = try await library.client.json("/api/v1/subjects/\(subjectID.uuidString.lowercased())/history/\(revisionID)")
         try Task.checkCancellation()
-        revision = latest
         let decision = latest.value("undoDecision")
         let nextConflicts = decision.value("conflicts").array
         if nextConflicts != conflicts || reviewVersion != decision.value("subjectVersion") { choices = [:] }
-        conflicts = nextConflicts; reviewVersion = decision.value("subjectVersion")
+        revision = latest
         error = latest.value("undoJob").value("error").string
+    }
+
+    private func conflictSection(_ conflict: CloudJSON) -> some View {
+        let id = conflict.cloudID, field = conflict.text("field")
+        let topic = field == "parentID" || field == "topicID"
+        let change = revision.value("changes").array.first {
+            $0.value("after").cloudID == conflict.text("entityID") || $0.value("before").cloudID == conflict.text("entityID")
+        }
+        let record = change?.value("after") == .null ? change?.value("before") : change?.value("after")
+        let fieldName = topic ? (field == "parentID" ? "Parent topic" : "Topic") : field == "isLocked" ? "Placement lock" : field.capitalized
+        return Section {
+            if let record { Text(title(record)).font(.headline) }
+            if !conflict.text("reason").isEmpty { Text(conflict.text("reason")).font(.callout).foregroundStyle(.secondary) }
+            LibraryReviewChoiceRow(title: topic ? "Keep current topic" : "Keep current value", text: library.reviewText(conflict.value("current"), field: field), selected: choices[id] == .string("current")) { choices[id] = .string("current") }
+            LibraryReviewChoiceRow(title: topic ? "Use earlier topic" : "Use earlier value", text: library.reviewText(conflict.value("incoming"), field: field), selected: choices[id] == .string("incoming")) { choices[id] = .string("incoming") }
+        } header: { Text(fieldName) }
     }
 
     private func title(_ record: CloudJSON) -> String {
@@ -117,8 +139,15 @@ struct CloudRevisionView: View {
     }
     private func detail(_ record: CloudJSON) -> String {
         let f = record.value("fields")
-        if record.text("kind") == "placement" { return revision.value("names").value(f.text("topicID")).string ?? library.entries.first { $0.id.uuidString.lowercased() == f.text("topicID").lowercased() }?.title ?? "Unsorted" }
+        if record.text("kind") == "placement" {
+            let topic = revision.value("names").value(f.text("topicID")).string ?? library.entries.first { $0.id.uuidString.lowercased() == f.text("topicID").lowercased() }?.title ?? "Unsorted"
+            return topic + (f.value("isLocked").flag ? " · Locked" : " · Unlocked")
+        }
         if record.text("kind") == "topic" { return (revision.value("names").value(f.text("parentID")).string ?? library.entries.first { $0.id.uuidString.lowercased() == f.text("parentID").lowercased() }?.title).map { "Under “\($0)”" } ?? "Top-level topic" }
-        return record.text("kind") == "concept" ? f.text("explanation") : record.text("kind") == "fact" ? f.text("qualifications") : ""
+        if record.text("kind") == "concept" {
+            let aliases = f.value("aliases").array.compactMap(\.string)
+            return f.text("explanation") + (aliases.isEmpty ? "" : "\nAlso known as: " + aliases.joined(separator: ", "))
+        }
+        return record.text("kind") == "fact" ? f.text("qualifications") : ""
     }
 }

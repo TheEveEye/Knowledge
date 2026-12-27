@@ -22,7 +22,16 @@ import Observation
     private(set) var preferences = CloudJSON.null
     private(set) var connections: [CloudJSON] = []
     private(set) var models: [CloudJSON] = []
+    @ObservationIgnored private var modelRequest = UUID()
     private(set) var apiEnabled = false
+    private(set) var supportsPhotoImport = false
+    private(set) var supportsStudyResources = false
+    private(set) var supportsPractice = false
+    private(set) var supportsFunctionGraphs = false
+    private(set) var studyActivityEpoch = 0
+    @ObservationIgnored private var practiceView: (id: UUID, view: CloudJSON, expires: ContinuousClock.Instant)?
+    @ObservationIgnored private let laterKey: String
+    private(set) var laterToday: [String: Date]
     private(set) var selfHostedEnabled = false
     private(set) var activeSubjectID: UUID?
     private(set) var invalidationEpoch = 0
@@ -47,6 +56,9 @@ import Observation
     @ObservationIgnored private let tutorVersionKey: String
     var tutorVoiceVersion: TutorVoiceVersion {
         didSet { UserDefaults.standard.set(tutorVoiceVersion.rawValue, forKey: tutorVersionKey) }
+    }
+    var hasSavedTutorVersion: Bool {
+        UserDefaults.standard.string(forKey: tutorVersionKey).flatMap(TutorVoiceVersion.init(rawValue:)) != nil
     }
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let operationFile: URL
@@ -73,6 +85,7 @@ import Observation
     @ObservationIgnored private var navigationTask: Task<Void, Never>?
     private(set) var loadedSubjectID: UUID?
     private(set) var displayedRevisionID: UUID?
+    private(set) var displayedSubjectVersion: Int?
 
     init(account: KnowledgeAccountStore, userID: UUID) throws {
         let credentials = try account.cloudCredentials()
@@ -80,13 +93,16 @@ import Observation
         client = CloudClient(account: account, userID: userID, origin: credentials.origin)
         let originKey = SHA256.hash(data: Data(credentials.origin.utf8)).map { String(format: "%02x", $0) }.joined()
         let sharingKey = "Knowledge.tutor.boardVideo.\(originKey).\(userID.uuidString.lowercased())"
+        let hiddenKey = "Knowledge.study.later.\(originKey).\(userID.uuidString.lowercased())"
+        laterKey = hiddenKey
+        laterToday = (UserDefaults.standard.dictionary(forKey: hiddenKey) as? [String: Date] ?? [:])
+            .filter { Calendar.current.isDateInToday($0.value) }
         boardSharingKey = sharingKey
         automaticallyShareTutorBoards = UserDefaults.standard.bool(forKey: sharingKey)
-        // Start new lessons on the restored teacher once. Keep the previous
-        // comparison preference intact for builds using the old picker.
+        // Respect an explicit comparison choice across upgrades.
         let versionKey = "Knowledge.tutor.voiceVersion.v2.\(originKey).\(userID.uuidString.lowercased())"
         tutorVersionKey = versionKey
-        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .c21
+        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .v022
         let files = FileManager.default
         func accountDirectory(in location: FileManager.SearchPathDirectory) throws -> URL {
             let root = try files.url(for: location, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -180,7 +196,10 @@ import Observation
                             let resource = value.text("resource")
                             // Keep personal activity independent of curriculum
                             // reads. Only an open activity view needs a refresh.
-                            if resource == "tutorSessions" {
+                            if ["practiceSessions", "tutorSessions", "recallSessions", "recall", "objectives", "all"].contains(resource) {
+                                studyActivityEpoch &+= 1
+                            }
+                            if resource == "tutorSessions" || resource == "practiceSessions" {
                                 if let id = UUID(uuidString: value.text("subjectID")) {
                                     tutorInvalidations[id, default: 0] &+= 1
                                 }
@@ -209,7 +228,6 @@ import Observation
                     }
                     try Task.checkCancellation()
                     guard generation == run, connectionGeneration == connection, isForeground else { return }
-                    isConnecting = false
                     state = .unavailable("Knowledge lost its server connection. Retry to continue.")
                 } catch is CancellationError {
                     if Task.isCancelled || generation != run || connectionGeneration != connection || !isForeground { return }
@@ -260,7 +278,6 @@ import Observation
         if case .closed = state { return }
         isConnecting = false
         generation = UUID(); refreshGeneration = UUID(); eventTask?.cancel(); refreshTask?.cancel(); cancelSubjectReads(); client.close()
-        bootstrapRead?.task.cancel(); bootstrapRead = nil
         pendingProgressSubjects.removeAll(); objectiveInvalidations.removeAll(); tutorInvalidations.removeAll()
         subjectSnapshots = [:]; subjectEpochs = [:]; snapshotEpochs = [:]; snapshotReviewIDs = [:]; importReview = nil; recallMaterials = [:]; materialEpochs = [:]; questionMaterialIDs = []; subjectInvalidations = [:]; loadedSubjectID = nil
         for session in chatSessions.values { session.close() }
@@ -272,6 +289,9 @@ import Observation
         importEditors = [:]
         chatSessions = [:]
         study = nil
+        practiceView = nil
+        laterToday = [:]
+        UserDefaults.standard.removeObject(forKey: laterKey)
         subjects = []; entries = []; sources = []; drafts = []; allDrafts = []; jobs = []; decisions = []; connections = []; models = []; preferences = .null; recall = .null; operationIDs = [:]; hasLoaded = false; state = .closed
         for directory in [folder, operationFile.deletingLastPathComponent()] where FileManager.default.fileExists(atPath: directory.path) {
             do { try FileManager.default.removeItem(at: directory) }
@@ -280,6 +300,13 @@ import Observation
     }
     // Confirmed commands schedule a display refresh without making their success
     // depend on a read that a newer server invalidation may cancel.
+    func checkObjectiveRevision(_ revision: UUID, expected: UUID?) throws {
+        guard revision == expected else {
+            scheduleRefresh()
+            throw CloudFailure(code: "VERSION_CONFLICT", message: "The subject changed. Reload its learning objectives.")
+        }
+    }
+
     func scheduleRefresh() {
         refreshPending = true
         schedulePendingRefresh()
@@ -480,12 +507,18 @@ import Observation
         let subjectIDs = Set(all.map(\.id))
         // Navigation uses confirmed in-memory snapshots.
         for id in Set(subjectSnapshots.keys).union(subjectReads.keys).subtracting(subjectIDs) {
-            invalidateSubjectSnapshots(id); subjectSnapshots[id] = nil; snapshotReviewIDs[id] = nil; recallMaterials[id] = nil; questionMaterialIDs.remove(id)
+            invalidateSubjectSnapshots(id); subjectSnapshots[id] = nil; snapshotReviewIDs[id] = nil
         }
         subjects = all.sorted { $0.createdAt < $1.createdAt }
         study = bootstrap.study
         allDrafts = allDraftValues.sorted { $0.text("updatedAt") > $1.text("updatedAt") }
-        preferences = prefs; connections = configuration.value("items").array
+        // A bootstrap started before a confirmed preference write may finish afterwards.
+        if prefs.value("version").int >= preferences.value("version").int { preferences = prefs }
+        connections = configuration.value("items").array
+        supportsPhotoImport = configuration.value("photoImportV1").flag
+        supportsStudyResources = configuration.value("studyResourcesV1").flag
+        supportsPractice = configuration.value("practiceV1").flag
+        supportsFunctionGraphs = configuration.value("functionGraphsV1").flag
         selfHostedEnabled = configuration.value("selfHostedEnabled").flag; apiEnabled = configuration.value("apiEnabled").flag
         if let selected = activeSubjectID, !subjectIDs.contains(selected) { activeSubjectID = nil; clearSubject() }
         hasLoaded = true
@@ -497,13 +530,13 @@ import Observation
             guard generation == run, refreshGeneration == refresh else { return }
             if activeSubjectID == selected { display(value) }
         }
-        guard generation == run, refreshGeneration == refresh else { return }
         state = .ready
         for session in chatSessions.values { session.resumeQueued() }
     }
     private func clearSubject() {
         loadedSubjectID = nil
         displayedRevisionID = nil
+        displayedSubjectVersion = nil
         entries = []; sources = []; drafts = []; jobs = []; decisions = []; recall = .null
     }
     private func display(_ snapshot: CloudSubjectSnapshot) {
@@ -512,6 +545,7 @@ import Observation
             displayedRevisionID = snapshot.subject.revisionID
         }
         loadedSubjectID = snapshot.subject.id
+        displayedSubjectVersion = snapshot.subject.version
         sources = snapshot.sources.sorted { $0.text("createdAt") > $1.text("createdAt") }
         // A direct draft read may have finished after this snapshot started.
         let confirmedDrafts = Dictionary(drafts.filter { UUID(uuidString: $0.text("subjectID")) == snapshot.subject.id }.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
@@ -587,9 +621,9 @@ import Observation
         return try await task.value
     }
     /// Large question banks are fetched only once a Recall surface needs them.
-    func questionBank(for id: UUID) async throws -> [CloudJSON] {
+    func questionBank(for id: UUID, force: Bool = false) async throws -> [CloudJSON] {
         guard activeSubjectID == id, loadedSubjectID == id else { throw CancellationError() }
-        try await loadRecallMaterials(for: id, includeQuestions: true)
+        try await loadRecallMaterials(for: id, force: force, includeQuestions: true)
         try Task.checkCancellation()
         guard activeSubjectID == id, loadedSubjectID == id,
               questionMaterialIDs.contains(id), let bank = recallMaterials[id] else { throw CancellationError() }
@@ -616,16 +650,18 @@ import Observation
                 guard generation == run, isForeground, materialEpochs[id] == epoch else { throw CancellationError() }
                 recallMaterials[id] = values
                 if includeQuestions { questionMaterialIDs.insert(id) } else { questionMaterialIDs.remove(id) }
+                if activeSubjectID == id, loadedSubjectID == id {
+                    var dashboard = recall.object
+                    dashboard["materials"] = .array(values)
+                    recall = .object(dashboard)
+                }
                 return values
             }
             materialReads[id] = (token, includeQuestions, task)
         }
-        let values = try await task.value
+        _ = try await task.value
         try Task.checkCancellation()
         guard generation == run, materialEpochs[id] == epoch else { throw CancellationError() }
-        if activeSubjectID == id, loadedSubjectID == id {
-            var dashboard = recall.object; dashboard["materials"] = .array(values); recall = .object(dashboard)
-        }
     }
     func perform(_ key: String, reportError: (@MainActor @Sendable (String) -> Void)? = nil, operation: @escaping @MainActor @Sendable () async throws -> Void) {
         guard !busyActions.contains(key) else { return }
@@ -665,12 +701,14 @@ import Observation
         return digest(Data((path + ":" + method + ":").utf8) + (try encoder.encode(CloudJSON.object(fields))))
     }
     func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false,
+                jsonTimeout: TimeInterval? = nil, onProgress: ((String) -> Void)? = nil,
                 submission: [String: CloudJSON]? = nil, onSaved: ((Int) -> Void)? = nil) async throws -> CloudJSON {
         let run = generation
-        // Asking for the confirmed Tutor screen changes only the response.
+        // Asking for a confirmed study screen changes only the response.
         // Preserve the request key if a compact receipt is retried after an update.
         let viewSuffix = "?view=session"
-        let operationPath = path.contains("/tutor/sessions") && path.hasSuffix(viewSuffix) ?
+        let sendsView = path.contains("/tutor/sessions") || path.contains("/practice/sessions")
+        let operationPath = sendsView && path.hasSuffix(viewSuffix) ?
             String(path.dropLast(viewSuffix.count)) : path
         let fingerprint = try mutationKey(operationPath, method: method, fields: fields)
         let id = try operationID(for: fingerprint)
@@ -690,6 +728,7 @@ import Observation
             if streaming {
                 var confirmed: CloudJSON?
                 try await client.events(path, method: method, body: .object(body)) { event, value in
+                    if event == "progress", generation == run { onProgress?(value.text("phase")) }
                     if event == "saved", let key = answerKey {
                         guard generation == run else { throw CancellationError() }
                         guard value.value("version") == fields["expectedVersion"] else { throw KnowledgeAccountError.invalidResponse }
@@ -700,11 +739,27 @@ import Observation
                     if event == "failed" { throw CloudFailure(code: value.text("code"), message: value.text("message")) }
                 }
                 guard let confirmed else { throw CloudFailure(code: "MUTATION_UNCERTAIN", message: "The operation is still uncertain. Retry to inspect its existing result.") }; response = confirmed
-            } else { response = try await client.json(path, method: method, body: .object(body)) }
+            } else {
+                response = try await client.json(path, method: method, body: .object(body), timeout: jsonTimeout)
+            }
         }
-        catch let failure as CloudFailure { if failure.code == "VERSION_CONFLICT" { try? await refresh() }; throw failure }
+        catch let failure as CloudFailure {
+            if failure.code == "VERSION_CONFLICT" { try? await refresh() }
+            if failure.code == "RESOURCE_DELETED", path == "/api/v1/subjects", generation == run, operationIDs[fingerprint] == id {
+                finishOperation(fingerprint)
+            }
+            throw failure
+        }
         guard generation == run else { throw CancellationError() }; finishOperation(fingerprint)
+        if operationPath.contains("/practice/sessions"), let id = UUID(uuidString: response.text("sessionID")) {
+            if practiceView?.id == id { practiceView = nil }
+            if let view = response["session"], UUID(uuidString: view.text("id")) == id,
+               view.value("version").int == response.value("version").int, response.value("version").int > 0 {
+                practiceView = (id, view, .now.advanced(by: .seconds(6)))
+            }
+        }
         let sessionOnly = operationPath.hasPrefix("/api/v1/tutor/sessions/") || operationPath.hasSuffix("/tutor/sessions")
+            || operationPath.contains("/practice/sessions")
             || path.hasPrefix("/api/v1/recall/sessions/") && ["/answer", "/answer/edit", "/assess", "/explain", "/unknown", "/finish"].contains { path.hasSuffix($0) }
         if !sessionOnly, !path.hasPrefix("/api/v1/ai/"), path != "/api/v1/preferences" {
             let components = path.split(separator: "/")
@@ -713,8 +768,44 @@ import Observation
         }
         return response
     }
+    // A lost response can hide a completed lesson. Check the original
+    // operation once, without resending the turn
+    // or treating an unrelated change on another device as confirmation.
+    func confirmsTutorFinish(sessionID: UUID, version: Int, fields: [String: CloudJSON]) async -> Bool {
+        let run = generation
+        let path = "/api/v1/tutor/sessions/" + sessionID.uuidString.lowercased() + "/turns"
+        guard fields["action"] == .string("finish"), fields["expectedVersion"] == .number(version),
+              let fingerprint = try? mutationKey(path, method: "POST", fields: fields),
+              let id = operationIDs[fingerprint], isForeground, ready,
+              let status = try? await client.json("/api/v1/operations/" + id.uuidString.lowercased(), timeout: 4),
+              !Task.isCancelled, generation == run, operationIDs[fingerprint] == id,
+              status.text("status") == "completed", let receipt = status["response"],
+              UUID(uuidString: receipt.text("sessionID")) == sessionID,
+              receipt["version"] == .number(version + 1) else { return false }
+        finishOperation(fingerprint)
+        return true
+    }
+
+    func saveTutorVoice(_ options: TutorVoiceOptions) async throws {
+        var values = preferences.value("values").object
+        values["tutorVoice"] = options.json
+        try await savePreferences(values, expectedVersion: preferences.value("version"))
+    }
+
+    func savePreferences(_ values: [String: CloudJSON], expectedVersion version: CloudJSON) async throws {
+        let receipt = try await mutate("/api/v1/preferences", method: "PUT",
+                                       fields: ["expectedVersion": version, "values": .object(values)])
+        guard receipt.value("version").int == version.int + 1 else { throw KnowledgeAccountError.invalidResponse }
+        if preferences.value("version").int <= version.int {
+            preferences = .object(["version": receipt.value("version"), "values": .object(values)])
+        }
+    }
+
     func createSubject(_ name: String) async throws {
         let result = try await mutate("/api/v1/subjects", fields: ["name": .string(name)])
+        // A read started before creation cannot confirm the new selection.
+        refreshGeneration = UUID()
+        bootstrapRead = nil
         activeSubjectID = UUID(uuidString: result.value("subject").text("id"))
         clearSubject()
     }
@@ -740,18 +831,40 @@ import Observation
             } catch let failure as CloudFailure where failure.code == "VERSION_CONFLICT" && attempt == 0 { continue }
         }
     }
-    func loadModels(selection: CloudSelection) async throws { models = try await client.json("/api/v1/ai/models", method: "POST", body: selection.json).value("items").array }
-    func downloadSource(_ sourceID: String) async throws -> URL {
+    func loadModels(selection: CloudSelection) async throws {
+        let request = UUID()
+        modelRequest = request
+        models = []
+        let items = try await client.json("/api/v1/ai/models", method: "POST", body: selection.json).value("items").array
+        guard modelRequest == request, !Task.isCancelled else { throw CancellationError() }
+        models = items
+    }
+    func downloadSource(_ sourceID: String, page: Int?) async throws -> URL {
         let run = generation
         guard UUID(uuidString: sourceID) != nil else { throw KnowledgeAccountError.invalidResponse }
         let source = try await client.json("/api/v1/sources/" + sourceID)
-        let bytes = try await client.data("/api/v1/sources/" + sourceID + "/download")
-        let ext = source.text("kind") == "pdf" ? "pdf" : source.text("kind") == "markdown" ? "md" : "txt"
+        let photos = source.value("photos").array
+        let path = "/api/v1/sources/" + sourceID + "/download"
+        let ext: String
+        if let page {
+            guard photos.indices.contains(page - 1) else { throw KnowledgeAccountError.invalidResponse }
+            ext = switch photos[page - 1].text("mediaType") {
+            case "image/png": "png"
+            case "image/jpeg": "jpg"
+            case "image/heic": "heic"
+            default: throw KnowledgeAccountError.invalidResponse
+            }
+        } else {
+            ext = source.text("kind") == "pdf" ? "pdf" : source.text("kind") == "markdown" ? "md" : "txt"
+        }
+        let bytes = try await client.data(path + (page.map { "?page=\($0)" } ?? ""))
+        try Task.checkCancellation()
+        guard generation == run else { throw CancellationError() }
         let file = try await CloudSourceReader.write(bytes, to: folder.appendingPathComponent(sourceID + "-" + UUID().uuidString + "." + ext))
         guard generation == run else { try? FileManager.default.removeItem(at: file); throw CancellationError() }
         return file
     }
-    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool) async throws -> UUID {
+    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {
         let run = generation
         guard let subject = activeSubject else { throw CloudFailure(code: "SUBJECT_UNAVAILABLE", message: "Choose a subject before importing.") }
         guard !data.isEmpty, data.count <= 25 * 1024 * 1024 else { throw CloudFailure(code: "SOURCE_TOO_LARGE", message: "Choose a nonempty file of at most 25 MiB.") }
@@ -759,6 +872,12 @@ import Observation
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
                                           "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
+        if !photos.isEmpty {
+            guard supportsPhotoImport else {
+                throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import photos.")
+            }
+            fields["photos"] = .array(photos)
+        }
         var identity = fields
         identity["digest"] = .string(await CloudSourceReader.digest(data))
         try Task.checkCancellation()
@@ -766,6 +885,10 @@ import Observation
         let fingerprint = try mutationKey(path, method: "POST", fields: identity)
         let operationID = try operationID(for: fingerprint)
         fields["operationID"] = .string(operationID.uuidString.lowercased())
+        guard try JSONEncoder().encode(fields).base64EncodedData().count <= 6144 else {
+            finishOperation(fingerprint)
+            throw CloudFailure(code: "PHOTO_NAMES_TOO_LONG", message: "Shorten the file names or select fewer files.")
+        }
         // Keep the command ID across lost responses and app restarts. A retry must
         // recover the same source, draft and job even if preparation already finished.
         let receipt: CloudJSON
@@ -785,6 +908,29 @@ import Observation
         guard activeSubjectID == subject.id else { throw CancellationError() }
         return id
     }
+    func hideStudySuggestion(_ key: String) {
+        laterToday = laterToday.filter { Calendar.current.isDateInToday($0.value) }
+        laterToday[key] = Date()
+        UserDefaults.standard.set(laterToday, forKey: laterKey)
+    }
+
+    func practiceRecoveryURL(_ sessionID: UUID) -> URL {
+        operationFile.deletingLastPathComponent().appendingPathComponent("practice-\(sessionID.uuidString).json")
+    }
+
+    // A one-use handoff between a command and its destination. A later
+    // visit, another account or an older server always uses a fresh GET.
+    func takePracticeView(_ id: UUID) -> CloudJSON? {
+        guard let pending = practiceView, pending.id == id else { return nil }
+        practiceView = nil
+        guard ready, pending.expires > .now else { return nil }
+        return pending.view
+    }
+
+    func studyChanged() {
+        studyActivityEpoch &+= 1
+    }
+
     func selection(for role: String) -> CloudSelection {
         if let data = try? JSONEncoder().encode(preferences.value("values").value(role + "Selection")), let configured = try? JSONDecoder().decode(CloudSelection.self, from: data) { return configured }
         var value = CloudSelection()
@@ -801,6 +947,10 @@ import Observation
     }
     private func finishOperation(_ fingerprint: String) {
         operationIDs[fingerprint] = nil
-        try? JSONEncoder().encode(operationIDs).write(to: operationFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        do {
+            try JSONEncoder().encode(operationIDs).write(to: operationFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            message = "Knowledge couldn’t clear its local retry record. Check available storage before repeating this request."
+        }
     }
 }

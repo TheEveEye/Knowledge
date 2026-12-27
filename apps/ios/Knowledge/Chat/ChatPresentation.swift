@@ -10,6 +10,7 @@ nonisolated struct ChatMessage: Identifiable {
     var requestText: String? = nil
     var isComplete = false
     var usageLimitReached = false
+    var contextLimitReached = false
 }
 
 nonisolated struct ChatPresentation {

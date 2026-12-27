@@ -6,7 +6,7 @@ struct ChatOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Binding var isExpanded: Bool
-    var searchText: Binding<String>? = nil
+    let searchText: Binding<String>?
     @State private var message = ""
     @FocusState private var isFocused: Bool
 
@@ -57,7 +57,7 @@ struct ChatOverlay: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if isExpanded {
-                ChatToolbar(isExpanded: $isExpanded).transition(.opacity)
+                ChatToolbar(close: closeChat).transition(.opacity)
             }
         }
         .accessibilityAction(.escape) { closeChat() }
@@ -77,9 +77,9 @@ struct ChatOverlay: View {
             mode: isExpanded ? .message : (searchText == nil ? .collapsed : .search)
         ) {
             ChatComposerButton(
-                title: session.voiceConnecting ? "Cancel voice connection" : actionLabel,
+                title: actionLabel,
                 symbol: actionSymbol,
-                busy: session.voiceConnecting,
+                busy: isExpanded && !hasMessage && session.voiceConnecting,
                 prominent: isExpanded && hasMessage && !session.isResponding,
                 action: performAction
             )
@@ -103,6 +103,7 @@ struct ChatOverlay: View {
         guard isExpanded else { return session.presentation.title }
         if session.isResponding { return "Stop response" }
         if hasMessage { return "Send message" }
+        if session.voiceConnecting { return "Cancel voice connection" }
         return session.supportsVoice ? (session.voiceActive ? "End voice conversation" : "Start voice conversation") : "Close chat"
     }
 
@@ -189,6 +190,7 @@ private struct ChatConversation: View {
     let onBackgroundTap: () -> Void
     let onMessageTap: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirmNewChat = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -211,6 +213,11 @@ private struct ChatConversation: View {
             .onChange(of: session.messages.last?.text) {
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
                     proxy.scrollTo("reply", anchor: .bottom)
+                }
+            }
+            .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNewChat, titleVisibility: .visible) {
+                Button("Start a new chat", role: .destructive) {
+                    if session.canStartNewChat { session.close() }
                 }
             }
         }
@@ -240,7 +247,7 @@ private struct ChatConversation: View {
             }
             if session.isResponding {
                 HStack {
-                    ChatTypingIndicator(label: session.activity)
+                    ChatTypingIndicator()
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
                         .glassEffect(.regular, in: Capsule())
@@ -264,7 +271,11 @@ private struct ChatConversation: View {
                 .contentTransition(reduceMotion ? .identity : .interpolate)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: message.text)
                 .textSelection(.enabled)
-            if let id = message.retryID {
+            if message.contextLimitReached {
+                Button("Start a new chat", systemImage: "square.and.pencil") { confirmNewChat = true }
+                    .buttonStyle(.borderless)
+                    .disabled(!session.canStartNewChat)
+            } else if let id = message.retryID {
                 Button("Try again", systemImage: "arrow.clockwise") { session.retry(id) }
                     .buttonStyle(.borderless)
                     .frame(minHeight: 44)
@@ -298,7 +309,6 @@ private struct ChatConversation: View {
 }
 
 private struct ChatTypingIndicator: View {
-    let label: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -313,8 +323,7 @@ private struct ChatTypingIndicator: View {
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+        .accessibilityHidden(true)
     }
 
     private func dots(activeIndex: Int?) -> some View {
@@ -331,8 +340,7 @@ private struct ChatTypingIndicator: View {
 
 /// Compact chat chrome shared by subject and import conversations.
 private struct ChatToolbar: View {
-    @Binding var isExpanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let close: () -> Void
 
     var body: some View {
         HStack {
@@ -342,11 +350,7 @@ private struct ChatToolbar: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
-            Button {
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) {
-                    isExpanded = false
-                }
-            } label: {
+            Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
                     .frame(width: 44, height: 44)

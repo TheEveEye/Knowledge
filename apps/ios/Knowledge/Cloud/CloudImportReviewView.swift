@@ -5,6 +5,7 @@ struct CloudImportReviewView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var editor: CloudImportEditor?
+    @State private var finishedLoading = false
     @State private var error: String?
     @State private var saving = false
     @State private var pendingSaveJobID: String?
@@ -47,7 +48,7 @@ struct CloudImportReviewView: View {
         }
     }
     private var canShowChat: Bool {
-        draft.text("status") != "saved" && !committing && !hasPendingSave && !rechecking && !acknowledging
+        draft != .null && draft.text("status") != "saved" && !committing && !hasPendingSave && !rechecking && !acknowledging
     }
     var body: some View {
         Group {
@@ -63,22 +64,28 @@ struct CloudImportReviewView: View {
                             }
                         }
                     }
-                    CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
-                                              canRecheck: !hasPendingSave && !editor.requiresReview, evidence: $evidence)
+                    CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking, evidence: $evidence)
                         .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
                     if let message = editor.error ?? error {
                         Section {
                             InlineErrorMessage(message: message)
-                            if editor.requiresReview {
+                            if editor.requiresReview, let reviewVersion, reviewVersion > editor.version {
                                 DisclosureGroup("Current saved draft") {
                                     ForEach(draft.value("draft").value("entries").array.filter { ["concept", "fact", "connection", "topic"].contains($0.value("record").text("kind")) }, id: \.cloudID) { entry in
                                         let fields = entry.value("record").value("fields")
                                         Text(!fields.text("name").isEmpty ? fields.text("name") : !fields.text("statement").isEmpty ? fields.text("statement") : fields.text("explanation"))
                                     }
                                 }
-                                Button("Reload saved draft") { do { try editor.reloadSaved() } catch { self.error = error.localizedDescription } }
-                            } else {
-                                Button { Task { do { try await editor.flush() } catch is CancellationError { } catch { self.error = error.localizedDescription } } } label: {
+                                Button("Reload saved draft") {
+                                    do { try editor.reloadSaved(); error = nil }
+                                    catch { editor.error = error.localizedDescription }
+                                }
+                            } else if editor.requiresReview {
+                                CloudActionButton("Refresh saved draft", key: "refresh-draft-" + importID) {
+                                    try await library.loadDraft(importID)
+                                }
+                            } else if editor.dirty {
+                                Button { Task { do { try await editor.flush(); error = nil } catch is CancellationError { } catch { self.error = error.localizedDescription } } } label: {
                                     ActionProgressLabel(title: "Retry saving changes", isBusy: editor.saving && !acknowledging)
                                 }.disabled(editor.saving || committing || hasPendingSave || rechecking)
                             }
@@ -92,6 +99,8 @@ struct CloudImportReviewView: View {
                     .toolbar { ToolbarItem(placement: .primaryAction) { CloudImportJobControls(job: job) } }
             } else if let error {
                 ContentUnavailableView("Draft unavailable", systemImage: "doc.questionmark", description: Text(error))
+            } else if finishedLoading && draft == .null {
+                ContentUnavailableView("Draft unavailable", systemImage: "doc.questionmark")
             } else { ProgressView("Loading your draft…") }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,6 +134,8 @@ struct CloudImportReviewView: View {
             }
         }
         .task(id: importID) {
+            finishedLoading = false
+            defer { if !Task.isCancelled { finishedLoading = true } }
             library.beginImportReview(importID)
             loadEditor()
             let justUploaded = draft == .null && job == nil && !library.allDrafts.contains { $0.text("id") == importID }

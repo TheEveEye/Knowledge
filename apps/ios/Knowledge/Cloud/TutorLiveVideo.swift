@@ -49,10 +49,11 @@ import Foundation
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, !Task.isCancelled else { return }
                 if lastSent.duration(to: .now) >= .milliseconds(900) { publish() }
-                ticks += 1
                 guard peer.connectionState == .connected else { continue }
+                // Allow the tenth connected sample to return before timing out.
+                if ticks >= 10 && !confirmed { failed(); return }
+                ticks += 1
                 if current != nil && (!confirmed || ticks.isMultiple(of: 10)) { checkOutboundVideo() }
-                if ticks >= 10 && (!confirmed || current == nil) { failed(); return }
             }
         }
         // The negotiated sender is reused across boards and camera/photo

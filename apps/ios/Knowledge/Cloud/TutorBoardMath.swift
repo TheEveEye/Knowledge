@@ -1,4 +1,5 @@
 import CoreText
+import Foundation
 import SwiftUI
 
 // An immutable set of rendered expressions belongs to the actual paper,
@@ -58,7 +59,12 @@ enum FormulaSpeech {
             ("\\neq ", " is not equal to "), ("\\ne ", " is not equal to "),
             ("\\times", " times "), ("\\cdot", " times "), ("\\to ", " approaches "),
             ("\\rightarrow", " yields "), ("\\pm", " plus or minus "), ("\\infty", " infinity ")] {
-            text = text.replacing(marker, with: replacement)
+            if marker.last?.isLetter == true {
+                let command = NSRegularExpression.escapedPattern(for: marker) + "(?![A-Za-z])"
+                text = text.replacingOccurrences(of: command, with: replacement, options: .regularExpression)
+            } else {
+                text = text.replacing(marker, with: replacement)
+            }
         }
         if text.hasPrefix("$") && text.hasSuffix("$") { text = text.trimmingCharacters(in: CharacterSet(charactersIn: "$")) }
         for (pattern, replacement) in [(#"\\(?:mathrm|text|ce)\{([^{}]+)\}"#, "$1"),
@@ -133,8 +139,8 @@ struct TutorBoardText: View {
 extension TutorBoard {
     @MainActor func formulaFields(work: TutorBoardWork, showInstructions: Bool) -> [String] {
         if let reaction {
-            return reaction.formulas.map { reaction.formulaTeX($0) } +
-                (showInstructions && TutorBoardText.math(instructions) ? [instructions] : [])
+            let headings = showInstructions ? [title, instructions] : [title]
+            return reaction.formulas.map { reaction.formulaTeX($0) } + headings.filter(TutorBoardText.math)
         }
         var fields = [title]
         if showInstructions { fields.append(instructions) }
@@ -150,7 +156,6 @@ extension TutorBoard {
         }
         fields.append(contentsOf: columns)
         fields.append(contentsOf: work.cells.joined())
-        if let drawing { fields.append(contentsOf: drawing.series.map(\.label)) }
         return fields.filter(TutorBoardText.math)
     }
 }

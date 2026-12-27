@@ -33,16 +33,15 @@ struct TutorBoardTable: View {
     let send: (TutorBoardAction) -> Void
     @ScaledMetric(relativeTo: .callout) private var columnWidth: CGFloat = 66
     @ScaledMetric(relativeTo: .caption) private var rowWidth: CGFloat = 24
-    private var columns: [String] { board.columns }
 
     var body: some View {
-        let width = rowWidth + CGFloat(columns.count) * (columnWidth + 8)
+        let width = rowWidth + CGFloat(board.columns.count) * (columnWidth + 8)
         ViewThatFits(in: .horizontal) {
             Grid(horizontalSpacing: 8) {
                 GridRow {
                     Color.clear.frame(width: rowWidth, height: 1).accessibilityHidden(true)
-                    ForEach(columns.indices, id: \.self) { index in
-                        TutorBoardText(columns[index])
+                    ForEach(board.columns.indices, id: \.self) { index in
+                        TutorBoardText(board.columns[index])
                             .font(.headline)
                             .frame(minWidth: columnWidth, maxWidth: .infinity)
                             .accessibilityAddTraits(.isHeader)
@@ -60,7 +59,7 @@ struct TutorBoardTable: View {
                         }
                         .frame(width: rowWidth)
                         .accessibilityHidden(true)
-                        ForEach(columns.indices, id: \.self) { column in
+                        ForEach(board.columns.indices, id: \.self) { column in
                             cell(row, column, stacked: false)
                         }
                     }
@@ -79,7 +78,7 @@ struct TutorBoardTable: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
-                    ForEach(columns.indices, id: \.self) { column in
+                    ForEach(board.columns.indices, id: \.self) { column in
                         cell(row, column, stacked: true)
                     }
                 }
@@ -94,7 +93,7 @@ struct TutorBoardTable: View {
         let previous = original.isEmpty ? "blank" : original
         let current = value.isEmpty ? "Blank" : value
         let contents = VStack(alignment: stacked ? .leading : .center) {
-            if stacked { TutorBoardText(columns[column]).font(.subheadline).foregroundStyle(Color.secondary) }
+            if stacked { TutorBoardText(board.columns[column]).font(.subheadline).foregroundStyle(Color.secondary) }
             if value.isEmpty {
                 if editable { Image(systemName: "pencil") }
                 else { Text("—").foregroundStyle(Color.secondary) }
@@ -117,7 +116,7 @@ struct TutorBoardTable: View {
                 contents.accessibilityElement(children: .ignore)
             }
         }
-        .accessibilityLabel("\(cue)Row \(row + 1), \(FormulaSpeech.readable(columns[column]))")
+        .accessibilityLabel("\(cue)Row \(row + 1), \(FormulaSpeech.readable(board.columns[column]))")
         .accessibilityValue(FormulaSpeech.readable(value == original ? current : "\(current). Originally \(previous)"))
     }
 }

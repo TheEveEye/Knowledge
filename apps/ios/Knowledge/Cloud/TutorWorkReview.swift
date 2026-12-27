@@ -31,16 +31,7 @@ struct TutorExampleView: View {
                                 showInstructions: example.instructionActive && !example.prompt.hasSuffix(example.board.instructions),
                                 response: example.response, earlierQuote: example.earlierQuote, spoken: example.spoken)
             } else if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t open this example", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button { retry += 1 } label: {
-                        ActionProgressLabel(title: "Retry", isBusy: loading, busyTitle: "Opening…")
-                    }
-                    .disabled(loading)
-                }
+                tutorOpeningFailure("Couldn’t open this example", error: error, loading: loading) { retry += 1 }
             } else { ProgressView("Opening work…") }
         }
         .navigationTitle("Your work")
@@ -73,15 +64,29 @@ struct TutorWorkReview: View {
     var response = ""
     var earlierQuote: String?
     var spoken = false
+    var reviewGraphInstructions = false
     @State private var practicing = false
+
+    // Keep instructions in place on inked work so the drawing stays aligned.
+    private var separateInstructions: Bool {
+        reviewGraphInstructions && board.kind == "graph" && original.strokes.isEmpty &&
+        showInstructions && !board.instructions.isEmpty && board.instructions != board.title
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading) {
                 if !prompt.isEmpty { Text(prompt).font(.headline) }
+                if separateInstructions {
+                    DisclosureGroup("Original instructions") {
+                        TutorBoardText(board.instructions)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 if board.kind != "prompt" || !original.strokes.isEmpty {
                     TutorBoardView(board: board, work: .constant(original), editable: false, sharing: false,
-                                   onFrame: { _ in }, showInstructions: showInstructions, allowsComparison: true)
+                                   onFrame: { _ in }, showInstructions: showInstructions && !separateInstructions,
+                                   allowsComparison: true)
                 }
                 if let earlierQuote {
                     Text("Earlier in your answer").font(.headline).padding(.top)
@@ -98,7 +103,7 @@ struct TutorWorkReview: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Practice", systemImage: "pencil") { practicing = true }
+                Button("Try a copy", systemImage: "pencil") { practicing = true }
                     .labelStyle(.titleOnly)
                     .accessibilityHint("Opens a temporary copy. Your saved work stays unchanged.")
             }
@@ -139,7 +144,7 @@ private struct TutorPracticeCopy: View {
             }
             .padding()
         }
-        .navigationTitle("Practice")
+        .navigationTitle("Try a copy")
         .navigationSubtitle("Unsaved copy")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -235,7 +240,11 @@ struct TutorGapExamples: View {
         NavigationLink {
             List(examples) { example in
                 NavigationLink {
-                    TutorExampleView(sessionID: example.sessionID, version: example.version)
+                    if example.origin == "practice" {
+                        PracticeSessionScreen(sessionID: example.sessionID)
+                    } else {
+                        TutorExampleView(sessionID: example.sessionID, version: example.version)
+                    }
                 } label: {
                     Text(example.reason)
                 }
