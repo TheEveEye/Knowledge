@@ -72,39 +72,79 @@ export const sketchInstructions = [
   "For physical or spatial relationships choose sketch, never a sequence of labels or text art. Draw the actual arrangement, not a solution. Description is concise alternative text. No taps, pointer, gestures or editing commands.",
   "Page 600×400, origin top left, y down. xy = [x1,y1,x2,y2] for line, bar, arrow (tail to head), dashed guide, measure (two ticks), circle (center then rim). Angle xy=[vx,vy,x1,y1,x2,y2] draws the smaller arc between rays from the vertex, draw its sides separately. Point xy=[x,y]. Text xy=[].",
   "Attach arrows to exact points. A dimension parallels its object with witness lines to both ends. Give every label a centered at=[x,y] clear of other marks, allowing 24-high text, about 14 units per letter. Otherwise label is empty and at=[]. Keep short labels upright, all marks within the page.",
+  "Do not choose a side or orientation that determines a requested sign or direction. For a known line through a pivot with no application point, show only the dashed line, pivot and a centered direction arrow if its direction is given.",
   "Use reference figures only if they match this specific question. Page regions in thousandths locate the source, not points to draw. Preserve the current spoken values over any source example. Omit uncertain content, hints and answers.",
 ].join("\n");
 
-type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; left: boolean };
+function diagram(id: string, title: string, marks: Mark[], items: TutorBoard["items"]): TutorBoard {
+  const sketch = { marks };
+  checkSketch(sketch);
+  return { id, kind: "diagram", title, instructions: items.map(i => i.detail).join(" "),
+    items, sketch, points: [], edges: [], rows: [], columns: [], axes: null, plot: null, showSlopes: false };
+}
+
+type Direction = "down" | "up" | "left" | "right";
+
+// When only the line is given, a force attached to a chosen point would
+// invent a position vector. Center a direction glyph across the pivot and
+// mark no other point, body, dimension or angle.
+function throughPivot(id: string, direction: Direction, weight: boolean, force?: string) {
+  const vertical = direction === "up" || direction === "down";
+  const sign = direction === "left" || direction === "up" ? -1 : 1;
+  const along = (d: number): Point => vertical ? { x: 300, y: 200 + sign * d } : { x: 300 + sign * d, y: 200 };
+  const pivot = along(0), extent = vertical ? 160 : 235;
+  const name = weight ? "Weight" : "Force";
+  return diagram(id, "Line of action", [
+    mark("dashed", along(-extent), along(extent), "Line of action",
+      vertical ? { x: 181, y: 200 - sign * 118 } : { x: 300 - sign * 145, y: 152 }),
+    mark("arrow", along(-60), along(60), force ?? name + " direction",
+      vertical ? { x: 438, y: 200 + sign * 60 } : { x: 300 + sign * 145, y: 152 }),
+    mark("point", pivot, pivot, "Pivot", vertical ? { x: 238, y: 200 } : { x: 300, y: 246 }),
+  ], [
+    { label: "Pivot", detail: "The dashed line of action passes through the pivot." },
+    { label: name, detail: "The " + name.toLowerCase() + (force ? " of " + force : "") + " acts " +
+      (vertical ? "vertically " + direction : "horizontally to the " + direction) + "." },
+  ]);
+}
+
+type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; side: "left" | "right" | undefined };
 
 // Measure along the position vector, never along the entire bar or an
 // inferred moment arm. The force begins at the exact end of that vector.
 // A dashed parallel to the weight places the given angle at the pivot.
-function drawLever({ force, weight, distance, degrees, labelled, left }: Lever, id: string): TutorBoard {
+function drawLever({ force, weight, distance, degrees, labelled, side }: Lever, id: string): TutorBoard {
   const rad = degrees * Math.PI / 180;
   const dx = Math.sin(rad), dy = Math.cos(rad);
   const reach = 194 + 115 * (1 - Math.abs(dy));
   const x = (520 - reach * dx) / 2, y = (310 - reach * dy) / 2;
-  const p = (x: number, y: number): Point => ({ x: Math.round((left ? 600 - x : x) * 100) / 100, y: Math.round(y * 100) / 100 });
+  const p = (x: number, y: number): Point => ({ x: Math.round((side === "left" ? 600 - x : x) * 100) / 100, y: Math.round(y * 100) / 100 });
   const along = (r: number, offset = 0) => p(x + r * dx + offset * dy, y + r * dy - offset * dx);
   const pivot = along(0), load = along(reach);
   const fx = x + reach * dx, fy = y + reach * dy;
   // Labels stay upright even on a steep bar. Project their half-width
   // and half-height onto its normal so they clear the dimension ticks.
   const gap = 16 + 7.5 * distance.length * Math.abs(dy) + 15 * dx;
+  const labelAt = (fraction: number) => along(reach * fraction, 54 + gap);
+  // Leave the intersection of the force line and the horizontal through
+  // the pivot clear. A later perpendicular must not move existing ink.
+  const positions = [0.5, 0.58, 0.66, 0.74, 0.82, 0.86, 0.42, 0.34, 0.26, 0.18, 0.96]
+    .map(labelAt).filter(at => fits(at, 22) &&
+      (Math.abs(at.x - load.x) >= 20 + 7 * distance.length || Math.abs(at.y - pivot.y) >= 34));
+  const measureLabel = positions.find(at => Math.abs(at.x - load.x) >= 10 + 6 * distance.length &&
+    Math.abs(at.y - pivot.y) >= 22) ?? positions[0] ?? labelAt(0.5);
   const marks = [
     mark("bar", pivot, load),
     mark("point", pivot, pivot, "Pivot", p(x - 60, y + 23)),
     mark("dashed", along(0, 9), along(0, 54)),
     mark("dashed", along(reach, 9), along(reach, 54)),
-    mark("measure", along(0, 54), along(reach, 54), distance, along(reach / 2, 54 + gap)),
+    mark("measure", along(0, 54), along(reach, 54), distance, measureLabel),
     mark("arrow", load, p(fx, fy + 104), force, p(fx + 30 + 7 * force.length, fy + 52)),
     mark("point", load),
   ];
   const items = [
-    { label: "Pivot", detail: degrees === 0 || degrees === 180 ?
-      "The marked point is directly " + (degrees ? "above" : "below") + " the pivot." :
-      "From the pivot, the segment runs " + (left ? "left" : "right") + (degrees === 90 ? " horizontally." : degrees < 90 ? " and down." : " and up.") },
+    { label: "Pivot", detail: degrees === 0 || degrees === 180 ? "The pivot and marked point are vertically aligned." :
+      "From the pivot, the segment runs " + (degrees === 90 ? "horizontally" : degrees < 90 ? "down" : "up") +
+      (side ? " to the " + side : "") + "." },
     { label: weight ? "Weight" : "Force", detail: force + " vertically down from the marked point." },
     { label: "Distance", detail: distance + " from the pivot to the marked point." },
   ];
@@ -115,12 +155,11 @@ function drawLever({ force, weight, distance, degrees, labelled, left }: Lever, 
     marks.push(mark("dashed", pivot, reference));
     if (degrees < 30) marks.push(mark("line", p(x - 25, y + 99), p(x + 80 * Math.sin(rad / 2), y + 80 * Math.cos(rad / 2))));
     marks.push(mark("angle", pivot, load, degrees + "°", at, reference));
-    items.push({ label: "Angle", detail: degrees + "° between the position vector and the downward force." });
+  } else if (labelled) {
+    marks.push(mark("text", degrees ? p(x + 65, y - 97) : p(x - 65, y + 97), undefined, degrees + "°"));
   }
-  const sketch = { marks };
-  checkSketch(sketch);
-  return { id, kind: "diagram", title: weight ? "Pivot and weight" : "Pivot and force", instructions: items.map(i => i.detail).join(" "),
-    items, sketch, points: [], edges: [], rows: [], columns: [], axes: null, plot: null, showSlopes: false };
+  if (labelled) items.push({ label: "Angle", detail: degrees + "° between the position vector and the downward force." });
+  return diagram(id, weight ? "Pivot and weight" : "Pivot and force", marks, items);
 }
 
 const numerals = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
@@ -143,47 +182,110 @@ function angleToWeight(task: string) {
     /\bangle between (?:radius and gravity|gravity and radius) (?:is |of |measures |=[ ]?)?\d/u.test(terms);
 }
 
-// Only one fully specified case is eligible. A claimed torque (N·m) is
-// not the force or the distance. Never infer a centre of mass, let a
-// radius stand in for perpendicular distance, or silently pick an angle.
-export function leverSketch(text: string, id: string = randomUUID()): TutorBoard | undefined {
-  if (text.length > 2000 || /[¹²³⁰⁴-⁹]/u.test(text)) return;
-  const task = spokenNumbers(text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
-    .split(/\b(?:now (?:take|use|consider)|change one (?:thing|fact)|new case|this time)\b/gu).at(-1)!
-    .replace(/(?<=[a-z\d])[‐‑-](?=[a-z])/gu, " ").replace(/(?<=\d) °/gu, "°"))
+const freshCase = /\b(?:now (?:take|use|consider)|change one (?:thing|fact)|new case|this time)\b/u;
+function caseText(text: string) {
+  // A claimed torque (N·m) is neither the force nor the distance.
+  return spokenNumbers(text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
+    .split(freshCase).at(-1)!.trim()
+    .replace(/(?<=[a-z\d])[‐‑-](?=[a-z])/gu, " ").replace(/(?<=\d) °/gu, "°")
+    .replace(/\bright through\b/gu, "through"))
     .replace(/(?<=[\d ])(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:(?:centi|milli)?met(?:er|re)s?|[cm]?m)\b/gu, "torque");
-  const weight = /\b(?:weight|weighs?|gravity)\b/u.test(task);
-  if (!(weight || /\bdownwards?\b/u.test(task)) ||
-      !/\b(?:pivot|fulcrum|hinge)\b/u.test(task) ||
-      /\b(?:upwards?|moments? arm|lever arm|perpendicular distance|springs?|tension|friction|counterweight|clockwise|anticlockwise|counterclockwise|midpoint|cent(?:er|re) of mass|not|instead of)\b/u.test(task) ||
-      /\b(?:minus|negative|hundred|thousand|half|quarter)\b|\d\s*(?:[,+/⁄×*^x÷]|point|to|and|\s)\s*\d|[−-]\s*\d/u.test(task) ||
-      /\d\s*(?:[km]n|kg|kilograms?|lb|pounds?|grams?)\b/u.test(task)) return;
-  const measures = [...task.matchAll(/(?<![\p{L}\d.,+-])(\d+(?:\.\d+)?)\s*(newtons?|n|(?:centi|milli)?met(?:er|re)s?|[cm]?m|degrees?|°)(?![\p{L}\d/])/gu)];
+}
+
+function competingCases(text: string) {
+  return /\b(?:what if|were|instead|rather than|suppose now|another|additional|(?:other|opposite) (?:side|end)|both|each|either|neither|second|extra|different|compare|before and after)\b/u.test(text) ||
+    /\b(?:chang(?:e[sd]?|ing)|mov(?:e[sd]?|ing)|shift(?:s|ed|ing)?|revers(?:e[sd]?|ing)|tilt(?:s|ed|ing)?|doubl(?:e[sd]?|ing)|halv(?:e[sd]?|ing)|swap|replace|switch|add(?:s|ed|ing)?|remove[sd]?)\b/u.test(text) ||
+    /\b(?:weights|forces|loads|masses|2 pivots|couple|counterweight|springs?|tension|friction|net torque|plus)\b/u.test(text) ||
+    /\b(?:pull(?:s|ed|ing)|push(?:es|ed|ing)|a pair of|own weight|weight of the (?:bar|rod|beam)|as well|also (?:has|acts|exerts|carries|hangs|weighs)|(?:other|opposing|further) (?:load|force|weight|mass))\b/u.test(text) ||
+    (text.match(/\b(?:(?:a|an|1) (?:\d+(?:\.\d+)?\s*(?:n|newtons?) )?|\d+(?:\.\d+)?\s*(?:n|newtons?) )(?:[a-z]+ )?(?:weight|force|load|mass)\b/gu)?.length ?? 0) > 1;
+}
+
+// Require the stated line itself to go through the pivot. A bar passing
+// through the pivot, or a question about whether the force does, is not
+// evidence for this geometry.
+function onPivot(givens: string) {
+  const line = givens.replace(/\b(?:a|an|the|this|its|now|directly|exactly|straight|horizontally|vertically|(?:down|up|left|right)(?:wards?)?)\b|\d+(?:\.\d+)?\s*(?:n|newtons?)\b/gu, "")
+    .replace(/\s+/gu, " ");
+  return /\b(?:line of action(?: of (?:force|weight|gravity))?|along line|weight|force|gravity) (?:(?:that|which) )?(?:(?:acts?|passes|runs|goes|points|is directed|passing|running) )?through (?:pivot|hinge|fulcrum)\b/u.test(line);
+}
+
+function actionDirection(givens: string, weight: boolean) {
+  if (/\b(?:diagonal(?:ly)?|oblique|inclined|sloping|slanted|angled)\b/u.test(givens)) return;
+  const words = givens.replace(/\d+(?:\.\d+)?\s*(?:n|newtons?) /gu, "");
+  const explicit = /\b(?:force|weight|gravity|line of action) (?:(?:acts|points|is|directed|vertically|horizontally|straight|directly|to the) ){0,4}(up|down|left|right)(?:wards?)?\b/u.exec(words)?.[1] ??
+    /\b(up|down|left|right)wards? force\b/u.exec(words)?.[1];
+  const direction = weight ? "down" : explicit;
+  if (direction !== "up" && direction !== "down" && direction !== "left" && direction !== "right") return;
+  for (const m of words.matchAll(/\b(up|down|left|right)(?:wards?)?\b/gu)) if (m[1] !== direction) return;
+  const vertical = direction === "down" || direction === "up";
+  const alignment = words.replace(/\b(?:horizontal|vertical) (?:bar|rod|beam|lever)\b/gu, "");
+  if (vertical ? /\bhorizontal(?:ly)?\b/u.test(alignment) : /\bvertical(?:ly)?\b/u.test(alignment)) return;
+  return direction;
+}
+
+const quantities = (text: string) => [...text.matchAll(/(?<![\p{L}\d.,+-])(\d+(?:\.\d+)?)\s*(newtons?|n|(?:centi|milli)?met(?:er|re)s?|[cm]?m|degrees?|°)(?![\p{L}\d/])/gu)];
+
+// The optional follow-up can veto a picture, never supply new givens.
+// In particular, a convenient mirror image for a magnitude exercise
+// becomes misleading when the learner is asked for a sign or direction.
+export function leverSketch(text: string, id: string = randomUUID(), question = ""): TutorBoard | undefined {
+  if (text.length > 2000 || question.length > 2000 || /[¹²³⁰⁴-⁹]/u.test(text)) return;
+  const task = caseText(text).replace(/^(?:can|could|would) you (?:please )?(?:draw|sketch|show) /u, "");
+  const followup = caseText(question);
+  if (followup !== task && freshCase.test(question.toLowerCase())) return;
+  const givens = task.split(/\b(?:what|which|how|where|who|why|does|would|could|should|will|is it|determine|find|calculate|explain|claims?|says?|guesses?|suggests?)\b|(?:^|[.?!;,] )(?:is|are|has|did|can|do) /u, 1)[0]!;
+  const ask = task.slice(givens.length) + " " + (task.includes(followup) ? "" : followup.replace(givens, ""));
+  if (/\b(?:if|suppose|now (?:vertical|horizontal|up|down)|upwards?|up or down|down or up)\b|[+−-]\s*\d/u.test(ask) ||
+      /\b(?:(?:which|what) (?:way|direction) (?:is|does)|direction of) (?:the |this )?(?:force|weight|gravity)\b/u.test(ask) ||
+      onPivot(ask)) return;
+  const context = givens + " " + ask;
+  if (competingCases(context)) return;
+  const weight = /\b(?:weight|weighs?|gravity)\b/u.test(givens);
+  if (!/\b(?:pivot|fulcrum|hinge)\b/u.test(givens) ||
+      /\b(?:not|never|unless|except|or|almost|nearly|may|might|possibly|probably|unknown|isn['’]t|doesn['’]t)\b/u.test(givens) ||
+      /\b(?:minus|hundred|thousand|half|quarter|negative \d)|\d\s*(?:[,+/⁄×*^x÷]|point|to|and|\s)\s*\d|[−-]\s*\d/u.test(task) ||
+      /\d\s*(?:[km]n|kg|kilograms?|lb|pounds?|grams?)\b/u.test(context)) return;
+  const measures = quantities(givens);
+  if (quantities(ask).some(m => !measures.some(n => m[1] === n[1] && m[2] === n[2]))) return;
   if (measures.some(m => m[1]!.length > 8)) return;
   const weights = measures.filter(m => m[2]!.startsWith("n"));
   const lengths = measures.filter(m => m[2]!.includes("m"));
   const angles = measures.filter(m => /^(?:°|degree)/u.test(m[2]!));
-  if (weights.length !== 1 || lengths.length !== 1 || angles.length > 1) return;
+  if (weights.length > 1 || lengths.length > 1 || angles.length > 1 || weights.some(m => !Number(m[1]))) return;
+  const through = onPivot(givens);
+  if (through && lengths.length && /\bnow\b/u.test(givens)) return;
+  if (through && !lengths.length && !angles.length) {
+    const direction = actionDirection(givens, weight);
+    if (!direction || !weight && !/\bforce\b/u.test(givens)) return;
+    return throughPivot(id, direction, weight, weights[0] && weights[0][1] + " N");
+  }
+  if (weights.length !== 1 || lengths.length !== 1 || !(weight || /\bdown(?:wards?)?\b/u.test(givens)) ||
+      /\b(?:up(?:wards?)?|diagonal(?:ly)?|oblique|sideways|down(?:wards?)? and (?:to the )?(?:left|right)|moments? arm|lever arm|perpendicular distance|midpoint|cent(?:er|re) of mass)\b/u.test(givens)) return;
   const force = weights[0]![1]!, distance = lengths[0]![1]!, unit = lengths[0]![2]!;
-  const relation = task.slice(lengths[0]!.index + lengths[0]![0].length).trimStart();
+  const relation = givens.slice(lengths[0]!.index + lengths[0]![0].length).trimStart();
   if (!(Number(force) > 0) || !(Number(distance) > 0) ||
       !/^(?:(?:away |out |right |left |horizontally )?from|above|below|(?:to )?the (?:left|right) of) (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(relation)) return;
   const horizontal = /^(?:horizontally|(?:to )?the (?:left|right) of)\b/u.test(relation) ||
-    /\b(?:horizontal (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |lies |runs |remains )?horizontal(?:ly)?)\b/u.test(task);
+    /\b(?:horizontal (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |lies |runs |remains )?horizontal(?:ly)?)\b/u.test(givens);
   const vertical = /^(?:above|below)\b/u.test(relation) ||
-    /\b(?:vertical (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |hangs? |stands? )?vertical(?:ly)?)\b/u.test(task);
-  const end = /\b(?:pivot(?:ed|s)?|hinged?|fulcrum) (?:is )?(?:at|on) (?:the |its )?(right|left|top|bottom|upper|lower)\b/u.exec(task)?.[1];
-  const up = end === "bottom" || end === "lower" || /\babove (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(task);
-  const down = end === "top" || end === "upper" || /\bbelow (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(task);
-  const left = end === "right" || /\b(?:left (?:of|from)|extends (?:to the )?left)\b/u.test(task);
-  const right = end === "left" || /\b(?:right (?:of|from)|extends (?:to the )?right)\b/u.test(task);
+    /\b(?:vertical (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |hangs? |stands? )?vertical(?:ly)?)\b/u.test(givens);
+  const end = /\b(?:pivot(?:ed|s)?|hinged?|fulcrum) (?:is )?(?:at|on) (?:the |its )?(right|left|top|bottom|upper|lower)\b/u.exec(givens)?.[1];
+  const up = end === "bottom" || end === "lower" || /\babove (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(givens);
+  const down = end === "top" || end === "upper" || /\bbelow (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(givens);
+  const left = end === "right" || /\b(?:left (?:of|from) (?:the |a |its )?(?:pivot|hinge|fulcrum)|extends (?:to the )?left)\b/u.test(givens);
+  const right = end === "left" || /\b(?:right (?:of|from) (?:the |a |its )?(?:pivot|hinge|fulcrum)|extends (?:to the )?right)\b/u.test(givens);
   const angle = angles[0];
   const degrees = angle ? Number(angle[1]) : horizontal ? 90 : vertical ? (up ? 180 : 0) : NaN;
   if (!(degrees >= 0 && degrees <= 180) || degrees % 180 !== 0 && (degrees < 0.01 || degrees > 179.99) ||
-      horizontal && degrees !== 90 || vertical && degrees % 180 !== 0 ||
+      horizontal && degrees !== 90 || (vertical || through) && degrees % 180 !== 0 ||
       up && degrees <= 90 || down && degrees >= 90 || left && right ||
-      !angle && /\b(?:angle|inclined|slanted)\b/u.test(task)) return;
-  if (angle && !angleToWeight(task)) return;
+      !angle && /\b(?:angle|inclined|slanted)\b/u.test(givens)) return;
+  if (angle && !angleToWeight(givens)) return;
+  const side = left ? "left" : right ? "right" : undefined;
+  if (side && degrees % 180 === 0 || !side && /\b(?:left|right)(?:wards?)?\b/u.test(givens)) return;
+  const ambiguous = degrees % 180 === 0 ? !angle && !up && !down : !side;
+  if (ambiguous && (/\b(?:sign|signed|positive|negative|(?:anti|counter ?)?clockwise|cw|ccw|sense|rotation|rotates?|spins?|turns?|(?:which|what) (?:way|side)|direction|into the page|out of the page|(?:towards?|away from) (?:you|us))\b/u.test(context) ||
+      /\b(?:left|right|above|below)\b/u.test(ask))) return;
   const metres = unit.startsWith("c") ? "cm" : unit === "mm" || unit.startsWith("milli") ? "mm" : "m";
-  return drawLever({ force: force + " N", weight, distance: distance + " " + metres, degrees, left, labelled: !!angle }, id);
+  return drawLever({ force: force + " N", weight, distance: distance + " " + metres, degrees, side, labelled: !!angle }, id);
 }
