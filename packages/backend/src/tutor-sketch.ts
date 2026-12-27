@@ -225,6 +225,12 @@ function actionDirection(givens: string, weight: boolean) {
 
 const quantities = (text: string) => [...text.matchAll(/(?<![\p{L}\d.,+-])(\d+(?:\.\d+)?)\s*(newtons?|n|(?:centi|milli)?met(?:er|re)s?|[cm]?m|degrees?|°)(?![\p{L}\d/])/gu)];
 
+function sameMeasure(a: RegExpMatchArray, b: RegExpMatchArray) {
+  const unit = (s: string) => s.startsWith("n") ? "N" : s.startsWith("c") ? "cm" :
+    s.startsWith("milli") || s === "mm" ? "mm" : s.startsWith("m") ? "m" : "°";
+  return Number(a[1]) === Number(b[1]) && unit(a[2]!) === unit(b[2]!);
+}
+
 // The optional follow-up can veto a picture, never supply new givens.
 // In particular, a convenient mirror image for a magnitude exercise
 // becomes misleading when the learner is asked for a sign or direction.
@@ -246,7 +252,7 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
       /\b(?:minus|hundred|thousand|half|quarter|negative \d)|\d\s*(?:[,+/⁄×*^x÷]|point|to|and|\s)\s*\d|[−-]\s*\d/u.test(task) ||
       /\d\s*(?:[km]n|kg|kilograms?|lb|pounds?|grams?)\b/u.test(context)) return;
   const measures = quantities(givens);
-  if (quantities(ask).some(m => !measures.some(n => m[1] === n[1] && m[2] === n[2]))) return;
+  if (quantities(ask).some(m => !measures.some(n => sameMeasure(m, n)))) return;
   if (measures.some(m => m[1]!.length > 8)) return;
   const weights = measures.filter(m => m[2]!.startsWith("n"));
   const lengths = measures.filter(m => m[2]!.includes("m"));
@@ -284,8 +290,9 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   const side = left ? "left" : right ? "right" : undefined;
   if (side && degrees % 180 === 0 || !side && /\b(?:left|right)(?:wards?)?\b/u.test(givens)) return;
   const ambiguous = degrees % 180 === 0 ? !angle && !up && !down : !side;
+  const directions = ask.replace(/\b(?:is|are|was|were) (?:that |this |they |it )?right(?=[?!.]|$)/gu, "correct");
   if (ambiguous && (/\b(?:sign|signed|positive|negative|(?:anti|counter ?)?clockwise|cw|ccw|sense|rotation|rotates?|spins?|turns?|(?:which|what) (?:way|side)|direction|into the page|out of the page|(?:towards?|away from) (?:you|us))\b/u.test(context) ||
-      /\b(?:left|right|above|below)\b/u.test(ask))) return;
+      /\b(?:left|right|above|below)\b/u.test(directions))) return;
   const metres = unit.startsWith("c") ? "cm" : unit === "mm" || unit.startsWith("milli") ? "mm" : "m";
   return drawLever({ force: force + " N", weight, distance: distance + " " + metres, degrees, side, labelled: !!angle }, id);
 }

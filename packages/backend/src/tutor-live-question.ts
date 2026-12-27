@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { leverSketch } from "./tutor-sketch.js";
@@ -263,7 +264,18 @@ function changedSetup(previous: string, candidate: string) {
   if (compareExercise(comparableSetup(previous), comparableSetup(candidate)) === "conflict") return true;
   if (!/\b(?:hinge|pivot|fulcrum)\b/iu.test(candidate)) return false;
   const drawing = leverSketch(candidate, "comparison");
-  return !!drawing && drawing.instructions !== leverSketch(previous, "comparison")?.instructions;
+  return !!drawing && !isDeepStrictEqual(drawing.sketch, leverSketch(previous, "comparison")?.sketch);
+}
+
+// A pinned prompt can repeat the setup verbatim. Check the new words,
+// without treating a repeated "now change…" as a second transition.
+const probesReasoning = /\b(?:how (?:did you|you) (?:get|got|arrive at|reach|obtain)|why (?:did you|you) (?:choose|pick)|your (?:answer|result) of)\b/iu;
+export function drawingQuestion(task: string, display: Display) {
+  const text = display.question?.text;
+  const prefix = display.givens;
+  if (!text || text === task || !prefix && probesReasoning.test(text)) return;
+  return prefix && task.startsWith(prefix) && text.startsWith(prefix)
+    ? text.slice(prefix.length).trim() : text;
 }
 
 // A spoken case can start with a quotation or an ordinary statement.
@@ -408,7 +420,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
   const setupText = start >= 0 ? sentences.slice(start).join(" ") : "";
   const previous = prior.page?.text ?? current.board.instructions;
-  const probingAnswer = !setupText && /\b(?:how (?:did you|you) (?:get|got|arrive at|reach|obtain)|why (?:did you|you) (?:choose|pick)|your (?:answer|result) of)\b/iu.test(question);
+  const probingAnswer = !setupText && probesReasoning.test(question);
   const changed = !probingAnswer && changedSetup(previous, setupText + " " + question);
   const startsPage = !!example || changed || changeCase.test(question) ||
     (newCase || changeCase.test(setupText)) && !!setupText && !previous.includes(setupText);
@@ -418,6 +430,16 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const givens = start >= 0 ? sentences.slice(start).join(" ")
     : continuing ? prior.givens ?? (sameCase ? boardSetup(lesson) : undefined) : undefined;
   const text = writtenReaction(givens ? givens + " " + question : question);
+  // A previously valid schematic can suggest a sign that was never
+  // specified, or omit a second force introduced by the question. Keep
+  // that sheet intact in history and do not redraw it under new work.
+  if (!startsPage && !probingAnswer && current.board.kind === "prompt" && lesson.settings.voiceVersion === tutor023 &&
+      /\b(?:hinge|pivot|fulcrum)\b/iu.test(previous) &&
+      leverSketch(previous, "comparison", drawingQuestion(previous, prior)) &&
+      !leverSketch(previous, "comparison", question)) {
+    return { ...anchor, question: { text: question, sameCase: false },
+      page: { version, phraseID: live.phraseID, text: question, reference: previous } };
+  }
   // Revise the question without resetting a drawing already in use. A
   // genuinely different exercise, including a one-fact variation on the
   // same prepared board, gets its own paper and its own display receipt.

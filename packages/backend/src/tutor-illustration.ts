@@ -8,7 +8,7 @@ import { availableEdits, boardEditSchema, boardInstructions, boardWorkSchema, de
   type TutorBoardWork } from "./tutor-board.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { spokenTaskVersion } from "./tutor-live-support.js";
-import { isSpokenTask, voiceDisplay } from "./tutor-live-question.js";
+import { drawingQuestion, isSpokenTask, voiceDisplay } from "./tutor-live-question.js";
 import { notebookTask } from "./tutor-notebook.js";
 import { isReservedQuestion } from "./tutor-guided-handoff.js";
 import { at } from "./tutor-plot.js";
@@ -213,7 +213,8 @@ function notebookSketch(lesson: TutorLesson, message: TutorLesson["history"][num
   const { text } = message;
   const explicit = requestedSurface(text, true, true);
   if (explicit && explicit !== "diagram") return;
-  const task = notebookTask(lesson);
+  const display = voiceDisplay(lesson);
+  const task = notebookTask(lesson, display);
   if (!task) return;
   const board = leverSketch(text);
   if (board) return board;
@@ -222,7 +223,7 @@ function notebookSketch(lesson: TutorLesson, message: TutorLesson["history"][num
   const command = text.toLowerCase().replace(/[,?!.:-]/gu, " ").trim();
   if (!/\b(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make)\b/u.test(command)) return;
   if (!command.split(/\s+/u).every(w => /^(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make|can|could|would|will|may|you|i|we|now|just|please|this|that|it|one|me|us|again|here|in|into|on|to|of|for|a|an|the|our|my|diagram|picture|visual|drawing|setup|example|bar|lever|beam|weight|pivot|force|notebook|screen|board|page)$/u.test(w))) return;
-  return leverSketch(task);
+  return leverSketch(task, undefined, drawingQuestion(task, display));
 }
 
 // The same planner serves the journal shortcut and a separately requested
