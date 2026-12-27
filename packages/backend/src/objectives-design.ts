@@ -12,7 +12,7 @@ import { repeatsReasoning } from "./tutor-dialogue.js";
 import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
-import { materialInstructions, materialReviewInstructions, needsReference, recommendsCare, reviewedTeaching,
+import { materialInstructions, materialReviewInstructions, needsReference, readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
 export { requiresTreatmentEvaluation } from "./tutor-material.js";
 
@@ -586,16 +586,19 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   const compact = "teaching" in proposal && "teachingCheck" in check
     ? reviewedTeaching(proposal.teaching, check.teachingCheck, goal, visibleTopic, goal.openingActivity?.prompt, openingAnswer)
     : undefined;
+  const legacy = "teachingCheck" in check ? check.teachingCheck : null;
   const choices: ReviewedChoice[] = grouped && "guideChecks" in check
     ? checkedGuides(goal, visibleTopic, check.outcome ? proposal.outcome : "", openingAnswer, proposal.criteria, check.guideChecks)
-    : compact && "teachingCheck" in check && check.teachingCheck
-      ? [{ note: compact, insufficient: "", application: check.teachingCheck.application, evaluation: check.teachingCheck.evaluation }]
-      : [];
+    : compact && legacy ? [{ note: compact, insufficient: "",
+      cases: (["application", "evaluation"] as const).flatMap(role => {
+        const prompt = compact[role], answer = legacy[role]?.answer;
+        return prompt && answer ? [{ role, prompt, answer }] : [];
+      }) }] : [];
   const study = check.studySound ? proposal.study : null;
   const classic = check.studySound && "teaching" in proposal ? proposal.study : null;
   const worked = study?.workedExample.trim();
   const workedSteps = worked && check.workedExampleSoundAndDistinct && study?.workedSteps.length &&
-    ![goal.openingActivity?.prompt, ...choices.flatMap(c => [c.note.application, c.note.evaluation])]
+    ![goal.openingActivity?.prompt, ...choices.flatMap(c => c.cases.map(item => item.prompt))]
       .some(p => p && objectiveText(p) === objectiveText(worked))
     ? [worked, ...study.workedSteps] : [];
   const tasks: ResourceDraft["tasks"] = [];
@@ -611,22 +614,21 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   if (goal.openingActivity && check.activityCheck?.answer) tasks.push({ role: "opening",
     prompt: goal.openingActivity.prompt, answer: check.activityCheck.answer, indices: goal.openingActivity.criterionIndices,
     representations: [goal.openingActivity.kind] });
-  for (const choice of choices) for (const role of ["application", "evaluation"] as const) {
-    const solved = choice[role], prompt = choice.note[role], indices = choice.note.criterionIndices;
-    if (!prompt || !solved?.answer) continue;
+  for (const choice of choices) for (const { role, prompt, answer, probe } of choice.cases) {
+    const indices = choice.note.criterionIndices;
     casesReviewed++;
     const alternate = { prompt, kind: "prompt" as const, criterionIndices: indices, labels: [], points: [] };
     const prior = [...workedSteps.slice(0, 1), ...tasks.map(t => t.prompt)];
     const usable = usableActivity(alternate, criteria, visibleTopic, goal);
     const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior));
-    const disclosed = grouped && !solutionHidden(solved.answer, visibleTopic, goal.title, goal.openingActivity?.prompt ?? "", ...visibleAids);
+    const disclosed = grouped && !solutionHidden(answer, visibleTopic, prompt, goal.title, goal.openingActivity?.prompt ?? "", ...visibleAids);
     if (!usable || repeated || disclosed) {
       if (!usable) casesUnusable++;
       else if (repeated) casesRepeated++;
       else casesDisclosed++;
-      if (grouped) choice.note[role] = "";
       continue;
     }
+    if (grouped && !choice.note[role]) choice.note[role] = prompt;
     // Retain the old promotion behavior only on the classic path.
     const first = !grouped && !goal.openingActivity;
     if (first) {
@@ -635,7 +637,6 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     }
     // Disclosure checks use the short conclusion. Keep the requested work
     // with the answer in the private key, even for an explanation question.
-    const { answer, probe } = solved;
     const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
     tasks.push({ role: first ? "opening" : role, prompt, indices, representations: ["prompt"], answer: key,
       ...(probe ? { probe: { conclusion: answer, change: probe.change, shortcut: probe.shortcut } } : {}),
@@ -649,8 +650,7 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     criteriaWithPractice: practiced.size, laterCriteriaWithPractice: practiced.size - Number(practiced.has(0)) });
   // Keep a single projection for older readers and the control selector.
   // A guide for a sibling criterion never changes the opening task's target.
-  const usable = grouped ? choices.filter(({ note }) => note.explanation || note.misconception ||
-    note.application || note.evaluation || note.connection) : choices;
+  const usable = grouped ? choices.filter(({ note }) => readTutorMaterial(note, goal)) : choices;
   const primary = usable.find(c => c.note.criterionIndices[0] === goal.openingActivity?.criterionIndices[0]) ?? usable[0];
   if (!study && !choices.length && !tasks.length) return {};
   const draft: ResourceDraft = { origin: "generated",
@@ -790,7 +790,7 @@ export async function designObjectives(ai: AIService, userID: string, selection:
     const labeled = Object.fromEntries(retained.map(([key, plan]) => [key, { contextKeys: plan.contextKeys,
       objectives: Object.fromEntries(plan.objectives.map((p, i) => ["o" + i, { ...p,
         criteria: Object.fromEntries(p.criteria.map((c, j) => ["k" + j, "practice" in c
-          ? { ...c, practice: { application: c.practice.application, evaluation: c.practice.evaluation } }
+          ? { ...c, practice: { application: c.practice.application, alternative: c.practice.alternative } }
           : c])) }])) }]));
     const reviews = z.strictObject(Object.fromEntries(retained.map(([key, plan, input]) => [key, verdict(plan, input)])));
     const verification = grouped ? reviewCriteria + guidance + coverageInstructions + openingReview

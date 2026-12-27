@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { LearningObjective } from "@knowledge/contracts";
-import { guideFields, practiceIssue, recommendsCare, requiresTreatmentEvaluation, reviewedTeaching, teachingCheck, teachingDraft, teachingText,
+import { guideFields, practiceIssue, recommendsCare, requiresTreatmentEvaluation, solutionHidden, teachingCheck, teachingText,
   type TutorMaterial } from "./tutor-material.js";
 
 // The learner's task belongs to the skill even when it needs no teaching aid.
@@ -24,7 +24,10 @@ give a case in which it fails. Compare it with the opening and worked example. W
 hold the background steady and vary one fact that changes the conclusion or method. A result can
 stay the same if justifying it needs new reasoning. Never signal that the answer should change.
 The application is the main independent task, even when it asks for a judgment. Leave the choice
-of method and the conclusion to the learner. Reserve an optional stretch task for deeper evaluation.
+of method and the conclusion to the learner. If an explanation of that case could give away its
+answer and another decision is supported, use alternative for a second ordinary application on
+the SAME skill. Make the first solution unreliable on the second. An optional deeper evaluation
+can take that slot instead. Leave alternative null when neither is useful.
 Supply all needed givens and assumptions in a short spoken setup. Ask ONE direct question ending
 in ? that elicits the deciding reasoning without naming the rule or appending "and why".
 Use words for inequalities.
@@ -57,7 +60,9 @@ the decision. If the result holds, explain what new reasoning is needed. Identif
 the case defeats. Reject if swapping names or numbers in a prior answer and rationale suffices.
 Reject unsafe, unsupported, off-target, underspecified or leading tasks. An interpretation can
 admit several defensible readings. Check what evidence would justify each. Never force one reading.
-Check the heading, purpose and study aids for giveaways. Evaluation needs a defensible judgment.
+Check the heading, purpose, other questions and study aids for giveaways. Solve the alternative
+separately. An application must be fair at the required level even after seeing the first solution.
+Evaluation needs a defensible judgment.
 Check aids independently. Accept a distinction only if each sentence is accurate on its own. Insufficient
 must describe a real gap. An outcome cannot disclose a solution. Reject unsafe aids, unsupported facts,
 commands, diagnosis and personal advice. No aid, exercise or prerequisite determines goal acceptance.`;
@@ -69,19 +74,23 @@ export const criterionGuide = guideFields.pick({ explanation: true, connection: 
 
 // Count before filtering. The verifier only sees bounded questions. A bad
 // draft is local to its slot and cannot trigger a new curriculum request.
-const question = z.strictObject({ setup: z.string(), question: z.string() }).transform(({ setup, question }) => {
-  const prompt = [setup.trim(), question.trim()].filter(Boolean).join(" ");
-  const issue = practiceIssue(prompt);
-  return { prompt: issue ? "" : prompt, issue };
-});
+const question = z.strictObject({ setup: z.string(), question: z.string() });
+const alternative = question.extend({ role: z.enum(["application", "evaluation"]) });
 export const practicePlan = z.union([
-  z.strictObject({ temptingShortcut: z.string(), application: question, stretch: question.nullable() }),
+  z.strictObject({ temptingShortcut: z.string(), application: question, alternative: alternative.nullable() }),
   z.strictObject({ omit: z.enum(["recognition", "insufficientEvidence", "unsafe", "coveredBySibling"]) }),
 ]).transform(draft => {
-  if ("omit" in draft) return { application: "", evaluation: "", issues: [], omission: draft.omit };
-  // The verifier sees the questions without the author's intended diagnosis.
-  return { application: draft.application.prompt, evaluation: draft.stretch?.prompt ?? "",
-    issues: [draft.application, draft.stretch].flatMap(d => d?.issue ? [d.issue] : []), omission: null };
+  const issues: string[] = [];
+  function bounded(item: z.output<typeof alternative> | null) {
+    if (!item) return null;
+    const prompt = [item.setup.trim(), item.question.trim()].filter(Boolean).join(" ");
+    const issue = practiceIssue(prompt);
+    if (issue) { issues.push(issue); return null; }
+    return { role: item.role, prompt };
+  }
+  if ("omit" in draft) return { application: null, alternative: null, issues, omission: draft.omit };
+  return { application: bounded({ ...draft.application, role: "application" }),
+    alternative: bounded(draft.alternative), issues, omission: null };
 });
 type Criterion = { guide: z.output<typeof criterionGuide>; practice: z.output<typeof practicePlan> };
 const decision = z.union([
@@ -93,9 +102,9 @@ const guideReview = teachingCheck.pick({ safe: true, explanation: true, connecti
 
 export function guideChecks(criteria: Criterion[]) {
   return z.strictObject(Object.fromEntries(criteria.map((c, i) => {
-    const { application, evaluation } = c.practice;
+    const { application, alternative } = c.practice;
     return ["k" + i, z.strictObject({ guide: guideReview,
-      application: application ? decision : z.null(), evaluation: evaluation ? decision : z.null() })] as const;
+      application: application ? decision : z.null(), alternative: alternative ? decision : z.null() })] as const;
   })));
 }
 
@@ -107,15 +116,15 @@ export function practiceCounts(criteria: Criterion[], checks: Checks) {
   for (const [index, criterion] of criteria.entries()) {
     const proposed = criterion.practice;
     if (proposed.omission) dropped(proposed.omission);
-    const drafted = Number(!!proposed.application) + Number(!!proposed.evaluation) +
+    const drafted = Number(!!proposed.application) + Number(!!proposed.alternative) +
       proposed.issues.filter(issue => issue !== "empty").length;
     counts.casesDrafted += drafted;
     counts.criteriaWithoutDraft += Number(!drafted);
     for (const issue of proposed.issues) dropped(issue);
-    for (const role of ["application", "evaluation"] as const) {
-      if (!proposed[role]) continue;
+    for (const slot of ["application", "alternative"] as const) {
+      if (!proposed[slot]) continue;
       counts.casesProposed++;
-      const review = checks["k" + index]?.[role];
+      const review = checks["k" + index]?.[slot];
       if (review && !("reject" in review)) counts.casesVerified++;
       else if (review) dropped(review.reject);
     }
@@ -123,12 +132,13 @@ export function practiceCounts(criteria: Criterion[], checks: Checks) {
   return { ...counts, ...losses };
 }
 
-type Solution = { answer: string; aligned: boolean; probe?: { reasoning: string; change: string; shortcut: string } } | null;
+type Solution = { answer: string; probe?: { reasoning: string; change: string; shortcut: string } };
 export type ReviewedChoice = {
-  note: TutorMaterial; insufficient: string; application: Solution; evaluation: Solution;
+  note: TutorMaterial; insufficient: string;
+  cases: (Solution & { role: "application" | "evaluation"; prompt: string })[];
 };
 
-function solved(value: z.output<typeof decision> | null): Solution {
+function solved(value: z.output<typeof decision> | null): Solution | null {
   if (!value || "reject" in value) return null;
   // Keep the conclusion separate for disclosure checks. Private reasoning
   // can contain mathematical relations that are unsuitable as spoken text.
@@ -136,32 +146,31 @@ function solved(value: z.output<typeof decision> | null): Solution {
   const change = value.change.trim(), shortcut = value.shortcut.trim();
   if (change === shortcut || /[\r\n]/u.test(answer) || [answer, reasoning, change, shortcut].some(s =>
       s.length > 420 || !s.isWellFormed() || s.includes("\0") || !/[\p{L}\p{N}]/u.test(s))) return null;
-  return { answer, aligned: true, probe: { reasoning, change, shortcut } };
+  return { answer, probe: { reasoning, change, shortcut } };
 }
 
 export function checkedGuides(goal: LearningObjective, topic: string, outcome: string, openingAnswer: string | undefined,
   criteria: Criterion[], checks: Checks): ReviewedChoice[] {
+  if (requiresTreatmentEvaluation(goal)) return [];
+  const purpose = !openingAnswer || solutionHidden(openingAnswer, topic, outcome) ? outcome : "";
   return criteria.flatMap((criterion, index) => {
     const check = checks["k" + index];
     if (!check) return [];
-    const guide = check.guide?.safe ? criterion.guide : null;
-    const prompts = criterion.practice;
-    const draft = teachingDraft.parse({ criterionIndices: [index], outcome, explanation: guide?.explanation ?? "",
-      misconception: guide?.distinction ?? "", connection: guide?.connection ?? "",
-      application: prompts.application, evaluation: prompts.evaluation });
-    const application = solved(check.application), evaluation = solved(check.evaluation);
-    const reviewed = reviewedTeaching(draft, { criterionIndex: index, safe: !!guide || !!application || !!evaluation,
-      explanation: !!check.guide?.explanation, misconception: !!check.guide?.distinction,
-      connection: !!check.guide?.connection, outcome: !!outcome, application, evaluation },
-      goal, topic, goal.openingActivity?.prompt, openingAnswer);
-    const insufficient = guide?.insufficient;
-    const gap = check.guide?.insufficient && insufficient && !requiresTreatmentEvaluation(goal) &&
-      !recommendsCare(insufficient, goal.criteria[index]!.meaning, goal) ? insufficient : "";
-    if (!reviewed && !gap) return [];
-    // A valid boundary on what counts can survive a rejected case. The
-    // compact projection only includes notes with actual teaching content.
-    const note = reviewed ?? { criterionIndices: [index], outcome: "", application: "", evaluation: "",
-      explanation: "", misconception: "", connection: "" };
-    return [{ note, application, evaluation, insufficient: gap }];
+    const safe = (text: string) => !recommendsCare(text, goal.criteria[index]!.meaning, goal);
+    const field = (name: keyof Criterion["guide"]) => {
+      const text = criterion.guide[name];
+      return check.guide.safe && check.guide[name] && safe(text) ? text : "";
+    };
+    // Review each slot independently. Only the surviving tasks are
+    // projected back into the single compact application and evaluation.
+    const cases = (["application", "alternative"] as const).flatMap(slot => {
+      const item = criterion.practice[slot], solution = solved(check[slot]);
+      return item && solution && safe(item.prompt) ? [{ ...item, ...solution }] : [];
+    });
+    const note = { criterionIndices: [index], outcome: safe(purpose) ? purpose : "", application: "", evaluation: "",
+      explanation: field("explanation"), misconception: field("distinction"), connection: field("connection") };
+    const insufficient = field("insufficient");
+    if (!cases.length && !insufficient && !note.explanation && !note.misconception && !note.connection) return [];
+    return [{ note, cases, insufficient }];
   });
 }
