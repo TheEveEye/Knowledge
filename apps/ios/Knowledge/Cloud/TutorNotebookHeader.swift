@@ -195,6 +195,7 @@ struct TutorNotebookHeader: View {
     }
 
     private var status: (title: String, symbol: String, busy: Bool) {
+        if model.notebookPaused { return ("Voice paused", "pause.circle", false) }
         if voice.sharing {
             return voice.boardTransmitting ? ("Sharing notebook", "rectangle.on.rectangle", false)
                 : ("Starting notebook sharing…", "rectangle.on.rectangle", true)

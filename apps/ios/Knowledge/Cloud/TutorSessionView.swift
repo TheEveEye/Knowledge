@@ -993,6 +993,9 @@ struct TutorCallPrompt {
         // A walkthrough owns just its current line.
         guard supplement?.progression == nil else { return nil }
         if let followUp = lesson.liveQuestion {
+            if model.usesNotebook, let setup = lesson.notebookPage?.reference, setup != followUp.text {
+                return Self(text: followUp.text, reference: setup)
+            }
             if followUp.sameCase, lesson.instructionActive != false, lesson.board.instructions != followUp.text {
                 return Self(text: followUp.text, reference: lesson.board.instructions)
             }

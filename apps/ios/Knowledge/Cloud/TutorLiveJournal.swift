@@ -231,7 +231,7 @@ final class TutorLiveJournal {
         }
         if lesson.liveIllustrations == true, !visual, !interacting, !phrase.uncertain, next == nil,
            lesson.suggestion == nil {
-            let paper = illustration != nil || displayedFigure == true || lesson.board.kind == "graph" ||
+            let paper = TutorNotebook.enabled || illustration != nil || lesson.board.kind == "graph" ||
                 lesson.board.kind == "canvas" || !work.strokes.isEmpty
             entry.advanceLine = advanceLine
             entry.workspace = advanceLine ? .illustrate : TutorSpeechRouting.workspaceAction(

@@ -458,7 +458,7 @@ final class TutorSessionController {
                     illustrations: lesson.liveIllustrations == true, focusedPlan: lesson.livePlan != nil, signoff: lesson.liveSignoff,
                     preparation: pending) { [weak self] in
             guard let self else { return }
-            voiceReference = nil
+            if !TutorNotebook.enabled { voiceReference = nil }
             shareWork()
             confirmVisibleSurface()
             if !covered, !voice.openingIncluded, !lesson.liveConversationAdvanced,
@@ -508,6 +508,10 @@ final class TutorSessionController {
     }
 
     func boardInteraction(_ active: Bool) {
+        if !active, usesNotebook, heldPaper == nil {
+            notebookHistory.remember(id: notebookKey, page: notebook.page(for: notebookKey), lesson: notebookLesson,
+                                     graph: illustration?.board ?? notebookLesson.board, work: illustration?.work ?? work)
+        }
         if active {
             notebookEdit = UUID()
             cancelClosing()
@@ -1678,6 +1682,7 @@ extension TutorSessionController {
         diagnostics.record("sharing", "Shared notebook edit settled · \(count) strokes.", stream: stream)
         // A visible change is context for Live, not a request for a hint
         // or a new turn. Never interrupt a learner between pen strokes.
+        guard count > 0 else { return }
         let session = lesson.id
         let question = lesson.liveQuestion?.version ?? lesson.current?.version
         let page = notebook.page(for: notebookKey)
@@ -1934,6 +1939,7 @@ extension TutorSessionController {
     }
 
     private func installIllustration(_ next: TutorIllustration?) {
+        voiceReference = nil
         visualRequest?.previous = (illustration, earlierIllustrations, exerciseHidden)
         if voice.sharing { voice.stopSharing(userInitiated: false) }
         if let prior = illustration {
