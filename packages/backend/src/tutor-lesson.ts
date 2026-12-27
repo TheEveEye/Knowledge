@@ -128,6 +128,9 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     // Start of a current-task follow-up after a withdrawn announcement.
     // The full caption remains intact for corrections and help accounting.
     currentQuestionAt?: number;
+    // A revision displaced a spoken task. Keep the end of its verbatim
+    // prefix for context, or null if the question itself was removed.
+    displacedQuestionEnd?: number | null;
     visualAnchor?: { version: number; revision: number; length: number };
     visualOutcome?: "shown" | "unavailable" | "cancelled";
     visualOnly?: boolean;

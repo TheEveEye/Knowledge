@@ -15,6 +15,39 @@ function asksLearner(lesson: TutorLesson, text: string) {
   return isSpokenTask(text) || uses022Teaching(lesson.settings.voiceVersion) && invitesExplanation(text);
 }
 
+function asksOrRepeatsBoard(lesson: TutorLesson, text: string) {
+  return asksLearner(lesson, text) || text.trim().endsWith(lesson.current.prompt.text.trim());
+}
+
+// A question followed by more speech may be quoted, rhetorical or already
+// answered. It can rule out a confident link, never establish one.
+export function hasEmbeddedQuestion(text: string) {
+  if (!/[?？؟]/u.test(text)) return false;
+  const parts = text.split(/(?<=[?？؟])/u);
+  const tail = parts.pop()!;
+  return /[\p{L}\p{N}]/u.test(tail) && parts.some(part => isSpokenTask(part) && !invitesQuestions(part));
+}
+
+// Called only for a revision of the same tutor phrase on this presentation.
+// Losing the last question in a caption does not reopen the preceding task.
+export function trackQuestionRevision(lesson: TutorLesson, previous: Message, message: Message) {
+  const live = message.live, old = previous.live;
+  if (!live || !old) return;
+  const optional = uses022Teaching(lesson.settings.voiceVersion);
+  const invitation = optional && invitesQuestions(message.text);
+  if (!invitation && asksOrRepeatsBoard(lesson, message.text)) return;
+  let end = old.displacedQuestionEnd;
+  if (end === undefined) {
+    if (asksOrRepeatsBoard(lesson, previous.text) && !(optional && invitesQuestions(previous.text))) end = previous.text.length;
+    else if (hasEmbeddedQuestion(previous.text)) end = null;
+    else return;
+  }
+  const prefix = end ? previous.text.slice(0, end) : "";
+  live.displacedQuestionEnd = /[.!?。！？؟]$/u.test(prefix) && message.text.startsWith(prefix) &&
+    old.startMs === live.startMs && !old.uncertain && !old.visual && !old.blocked && !old.withdrawn &&
+    old.currentQuestionAt === undefined && !invitation ? end : null;
+}
+
 // A prepared board can stay up through several different spoken cases.
 // Only a follow-up about a decision already made can connect their parts.
 export function continuesSpokenTask(text: string) {
@@ -150,7 +183,8 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     }
     // A clipped dash left by a previous client contains no spoken help.
     // Never ignore questions, symbols used as answers, or actual words.
-    if (/^[—–]+$/u.test(m.text.trim()) && m.live.endMs - m.live.startMs <= 400) continue;
+    const displaced = m.live.displacedQuestionEnd;
+    if (displaced === undefined && /^[—–]+$/u.test(m.text.trim()) && m.live.endMs - m.live.startMs <= 400) continue;
     // Keep the whole message in history so its disclosures still count as help.
     const clean = questionAfterOverlap(lesson, history, m);
     const recovered = clean?.tail;
@@ -164,17 +198,30 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     // Exclusion is deliberately stricter than navigation. If Live already
     // asked the reserved question and a switch was interrupted, an answer
     // must not earn credit against the old objective.
-    if (uses022Teaching(lesson.settings.voiceVersion) && invitesQuestions(m.text)) continue;
-    const current = m.live.currentQuestionAt;
     const optional = uses022Teaching(lesson.settings.voiceVersion);
+    const invitation = optional && invitesQuestions(m.text);
+    const asked = !invitation && asksOrRepeatsBoard(lesson, m.text);
+    const ambiguous = displaced !== undefined || !asked && !combined && hasEmbeddedQuestion(m.text);
+    if (invitation && !ambiguous) continue;
+    const current = m.live.currentQuestionAt;
+    const prefix = displaced ? m.text.slice(0, displaced) : "";
     reserved = current === undefined && !restatesCurrentTask(lesson, m) && (
       (optional ? reservedCaptions(lesson, history, i) : isReservedQuestion(lesson, m.text)) ||
+      !!prefix && isReservedQuestion(lesson, prefix) ||
       !!recovered && isReservedQuestion(lesson, recovered) ||
       !!combined && isReservedQuestion(lesson, combined.question) ||
       !optional && !!lead && (isReservedQuestion(lesson, lead.text) || isReservedQuestion(lesson, lead.text + " " + m.text)) ||
-      optional && asksLearner(lesson, m.text) && continuesSpokenTask(m.text) && followsReservedQuestion(lesson, history, i));
-    if (!reserved && !combined && !asksLearner(lesson, m.text) && !m.text.trim().endsWith(board.trim())) continue;
-    question = current !== undefined ? m.text.slice(current) : combined?.question ?? recovered ?? m.text;
+      optional && (ambiguous || asksLearner(lesson, m.text) && continuesSpokenTask(m.text)) &&
+        followsReservedQuestion(lesson, history, i));
+    if (!reserved && !combined && !ambiguous && !asked) continue;
+    if (ambiguous) {
+      // Trailing instructions may qualify or withdraw the question. Retain
+      // only a verbatim prefix for context. All disclosures stay in history.
+      question = prefix;
+      unattributed = true;
+    } else {
+      question = current !== undefined ? m.text.slice(current) : combined?.question ?? recovered ?? m.text;
+    }
     // Ending an announcement frees the workspace. It does not by itself
     // prove which task a reply concerns. Keep ambiguous attribution open.
     if (current !== undefined && compareExercise(board, question) !== "same") unattributed = true;
@@ -323,7 +370,7 @@ export function updateVoiceDisplay(before: TutorLesson, next: TutorLesson, messa
 // words. Keep the interrupted hint available for assistance attribution.
 export function resumedAnswer(lesson: TutorLesson, before: readonly Message[], active: ReturnType<typeof activeQuestion>,
   streamID: string, startMs: number, withInk: boolean, answer: string) {
-  if (!active.uncertain || active.reserved || lesson.spokenBoundary || !active.question.trim()) return null;
+  if (!active.uncertain || active.unattributed || active.reserved || lesson.spokenBoundary || !active.question.trim()) return null;
   const task = spokenTaskVersion(lesson);
   const anchor = before.findLastIndex(m => m.role === "tutor" && m.version === active.version);
   if (anchor < 0 || before.length - anchor > 10) return null;
