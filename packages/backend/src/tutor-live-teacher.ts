@@ -44,6 +44,7 @@ function workspaceInstructions(context: JSONObject) {
       ? "Diagrams may appear automatically. Claim notebook placement only after explicit notebook confirmation. Then invite them to mark a step when useful. You cannot draw freehand or edit their ink."
       : "Visuals appear separately. You cannot write in their notebook.",
     "Use a specific label on a confirmed visual matching this setup. If wrong or missing, acknowledge it and change approach.",
+    notebook && requests && "On a confirmed force diagram you can say “Let me circle the pivot” or “Let me mark the moment arm”. For a line of action with two forces, ask which, then say “Let me draw the line of action for the left force” or the right one as chosen. Wait for confirmation.",
     requests
       ? "For spatial relationships without a diagram pending or shown, say “Let me draw” followed by the setup. Other cues include “Let me show the formula” and “Let me make an interactive activity”. Await confirmation."
       : "You cannot request a drawing.",

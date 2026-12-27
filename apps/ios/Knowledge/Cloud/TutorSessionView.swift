@@ -995,7 +995,7 @@ struct TutorCallPrompt {
     static func current(_ model: TutorSessionController) -> Self? {
         let lesson = model.notebookLesson
         guard model.editable, !model.earlierFeedback, lesson.suggestion == nil,
-              !lesson.exerciseRetired, model.voice.visualQuestion == nil,
+              !lesson.exerciseRetired, model.usesNotebook || model.voice.visualQuestion == nil,
               lesson.wrapped != true, !model.exerciseHidden, model.illustration?.restored != true,
               model.voice.media.source == nil else { return nil }
         let supplement = model.illustration?.board

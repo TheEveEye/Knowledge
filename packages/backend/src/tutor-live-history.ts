@@ -26,7 +26,7 @@ import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
 import { displayedIllustration, prepareIllustration, readIllustration } from "./tutor-illustration.js";
-import { isSketchEditRequest } from "./tutor-sketch-edit.js";
+import { isSketchEditRequest, needsForceChoice } from "./tutor-sketch-edit.js";
 import { conversationRepair, extendsVisualRequest, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { checkedVisualInk, graphInk, visualInk } from "./tutor-graph-ink.js";
 import { hasSpokenClose } from "./tutor-closing.js";
@@ -827,7 +827,12 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
           taskSample(current.board, presented ? current.board.instructions : question, presented) : null }) });
     await tx.update(tutorSessions).set({ version, state: jsonObject(next), updatedAt: new Date() }).where(sessionKey(userID, id));
     const transfer = !student && !stale && guidedTurn(next, version)?.spoken;
-    const ready = request && input.requestGraph && !input.requestPrevious && !input.illustration &&
+    // A choice about a drawing is a control question, not a new problem.
+    // Only offer sides established by the current, actually displayed sheet.
+    const forceChoice = student && request && input.requestGraph && input.sketchControls && !input.requestPrevious &&
+      !input.uncertain && !continued && !endedWithConnection && (!uncertain || visualOnly) && !live.visualOutcome &&
+      !next.spokenBoundary && matchedPage && shown?.board.sketch && needsForceChoice(message, shown.board.sketch);
+    const ready = !forceChoice && request && input.requestGraph && !input.requestPrevious && !input.illustration &&
       (!uncertain || visualOnly) && !live.visualOutcome && !transfer && !next.spokenBoundary &&
       lesson.selection.funding === "chatgpt" && lesson.selection.connectionID
       ? prepareIllustration(vault, row, next, { ...input, expectedVersion: version, curveControls: true }) : undefined;
@@ -874,6 +879,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
           (next.spokenBoundary?.transitionID ? " · move " + next.spokenBoundary.transitionID.slice(0, 10) : "") },
     ]);
     return { sessionID: id, version, ...(ready && { visualReference: ready }),
+      ...(forceChoice && { visualQuestion: "Do you want the line of action for the left force or the right force?" }),
       ...(interruption === "clarify" && { clarifyVisual: true }) };
   });
 }

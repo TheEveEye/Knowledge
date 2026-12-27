@@ -19,19 +19,93 @@ function unavailable(): never {
   throw new DomainError("TUTOR_VISUAL_UNAVAILABLE", "The current drawing needs a clearer target for that edit.", 409);
 }
 
-// Labels are upright and mask the marks beneath them. Try both sides of
-// the perpendicular without covering an existing dimension or its label.
-function armLabel(marks: Mark[], p: Point, foot: Point, normal: Point, side: number) {
-  for (const fraction of [0.5, 0.35, 0.65]) for (const gap of [32, -32, 0]) {
-    const center = offset(p, { x: foot.x - p.x, y: foot.y - p.y }, fraction);
-    const at = offset(center, normal, side * gap);
-    if (inside(at, 24) && marks.every(m => {
-      if (m.label && Math.abs(m.at.y - at.y) < 34 && Math.abs(m.at.x - at.x) < 24 + 7 * m.label.length) return false;
-      return !["bar", "measure", "line", "arrow"].includes(m.kind) || clearance(at, m) >= (m.kind === "bar" ? 29 : 23);
+const nearLabel = (p: Point, m: Mark, x: number, y: number) => m.label &&
+  Math.abs(p.x - m.at.x) < x + 7 * m.label.length + 4 && Math.abs(p.y - m.at.y) < y + 16;
+
+function distanceToSegment(p: Point, a: Point, b: Point) {
+  const delta = { x: b.x - a.x, y: b.y - a.y };
+  const t = Math.max(0, Math.min(1, dot(p, a, delta) / (delta.x ** 2 + delta.y ** 2)));
+  const q = offset(a, delta, t);
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+// Keep the original value visibly associated with its own dimension.
+function separatesLengths(marks: Mark[], a: Point, b: Point) {
+  return marks.every(m => m.kind !== "measure" || !m.label ||
+    distanceToSegment(m.at, a, b) > distanceToSegment(m.at, m.a, m.b) + 2);
+}
+
+// Keep d⊥ on its own segment. A floating label beside a parallel length
+// or the bar can make that given look like the perpendicular distance.
+function armLabel(marks: Mark[], p: Point, q: Point, witness = false) {
+  const span = Math.hypot(q.x - p.x, q.y - p.y);
+  const along = { x: (q.x - p.x) / span, y: (q.y - p.y) / span };
+  for (let step = 0; step < span / 2; step += 3) for (const sign of [-1, 1]) {
+    const distance = span / 2 + sign * step;
+    if (distance < (witness ? 28 : 41) || distance > span - 41) continue;
+    const at = offset(p, along, distance);
+    if (inside(at, 22) && marks.every(m => {
+      if (nearLabel(at, m, 20, 17)) return false;
+      const { a, b, kind } = m;
+      const r = Math.hypot(a.x - at.x, a.y - at.y);
+      if (kind === "point" || kind === "angle") return r > (kind === "point" ? 38 : 62);
+      if (kind === "circle") return Math.abs(Math.hypot(b.x - a.x, b.y - a.y) - r) > 28;
+      if (kind === "text") return true;
+      const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+      const inset = kind === "bar" ? 7 : 3;
+      return Math.abs(at.x - (a.x + b.x) / 2) > dx / 2 + 20 + inset ||
+        Math.abs(at.y - (a.y + b.y) / 2) > dy / 2 + 17 + inset ||
+        clearance(at, m) > (20 * dy + 17 * dx) / Math.hypot(dx, dy) + inset;
     })) return at;
   }
-  // The right-angle marker still identifies the segment when another
-  // label would cover the original drawing.
+}
+
+// An existing dimension or angle may already supply part of this guide.
+// Reuse that span. Double-dashing the same line can make it look solid.
+function guide(marks: Mark[], a: Point, u: Point, sign: number, reach: number) {
+  let start = 12;
+  const onAxis = (p: Point) => Math.abs((p.x - a.x) * u.y - (p.y - a.y) * u.x) < 1;
+  for (const m of marks) {
+    if ((m.kind !== "dashed" && m.kind !== "bar") || !onAxis(m.a) || !onAxis(m.b)) continue;
+    const x = sign * dot(m.a, a, u), y = sign * dot(m.b, a, u);
+    if (Math.min(x, y) <= start + 5 && Math.max(x, y) > start) start = Math.max(x, y) + (m.kind === "bar" ? 12 : 5);
+  }
+  if (reach - start >= 8) return [offset(a, u, sign * start), offset(a, u, sign * reach)] as const;
+}
+
+// Keep the corner and the segment out of the arrowhead, original
+// dimensions and their labels. The renderer uses 0.408 × ray length.
+function cornerRay(marks: Mark[], p: Point, foot: Point, u: Point, t: number, length: number) {
+  if (!inside(foot, 20) || t > length - 24 && t < length + 12 || Math.abs(t) < 15 && Math.abs(t) > 0.001) return;
+  const span = Math.hypot(p.x - foot.x, p.y - foot.y);
+  const n = { x: (p.x - foot.x) / span, y: (p.y - foot.y) / span };
+  for (const ray of [40, 26]) for (const sign of t < 0 ? [-1, 1] : [1, -1]) {
+    const end = offset(foot, u, sign * ray);
+    const half = ray * 0.204;
+    const mid = offset(offset(foot, n, half), u, sign * half);
+    if (inside(end, 10) && (sign < 0 || t > length || t < length - 24 - half * 2) &&
+        !marks.some(m => m.kind === "measure" && clearance(mid, m) < half + 4 ||
+          nearLabel(mid, m, half + 2, half + 2) || nearLabel(foot, m, 2, 2))) return end;
+  }
+}
+
+// A measurement can sit outside the object, between parallel witnesses.
+// This also works when its true foot would be hidden by the arrowhead.
+function outsideDimension(marks: Mark[], p: Point, foot: Point, u: Point) {
+  for (const sign of [1, -1]) {
+    let d = 48;
+    for (const m of marks) {
+      if (m.kind !== "dashed" && m.kind !== "text") {
+        const extent = m.kind === "circle" ? Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y) : m.kind === "angle" ? 70 : 0;
+        d = Math.max(d, sign * dot(m.a, p, u) + extent + 26, sign * dot(m.b, p, u) + 26);
+      }
+      if (m.label) d = Math.max(d, sign * dot(m.at, p, u) + 22 + Math.abs(u.x) * (4 + 7 * m.label.length) + Math.abs(u.y) * 16);
+    }
+    const a = offset(p, u, sign * d), b = offset(foot, u, sign * d);
+    if (inside(a, 18) && inside(b, 18) && separatesLengths(marks, a, b)) {
+      return { a, b, ray: offset(b, u, -sign * 26), guide: guide(marks, p, u, sign, d) };
+    }
+  }
 }
 
 type Cue = Pick<TutorLesson["history"][number], "role" | "text">;
@@ -54,6 +128,14 @@ function requestedMark({ role, text }: Cue) {
   const request = /^(?:draw|mark|show|add|sketch)(?: me| us| you)? (?:a |the |this |that )?(.+)$/u.exec(action)?.[1];
   if (!request) return;
   if (/^(?:force's line of action|line of action(?: (?:of|for) (?:the |that |this )?force)?)$/u.test(request)) return "action";
+  const target = /^line of action (?:of|for) (?:the |that |this )?(.+)$/u.exec(request)?.[1] ??
+    /^(.+)'s line of action$/u.exec(request)?.[1];
+  if (target) {
+    const side = /^(left|right)(?:[- ]hand)? (?:force|weight)$/u.exec(target)?.[1];
+    if (side === "left" || side === "right") return { lineFor: side } as const;
+    const value = /^(\d+(?:\.\d+)?)\s*(?:n|newtons?)(?: (?:force|weight))?$/u.exec(target)?.[1];
+    if (value && Number(value) > 0) return { lineFor: Number(value) };
+  }
   if (/^perpendicular from (?:the |this |that )?pivot to (?:the |this |that )?(?:force|line of action)$/u.test(request)) return "perpendicular";
   if (/^(?:perpendicular distance|(?:moment|lever) arm)(?: from (?:the |this |that )?pivot)?(?: to the line of action)?$/u.test(request)) return "arm";
 }
@@ -62,10 +144,35 @@ export function isSketchEditRequest(message: Cue): boolean {
   return requestedMark(message) !== undefined;
 }
 
+const magnitude = (m: Mark) => Number(/^(?:(?:F|force|weight)\s*=\s*)?(\d+(?:\.\d+)?)\s*(?:N|newtons?)$/iu.exec(m.label)?.[1]);
+
+// Left and right refer to points of application on this beam, never
+// arrow order or which way a force points.
+function beamForces(marks: Mark[]) {
+  const pivots = marks.filter(m => m.kind === "point" && /^(?:pivot|fulcrum)$/iu.test(m.label));
+  const arrows = marks.filter(m => m.kind === "arrow");
+  if (pivots.length !== 1 || arrows.length !== 2) return;
+  const p = pivots[0]!.a;
+  const [left, right] = arrows.sort((u, v) => u.a.x - v.a.x);
+  if (!left || !right || left.a.x >= p.x || right.a.x <= p.x ||
+      !arrows.every(m => m.a.y === p.y && m.a.x === m.b.x && (magnitude(m) > 0 || m.label === "? N")) ||
+      !marks.some(m => m.kind === "bar" && same(m.a, left.a) && same(m.b, right.a))) return;
+  return { left, right };
+}
+
+export function needsForceChoice(message: Cue, sketch: TutorSketch): boolean {
+  const edit = requestedMark(message);
+  if (edit !== "action" && typeof edit !== "object") return false;
+  const pair = beamForces(sketch.marks);
+  return !!pair && (edit === "action" || typeof edit.lineFor === "number" &&
+    magnitude(pair.left) === edit.lineFor && magnitude(pair.right) === edit.lineFor);
+}
+
 // Work exclusively from the sealed public layer or the exact figure that
 // the current exercise supplies. Never use pen strokes as geometric input.
 export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][number], parent?: StepSheet): StepSheet | undefined {
-  const edit = requestedMark(message);
+  const request = requestedMark(message);
+  const edit = typeof request === "object" ? "action" : request;
   if (!edit) {
     // A denied, quoted or ambiguous reference cannot fall through to a
     // generated replacement for the existing sketch.
@@ -95,10 +202,14 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
     description = "A ring marks the pivot.";
   } else {
     const arrows = marks.filter(m => m.kind === "arrow");
-    if (arrows.length !== 1) unavailable();
-    const { a, b, label } = arrows[0]!;
-    const force = /^(?:(?:F|force|weight)\s*=\s*)?(\d+(?:\.\d+)?)\s*(?:N|newtons?)$/iu.exec(label);
-    if (!(Number(force?.[1]) > 0) && !/^(?:force|weight)(?: direction)?$/iu.test(label) &&
+    const pair = beamForces(marks);
+    const target = typeof request === "object" ? request.lineFor : undefined;
+    const candidates = target === undefined ? arrows :
+      typeof target === "number" ? arrows.filter(m => magnitude(m) === target) : pair ? [pair[target]] : [];
+    if (candidates.length !== 1 || arrows.length !== 1 && !pair) unavailable();
+    const arrow = candidates[0]!;
+    const { a, b, label } = arrow;
+    if (!pair && !(magnitude(arrow) > 0) && !/^(?:force|weight)(?: direction)?$/iu.test(label) &&
         !(label === "F" && /\b(?:force|weight)\b/iu.test(board.instructions))) unavailable();
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
@@ -107,38 +218,56 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
     const axis = marks.some(m => m.kind === "dashed" && /^line of action$/iu.test(m.label) &&
       clearance(a, m) < 0.001 && clearance(b, m) < 0.001 &&
       Math.min(dot(m.a, a, u), dot(m.b, a, u)) < 0 && Math.max(dot(m.a, a, u), dot(m.b, a, u)) > length);
-    if (!axis) for (const [end, sign] of [[a, -1], [b, 1]] as const) {
+    if (!axis || edit !== "action") for (const [end, sign] of [[a, -1], [b, 1]] as const) {
       const room = (x: number, dx: number, max: number) => dx === 0 ? Infinity : ((dx > 0 ? max - 16 : 16) - x) / dx;
       const reach = Math.min(room(end.x, sign * u.x, 600), room(end.y, sign * u.y, 400));
       if (!inside(end, 16) || reach < 24) unavailable();
-      add("dashed", offset(end, u, sign * 12), offset(end, u, sign * reach));
+      // Beam force labels sit directly beyond the arrow tip. Leave a
+      // break for the label rather than dashing through the number.
+      const gap = pair && sign === 1 && clearance(arrow.at, arrow) < 1
+        ? Math.max(0, dot(arrow.at, end, u) + 8) : 0;
+      const segment = guide(marks, offset(end, u, sign * gap), u, sign, reach - gap);
+      if (!segment) continue;
+      // The original dimension already has short dashed witnesses on
+      // both ends. Name the new extension so the distinction is visible.
+      if (pair && sign === -1) {
+        const at = { x: end.x + (arrow === pair.left ? 104 : -104), y: segment[1].y + 6 * u.y };
+        if (at.x > 100 && at.x < 500 && !marks.some(m => nearLabel(at, m, 91, 17))) {
+          add("dashed", ...segment, segment[1], "Line of action", at);
+          continue;
+        }
+      }
+      add("dashed", ...segment);
     }
-    description = "Dashes show the force’s line of action.";
+    const side = pair ? (arrow === pair.left ? "left " : "right ") : "";
+    description = "Dashes show the " + side + "force’s line of action.";
     if (edit === "arm" || edit === "perpendicular") {
       const p = pivot();
-      // Orthogonal projection onto the infinite line, not just the shaft.
-      // A tiny arm or an intersection at the arrowhead cannot be read.
+      // Orthogonally project onto the infinite line of action.
       const t = dot(p, a, u);
       const foot = offset(a, u, t);
-      const span = Math.hypot(p.x - foot.x, p.y - foot.y);
-      if (span < 72 || !inside(foot, 20) ||
-          (t > length - 24 && t < length + 12) || (Math.abs(t) < 16 && !same(foot, a))) unavailable();
-      // The right-angle corner occupies 16 units. Keep it clear of the
-      // arrowhead and of labels already visible on the original diagram.
-      const corner = offset(foot, { x: p.x - foot.x, y: p.y - foot.y }, 8 / span);
-      const side = (t < 0 ? [-1, 1] : [1, -1]).find(sign => {
-        const mid = offset(corner, u, sign * 8);
-        return inside(offset(foot, u, sign * 40), 12) && (sign < 0 || t > length || t < length - 44) &&
-          !marks.some(m => m.kind === "measure" && !same(m.a, p) && clearance(mid, m) < 13 ||
-            m.label && Math.abs(mid.y - m.at.y) < 22 && Math.abs(mid.x - m.at.x) < 10 + 7 * m.label.length);
-      });
-      if (!side) unavailable();
-      const prior = marks.find(m => m.label === "d⊥");
-      if (prior && (!same(prior.a, p) || !same(prior.b, foot))) unavailable();
-      const at = prior?.at ?? armLabel(marks, p, foot, u, side);
-      add(t >= 0 && t <= length ? "line" : "measure", p, foot, foot, at ? "d⊥" : "", at);
-      add("angle", foot, p, offset(foot, u, side * 40));
-      description = (at ? "d⊥" : "A right angle") + " marks the perpendicular from the pivot to the dashed force line.";
+      if (Math.hypot(p.x - foot.x, p.y - foot.y) < 30) unavailable();
+      const prior = marks.filter(m => m.kind === "angle" && clearance(m.a, arrow) < 0.001 &&
+        clearance(m.c, arrow) < 0.001 && same(m.b, offset(p, u, dot(m.a, p, u))) &&
+        marks.some(s => (s.kind === "measure" || s.kind === "line") && same(s.a, m.b) && same(s.b, m.a)));
+      if (!prior.some(m => edit === "arm" || same(m.b, p))) {
+        if (!prior.length && marks.some(m => m.label === "d⊥")) unavailable();
+        const ray = cornerRay(marks, p, foot, u, t, length);
+        const label = ray && !prior.length && separatesLengths(marks, p, foot) ? armLabel(marks, p, foot) : undefined;
+        const outside = edit === "arm" && !label && outsideDimension(marks, p, foot, u);
+        if (outside) {
+          if (outside.guide) add("dashed", ...outside.guide);
+          const at = armLabel(marks, outside.a, outside.b, true);
+          add("measure", outside.a, outside.b, outside.b, at ? "d⊥" : "", at);
+          add("angle", outside.b, outside.a, outside.ray);
+          description = (at ? "d⊥" : "The ticked span") + " measures from the force line to a parallel guide through the pivot.";
+        } else {
+          if (!ray) unavailable();
+          add(edit === "perpendicular" || t >= 0 && t <= length ? "line" : "measure", p, foot, foot, label ? "d⊥" : "", label);
+          add("angle", foot, p, ray);
+          description = (label ? "d⊥" : "A right angle") + " marks the perpendicular from the pivot to the dashed force line.";
+        }
+      }
     }
   }
   const added = marks.length > board.sketch.marks.length;

@@ -73,7 +73,6 @@ struct TutorNotebookHeader: View {
     private var stacked: Bool { horizontalSize == .compact || typeSize.isAccessibilitySize }
 
     private var prompt: String? {
-        if let visual = voice.visualQuestion { return visual }
         let lesson = model.notebookLesson
         if let check = voice.visibleCheck, check == lesson.liveRepair, check.version == lesson.version,
            check.boardID == lesson.board.id, check.learnerCheck != nil { return nil }
@@ -91,7 +90,7 @@ struct TutorNotebookHeader: View {
 
     private var cue: Cue? {
         let lesson = model.notebookLesson
-        guard voice.visualQuestion == nil, let followUp = lesson.liveQuestion,
+        guard let followUp = lesson.liveQuestion,
               let prompt, !lesson.exerciseRetired else { return nil }
         return Cue(session: lesson.id, surface: model.surfaceID, version: followUp.version, text: prompt)
     }
@@ -172,7 +171,11 @@ struct TutorNotebookHeader: View {
                 .font(.subheadline)
             ScrollView {
                 Group {
-                    if let hint = voice.recoveryHint, !voice.waitingForTutor, voice.error == nil,
+                    // A choice about the drawing belongs beside the problem.
+                    // Keep the givens in place even with captions turned off.
+                    if let question = voice.visualQuestion {
+                        Text(verbatim: question)
+                    } else if let hint = voice.recoveryHint, !voice.waitingForTutor, voice.error == nil,
                        model.error == nil, model.action == nil {
                         Text(hint)
                     } else if showsCaptions, let turn = voice.spokenTurn,
