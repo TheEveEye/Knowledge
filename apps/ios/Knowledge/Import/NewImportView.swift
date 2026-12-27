@@ -37,7 +37,7 @@ struct NewImportView: View {
         @Bindable var titleInput = titleInput
         @Bindable var notesInput = notesInput
         NavigationStack {
-            Form {
+            let form = Form {
                 Section {
                     Picker("Input", selection: $useFile) {
                         Text("File").tag(true); Text("Paste text").tag(false)
@@ -91,7 +91,12 @@ struct NewImportView: View {
                     }
                 } header: { Text("Your notes") }
                 CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
-                if let error { Section { InlineErrorMessage(message: error) } }
+                if let error { Section { InlineErrorMessage(message: error).id("importError") } }
+            }
+            ScrollViewReader { reader in
+                form.onChange(of: error) { _, message in
+                    if message != nil { reader.scrollTo("importError") }
+                }
             }
             .disabled(isPreparing)
             .scrollDismissesKeyboard(.interactively)
