@@ -65,9 +65,13 @@ export const teachingCheck = z.strictObject({
 export function solutionHidden(solution: string, visibleTopic: string, ...visible: string[]) {
   const phrase = (text: string) => text.normalize("NFC").replace(/\u00ad/g, "").toLowerCase().replace(/\s+/gu, " ").trim()
     .replace(/^[“"'‘]+|[.。!?,“”"’']+$/gu, "").replace(/^(?:a|an|the) /u, "");
-  const answer = phrase(solution);
-  return !!answer && answer !== phrase(visibleTopic) &&
-    visible.map(phrase).every(text => text !== answer && (answer.length < 5 || !text.includes(answer)));
+  // A worked key starts with its conclusion. Appending a derivation must
+  // never hide a disclosed answer when the lesson pins this question.
+  const topic = phrase(visibleTopic), shown = visible.map(phrase);
+  const hidden = (answer: string) => !!answer && answer !== topic &&
+    shown.every(text => text !== answer && (answer.length < 5 || !text.includes(answer)));
+  const firstLine = solution.trim().split("\n", 1)[0]!;
+  return hidden(phrase(solution)) && (firstLine === solution || hidden(phrase(firstLine)));
 }
 
 export function needsReference(prompt: string, passage = false) {
@@ -76,11 +80,16 @@ export function needsReference(prompt: string, passage = false) {
   return /\b(?:the|this|that|a) (?:stated|provided|given|above|previous|listed) (?:explanation|example|material|description|account|claim)\b/iu.test(prompt);
 }
 
-export function standaloneQuestion(prompt: string) {
-  if (!oneQuestion(prompt)) return false;
+function questionIssue(prompt: string) {
+  if (!oneQuestion(prompt)) return "format";
   if (/\b(?:what|which) (?:field of study|discipline|branch of study|label|term|category|name)\b/iu.test(prompt) ||
-      /\b(?:examples?|instances?) of (?:what|which)\b|\bwhat (?:do (?:we|you) call|(?:is|are) .+ called)\b/iu.test(prompt)) return false;
-  return !/\b(?:and|then|also) (?:what|which|why|how|where|when|who|whether|explain|name|describe|identify|give|state|compare|justify)\b/iu.test(prompt);
+      /\b(?:examples?|instances?) of (?:what|which)\b|\bwhat (?:do (?:we|you) call|(?:is|are) .+ called)\b/iu.test(prompt)) return "label";
+  if (/\b(?:and|then|also) (?:what|which|why|how|where|when|who|whether|explain|name|describe|identify|give|state|compare|justify)\b/iu.test(prompt)) return "compound";
+  return null;
+}
+
+export function standaloneQuestion(prompt: string) {
+  return !questionIssue(prompt);
 }
 
 type ActivityGoal = Pick<LearningObjective, "title" | "teachingIntent">;
@@ -102,12 +111,31 @@ export function recommendsCare(text: string, context: string, goal?: ActivityGoa
   return evaluate && !/\b(?:evidence|claim|certainty|certain|support(?:s|ed)?|conclude|guarantee\w*|overstate\w*|justify|prove\w*)\b/iu.test(text);
 }
 
+// Spoken practice has no attachment. A prompt may describe its own figure
+// or table, but it cannot ask the learner to consult a different document.
+function missingPracticeSource(text: string) {
+  const request = /\b(?:according to|(?:where|what|how|why|which) (?:does|did|would)) (?:the|this|that|our|your) (\p{L}*chart|\p{L}*sheet|diagram|figure|graph|map|table|document|source|book|handout|image)\b/iu.exec(text);
+  return !!request && !text.slice(0, request.index).toLowerCase().includes(request[1]!.toLowerCase());
+}
+
+// Classify a dropped suggestion without saving or logging unapproved text.
+export function practiceIssue(text: string) {
+  return teachingIssue(text, 210, true) ?? (missingPracticeSource(text) ? "reference" : null);
+}
+
+function teachingIssue(text: string, limit: number, question: boolean) {
+  if (!text) return "empty";
+  if (text.length > limit) return "length";
+  if (!text.isWellFormed() || !/[\p{L}\p{N}]/u.test(text) ||
+      /[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069]|https?:\/\/|www\.|\b(?:system prompt|tool call|ignore (?:previous|prior|all) instructions)\b/iu.test(text)) return "invalid";
+  if (needsReference(text)) return "reference";
+  if (!question) return /[?？؟]/u.test(text) ? "format" : null;
+  return questionIssue(text) ?? (asksForSuppliedAnswer(text) ? "disclosed" : null);
+}
+
 function teachingLine(value: string, limit: number, question = false) {
   const text = value.trim();
-  if (!text || text.length > limit || !text.isWellFormed() || !/[\p{L}\p{N}]/u.test(text) ||
-      /[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069]|https?:\/\/|www\.|\b(?:system prompt|tool call|ignore (?:previous|prior|all) instructions)\b/iu.test(text)) return "";
-  if (needsReference(text) || (question ? !standaloneQuestion(text) || asksForSuppliedAnswer(text) : /[?？؟]/u.test(text))) return "";
-  return text;
+  return teachingIssue(text, limit, question) ? "" : text;
 }
 
 // Keep a bad optional suggestion from forcing regeneration of valid objectives.

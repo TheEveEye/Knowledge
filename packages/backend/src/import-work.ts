@@ -157,6 +157,7 @@ export function recordObjectiveReview(reasons: ObjectiveRejection[], unresolved:
 // Count work on accepted proposals before publication and deduplication.
 // The final count of distinct decisions comes from the published editions.
 export function recordResourceReview(counts: {
+  casesDrafted?: number; criteriaWithoutDraft?: number; casesVerified?: number;
   criteriaConsidered: number; casesProposed: number; casesReviewed: number; casesPromoted: number;
   casesPrepared: number; criteriaWithPractice: number; laterCriteriaWithPractice: number;
 }) {
