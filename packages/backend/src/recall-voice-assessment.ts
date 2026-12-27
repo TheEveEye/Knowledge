@@ -39,11 +39,12 @@ function earlierEvidence(previous: JSONObject, turns: JSONObject[], index: numbe
   for (const source of [previous.completionTurn, previous.evidenceTurn]) {
     if (typeof source === "number" && Number.isInteger(source) && source >= 0 && source < index && stringValue(turns[source]?.answer).includes(quote)) return source;
   }
-  return quote ? turns.slice(0, index).findLastIndex(turn => stringValue(turn.answer).includes(quote)) : -1;
+  return turns.slice(0, index).findLastIndex(turn => stringValue(turn.answer).includes(quote));
 }
 function validate(episode: JSONObject, candidate: Assessment, fast: boolean) {
   const { turns, index, prior, current } = assessmentState(episode);
   if (fast && candidate.uncertainty) throw new DomainError("VOICE_REVIEW_REQUIRED", candidate.uncertainty);
+  const decisions = new Map<string, z.infer<typeof voiceJudgmentSchema>["decisions"][number]>();
   for (const [id, decision] of Object.entries(candidate.decisions)) {
     const previous = jsonObject(prior[id] ?? {}), earlier = earlierEvidence(previous, turns, index);
     if (decision.status === "met" && decision.missingMeaning !== null) throw new DomainError("INVALID_ASSESSMENT", "Met requires missingMeaning=null.");
@@ -59,21 +60,21 @@ function validate(episode: JSONObject, candidate: Assessment, fast: boolean) {
       if (decision.quote && !current.includes(decision.quote)) throw new DomainError("INVALID_ASSESSMENT", "Quote the current learner answer exactly.");
       if (decision.status !== "missing" && !decision.quote.trim()) throw new DomainError("INVALID_ASSESSMENT", "New met/partial knowledge requires actual learner evidence.");
     }
+    decisions.set(id, { criterionID: id, status: decision.status, missingMeaning: decision.missingMeaning,
+      evidenceTurn: retained ? earlier : index, quote: retained ? stringValue(jsonArray(previous.evidenceQuotes)[0]) : decision.quote,
+      ...(decision.retractionReason ? { retractionReason: decision.retractionReason } : {}) });
   }
+  return { candidate, index, decisions };
 }
 
 /** Both assessors use app-owned evidence and teaching policy. */
 export function compileVoiceAssessment(sessionID: string, episode: JSONObject, candidate: Assessment, fast = true) {
-  validate(episode, candidate, fast);
-  const { turns, index, prior } = assessmentState(episode), question = episode.question as unknown as Question;
+  return judgment(sessionID, episode, validate(episode, candidate, fast));
+}
+function judgment(sessionID: string, episode: JSONObject, { candidate, index, decisions: byID }: ReturnType<typeof validate>) {
+  const question = episode.question as unknown as Question;
   const prompts = question.voicePrompts ?? prepareVoicePrompts(question);
-  const decisions = question.criteria.map(criterion => {
-    const part = candidate.decisions[criterion.id]!, previous = jsonObject(prior[criterion.id] ?? {}), earlier = earlierEvidence(previous, turns, index);
-    const retained = earlier >= 0 && previous.status === part.status && (part.status === "met" || part.status === "partial" && !part.quote);
-    return { criterionID: criterion.id, status: part.status, missingMeaning: part.missingMeaning,
-      evidenceTurn: retained ? earlier : index, quote: retained ? stringValue(jsonArray(previous.evidenceQuotes)[0]) : part.quote,
-      ...(part.retractionReason ? { retractionReason: part.retractionReason } : {}) };
-  });
+  const decisions = question.criteria.map(criterion => byID.get(criterion.id)!);
   const unresolved = decisions.filter(d => d.status !== "met");
   const partial = decisions.some(d => d.status === "partial") || decisions.some(d => d.status === "met") && unresolved.length > 0;
   const target = unresolved[0], probes = target ? prompts.criteria[target.criterionID] ?? [] : [];
@@ -94,12 +95,13 @@ export async function gradeVoiceAnswer(ai: AIService, userId: string, selection:
   sessionID: string, episode: JSONObject, materials: JSONObject[], signal: AbortSignal) {
   const { turns, index } = assessmentState(episode), question = episode.question as unknown as Question;
   const part = voiceCriterionSchema.extend({ retractionReason: z.string().min(1).max(600).nullable() });
-  const schema = fastVoiceAssessmentSchema(question).extend({ decisions: keyed(question.criteria.map(c => c.id), part) });
+  const schema = fastVoiceAssessmentSchema(question).extend({ decisions: keyed(question.criteria.map(c => c.id), part) })
+    .transform(candidate => validate(episode, candidate, false));
   const result = await structured(ai, userId, selection, "recall_voice_verification", instructions, {
     question: asJSON({ prompt: question.prompt, criteria: question.criteria, expectedAnswer: question.expectedAnswer, voicePrompts: question.voicePrompts ?? prepareVoicePrompts(question) }),
     turns: asJSON(turns.map((turn, index) => { const voice = jsonObject(turn.voice ?? {}); return { index, prompt: turn.prompt ?? "", answer: turn.answer ?? "", kind: turn.kind ?? "initial",
       assistanceBeforeAnswer: voice.assistanceBeforeAnswer ?? false, transcriptRepairs: voice.transcriptRepairs ?? [] }; })),
     priorAssessment: jsonArray(episode.assessments).at(-1) ?? null, materials: asJSON(materials), assistance: episode.voiceSupport ?? [], currentAnswerIndex: index,
-  }, schema, signal, false, 2, undefined, candidate => validate(episode, candidate, false));
-  return compileVoiceAssessment(sessionID, episode, result, false);
+  }, schema, signal, false, 2);
+  return judgment(sessionID, episode, result);
 }

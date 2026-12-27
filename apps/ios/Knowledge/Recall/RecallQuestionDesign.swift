@@ -77,7 +77,7 @@ extension RecallQuestion {
     }
     var sourceEvidence: [EvidenceReference] {
         var result = material.evidence
-        for reference in supportingMaterials?.flatMap(\.evidence) ?? [] where !result.contains(reference) { result.append(reference) }
+        for reference in supportingEvidence.joined() where !result.contains(reference) { result.append(reference) }
         return result
     }
 }

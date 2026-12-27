@@ -55,8 +55,11 @@ type Context = Awaited<ReturnType<RecallService["voiceContext"]>>;
 type Listener = (event: string, value: JSONObject) => void;
 type Input = { id: string; taskID: string; audioItem: boolean; text: string; complete: boolean; endedAt: number; used: boolean; voice: JSONObject };
 type Utterance = { id: string; taskID: string; kind: string; text: string; revealedCriterionIDs: string[]; advanceAfter: boolean; presented: boolean; dispatched: boolean; done: boolean; preparedAt: number };
-type Frame = { kind: "decision" | "speech"; taskID: string; generation: number; utteranceID: string; startedAt: number; cancelled: boolean; firstOutput: boolean };
-type Decision = { id: string; taskID: string; answerTurn: number; generation: number; inputIDs: string[]; explicit: boolean; submission: boolean; request: string; value: JSONValue; validation: string; repairTool: string | null; attempts: number };
+type Frame = { taskID: string; cancelled: boolean } & (
+  | { kind: "decision" }
+  | { kind: "speech"; utteranceID: string; startedAt: number }
+);
+type Decision = { id: string; taskID: string; answerTurn: number; generation: number; inputIDs: string[]; submission: boolean; request: string; value: JSONValue; validation: string; repairTool: string | null; attempts: number };
 const taskKey = (context: Context) => [context.session.id, context.episode.targetID ?? "finished", object(context.episode.question).id ?? ""].join("/");
 
 export class RecallVoiceService {
@@ -127,7 +130,7 @@ class RecallVoiceCall {
   private job: AbortController | null = null;
   private work: Promise<unknown> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
-  private lastDecision: Decision | null = null;
+  private lastDecisionRequest: string | null = null;
   private consideredInputs = "";
   private speechTimer: ReturnType<typeof setTimeout> | null = null;
   private nextContext: Context | null = null;
@@ -209,7 +212,7 @@ class RecallVoiceCall {
     if (this.speechTimer) clearTimeout(this.speechTimer); this.speechTimer = null;
     if (this.utterance) this.utterance.done = true;
     for (const request of this.requests.values()) if (request.frame.kind === "speech") request.frame.cancelled = true;
-    for (const frame of this.frames.values()) if (frame.utteranceID === this.utterance?.id) frame.cancelled = true;
+    for (const frame of this.frames.values()) if (frame.kind === "speech" && frame.utteranceID === this.utterance?.id) frame.cancelled = true;
     if (this.activeResponse) { const frame = this.frames.get(this.activeResponse); if (frame) frame.cancelled = true; this.send("response.cancel"); }
     this.send("output_audio_buffer.clear");
   }
@@ -244,7 +247,7 @@ class RecallVoiceCall {
     if (!utterance || !utterance.presented || utterance.dispatched || utterance.done || this.activeResponse || this.requests.size || this.paused || this.closing) return;
     utterance.dispatched = true;
     const requestID = randomUUID();
-    const frame: Frame = { kind: "speech", taskID: this.taskID(), generation: this.generation, utteranceID: utterance.id, startedAt: Date.now(), cancelled: false, firstOutput: false };
+    const frame: Frame = { kind: "speech", taskID: this.taskID(), utteranceID: utterance.id, startedAt: Date.now(), cancelled: false };
     // Give the reader only the approved text as its user input, using the
     // documented Realtime TTS shape. Keep grading policy/history and sample
     // verdicts out of both its input and its reading instructions.
@@ -260,7 +263,7 @@ class RecallVoiceCall {
   }
   private finishSpeech(id: string) {
     const frame = this.frames.get(id), utterance = this.utterance;
-    if (!frame || !utterance || frame.utteranceID !== utterance.id || utterance.done) return;
+    if (frame?.kind !== "speech" || !utterance || frame.utteranceID !== utterance.id || utterance.done) return;
     if (this.speechTimer) clearTimeout(this.speechTimer); this.speechTimer = null;
     utterance.done = true;
     if (this.context.session.finished) { void this.stop(); return; }
@@ -396,7 +399,7 @@ class RecallVoiceCall {
   private async modelDecision(decision: Decision, signal: AbortSignal) {
     while (this.activeResponse || this.requests.size) { signal.throwIfAborted(); await delay(20, undefined, { signal }); }
     signal.throwIfAborted();
-    const requestID = randomUUID(), frame: Frame = { kind: "decision", taskID: decision.taskID, generation: decision.generation, utteranceID: "", startedAt: Date.now(), cancelled: false, firstOutput: false };
+    const requestID = randomUUID(), frame: Frame = { kind: "decision", taskID: decision.taskID, cancelled: false };
     return new Promise<JSONObject>((resolve, reject) => {
       // Keep cancelled requests registered until response.done. A newly resumed
       // turn must not race an inference whose response.created is still in flight.
@@ -420,8 +423,8 @@ class RecallVoiceCall {
     if (this.processing) throw new DomainError("VOICE_BUSY", "The tutor is finishing this answer.", 409);
     const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
     this.job = controller; this.processing = true; this.action ??= "submit"; this.error = null;
-    const decision: Decision = { id: randomUUID(), taskID: this.taskID(), answerTurn: jsonArray(this.context.episode.turns).length - (this.context.episode.assessmentPending ? 1 : 0), generation: this.generation, inputIDs, explicit, submission: explicit && (this.action === "submit" || this.context.episode.assessmentPending === true), request, value, validation: "", repairTool: null, attempts: 0 };
-    this.lastDecision = decision; this.consideredInputs = inputIDs.join("/"); this.publish(); const started = Date.now();
+    const decision: Decision = { id: randomUUID(), taskID: this.taskID(), answerTurn: jsonArray(this.context.episode.turns).length - (this.context.episode.assessmentPending ? 1 : 0), generation: this.generation, inputIDs, submission: explicit && (this.action === "submit" || this.context.episode.assessmentPending === true), request, value, validation: "", repairTool: null, attempts: 0 };
+    this.lastDecisionRequest = request; this.consideredInputs = inputIDs.join("/"); this.publish(); const started = Date.now();
     try {
       const latest = this.available(inputIDs).at(-1), command = latest?.text.toLocaleLowerCase().trim().replace(/[.!?,;:]+$/u, "").replace(/\s+/gu, " ") ?? "";
       if (/^(?:(?:ok(?:ay)?|yes|alright)[, ]+)?(?:(?:please )?(?:next(?: question)?|keep going|move on|let['’]?s move on|continue|go on)|weiter(?: bitte)?|(?:die )?nächste frage)(?: please| bitte)?$/u.test(command)) {
@@ -503,7 +506,7 @@ class RecallVoiceCall {
     if (call.name !== "recall_action") throw new DomainError("INVALID_VOICE_DECISION", "Choose an available Recall action.");
     const result = schemas.action.parse(JSON.parse(stringValue(call.arguments)));
     if (result.action === "hold") { this.thinking = true; return; }
-    if (result.action === "finish") { this.thinking = false; decision.explicit = true; decision.submission = true; throw new DomainError("VOICE_FINISH", "The learner finished. Assess all retained answer inputs, excluding the submission instruction itself."); }
+    if (result.action === "finish") { this.thinking = false; decision.submission = true; throw new DomainError("VOICE_FINISH", "The learner finished. Assess all retained answer inputs, excluding the submission instruction itself."); }
     if (result.action === "repair_transcript") {
       const fix = result.repair;
       if (!fix || (fix.inputID === null) === (fix.answerTurn === null)) throw new DomainError("VOICE_REPAIR", "Identify exactly one input or latest saved answer to repair.");
@@ -662,7 +665,7 @@ class RecallVoiceCall {
       if (command.action === "retry" && !ids.length && !this.context.episode.assessmentPending && this.utterance?.text) { this.approve(this.utterance.text, this.utterance.kind, this.utterance.revealedCriterionIDs, this.utterance.advanceAfter); return this.snapshot(); }
       if (command.action === "submit" && !ids.length && !this.context.episode.assessmentPending && command.inputValue === null) throw new DomainError("ANSWER_REQUIRED", "Say or type your answer first.");
       this.action = command.action;
-      const request = command.action === "hint" ? "The learner requested one small hint." : command.action === "explain" ? "The learner requested a grounded explanation. Include a clearly hypothetical example or analogy when useful, deriving it from a supported principle; it need not already appear in the notes." : command.action === "retry" ? this.lastDecision?.request ?? "Assess the saved pending answer or the captured learner turn." : "The learner explicitly submitted this answer. Assess it.";
+      const request = command.action === "hint" ? "The learner requested one small hint." : command.action === "explain" ? "The learner requested a grounded explanation. Include a clearly hypothetical example or analogy when useful, deriving it from a supported principle; it need not already appear in the notes." : command.action === "retry" ? this.lastDecisionRequest ?? "Assess the saved pending answer or the captured learner turn." : "The learner explicitly submitted this answer. Assess it.";
       this.launch(this.decision(ids, true, request, command.inputValue as JSONValue));
     } else {
       this.processing = true; this.action = command.action; this.job = new AbortController(); this.publish();

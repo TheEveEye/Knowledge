@@ -20,7 +20,7 @@ nonisolated struct RecallQuestion: Sendable {
     var designID: UUID? = nil
     var input: RecallInput = .text
     var bindings: [RecallQuestionBinding]? = nil
-    var supportingMaterials: [RecallMaterialSnapshot]? = nil
+    var supportingEvidence: [[EvidenceReference]] = []
     var precisionNotes: [RecallPrecisionNote]? = nil
 }
 
@@ -50,11 +50,8 @@ nonisolated struct RecallCreditRetraction: Sendable {
 }
 
 nonisolated struct RecallAdditionalCredit: Sendable, Identifiable {
-    let targetID: UUID
+    let id: UUID
     let label: String
-    var evidenceByCriterion: [String: [String]]? = nil
-    var verificationPolicy: String? = nil
-    var id: UUID { targetID }
 }
 
 nonisolated struct RecallAssessment: Sendable {
@@ -64,7 +61,7 @@ nonisolated struct RecallAssessment: Sendable {
     let followUp: String?
     let followUpKind: RecallPromptKind?
     let sourceConcern: String?
-    var additionalRecall: [RecallAdditionalCredit]? = nil
+    var additionalRecall: [RecallAdditionalCredit] = []
     var partialCriterionIDs: [String]? = nil
     var creditRetractions: [RecallCreditRetraction]? = nil
     var followUpInput: RecallInput? = nil
