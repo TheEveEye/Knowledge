@@ -220,7 +220,9 @@ import UIKit
             switch AVAudioApplication.shared.recordPermission {
             case .granted: allowed = true
             case .denied: allowed = false
-            case .undetermined: allowed = await AVAudioApplication.requestRecordPermission()
+            case .undetermined:
+                self?.diagnostic("Waiting for microphone permission")
+                allowed = await AVAudioApplication.requestRecordPermission()
             @unknown default: allowed = false
             }
             guard let self, !Task.isCancelled, phase == .connecting else { return }
@@ -237,6 +239,7 @@ import UIKit
             }
             do {
                 observeAudioInterruptions()
+                diagnostic("Activating voice audio session")
                 try await audioSession.activate()
                 guard phase == .connecting else { return }
                 guard UIApplication.shared.applicationState != .background else { enteredBackground(); return }
@@ -402,7 +405,26 @@ import UIKit
             }
             if let energy, let prior = first.energy {
                 guard prior >= 0, energy.isFinite, energy >= prior else { return nil }
-                changes.append(energy > prior ? "energy increased" : "energy unchanged")
+                if energy > prior, let duration, let previous = first.duration,
+                   previous >= 0, duration.isFinite, duration > previous {
+                    // Report the level of the received samples, never a
+                    // claim that speech played or the learner heard it.
+                    let level = 10 * log10((energy - prior) / (duration - previous))
+                    if level.isFinite {
+                        changes.append("\(level.formatted(.number.precision(.fractionLength(0)))) dBFS RMS")
+                    }
+                } else {
+                    changes.append(energy > prior ? "energy increased" : "energy unchanged")
+                }
+            }
+            if let emitted, let prior = first.emitted, prior >= 0, emitted >= prior {
+                changes.append("\(emitted - prior) samples released")
+            }
+            if let lost, let prior = first.lost, prior >= 0, lost >= prior {
+                changes.append("\(lost - prior) packets lost")
+            }
+            if let discarded, let prior = first.discarded, prior >= 0, discarded >= prior {
+                changes.append("\(discarded - prior) discarded")
             }
             guard !changes.isEmpty else { return nil }
             return "Incoming WebRTC audio over \(seconds.formatted(.number.precision(.fractionLength(1)))) s · "
@@ -605,6 +627,7 @@ import UIKit
         setupStep = "local ICE gathering"
         try await waitForCandidates()
         try Task.checkCancellation()
+        diagnostic("Local ICE candidates ready")
         setupStep = "local media negotiation"
         guard phase == .connecting, UIApplication.shared.applicationState != .background,
               peer.connectionState != .failed, peer.connectionState != .closed,

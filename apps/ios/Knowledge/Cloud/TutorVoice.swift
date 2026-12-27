@@ -109,7 +109,7 @@ final class TutorVoice {
 
         var message: String {
             switch self {
-            case .opening: "Still waiting for Tutor. You can say hello or start on the board."
+            case .opening: "Still waiting for Tutor."
             case .replacement: "The lesson hasn’t updated yet. You can continue speaking or type your answer."
             case .speech: "If you missed the reply, ask Tutor to repeat it."
             case .conclusion: "Tap Finish when you’re ready to review."
@@ -245,8 +245,11 @@ final class TutorVoice {
     @ObservationIgnored private var tappedAt = ContinuousClock.now
     @ObservationIgnored private var waitingForFirstWords = false
     @ObservationIgnored private var sawOpeningSurface = false
-    @ObservationIgnored private var firstSignalAt: ContinuousClock.Instant?
+    private var receivedOpeningAudio = false
     private(set) var awaitingGreeting = false
+    // Audio can precede its transcript. Dismiss the waiting indicator
+    // without unblocking any lesson actions gated by awaitingGreeting.
+    var waitingForTutor: Bool { active && awaitingGreeting && !receivedOpeningAudio }
     @ObservationIgnored private var heardOpening = false
     @ObservationIgnored private var deferredPlan: TutorSession.LivePlan?
     @ObservationIgnored private var needsOpeningWorkspace = false
@@ -306,7 +309,7 @@ final class TutorVoice {
         practiceOption = nil
         requestedTeaching = false
         sawOpeningSurface = false
-        firstSignalAt = nil
+        receivedOpeningAudio = false
         automaticSharingPaused = false
         let requestOpening = version == 1 && !heardOpening
         let resume = audioInterrupted && !requestOpening
@@ -340,9 +343,14 @@ final class TutorVoice {
             }
             self.diagnostics?.record("cue", "Kept a continuing answer together across brief Tutor speech.", stream: key)
         }
-        transcript.onBriefOverlap = { [weak self] in
+        transcript.onSpeechOverlap = { [weak self] interval in
             guard let self, self.connection == key else { return }
             self.recordingMarkers?.mark("overlap")
+            self.diagnostics?.record("cue", "Learner and Tutor speech timestamps overlapped.", stream: key,
+                                     start: interval.lowerBound, end: interval.upperBound)
+        }
+        transcript.onBriefOverlap = { [weak self] in
+            guard let self, self.connection == key else { return }
             self.diagnostics?.record("cue", "The end of the answer coincided only with a brief confirmation.", stream: key)
         }
         transcript.onPhrase = { [weak self] phrase in
@@ -355,9 +363,16 @@ final class TutorVoice {
             onFinishRequest?(phrase)
         }
         transcript.onSettledReply = { [weak self] reply, learner in
-            // Wait for this exact revision's session receipt before deciding
-            // whether a quiet turn needs a question, a conclusion or neither.
-            guard let self, canSettle, reply.streamID == connection, transcript.canSettleReply(reply) else { return }
+            guard let self, reply.streamID == connection else { return }
+            // Reuse idle publication for passive measurement. A pause
+            // never requests a reply or declares that a turn has ended.
+            if let last = reply.text.last, !".!?。！？؟".contains(last),
+               !studentSpeakingLast, Double(reply.endMs) == lastOutput.rounded(.up), replyAudio == nil {
+                observeReplyAudio(afterPauseAt: reply.endMs)
+            }
+            // Board edits invalidate a closing receipt without necessarily
+            // ending a pause. Keep the two checks independent.
+            guard canSettle, transcript.canSettleReply(reply) else { return }
             settledReply = SettledReply(phraseID: reply.id, revision: reply.revision, learner: learner)
         }
         media.onFrame = { [weak self] frame in self?.sendMedia(frame) }
@@ -547,6 +562,7 @@ final class TutorVoice {
         transcript.onFinishRequest = nil
         transcript.onJoinedAnswer = nil
         transcript.onBriefOverlap = nil
+        transcript.onSpeechOverlap = nil
         transcript.onSettledReply = nil
         lastHandoff = nil
         lastRepair = nil
@@ -1456,18 +1472,26 @@ final class TutorVoice {
     /// A cue can produce a transcript without any received audio, and
     /// incoming packets alone do not prove playback. Compare two snapshots
     /// after dispatch, even when no transcript ever arrives.
-    private func observeReplyAudio() {
+    private func observeReplyAudio(afterPauseAt offset: Int? = nil) {
         replyAudio?.cancel()
         guard let capture = audioCaptureID, let transport else { return }
         let stream = connection, turn = stamp, priorOutput = lastOutput
         replyAudio = Task { [weak self, weak transport] in
+            defer { if !Task.isCancelled { self?.replyAudio = nil } }
             guard !Task.isCancelled, self?.audioCaptureID == capture,
                   let first = await transport?.inboundAudio() else { return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if offset != nil, self?.lastOutput != priorOutput { return }
             guard !Task.isCancelled, self?.audioCaptureID == capture,
                   let last = await transport?.inboundAudio(), let self, !Task.isCancelled,
-                  active, connection == stream, stamp == turn, audioCaptureID == capture,
+                  active, connection == stream, audioCaptureID == capture, offset != nil || stamp == turn,
                   let delta = last.change(since: first) else { return }
+            if let offset {
+                guard lastOutput == priorOutput, !studentSpeakingLast else { return }
+                diagnostics?.record("cue", "Tutor transcript paused without final punctuation · " + delta,
+                                    stream: stream, start: Double(offset))
+                return
+            }
             let transcript = lastOutput > priorOutput ? "output transcript received" : "no new output transcript yet"
             diagnostics?.record("cue", delta + " · " + transcript, stream: stream)
         }
@@ -1486,7 +1510,7 @@ final class TutorVoice {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 guard let self, active, self.stamp == turn, awaitingGreeting else { return }
                 if diagnostics?.canMark == true {
-                    startup(firstSignalAt == nil ? "Waiting for first Live speech and transcript" :
+                    startup(!receivedOpeningAudio ? "Waiting for first Live speech and transcript" :
                         "Inbound audio energy observed before first Live transcript")
                 }
             }
@@ -1495,7 +1519,7 @@ final class TutorVoice {
             let reason: String
             switch expected {
             case .opening:
-                guard self.firstSignalAt == nil, self.awaitingGreeting, self.waitingForFirstWords else { return }
+                guard self.waitingForTutor, self.waitingForFirstWords else { return }
                 self.recoveryHint = expected.message
                 self.startup("No Tutor speech or audio within five seconds of connecting")
                 return
@@ -1613,7 +1637,7 @@ final class TutorVoice {
     private func receive(_ type: String, _ event: CloudJSON) {
         switch type {
         case "transport.firstAudio":
-            firstSignalAt = .now
+            receivedOpeningAudio = true
             if awaitingGreeting { recoveryHint = nil }
             let delay = Int(connectedAt.duration(to: .now) / .milliseconds(1))
             diagnostics?.record("cue", event.text("message") + " \(delay) ms after Live ready.", stream: connection)
@@ -1687,7 +1711,7 @@ final class TutorVoice {
             if !student, part.carriesMeaning, start == end || lastFragment["tutor"] != part {
                 deliveryLog?.observedOutput(stream: connection, offset: start)
             }
-            if student, awaitingGreeting, waitingForFirstWords, firstSignalAt == nil, part.carriesMeaning {
+            if student, awaitingGreeting, waitingForFirstWords, !receivedOpeningAudio, part.carriesMeaning {
                 startup("Learner spoke before the opening audio")
             }
             if !student, waitingForFirstWords, part.carriesMeaning {
@@ -1723,6 +1747,8 @@ final class TutorVoice {
             transcript.add(role: role, text: part.text, start: start, end: end, eventID: eventID,
                            checkingGroups: checksGrouping?() == true && media.source == nil && sharedBoard?.activity != nil)
             guard active, key == connection else { return }
+            let caption = transcript.tutorCaption
+            if caption != spokenTurn { spokenTurn = caption }
             diagnostics?.record(role, part.text, stream: key, start: start, end: end)
             if !student {
                 if part.carriesMeaning { releaseAfterAnswer() }
@@ -1904,11 +1930,7 @@ final class TutorVoice {
                 diagnostics?.record("interruption", "Learner continued during review.", stream: connection, start: part.start)
             }
         } else {
-            if !studentSpeakingLast && lastOutput >= part.start && lastOutput >= 0 {
-                recordingMarkers?.mark("overlap")
-                diagnostics?.record("interruption", "Learner spoke over Tutor.", stream: connection, start: part.start)
-            }
-            closePreviousExchange(before: part.start, newSpeech: true)
+            closePreviousExchange(before: part.start, newSpeech: part.text)
             // A polite trailing word after a visual request does not
             // replace it. The next substantive word still invalidates it.
             if !continuingVisual(with: part) && (!displayInFlight || !TutorSpeechRouting.visualTail(part.text)) {
@@ -1938,11 +1960,14 @@ final class TutorVoice {
 
     /// Once Live has answered, only the tool buffer is stale. The transcript
     /// already owns the exchange and can still accept late corrections.
-    private func closePreviousExchange(before offset: Double, newSpeech: Bool = false) {
+    private func closePreviousExchange(before offset: Double, newSpeech: String? = nil) {
         guard dispatched == nil, !fragments.isEmpty, (pending?.offset ?? -1) <= lastOutput,
               !studentSpeakingLast, lastOutput > lastInput,
-              offset >= (newSpeech ? lastInput : lastOutput) else { return }
+              offset >= (newSpeech != nil ? lastInput : lastOutput) else { return }
         guard tutorCaption.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        if pending == nil, let newSpeech, transcript.continuesInterruptedInput(newSpeech, at: offset, after: lastInput) {
+            return
+        }
         consumeSpeech(through: pending?.offset ?? -1)
     }
 
@@ -1959,18 +1984,18 @@ final class TutorVoice {
     }
 
     private func output(_ part: Fragment) {
-        if let turn = transcript.tutorCaption, turn != spokenTurn {
-            spokenTurn = turn
-        }
+        // Punctuation from the preceding response can lag behind learner
+        // speech. It belongs to the transcript, not the next routing turn.
+        if newOutput && !part.carriesMeaning { return }
         if newOutput || part.start - lastOutput > 1700 { tutorCaption = "" }
         newOutput = false
         tutorCaption = String((tutorCaption + part.text).suffix(1200))
         lastOutput = max(lastOutput, part.end)
         // Late assistant captions must not obscure the new correction.
-        if part.end > lastInput {
+        if part.end > lastInput, part.carriesMeaning {
             studentSpeakingLast = false
-            if part.carriesMeaning { teachingTurn.replied = true }
-            if part.carriesMeaning { clearReplyHint() }
+            teachingTurn.replied = true
+            clearReplyHint()
         }
     }
 
