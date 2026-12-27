@@ -90,11 +90,13 @@ nonisolated struct TutorLiveBoard {
     let strokeCount: Int
     private let pointer: TutorBoard.Pointer?
     private let instructionActive: Bool
+    private let currentTask: String?
     private let progression: TutorBoard.Progression?
 
-    init(board: TutorBoard, work: TutorBoardWork, instructionActive: Bool = true) {
+    init(board: TutorBoard, work: TutorBoardWork, instructionActive: Bool = true, currentTask: String? = nil) {
         id = board.id
         self.instructionActive = instructionActive
+        self.currentTask = currentTask
         points = work.points
         cells = work.cells
         selected = work.selected
@@ -122,7 +124,10 @@ nonisolated struct TutorLiveBoard {
         if prior == nil {
             lines.append("\(board.kind) · \(board.title)")
             if progression == nil {
-                if instructionActive { lines.append(board.instructions) }
+                // On reconnect or retransmission the saved board can
+                // predate several spoken variations. Live already knows
+                // its own questions, so a change alone emits no edit.
+                if instructionActive { lines.append(currentTask ?? board.instructions) }
                 if let sketch = board.sketch {
                     lines.append("Tutor drawing · \(sketch.summary)")
                 } else {
@@ -153,7 +158,7 @@ nonisolated struct TutorLiveBoard {
         if !instructionActive && prior?.instructionActive != false {
             lines.append("The original board question is no longer active. Follow the newest lesson response.")
         } else if instructionActive && prior?.instructionActive == false && progression == nil {
-            lines.append(board.instructions)
+            lines.append(currentTask ?? board.instructions)
         }
         if pointer != prior?.pointer {
             if let pointer {

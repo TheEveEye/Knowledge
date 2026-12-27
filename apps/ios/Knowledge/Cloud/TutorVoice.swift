@@ -961,7 +961,7 @@ final class TutorVoice {
 
     func updateBoard(_ board: TutorBoard, work: TutorBoardWork, version: Int, promptVersion: Int,
                      signoff: String?, transitionID: String?, boardBridge: String?,
-                     instructionActive: Bool, practiceOffered: Bool) {
+                     instructionActive: Bool, currentTask: String? = nil, practiceOffered: Bool) {
         guard active else { return }
         if let signoff { transcript.signoff = signoff }
         transcript.boardBridge = boardBridge
@@ -972,7 +972,7 @@ final class TutorVoice {
             pendingMove = nil
         }
         canAcceptPractice = practiceOffered
-        let current = TutorLiveBoard(board: board, work: work, instructionActive: instructionActive)
+        let current = TutorLiveBoard(board: board, work: work, instructionActive: instructionActive, currentTask: currentTask)
         if sharedBoard?.id != board.id || sharedPromptVersion != promptVersion {
             recordingMarkers?.mark("board")
             practiceOption = nil
@@ -1825,7 +1825,10 @@ final class TutorVoice {
             guard active, sharing, !boardIdle, !boardTransmitting else { return }
             boardTransmitting = true
             diagnostics?.record("sharing", "Outbound board video confirmed. No server receipt implied.", stream: connection)
-            sendGuidance("Board video sending. Use only newly visible frames. Wait through edits. No image grading.",
+            let paper = TutorNotebook.enabled
+                ? " Notebook ink is purple. Distinguish it from Tutor drawings. A visibility check calls for a brief description, no solution."
+                : ""
+            sendGuidance("Board video sending. Use only newly visible frames. Wait through edits. No image grading." + paper,
                          label: "Sent board video availability.")
         case "transport.videoError":
             diagnostics?.record("error", "Visual sharing failed.", stream: connection)

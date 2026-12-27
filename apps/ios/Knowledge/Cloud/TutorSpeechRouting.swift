@@ -588,7 +588,7 @@ nonisolated enum TutorSpeechRouting {
             || matches(text, "^" + lead + #"(?:(?:can|could) (?:i|we) (?:please )?(?:see|have|get) )?"# + target)
     }
 
-    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|(?:in|on|onto) (?:(?:the|my|our|your|this|a|shared) )*(?:note ?book|page)|visually|in writing)\b"#
+    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|(?:in|into|on|onto) (?:(?:the|my|our|your|this|a|shared) )*(?:note ?book|page)|visually|in writing)\b"#
     private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
 
     /// An early journal flush only. Keep the entire caption for routing so
@@ -721,6 +721,9 @@ nonisolated enum TutorSpeechRouting {
         // The destination alone can specify a visual, even when the learner
         // names the content in their own words or refers to several things.
         let destination = #"\b[^.!?。！？]{1,160}"# + screenDestination
+        if !tutor, matches(spoken, #"^(?:(?:okay|please|so|well) )*(?:would you mind|could you try|how about) (?:sketching|drawing|putting|adding|showing|marking)"# + destination) {
+            return .illustrate
+        }
         if matches(spoken, lead + #"(?:put|show|draw|bring|display|write|place|pull up|lay out|list|project)"# + destination)
             || (!tutor && matches(spoken, #"\b(?:can|could) (?:i|we) (?:please |just )?see"# + destination)) {
             return .illustrate

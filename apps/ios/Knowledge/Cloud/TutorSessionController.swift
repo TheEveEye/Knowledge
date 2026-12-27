@@ -95,8 +95,11 @@ final class TutorSessionController {
 
     @ObservationIgnored private let library: CloudLibraryStore
     private var path: String { Self.path(for: lesson.id) }
-    @ObservationIgnored private var visible = false
-    @ObservationIgnored private var covered = false
+    // Sharing availability depends on all three visibility flags.
+    // Dismissing a sheet can be the only state change after a pause.
+    private var visible = false
+    private var covered = false
+    private var sceneActive = true
     @ObservationIgnored private var keyboardFocused = false
     @ObservationIgnored private var lastPresented: Int?
     @ObservationIgnored private var presentedOffer: TutorSession.NextGoal?
@@ -138,6 +141,10 @@ final class TutorSessionController {
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
     private var visibleSurface: String?
     private var confirmedSurface: String?
+    // A disconnected call can leave the same paper mounted. A new
+    // presentation needs fresh visibility callbacks, but the ink key
+    // must not change when the transport restarts.
+    private var notebookPresentation = 0
     private var visibleNotebook: String?
     let notebook = TutorNotebook()
     let notebookReview = TutorNotebookReview()
@@ -147,7 +154,6 @@ final class TutorSessionController {
     private var finishingOnPaper = false
     @ObservationIgnored private var notebookEdit = UUID()
     var notebookLesson: TutorSession { heldPaper ?? lesson }
-    @ObservationIgnored private var sceneActive = true
     @ObservationIgnored private var illustratedPrompt: Int?
 
     init(library: CloudLibraryStore, lesson: TutorSession) {
@@ -415,12 +421,22 @@ final class TutorSessionController {
         if voice.sharing, !usesNotebook, illustration == nil, lesson.board.kind == "prompt", work.strokes.isEmpty {
             voice.stopSharing(userInitiated: false)
         }
+        let question = lesson.liveQuestion
+        let reference = lesson.notebookPage?.reference ?? (question?.sameCase == true ? lesson.board.instructions : nil)
+        let currentTask = question.map { prompt in
+            if let reference, !reference.isEmpty, reference != prompt.text, !prompt.text.hasPrefix(reference) {
+                return "Case reference: \(reference)\nCurrent question: \(prompt.text)"
+            }
+            return prompt.text
+        }
         voice.updateBoard(lesson.board, work: work, version: lesson.version,
                           promptVersion: lesson.current?.version ?? 0,
                           signoff: lesson.liveSignoff, transitionID: lesson.liveGoal?.transitionID,
                           boardBridge: lesson.liveGoal?.bridge ??
                               (lesson.liveGoal?.requiresBoard == true ? lesson.liveGoal?.guidedPrompt : nil),
-                          instructionActive: lesson.instructionActive != false && lesson.wrapped != true,
+                          instructionActive: !lesson.exerciseRetired && lesson.wrapped != true &&
+                              (currentTask != nil || lesson.instructionActive != false),
+                          currentTask: currentTask,
                           practiceOffered: lesson.suggestion != nil || offeredGoal != nil)
     }
 
@@ -1563,7 +1579,7 @@ private extension TutorSessionController {
 extension TutorSessionController {
     var surfaceID: String {
         let surface = exerciseHidden ? "hidden" : illustration?.board.id ?? lesson.board.id
-        if usesNotebook { return notebookKey + "-" + surface }
+        if usesNotebook { return "\(notebookKey)-\(surface)-\(notebookPresentation)" }
         // A prompt-only surface needs a fresh visibility receipt when its
         // words change. Never re-key an editable board for a spoken turn.
         let plain = !exerciseHidden && illustration == nil && lesson.board.kind == "prompt" && work.strokes.isEmpty
@@ -1783,6 +1799,7 @@ extension TutorSessionController {
 
     private func resetIllustrations() {
         notebookEdit = UUID()
+        notebookPresentation += 1
         if voice.sharing { voice.stopSharing(notify: voice.active && visible, userInitiated: false) }
         cancelPendingVisual()
         lastVisualCue = nil
