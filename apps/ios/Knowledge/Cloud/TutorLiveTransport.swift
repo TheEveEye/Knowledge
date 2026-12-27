@@ -33,7 +33,7 @@ import UIKit
         }
         // A first permission request belongs to the actual call screen.
         guard AVAudioApplication.shared.recordPermission == .granted else { return }
-        gather()
+        gatherIfNeeded()
         expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             guard let self, state == .available else { return }
@@ -44,7 +44,8 @@ import UIKit
 
     isolated deinit { close() }
 
-    private func gather() {
+    fileprivate func gatherIfNeeded() {
+        guard state != .closed, local == nil else { return }
         local = Task { [weak self] in
             // Let the launch request and the button's feedback start first.
             await Task.yield()
@@ -101,13 +102,12 @@ import UIKit
     }
 
     fileprivate func take() async throws -> Slots {
-        guard state == .claimed else { throw CancellationError() }
-        if local == nil { gather() }
-        try await local?.value
+        guard state == .claimed, let local else { throw CancellationError() }
+        try await local.value
         try Task.checkCancellation()
         guard state == .claimed, let slots else { throw CancellationError() }
         self.slots = nil
-        local = nil
+        self.local = nil
         state = .closed
         return slots
     }
@@ -239,6 +239,10 @@ import UIKit
             }
             do {
                 observeAudioInterruptions()
+                // First permission or an expired launch can leave us without
+                // an offer. Gather empty sender slots during audio setup too.
+                // Only negotiate after activation, with the original consent.
+                pending.gatherIfNeeded()
                 diagnostic("Activating voice audio session")
                 try await audioSession.activate()
                 guard phase == .connecting else { return }
