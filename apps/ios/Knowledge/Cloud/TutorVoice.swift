@@ -175,6 +175,7 @@ final class TutorVoice {
     @ObservationIgnored private var replyContext: ReplyContext?
     @ObservationIgnored private var connectedAt = ContinuousClock.now
     @ObservationIgnored private var recordingMarkers: TutorRecordingMarkers?
+    var recordingElapsedMs: Int? { recordingMarkers?.elapsedMs }
     private(set) var recordingProblem = false
     // A stamp invalidates asynchronous work on every new word. Coaching
     // instead belongs to the whole contribution, including late fragments.

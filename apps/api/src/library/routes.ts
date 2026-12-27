@@ -15,7 +15,7 @@ import { RecallVoiceService, tutorVoiceOptions, voiceCommandSchema, voicePresent
 import { ObjectiveService, subjectStudy } from "@knowledge/backend";
 import { PracticeService, afterRecall, practiceEdit, practiceScope, practiceStart, practiceTurn, studyActivity } from "@knowledge/backend";
 import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tutorDiagnosticBatch, tutorDiagnosticChange, recordingHandshake, recordingMarkers,
-  tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema } from "@knowledge/backend";
+  tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema, stageNotebookReview } from "@knowledge/backend";
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -373,6 +373,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.post("/tutor/sessions/:sessionID/audio-review/markers", { bodyLimit: 65536 }, r =>
       tutor.recordings.mark(userID(r), parseID(r, "sessionID"), recordingMarkers.parse(r.body)));
+    app.post("/tutor/sessions/:sessionID/audio-review/notebook", { bodyLimit: 1_200_000 }, (r, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      return stageNotebookReview(db, ai.vault, userID(r), parseID(r, "sessionID"), r.body);
+    });
     app.get("/tutor/sessions/:sessionID/audio-review/:recordingID/audio/:streamID", async (r, reply) => {
       const { track, from, to } = z.strictObject({ track: z.enum(["learner", "tutor", "both"]),
         from: z.coerce.number().int().nonnegative(), to: z.coerce.number().int().positive() }).parse(r.query);
