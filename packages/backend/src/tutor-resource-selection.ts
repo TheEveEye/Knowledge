@@ -10,7 +10,7 @@ import { reviewLanguage } from "./tutor-language.js";
 import { conversationRepair, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
-import type { TutorMaterial } from "./tutor-material.js";
+import { contrastHistory, type TutorMaterial } from "./tutor-material.js";
 import { currentFindings, findingKind } from "./tutor-proficiency.js";
 import { sessionIntent } from "./tutor-session-intent.js";
 import { uses022Teaching } from "./tutor-version.js";
@@ -84,13 +84,22 @@ function explained(history: Message[], version: number, explanation: string) {
   return spokenPassages(reply).some(text => text.includes(explanation));
 }
 
-function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[], message = "") {
+function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[],
+  sameCase: boolean, message = "") {
   const { id, meaning } = lesson.objective.criteria[index]!;
   const contributions = lesson.history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
     !m.live?.blocked && !m.live?.visual).map(m => m.text);
   if (message) contributions.push(message);
-  return pin.examples.filter(e => e.criterionID === id && freshQuestion(previous, e.prompt) &&
+  const opening = pin.examples.some(e => e.criterionID === id && e.openingContrast)
+    ? lesson.objective.openingActivity?.prompt : undefined;
+  const pairedHistory = contrastHistory(previous, opening);
+  const examples = pin.examples.filter(e => e.criterionID === id && freshQuestion(e.openingContrast ? pairedHistory : previous, e.prompt) &&
     !repeatsSetup(e.prompt, previous) && !repeatsExample(e.prompt, contributions, meaning));
+  // Keep the author's order away from the original setup. Roles and
+  // delivery constraints still take precedence over this preference.
+  if (sameCase && opening && lesson.current.board.instructions === opening)
+    examples.sort((a, b) => Number(!!b.openingContrast) - Number(!!a.openingContrast));
+  return examples;
 }
 
 // Only the skill on the page. Keep alternatives server-side in case
@@ -116,7 +125,7 @@ function textChoices(lesson: TutorLesson, purpose: "help" | "example", message =
   const index = objective.criteria.findIndex(c => c.id === id && c.evidence.length);
   if (index < 0 || lesson.declined.includes(id)) return;
   const previous = earlierQuestions(lesson);
-  const examples = freshExamples(lesson, resources, index, previous, message);
+  const examples = freshExamples(lesson, resources, index, previous, true, message);
   const explanation = resources.aids.find(a => a.criterionID === id)?.explanation;
   const applications = examples.filter(e => e.role === "application").map(e => e.prompt);
   const material: TutorMaterial = {
@@ -234,7 +243,7 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
     explained(history, need.version, aid.explanation);
   const canPractice = (!asked || !!taught) && (practice || !partial || helped);
   if (canPractice) {
-    const examples = freshExamples(lesson, pin, index, previous);
+    const examples = freshExamples(lesson, pin, index, previous, spoken?.sameCase !== false);
     const stretch = settings.practice === "stretch" && settings.scope !== "required";
     const roles = stretch ? ["evaluation", "application"] : ["application"];
     const ordered = roles.flatMap(role => examples.filter(e => e.role === role));

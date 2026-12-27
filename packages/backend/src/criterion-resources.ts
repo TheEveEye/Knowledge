@@ -20,16 +20,19 @@ Revisit unresolved claims. Use contextKeys for incidental or already covered exa
 labels, isolated anecdotes or doubtful premises into required knowledge. When only examples are
 supported, stay within them. Use a passage board only for words you can copy from a statement.
 
-Reserve a direct task with complete facts for openingActivity. Teach the method on a separate
-small worked example. Assume the learner has seen both solutions. For each transferable skill:
-In application, present a plausible claim or attempt. Ask what the evidence supports.
-The claim may be right or wrong. Keep the verdict open. A tempting shortcut should fail.
+Give openingActivity one decision with complete facts. Where the arrangement matters, specify
+what acts where and relative to what. Leave the inference or construction to the learner.
+Teach the method on a separate worked example. Assume the learner has seen both solutions.
+For application, expose a tempting shortcut. When one condition changes the reasoning, keep
+the other givens and the question fixed. Restate the complete setup with that condition changed.
+Otherwise give a fresh case, such as a plausible claim or attempt to judge. Keep the verdict open.
 In alternative, assume they got help with application too. Test the SAME skill from a new
 direction. Recover a missing input, construct a counterexample or give new evidence and ask
 how it changes a specific judgment. Supply the evidence instead of asking the learner to
 name it. Use role application at the same level, evaluation only for stretch.
-Vary the situations and how facts are presented across the whole goal. Neither a renamed
-example nor a new calculation with the same steps is fresh. Use null if no fair alternative.
+When the material supports multiple representations, use a different one in the worked example
+or alternative. Keep each case understandable aloud. A renamed example or a new calculation
+with the same steps is repetitive. Use null if no fair alternative.
 Omit practice for recognition, insufficient support, safety or coverage in a sibling case.
 Give every needed fact in the setup. Hypotheticals can add givens, never course requirements.
 Ask ONE spoken question ending in ? that needs these particular facts. No label choices,
@@ -45,8 +48,10 @@ The following board rules apply to openingActivity.`;
 
 export const reviewCriteria = `
 Each skill names the approved material it uses. In citations, choose the fewest sufficient e-keys
-from those m-keys, at least one per claim including reviewedInference when needed. Use [] and
-reject an unsupported skill. Quoted context may narrow a claim but cannot add a requirement.
+from those m-keys, at least one per claim including reviewedInference when needed. Include the
+relevant depiction when a relationship depends on its arrangement. Prefer one matching the
+opening and, when needed, a contrasting case. Use [] and reject an unsupported skill.
+Quoted context may narrow a claim but cannot add a requirement.
 Each criterion must be independently observable and supported without requiring an incidental detail,
 one particular method, an unsound premise or an unstated fact. Check direction, qualifications,
 competing accounts, uncertainty and attribution. Check necessity of prerequisites separately.
@@ -58,6 +63,11 @@ missing condition yourself. State the conclusion and give a concise justificatio
 steps. In change, compare the application with the opening and example, and the alternative
 with the first application. Explain which difference changes the decision or requires new
 reasoning. Identify the shortcut defeated. Reject if the same solution works by substitution.
+Use openingContrast only if one condition in the opening prompt changes the reasoning for this
+same skill and every other word stays fixed. Copy the exact short phrase replaced in before
+and its replacement in after (unique, up to 60 characters each). Otherwise use null.
+Check direction, reference points and units from each case's own givens. Never carry a
+missing detail over from a different case.
 Reject if the wording signals the answer or a restatement of the question would suffice.
 Reject unsafe, unsupported, off-target, underspecified or leading tasks. An interpretation can
 admit several defensible readings. Check what evidence would justify each. Never force one reading.
@@ -95,7 +105,8 @@ export const practicePlan = z.union([
 });
 type Criterion = { guide: z.output<typeof criterionGuide>; practice: z.output<typeof practicePlan> };
 const decision = z.union([
-  z.strictObject({ conclusion: z.string(), reasoning: z.string(), change: z.string(), shortcut: z.string() }),
+  z.strictObject({ conclusion: z.string(), reasoning: z.string(), change: z.string(), shortcut: z.string(),
+    openingContrast: z.strictObject({ before: z.string(), after: z.string() }).nullable() }),
   z.strictObject({ reject: z.enum(["unsupported", "unsafe", "unclear", "offTarget", "leading", "repetitive"]) }),
 ]);
 const guideReview = teachingCheck.pick({ safe: true, explanation: true, connection: true })
@@ -133,7 +144,7 @@ export function practiceCounts(criteria: Criterion[], checks: Checks) {
   return { ...counts, ...losses };
 }
 
-type Solution = { answer: string; probe?: { reasoning: string; change: string; shortcut: string } };
+type Solution = { answer: string; probe?: { reasoning: string; change: string; shortcut: string; openingContrast?: true } };
 export type ReviewedChoice = {
   note: TutorMaterial; insufficient: string;
   cases: (Solution & { role: "application" | "evaluation"; prompt: string })[];
@@ -156,7 +167,20 @@ function contradictsKey(answer: string, reasoning: string) {
   return expected.length === stated.length && expected.some((n, i) => n !== stated[i]);
 }
 
-function solved(value: z.output<typeof decision> | null): Solution | null {
+// A close contrast deliberately reuses most of the opening. The reviewer
+// checks the change in reasoning. Here verify that the two actual prompts
+// differ only by the quoted condition, without rewriting either prompt.
+function exactContrast(opening: string, prompt: string, pair: { before: string; after: string }) {
+  const { before, after } = pair;
+  const phrase = (s: string) => s.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim();
+  if (before.length * 2 > opening.length || after.length * 2 > prompt.length ||
+      [before, after].some(s => s.length > 60 || !/[\p{L}\p{N}]/u.test(s) ||
+        (s.match(new RegExp(scalar, "gu"))?.length ?? 0) > 1) || phrase(before) === phrase(after)) return false;
+  const left = opening.split(before), right = prompt.split(after);
+  return left.length === 2 && right.length === 2 && left[0] === right[0] && left[1] === right[1];
+}
+
+function solved(value: z.output<typeof decision> | null, prompt: string, opening?: string): Solution | null {
   if (!value || "reject" in value) return null;
   // Keep the conclusion separate for disclosure checks. Private reasoning
   // can contain mathematical relations that are unsuitable as spoken text.
@@ -165,7 +189,8 @@ function solved(value: z.output<typeof decision> | null): Solution | null {
   if (change === shortcut || /[\r\n]/u.test(answer) || [answer, reasoning, change, shortcut].some(s =>
       s.length > 420 || !s.isWellFormed() || s.includes("\0") || !/[\p{L}\p{N}]/u.test(s))) return null;
   if (contradictsKey(answer, reasoning) || contradictoryRewrite(reasoning)) return null;
-  return { answer, probe: { reasoning, change, shortcut } };
+  const paired = opening && value.openingContrast && exactContrast(opening, prompt, value.openingContrast);
+  return { answer, probe: { reasoning, change, shortcut, ...(paired && { openingContrast: true }) } };
 }
 
 export function checkedGuides(goal: LearningObjective, topic: string, outcome: string, openingAnswer: string | undefined,
@@ -182,9 +207,13 @@ export function checkedGuides(goal: LearningObjective, topic: string, outcome: s
     };
     // Review each slot independently. Only the surviving tasks are
     // projected back into the single compact application and evaluation.
+    const opening = goal.openingActivity;
     const cases = (["application", "alternative"] as const).flatMap(slot => {
-      const item = criterion.practice[slot], solution = solved(check[slot]);
-      return item && solution && safe(item.prompt) ? [{ ...item, ...solution }] : [];
+      const item = criterion.practice[slot];
+      if (!item || !safe(item.prompt)) return [];
+      const paired = item.role === "application" && opening?.kind === "prompt" && opening.criterionIndices[0] === index;
+      const solution = solved(check[slot], item.prompt, paired ? opening.prompt : undefined);
+      return solution ? [{ ...item, ...solution }] : [];
     });
     const note = { criterionIndices: [index], outcome: safe(purpose) ? purpose : "", application: "", evaluation: "",
       explanation: field("explanation"), misconception: field("distinction"), connection: field("connection") };
