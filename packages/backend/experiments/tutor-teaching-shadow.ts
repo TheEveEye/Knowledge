@@ -131,6 +131,7 @@ function activeRows(point: DecisionPoint, window: EvidenceWindow) {
 
 function proposal(plan: TeachingPlan, rows: Evidence[], withNotes: boolean, minimum: number): Suggestion | undefined {
   const tasks = new Set<string>(), lessons = new Set<string>();
+  const question = (s: string) => utterance(s).toLowerCase();
   const from: Reference[] = [];
   let candidates = [...plan.choices];
   for (const row of rows) {
@@ -148,11 +149,14 @@ function proposal(plan: TeachingPlan, rows: Evidence[], withNotes: boolean, mini
       candidates = candidates.filter(c => c.examples.get(taskKey) === answer);
       from.push({ lessonID, opportunityID, revision });
     }
-    tasks.add(clean(row.task));
+    tasks.add(question(row.task));
     lessons.add(lessonID);
   }
   if (candidates.length !== 1 || lessons.size < minimum || tasks.size < minimum) return;
-  return { text: candidates[0]!.ask, from };
+  // The earlier case may be outside the current lesson's recent tasks.
+  // It can inform a follow-up, never double as that follow-up.
+  const text = candidates[0]!.ask;
+  if (!tasks.has(question(text))) return { text, from };
 }
 
 // Only vary an explanation already called for by the current turn. Evidence
@@ -161,7 +165,7 @@ function varyExplanation(row: Evidence, choice: TeachingChoice): Suggestion | un
   if (!choice.alternative) return;
   const { earlierExplanation, instead } = choice.alternative;
   if (!earlierExplanation.trim() || !choice.explain.startsWith(earlierExplanation) ||
-      !instead.trim() || instead === choice.explain) return;
+      !instead.trim() || clean(instead).toLowerCase().includes(utterance(earlierExplanation).toLowerCase())) return;
   const { lessonID, opportunityID, revision } = row;
   if ("offered" in row && row.offered === earlierExplanation) {
     return { text: instead, from: [{ lessonID, opportunityID, revision }] };
