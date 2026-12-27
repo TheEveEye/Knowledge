@@ -4,6 +4,10 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     struct Settings: Decodable, Sendable {
         let mode: String
         let voiceVersion: TutorVoiceVersion?
+        var teacherVersion: String?
+        var teachingPolicy: TutorVoiceVersion? {
+            TutorVoiceVersion.teachingPolicy(teacherVersion, fallback: voiceVersion)
+        }
         let question: String
         let sourceIDs: [UUID]
         let gapCriterionID: String?

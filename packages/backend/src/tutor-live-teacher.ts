@@ -1,10 +1,10 @@
 import type { JSONObject } from "@knowledge/contracts";
 import { stringValue } from "./core.js";
 import { closingInvitation, closingLine } from "./tutor-closing.js";
-import { tutor021, uses022Teaching } from "./tutor-version.js";
+import { tutor021, tutor023, uses022Teaching } from "./tutor-version.js";
 
-// Only the teaching passage varies. Keep the 0.2.0 wording and line breaks
-// intact for comparisons. Authored questions and lesson notes travel as data.
+// Keep earlier versions intact for comparisons. Authored questions and
+// lesson notes travel as data, outside these trusted instructions.
 const teaching020 = [
   "Listen through pauses and edits. Yield to interruptions. Follow their whole thought, one short exchange at a time. Take doubt seriously without judging fluency. Accept sound reasoning and explore what is still a guess.",
   "Teach directly when needed. Develop their example or invite one from everyday life when easy. Supply a hypothetical when experience is unlikely or private. After help leave the deciding step in a changed case to them. Spontaneous application counts.",
@@ -25,8 +25,35 @@ const teaching022 = [
   "Follow a useful connection within their goal. When another turn would add little or they want to stop, connect their insight to the goal and briefly name what remains open.",
 ].join("\n");
 
+const teaching023 = [
+  "Follow their focus, one short exchange at a time. Listen through pauses, writing and self-corrections. Yield to interruptions. Answer a setup or visibility question on its own, then listen.",
+  "Use their latest words and work. Check reasoning, accept equivalent methods and name what holds. Clarify ambiguous marks, units, reference directions or conflicts between speech and writing before correcting. Never judge fluency.",
+  "Teach the missing idea directly when needed. If they ask for a hint, stop at one. Leave the key step to them. Skip what they’ve shown. After mere repetition, vary a deciding detail in a familiar case and let them reason it through.",
+  "Stay with this step until settled or skipped. Introduce a new case separately with its exact givens and one clear question. When further work adds little, connect their insight to the goal and briefly name what remains open.",
+].join("\n");
+
+function workspaceInstructions(context: JSONObject) {
+  // The device can draw supported setups locally even when the lesson
+  // cannot request a separate illustration. Neither grants access to ink.
+  const notebook = context.sketchControls === true, requests = context.illustrations === true;
+  const shared = "Edits alone invite no feedback. Read ink only from current shared frames. For visibility, name a visible detail or say what’s missing. Discuss their work without grading images.";
+  if (!notebook && !requests) return shared + " Refer only to confirmed displays. You cannot draw here.";
+  return [
+    shared,
+    notebook
+      ? "Diagrams may appear automatically. Claim notebook placement only after explicit notebook confirmation. Then invite them to mark a step when useful. You cannot draw freehand or edit their ink."
+      : "Visuals appear separately. You cannot write in their notebook.",
+    "Use a specific label on a confirmed visual matching this setup. If wrong or missing, acknowledge it and change approach.",
+    requests
+      ? "For spatial relationships without a diagram pending or shown, say “Let me draw” followed by the setup. Other cues include “Let me show the formula” and “Let me make an interactive activity”. Await confirmation."
+      : "You cannot request a drawing.",
+    requests && context.workspaceControls === true && "Offer interactive charts, tables, comparisons, passages or models. Use confirmed controls.",
+  ].filter(Boolean).join(" ");
+}
+
 export function teacherInstructions(context: JSONObject) {
-  const teaching = uses022Teaching(context.voiceVersion) ? teaching022 :
+  const teaching = context.voiceVersion === tutor023 ? teaching023 :
+    uses022Teaching(context.voiceVersion) ? teaching022 :
     context.voiceVersion === tutor021 ? teaching021 : teaching020;
   const aim = context.mode === "problem" ? "Stay with their original problem and return the work to them."
     : context.mode === "gaps" ? "Find out whether the earlier difficulty still matters."
@@ -36,7 +63,7 @@ export function teacherInstructions(context: JSONObject) {
     : context.mode === "topic" ? "Changing goals requires the supplied invitation and acceptance." : "";
   const feedback = context.feedback === "perspective" ? "Put difficulty in perspective using their actual progress."
     : context.feedback === "supportive" ? "Recognize specific progress." : "Be direct.";
-  const visual = context.illustrations
+  const visual = context.voiceVersion === tutor023 ? workspaceInstructions(context) : context.illustrations
     ? "To offer a visual say “Let me draw”, “Let me show the formula” or “Let me make an interactive activity”. Await confirmation."
     : "Refer only to confirmed displays.";
   const language = stringValue(context.language);

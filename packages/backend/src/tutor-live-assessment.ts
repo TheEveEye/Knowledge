@@ -8,7 +8,7 @@ import { localizedRecognition, practiceText, reviewLanguage, reviewLanguageInstr
 import { describeWork, readsDisplayedValue, type BoardSnapshot, type TutorBoard, type TutorBoardWork } from "./tutor-board.js";
 import { checkTeachingQuestion, correctionToSpeech, oneQuestion, repeatsDisclosure, requestedSkill, tutorCue } from "./tutor-conversation.js";
 import { tutorSelection } from "./tutor-model.js";
-import { tutor022 } from "./tutor-version.js";
+import { uses022Teaching } from "./tutor-version.js";
 import { proposesTask, sessionIntent } from "./tutor-session-intent.js";
 import type { EarlierIdea } from "./tutor-topic-guide.js";
 import type { RelatedGoal } from "./tutor-topic-summary.js";
@@ -437,7 +437,7 @@ function speechWitnesses(answer: string, input: LiveAssessmentInput, work: Retur
   const openRequest = !input.correction && spans.length > 1 && requestOrComment(normalize(first)) &&
     !complaintOnly(first) && !proposesTask(first, input.question) && !spans.slice(1).some(part =>
       /^(?:but |and |so )?(?:i think|i believe|my (?:answer|guess) is|i['’]d|i would|i suggest|maybe|perhaps|is it|could it be|what if|instead)\b|\b(?:because|therefore|means|implies|shows|unless|since|weil|deshalb)\b|[=<>]/iu.test(part));
-  const separateRequests = input.voiceVersion === tutor022 && !input.correction;
+  const separateRequests = uses022Teaching(input.voiceVersion) && !input.correction;
   if (openRequest && !separateRequests) return [];
   return spans.map((text, index) => {
     // Strip fillers only to recognize a request. Keep the original words

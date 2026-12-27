@@ -6,7 +6,7 @@ import { entities, studyResources, tutorSessions, tutorTurns } from "./schema.js
 import type { TutorLesson } from "./tutor-lesson.js";
 import { applicationQuestions, freshQuestion } from "./tutor-application.js";
 import { contrastHistory, practiceAnswerHidden, readTutorMaterial, solutionHidden, type TutorMaterial } from "./tutor-material.js";
-import { tutor021, tutor022 } from "./tutor-version.js";
+import { tutor021, tutor022, tutor023, uses022Teaching } from "./tutor-version.js";
 
 export type ResourceMode = "criteria" | "study";
 type Origin = "compact" | "study";
@@ -20,8 +20,8 @@ export type LessonResources = {
 // Decide only when starting a new lesson. A guided handoff inherits the
 // original choice, including the absence of a selector on older lessons.
 export function resourceMode(voiceVersion: string | undefined): ResourceMode | undefined {
-  if (voiceVersion !== tutor022 && voiceVersion !== tutor021) return;
-  const mode = process.env.KNOWLEDGE_TUTOR_RESOURCES ?? (voiceVersion === tutor022 ? "study" : undefined);
+  if (!uses022Teaching(voiceVersion) && voiceVersion !== tutor021) return;
+  const mode = process.env.KNOWLEDGE_TUTOR_RESOURCES ?? (uses022Teaching(voiceVersion) ? "study" : undefined);
   return mode === "criteria" || mode === "study" ? mode : undefined;
 }
 
@@ -70,7 +70,7 @@ export function recentExercises(db: Database | Transaction, userID: string, subj
       from ${visits} s
       cross join lateral jsonb_array_elements(s.state#>'{resources,examples}') e
       where s.state#>>'{resources,proof}' = ${proof} and s.state#>>'{resources,mode}' = 'study'
-        and s.state#>>'{settings,voiceVersion}' = ${tutor022}
+        and s.state#>>'{settings,voiceVersion}' in (${tutor022}, ${tutor023})
         and s.state#>'{settings,sourceIDs}' = '[]'::jsonb and e->>'role' = 'application'
         and (exists ${board} or ${spokenApplication(sql`s.state->'history'`, sql`e->>'prompt'`)})
     )`;
@@ -112,7 +112,7 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
   const [context] = await tx.select({
     topic: sql<string>`${entities.record}->'fields'->>'name'`,
     starts: sql<string[]>`array(${starts})`, recent: sql<string[][]>`array(${recent})`,
-    delivered: mode === "study" && settings.mode === "topic" && settings.voiceVersion === tutor022
+    delivered: mode === "study" && settings.mode === "topic" && uses022Teaching(settings.voiceVersion)
       ? delivered(proof) : sql<null>`null`,
     resource: studyResources.resource, solutions: studyResources.solutions,
   }).from(entities).leftJoin(studyResources, and(eq(studyResources.userId, userID),

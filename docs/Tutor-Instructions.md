@@ -8,12 +8,13 @@ The [shared teaching instructions](../packages/backend/src/tutor-reasoning.ts) a
 
 ## Comparing the voice versions
 
-Choose **Session options → Developer settings → Tutor version** before starting a new session. The phone defaults to **Tutor 0.2.2** when there is no saved choice for this account and server. An existing session keeps its selection across reconnects and guided handoffs. A new lesson started from a review uses the current selection. Text teaching stays the same.
+Choose **Session options → Developer settings → Tutor version** before starting a new session. The iOS app defaults to **Tutor 0.2.3** when there is no saved choice for this account and server. An existing session keeps its selection across reconnects and guided handoffs. A new lesson started from a review uses the current selection. Text teaching stays the same.
 
-The catalog exchanges supported versions with the app. If the server cannot offer 0.2.2 and you have no saved choice, the app uses the server’s default. If you explicitly selected an unavailable version, choose another version or update the server. Older apps may omit version labels for newer sessions. The [API contract](../apps/api/README.md#tutor) explains how the server handles older clients and restricted lessons.
+The catalog exchanges supported versions with the app. Without a saved choice, the app falls back to 0.2.2 on an older server that offers it, then to the server’s default. If you explicitly selected an unavailable version, choose another version or update the server. Older apps may omit version labels for newer sessions. The [API contract](../apps/api/README.md#tutor) explains how the server handles older clients and restricted lessons.
 
 | Version | Teaching instructions given to GPT Live 1.2 |
 |---|---|
+| **Tutor 0.2.3** | [Live works from the learner’s latest words and work](#tutor-023). It waits through edits and confirms what appeared before referring to a diagram. |
 | **Tutor 0.2.2** | [Live checks what the learner worked out](#tutor-022) before moving on or closing. A restatement after help invites a changed situation with a real decision. |
 | **Tutor 0.2.1** | [Live probes the missing reason](#tutor-021) when the learner is close, varies an example after help and uses independent reasoning to decide when to conclude. |
 | **Tutor 0.2.0** | Live leads the conversation using the current purpose, cited knowledge and a replaceable evidence record. |
@@ -30,6 +31,14 @@ The **Experimental** teaching paragraph reads as follows.
 
 The Baseline, Experimental and C30 counts cover only their interchangeable teaching paragraphs. C21 replaces the complete fixed policy, the opening and the teaching plan. Only the selected version goes to Live. All versions share the model, voice, course preparation, board controls, source and privacy protections and the voice journal. Each connection reports the saved version. History stays in the same learner profile, so prior exposure can change the next exercise.
 
+### Tutor 0.2.3
+
+The [teacher](../packages/backend/src/tutor-live-teacher.ts) starts a Topic lesson with a concrete situation and the exact first question. It keeps 0.2.2’s resource selection, transitions and opportunity for questions at the end. When the learner asks for a hint, Live should help with that step and let them decide what follows. A new case should have its own clear question and preserve all supplied givens.
+
+Try asking “Can you see this?” while writing. Live should identify a detail in the current shared image or say what it cannot see, then wait. An unfinished edit is no reason to intervene. If the learner’s words and marks disagree, Live should clarify the specific difference before correcting them.
+
+The app can draw supported setups on the notebook page even when Live cannot request another illustration. Once the app confirms the diagram is on that page, Live can refer to a specific label and invite the learner to mark a step. Reading the ink requires the learner to share it separately. Live cannot draw freehand or edit the learner’s ink.
+
 ### Tutor 0.2.2
 
 The [teaching passage](../packages/backend/src/tutor-live-teacher.ts) keeps 0.2.1’s conversational approach. After help, Live considers what the learner worked out without the clue. If they only paraphrased the explanation, their next opportunity should involve a situation where the answer could change. A spontaneous application counts. Live retains the decision to conclude. There is no timer, closing quiz or required number of topics.
@@ -45,7 +54,7 @@ The [teaching passage](../packages/backend/src/tutor-live-teacher.ts) keeps 0.2.
 
 For eligible guided Topic lessons, the server gives Live a separate lesson purpose alongside the starting exercise. The [private notes](../packages/backend/src/tutor-live-notes.ts) use the verified starting concept and containing topic. The purpose leaves a changed case for the learner. When the planner has a matching reserved successor, it also describes a connection within the topic. The actual question or display announcement stays on the existing release path. Live may recognize a spontaneous application, respond to a redirect and stop without taking the next route.
 
-The [development API configuration](../infra/compose/compose.yaml) sets `KNOWLEDGE_TUTOR_LIVE_PURPOSE=topic-v1`. Set it to `exercise` and recreate the API service to restore the previous context for fresh starts. Only new unrestricted guided 0.2.2 Topic starts with a named concept and folder, eligible labels and scope Further or Explore receive the additional purpose. The server pins the variant to the guide across handoffs and reconnects. Existing lessons retain their original choice. Problem, Gaps, teacher instructions, exercise selection, assessment and the learner-facing recap are unchanged.
+The [development API configuration](../infra/compose/compose.yaml) sets `KNOWLEDGE_TUTOR_LIVE_PURPOSE=topic-v1`. Set it to `exercise` and recreate the API service to restore the previous context for fresh starts. Only new unrestricted guided Topic starts on 0.2.2 or 0.2.3 with a named concept and folder, eligible labels and scope Further or Explore receive the additional purpose. The server pins the variant to the guide across handoffs and reconnects. Existing lessons retain their original choice. Problem, Gaps, teacher instructions, exercise selection, assessment and the learner-facing recap are unchanged.
 
 When reviewing a comparison, check `livePurposeVersion` on the brief trace, the actual handshake text and the task notes sent by the phone. The version identifies the saved choice. Only the delivered text shows what reached Live. If the wider purpose would displace task material, the full notes retain the original form and record a budget omission. Review whether the learner made a new inference and whether continuing made sense.
 
@@ -60,7 +69,7 @@ For comparison, use two pairs of fresh, similarly difficult topics and reverse t
 ## What reaches a voice lesson
 
 1. **At connection**, [Live](../packages/backend/src/tutor-live.ts) gets the current question, givens and workspace. A new lesson opens with the purpose and first task. Problem invites the learner to describe or show their problem. Reconnecting preserves the latest exchange. All Tutor voice versions use GPT Live 1.2.
-2. **During the opening**, the [private plan](../packages/backend/src/tutor-live-brief.ts) prioritizes the goal, active criteria and their supporting quotations. For an eligible 0.2.2 lesson the [task notes](Tutor-Educational-Resources.md#how-preparation-and-selection-work) can include one approved aid. A missing excerpt limits what Tutor can claim about the course. Earlier verified work can supply a useful example across a guided handoff. That example earns no credit on the new goal.
+2. **During the opening**, the [private plan](../packages/backend/src/tutor-live-brief.ts) prioritizes the goal, active criteria and their supporting quotations. For an eligible 0.2.2 or 0.2.3 lesson the [task notes](Tutor-Educational-Resources.md#how-preparation-and-selection-work) can include one approved aid. A missing excerpt limits what Tutor can claim about the course. Earlier verified work can supply a useful example across a guided handoff. That example earns no credit on the new goal.
 3. **While the learner speaks or types**, the [phone](../apps/ios/Knowledge/Cloud/TutorVoice.swift) keeps the next exercise in reserve. Audio repair, changed givens, consent, display and media state have separate handling. A committed follow-up can update the [visible question](../packages/backend/src/tutor-live-question.ts) without changing the assessed task.
 4. **During work**, edits and computed counts update the visible facts silently. Filling a tray can represent the starting state. On an eligible grouping task, presenting the finished model allows an exact comparison. Graph context includes the scale, point positions and constraints. Only displayed slopes enter the voice context. A verified match can settle a construction, leaving only any required reasoning still missing. A request for time takes precedence.
 5. **After a contribution**, the [journal](../apps/ios/Knowledge/Cloud/TutorLiveJournal.swift) preserves the words, uncertainty and help available at the time. A [supporting visual](../packages/backend/src/tutor-illustration.ts) can identify the criteria a clue helped with when the learner responds with that display visible. Highlighting their own choice alone supplies no clue. New voice contributions start no background grading jobs. The [review worker](../packages/backend/src/tutor-live-worker.ts) still handles outstanding older jobs and explicit retries.

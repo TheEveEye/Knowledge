@@ -31,7 +31,7 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { tracesLesson, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
+import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { notebookPage } from "./tutor-notebook.js";
 import { sketchFigures } from "./tutor-sketch-figures.js";
@@ -487,7 +487,8 @@ export class TutorService {
         practice.suggestion = null;
         delete arc.next;
       }
-      return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated, settings, objective,
+      return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated,
+        settings: { ...settings, ...voiceProtocol(settings.voiceVersion) }, objective,
         ...(spoken && { voiceRecap: spoken }),
         sessionArc: arc, guidedTopic: guided ? { title: guided.title, steps: guided.steps, earlier: guided.earlier } : null,
         history: transcript.map(({ copiedFrom: _origin, live, ...message }) =>
@@ -1452,7 +1453,8 @@ export class TutorService {
         model: connection.model, contextBytes: connection.contextBytes,
         routing: reuse ? "local launch plan" : deferPlan ? "deferred plan" : focused ? "focus at connection" : "combined brief" },
     });
-    return { ...connection, opening: opening || resuming, natural, voiceVersion, receiptToken, reusedPlan: reuse, workspaceIncluded: true,
+    return { ...connection, opening: opening || resuming, natural, voiceVersion, ...voiceProtocol(voiceVersion),
+      receiptToken, reusedPlan: reuse, workspaceIncluded: true,
       ...(recording && { recordingAttached }),
       ...(focused && !deferPlan && plan?.practice && { heldPractice: plan.practice, practiceAfterHelp: plan.afterHelp }),
       ...(focused && !deferPlan && plan?.record && { lessonRecord: plan.record }),

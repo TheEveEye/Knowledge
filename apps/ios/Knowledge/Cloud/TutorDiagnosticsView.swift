@@ -80,7 +80,7 @@ struct TutorDiagnosticsView: View {
             .privacySensitive()
             .redacted(reason: phase == .active ? [] : .placeholder)
             .navigationTitle("Diagnostics")
-            .navigationSubtitle(model.lesson.settings.voiceVersion.map { "Voice · " + $0.title } ?? "")
+            .navigationSubtitle(model.lesson.settings.teachingPolicy.map { "Voice · " + $0.title } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

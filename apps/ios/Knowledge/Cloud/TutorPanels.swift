@@ -107,7 +107,7 @@ struct TutorPanelView: View {
                     NavigationLink("Developer settings") {
                         Form {
                             if !model.lesson.restricted { LabeledContent("Voice", value: "GPT Live 1.2") }
-                            if let version = model.lesson.settings.voiceVersion {
+                            if let version = model.lesson.settings.teachingPolicy {
                                 LabeledContent("Tutor version", value: version.title)
                             }
                             LabeledContent("Teaching model", value: "GPT-6.1 Terra · Medium")

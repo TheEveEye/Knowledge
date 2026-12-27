@@ -228,10 +228,10 @@ final class TutorStartController {
                     fields["diagnostics"] = .bool(diagnostics)
                     if kind.startsVoice && !start.restricted && audioReview { fields["audioReview"] = .bool(true) }
                     if !start.restricted {
-                        let version = library.tutorVoiceVersion
-                        if catalog.voiceVersions?.contains(version.rawValue) ?? !version.usesLiveTeacher {
+                        let explicit = library.hasSavedTutorVersion
+                        if let version = library.tutorVoiceVersion.negotiated(with: catalog.voiceVersions, explicit: explicit) {
                             fields["voiceVersion"] = .string(version.rawValue)
-                        } else if library.hasSavedTutorVersion {
+                        } else if explicit {
                             throw CloudFailure(code: "UNSUPPORTED_TUTOR_VERSION", message: "Choose a supported Tutor version in Developer settings or update the server.")
                         }
                     }

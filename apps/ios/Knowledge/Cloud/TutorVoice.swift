@@ -416,7 +416,9 @@ final class TutorVoice {
                   !response.text("sdp").isEmpty else {
                 throw CloudFailure(code: "TUTOR_VOICE", message: "GPT-Live 1.2 couldn't connect. Try again.")
             }
-            self.policy = TutorVoiceVersion(rawValue: response.text("voiceVersion"))
+            self.policy = TutorVoiceVersion.teachingPolicy(
+                response["teacherVersion"]?.string, fallback: TutorVoiceVersion(rawValue: response.text("voiceVersion"))
+            )
             if let recordingID {
                 if response.value("recordingAttached").flag {
                     self.recordingMarkers = TutorRecordingMarkers(client: client, path: path,
@@ -465,7 +467,7 @@ final class TutorVoice {
             if let bytes = response["contextBytes"], bytes.int > 0 {
                 self.diagnostics?.record("cue", "Live started with \(bytes.int) bytes of instructions and input.", stream: key)
             }
-            if let version = TutorVoiceVersion(rawValue: response.text("voiceVersion")) {
+            if let version = self.policy {
                 self.diagnostics?.record("cue", "Voice Tutor · \(version.title)", stream: key)
             }
             return response.text("sdp")
