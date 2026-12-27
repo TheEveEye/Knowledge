@@ -1,8 +1,8 @@
 # From an upload to a subject
 
-New objective preparation groups related abilities and prepares [resources for individual criteria](Tutor-Educational-Resources.md). New unrestricted Tutor 0.2.2 topic and gap lessons can use matching resources from existing subjects as well. A change of defaults leaves earlier approvals, jobs and active lessons intact.
+Knowledge keeps the original document, the reviewed claims and the learning objectives separate. A correction can then change an explanation or exercise without rewriting an earlier attempt. For upload limits, recovery and server commands, see the [cloud library](Cloud-Library.md#uploads-and-storage).
 
-Design decisions for the [import comparison](Import-Evaluation-Protocol.md). The [subject proposal](Subject-Resources.md) and [worked examples](Subject-Resource-Examples.md) describe the experience. This document describes the boundaries that make the experience maintainable.
+The [subject proposal](Subject-Resources.md) and [worked examples](Subject-Resource-Examples.md) explain the intended experience. The [import comparison](experiments/Import-Results.md) reports results for the frozen importer. New objective preparation groups related abilities and prepares [resources for individual criteria](Tutor-Educational-Resources.md).
 
 ## What survives a correction
 
@@ -65,4 +65,4 @@ The original objective compatibility key is retained so earlier verified groups 
 
 Personal study is private. A future publication should pin a manifest of approved source parts, claims, resource and objective versions, allowed representations and help, with an explicit role for each source and permitted audience. A teacher's requirement should reference this manifest and record the actor, method, rationale and supersession separately. An assignment can select a subset. A learner attempt should bind to the assignment version, the prompt and the evidence available before the response. Pin earlier assignments on correction, flag affected decisions and let the teacher choose whether to migrate. Never infer enrollment or permission from ownership of a source.
 
-Publishing a worksheet with a key would require an independently safe student copy and the same access checks on downloads, source search, study, Tutor, Recall and exports. Private practice and personal diagnostics must stay out of class analytics. This experiment provides no sharing, class management or automated publication.
+Publishing a worksheet with a key would require an independently safe student copy and the same access checks on downloads, source search, study, Tutor, Recall and exports. Private practice and personal diagnostics must stay out of class analytics. Sharing, class management and automated publication remain future work.

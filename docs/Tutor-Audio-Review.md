@@ -21,6 +21,8 @@ To judge the effect, note the learner's last contribution, the help already avai
 
 ## Run a short lesson
 
+For development checks, follow [AGENTS.md](../AGENTS.md#verification). When reviewing trial diagnostics, use the [trial review instructions](../AGENTS.md#voice-tutor-trial-reviews) and the [material and delivery guide](Tutor-Material-Diagnostics.md).
+
 1. Open **Study → Tutor** in a subject with prepared material. Use the usual ChatGPT connection for teaching. Select a topic or **Problem**. Under **Session options**, leave **Sources** at **Supplement as needed**. If you have a different version saved, select **Developer settings → Tutor version → Tutor 0.2.2**. The recording switch requires the server API allowance and a voice-eligible lesson.
 2. Choose **Start and record**. During internal trials, recording starts enabled for each new eligible voice lesson in every build. Turn off **Session options → Voice → Record for audio review** to skip recording for that lesson. Diagnostics and board video are separate choices.
 3. Aim for 3–6 minutes. Use the session menu to inspect **Audio review** during the lesson. Stopping voice closes that call. Reconnecting in the same lesson adds another pair of tracks. A guided change of goal stays in the same review.
@@ -34,6 +36,8 @@ The report shows observations in prose. Open one to read the cited moments, the 
 The observer requests explicit prompt caching with no cache breakpoints. This setting applies only to `tutor_audio_observation`. The encrypted run keeps any reported audio, cache-read and cache-write token counts. A missing count means the provider omitted it. The displayed estimate still uses the short-context calculation and can differ from the billed amount.
 
 ## First five sessions
+
+These five sessions are a proposed learner pilot. The [26 December baseline](#baseline-verification-on-26-december-2026) used a synthetic student.
 
 Start with **session 1 only**. In **Calculus → Study → Tutor → Topic**, select **Derivative at a point** as the starting concept. The lesson title may show the broader topic. Ask Tutor to let you explain first and then give you another example. Aim for 3–6 minutes. Finish and check that the review opens and that you can hear each speaker separately. If either track is missing or the review fails, pause here.
 

@@ -1,6 +1,6 @@
 # Email accounts
 
-Knowledge uses Better Auth email/password authentication. Creating an account requires a name, email, and password; email ownership must be verified before password sign-in succeeds. Email codes are used only for verification and password recovery. The retired `/api/auth/sign-in/email-otp` endpoint returns 404.
+Knowledge uses Better Auth email/password authentication. Creating an account requires a name, email, and password; email ownership must be verified before password sign-in succeeds. Email codes are used only for verification and password recovery. The retired `/api/auth/sign-in/email-otp` endpoint returns 404. See [account identity and sessions](User-Accounts.md) for ownership, renewal and revocation.
 
 ## Account flows
 
@@ -9,7 +9,7 @@ Knowledge uses Better Auth email/password authentication. Creating an account re
 - **Set or reset password:** request a recovery code, then submit that code and a new password. This also adds a credential identity to an existing email-code account, preserving the permanent user UUID. Recovery proves email ownership, marks the email verified, revokes all previous sessions, and requires password sign-in afterwards.
 - Existing sessions remain valid until revoked or expired. No data or schema migration is needed: the existing accounts table already has a password-hash field. Never invent passwords or replace user identities during migration.
 
-Passwords must be 10–128 characters, may contain spaces, and have no forced composition rules. Better Auth uses its built-in salted scrypt hashing. The app sends passwords only over the configured HTTPS origin and never persists them in Keychain, preferences, logs, or the library. The app stores signed session credentials in the existing device-only Keychain service. Password fields use native password-manager content types.
+Passwords must be 10–128 characters, may contain spaces, and have no forced composition rules. Better Auth uses its built-in salted scrypt hashing. The production app sends passwords over HTTPS. The app never persists passwords in Keychain, preferences, logs, or the library. The app stores signed session credentials in the existing device-only Keychain service. Password fields use native password-manager content types.
 
 Login uses `.username` with the email keyboard and a separate `.password` secure field. Signup and reset use `.newPassword` for both password fields. The system Passwords picker can be used without Associated Domains. Apple documents automatic app-specific credential suggestions through associated domains; correct field content types alone do not establish that association. No authorization request is added to force a password suggestion.
 
@@ -21,7 +21,7 @@ Personal Team builds do not support the Associated Domains capability. `Configur
 
 ## Delivery configuration
 
-The existing Resend sending domain `auth.kiwiapps.dev` and private sending key are retained. Emails are sent through the official Resend Node SDK as purpose-specific HTML and plain text. The published `knowledge-sign-in-code` template is no longer used: verification and recovery now have different subjects and instructions. `EMAIL_TEMPLATE_ID` is obsolete and ignored; there is no new template setup required.
+The existing deployment uses the verified Resend sending domain `auth.kiwiapps.dev` and a private sending key. Emails are sent through the official Resend Node SDK as purpose-specific HTML and plain text. The published `knowledge-sign-in-code` template is no longer used: verification and recovery now have different subjects and instructions. `EMAIL_TEMPLATE_ID` is obsolete and ignored; there is no new template setup required.
 
 For a fresh deployment:
 
@@ -43,9 +43,9 @@ The default sender is `Knowledge <signin@auth.kiwiapps.dev>`. `EMAIL_FROM` and `
 | `POST /api/auth/email-otp/request-password-reset` | `{ email }` | Generic success for unknown email; provider acceptance for an existing account |
 | `POST /api/auth/email-otp/reset-password` | `{ email, otp, password }` | Password saved and old sessions revoked; no session |
 
-POSTs require JSON, a body no larger than 2 KiB, and an explicit trusted Origin. Native requests use `https://knowledge.kiwiapps.dev`. Redirects and arbitrary callback URLs are not accepted by these dedicated routes. Plain-code retrieval, OTP login, email change, default reset links, and other unimplemented auth operations remain inaccessible.
+POSTs require JSON, a body no larger than 2 KiB, and an explicit trusted Origin. The production app uses `https://knowledge.kiwiapps.dev`. See [origin configuration](User-Accounts.md#configuration-and-deployment) for local development. Redirects and arbitrary callback URLs are not accepted by these dedicated routes. Plain-code retrieval, OTP login, email change, default reset links, and other unimplemented auth operations remain inaccessible.
 
-Use the signed `set-auth-token` response header as the native bearer credential. The raw JSON/database session token is not accepted as an unsigned bearer token. Browser clients should use the HttpOnly cookie. Session renewal, sign-out, revocation, CSRF protections, and host-only cookie settings are unchanged.
+Use the signed `set-auth-token` header for native requests and the HttpOnly cookie in browsers. See [sessions and credentials](User-Accounts.md#sessions-and-credentials) for token handling, renewal and revocation.
 
 ## Limits and privacy
 

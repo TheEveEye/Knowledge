@@ -167,7 +167,7 @@ The [single-review path](../packages/backend/src/recall.ts) reserves one eligibl
 
 The four examples on the design board exercise different kinds of evidence. A direction reversal uses paired choices. A rate problem uses a graph and numeric fields. A reading requires evidence and a defensible argument. A reaction uses the contents of a model. Each representation should also make sense in a different subject when the decision calls for it.
 
-The [import comparison](Import-Results.md#independent-result) found at least partial independent practice coverage for 17 of 28 sampled decisions in Generated and 28 of 28 in Handcrafted. This measured the material available. Student outcomes remain an open question. Track missing fair cases separately.
+The [import comparison](experiments/Import-Results.md#independent-result) found at least partial independent practice coverage for 17 of 28 sampled decisions in Generated and 28 of 28 in Handcrafted. This measured the material available. Student outcomes remain an open question. Track missing fair cases separately.
 
 **What would make this worth shipping?** Someone returning after a lesson can reach a specific new problem in one tap, tell why it appeared, ask for help without losing work and finish without another obligation. Someone who came for Recall can still find it immediately. Neither student needs to understand the internal scoring system.
 

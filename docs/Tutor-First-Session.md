@@ -2,6 +2,8 @@
 
 **The first milestone is a student who can solve a new case independently after getting stuck.** Tutor should be able to explain what the student could do, what helped and what still needs checking. A successful demonstration today, applying the idea in a different context, and remembering it later are separate observations.
 
+This design expands on the [Tutor experience](Tutor-Experience.md). For current controls, see [Tutor in the app](../apps/ios/README.md#tutor). For the teaching policy and version selection, see [Tutor instructions](Tutor-Instructions.md).
+
 ## Decisions for the first session
 
 1. **Start from a topic or a specific problem.** A student who picks a topic can press Start and let Tutor choose a useful opening. A student who arrives with a problem gets help with that problem straight away. They can redirect the conversation at any point without starting over.
@@ -87,7 +89,7 @@ The board can grow during the explanation. Tutor may append a step to a derivati
 
 Tutor can recognize the connection between incoming words and retrieved knowledge in this answer. A follow-up could ask how the interpretation changes in a cave. If the student says “I don't understand your question,” first explain the two possible meanings. If they say “Can we move on?”, change the case. None of those paths needs a manual transcript submission.
 
-**Session diagnostics** start on for new sessions in the iOS prototype. The learner can turn them off before starting or stop capture during a session. Deleting the diagnostic log leaves ordinary conversation history and evidence intact. Transcript timing cannot confirm what someone actually heard. See [Live timing and consent](Tutor-Live-Feasibility.md).
+**Session diagnostics** start on for new sessions in the iOS prototype. The learner can turn them off before starting or stop capture during a session. Deleting the diagnostic log leaves ordinary conversation history and evidence intact. Transcript timing cannot confirm what someone actually heard. See [material and delivery diagnostics](Tutor-Material-Diagnostics.md) and the separate [audio recording controls](Tutor-Audio-Review.md#run-a-short-lesson).
 
 The examples below illustrate intended teaching behavior. They are not built-in lessons. Classroom assignments, teacher controls, long-term retention estimates and cross-objective diagnoses are future work.
 
@@ -317,7 +319,7 @@ Voice is the intended primary interaction, with a complete text path and direct 
 | Workspace image or live view | Handwriting, gestures, marks and spatial references such as “this line here.” |
 | Structured interactions | Exact coordinates, selected text, reordered items, changes to values and the state submitted by the learner. |
 
-Offer to share just the relevant workspace. Let the student start and stop visual sharing. Distinguish exploration from a deliberate answer. If the student moves a point and asks “Why does this change the slope?”, Tutor should know which point moved, its old and new coordinates, and which version of the graph is visible. Tutor can request a highlight, the app draws it, and the student can move the point again. The [live feasibility review](Tutor-Live-Feasibility.md) describes how to keep speech, the interactive graph and backend reasoning in sync.
+Offer to share just the relevant workspace. Let the student start and stop visual sharing. Distinguish exploration from a deliberate answer. If the student moves a point and asks “Why does this change the slope?”, Tutor should know which point moved, its old and new coordinates, and which version of the graph is visible. Tutor can request a highlight, the app draws it, and the student can move the point again. The [early live feasibility review](archive/Tutor-Live-Feasibility.md) describes how to keep speech, the interactive graph and backend reasoning in sync.
 
 | Subject | What the student might do | What the evidence can establish |
 |---|---|---|
@@ -339,7 +341,7 @@ Students can follow different paths to the same objective. A teacher should be a
 
 ## Design sequence and remaining work
 
-1. **Prepare the smallest useful scope.** The [import redesign](Import-Performance-and-Learning-Objectives.md) made objective generation an incremental background step after Save. Tutor uses the [objective contract](../packages/contracts/src/index.ts) and its [source verification](../packages/backend/src/objectives-design.ts). The [preparation command](../packages/backend/src/objectives.ts) now accepts explicit concept IDs and validates membership in the given topic. Older subject-wide requests retain their original scope. One primary objective can already span multiple concepts.
+1. **Prepare the smallest useful scope.** The [19 December import redesign](archive/Import-Performance-and-Learning-Objectives.md) made objective generation an incremental background step after Save. Tutor uses the [objective contract](../packages/contracts/src/index.ts) and its [source verification](../packages/backend/src/objectives-design.ts). The [preparation command](../packages/backend/src/objectives.ts) now accepts explicit concept IDs and validates membership in the given topic. Older subject-wide requests retain their original scope. One primary objective can already span multiple concepts.
 2. **Make one session resumable.** Add a Tutor session and append-only turn records keyed to the learner, subject, objective version and criteria. Reuse account ownership, operation IDs, version checks, captured AI settings and the existing handling of interrupted answers. Keep Tutor evidence independent of Recall scheduling. Check source freshness before recording progress and preserve prior observations on the version they assessed.
 3. **Choose the next teaching move.** Before asking a question, define what it can reveal and which answers would distinguish the leading explanations. Ask the model for evidence tied to the student's attempt, an alternative interpretation and a proposed next action. The server verifies criterion ownership, quoted text or action references, prior disclosures and the allowed actions. When the evidence is weak, ask one discriminating follow-up or teach on request. After a substantive hint, use a different task to check independence.
 4. **Give speech and a shared board the same meaning.** Keep spoken answers and structural board actions together. Let the student interrupt and correct the last transcript. For graphs, capture point moves and the submitted configuration. For text, capture selected items and the explanation. A learner can share a view of the board with Live. The teaching model needs a description of handwritten reasoning. Treat exploration separately from a submitted answer.

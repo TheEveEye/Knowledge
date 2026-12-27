@@ -1,6 +1,6 @@
 # Backend deployment
 
-The Knowledge backend runs independently of Shrimp and Portainer on the Raspberry Pi. Its Docker Compose project is named `knowledge`.
+The Knowledge backend runs independently of Shrimp and Portainer on the Raspberry Pi. Its Docker Compose project is named `knowledge`. For development on a Mac, use the [local stack](../apps/api/README.md#development).
 
 ## Services
 
@@ -9,12 +9,12 @@ The Knowledge backend runs independently of Shrimp and Portainer on the Raspberr
 | `db` | PostgreSQL 18; persistent `knowledge_pgdata` volume |
 | `migrate` | One-shot Drizzle migration process using the database owner credential |
 | `api` | Fastify application API and interactive AI using the application role |
-| `worker` | Durable source/import/Recall processing; shares private `knowledge_source_files` storage with the API |
+| `worker` | Durable source, import, objective, Recall and Tutor review jobs. Shares private `knowledge_source_files` storage with the API. |
 | `backup` | Operations-profile database and source archive under the cleanup lock |
 | `caddy` | Forwards `/api/*` to Fastify without stripping the prefix and serves the Password AutoFill association file |
 | `cloudflared` | Optional dedicated Knowledge tunnel, enabled after its token is installed |
 
-Email sign-in uses Resend's HTTPS API rather than a separate mail container. The `email.yaml` overlay is included only after the private sending key is installed. See [email sign-in](Email-Sign-In.md) for domain verification and the activation command; the API remains ready while email delivery is disabled.
+Email sign-in uses Resend's HTTPS API rather than a separate mail container. The `email.yaml` overlay is included only after the private sending key is installed. See [email delivery configuration](Email-Sign-In.md#delivery-configuration) for domain verification and the activation command; the API remains ready while email delivery is disabled.
 
 Only Caddy is published on the Pi, at `127.0.0.1:8088`. The API and database are private to the Knowledge network. The public origin is `https://knowledge.kiwiapps.dev`; Cloudflare supplies public HTTPS and the encrypted outbound tunnel. The connector uses HTTP to reach Caddy on the private Docker network.
 
@@ -28,17 +28,17 @@ Use a clean checkout of the intended release on the Mac. The script archives the
 ./infra/scripts/deploy.sh knowledge-pi
 ```
 
-This initial deployment path uploads an explicit source archive and builds the ARM64 image on the Pi. It does not require publishing the new application to a registry. A later image-publishing workflow can replace the build step while retaining the Compose layout and release records.
+The deployment scripts perform these steps automatically.
 
-The script:
+1. The Mac archives the backend, shared packages, infrastructure and root build files. The archive excludes the iOS app, installed dependencies, build output, `.secrets`, `.data`, backups and environment files.
+2. The Pi verifies the checksum and creates a timestamped release under `/opt/knowledge/releases/`.
+3. The script records the source checksum, base Git revision and image tag in `.env.release`. A dirty working tree adds `dirty` and a checksum prefix to the revision.
+4. It generates missing database passwords, the authentication secret and the AI encryption key. Existing credentials stay in place.
+5. Before migrating an existing deployment, it backs up the database and sources. Earlier account-only releases need just the database backup. The Pi builds the ARM64 image for the API and worker, including contracts and shared backend code, and applies pending migrations.
+6. It starts the API, worker and Caddy and waits for API readiness and the worker heartbeat.
+7. After successful startup, it updates `/opt/knowledge/current` and preserves the previous release for application rollback.
 
-1. Archives only backend and infrastructure source, excluding installed dependencies and generated output. No local credential files or iOS source are uploaded.
-2. Verifies the archive checksum on the Pi and creates a timestamped release under `/opt/knowledge/releases/`.
-3. Records its source checksum, base Git revision, and image tag in `.env.release`. Uncommitted source is explicitly marked `dirty` with a source checksum.
-4. Generates database passwords, authentication secret, and AI-encryption key only if absent. Existing credentials are retained.
-5. Creates a database/source backup before migrating an existing cloud deployment (database-only for a preceding account-only release), builds contracts/backend/API/worker, and applies additive migrations.
-6. Starts the API, worker, and Caddy, waiting for API readiness and the worker heartbeat health check.
-7. Updates `/opt/knowledge/current` after successful startup and preserves the previous release for application rollback.
+The Pi build requires no registry. A future release could pull a published image while keeping the same Compose layout and release records.
 
 The Pi must provide Docker, Compose, SSH, `flock`, and OpenSSL. Initial creation of `/opt/knowledge` requires sudo; routine deployments use the existing directory and the Docker group. Release application is serialized with a filesystem lock.
 
@@ -62,7 +62,7 @@ Application rollback switches to the previous image and configuration; it does n
 
 Runtime credentials live under `/opt/knowledge/.secrets/`, whose directory permissions are `0700`. Individual mounted files are readable to their containers' different user IDs. Keep the containing directory private and include credentials in an appropriately protected disaster-recovery backup; a database dump alone does not preserve the application's external credentials.
 
-The API additionally mounts `auth-secret` for Knowledge session signatures. API and worker mount `ai-encryption-key` for encrypted AI credentials. Never replace either key during routine releases. Its public authentication origin defaults to `https://knowledge.kiwiapps.dev`; trusted extra origins are explicitly configured with `AUTH_TRUSTED_ORIGINS`. The production Compose configuration trusts Cloudflare's client-IP header because API ports remain private behind the tunnel. See [user accounts](User-Accounts.md) for the endpoint contract and development settings. Never replace the authentication secret during routine deployment.
+The API mounts `auth-secret` for Knowledge session signatures. The API and worker mount `ai-encryption-key` for encrypted AI credentials. Keep both keys stable during releases. See [account configuration](User-Accounts.md#configuration-and-deployment) for trusted origins and Cloudflare client-IP handling.
 
 Do not use `docker compose down --volumes` or prune named volumes. Compose definitions remain in Git and on disk; Portainer provides visibility into the externally managed stack.
 
@@ -70,7 +70,7 @@ Do not use `docker compose down --volumes` or prune named volumes. Compose defin
 
 Migration `0017_tutor_recordings` adds three temporary tables. The API captures opted-in calls and prunes expired records. The worker processes complete lessons using the server OpenAI API allowance. Keep the existing credential vault key consistent between both services. The [review guide](Tutor-Audio-Review.md) describes the seven-day lifetime, input limits and paid replay.
 
-Exclude `knowledge.tutor_recording*` table data from all database archives, including pre-migration backups. Retain the schema. If rolling back the application, the database keeps its newer tables. Use an updated backup script with the exclusion in place.
+The [backup script](../infra/scripts/backup-archive.sh) excludes data from `knowledge.tutor_recording*` and `knowledge.tutor_diagnostic_batches` while retaining the schema. Keep those exclusions for pre-migration backups and after an application rollback. The newer tables remain in the database.
 
 ## Cloud processing and funding
 
@@ -87,11 +87,11 @@ harlee.ns.cloudflare.com
 walt.ns.cloudflare.com
 ```
 
-This means Cloudflare currently manages DNS. Name.com is the registrar; no registrar DNS or nameserver change is needed for this hostname.
+Cloudflare manages DNS in this setup. Name.com is the registrar. No registrar DNS or nameserver change is needed for this hostname.
 
-In Cloudflare, open **Networking → Tunnels** (some dashboards show **Zero Trust → Networks → Connectors / Cloudflare Tunnels**):
+The recorded `knowledge` tunnel ID is `122e8f85-0262-4422-a3e4-47e5a04aae94`. At setup, its published route and DNS record were configured for `knowledge.kiwiapps.dev` and the Pi connector registered four connections.
 
-The `knowledge` tunnel has already been created with ID `122e8f85-0262-4422-a3e4-47e5a04aae94`. Its published application route and DNS record for `knowledge.kiwiapps.dev` are configured as described below. The connector token is installed on the Pi, and the Compose connector is running there with four registered Cloudflare connections. The following steps document setup and token replacement.
+For a token replacement, open the existing tunnel and follow steps 2 and 3. For initial setup, open **Networking → Tunnels** or **Zero Trust → Networks → Connectors / Cloudflare Tunnels** and follow all six steps.
 
 1. Create a remotely managed **Cloudflared** tunnel named `knowledge`.
 2. Open that tunnel's **Overview** and select **Docker** under the connector installation instructions. Leave the **Copy to clipboard** button available.
@@ -124,12 +124,12 @@ The web page root can be published through the same hostname later, without anot
 
 Official references: [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/), [tunnel run parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
 
-## Local access before DNS is configured
+## Reach the Pi without public DNS
 
-From the Mac:
+This tunnel reaches the deployed Pi. Run it from the Mac with local port 8088 free.
 
 ```sh
 ssh -N -L 8088:127.0.0.1:8088 knowledge-pi
 ```
 
-Then open `http://127.0.0.1:8088/api/status` in a browser. This uses SSH and requires no public hostname. Operational container health checks are part of the deployed stack; the repository contains no tests or test-only infrastructure.
+Open `http://127.0.0.1:8088/api/status` in a browser. This reads the deployed service through SSH. For isolated verification, follow the [project rules](../AGENTS.md#verification) and use the [local stack](../apps/api/README.md#development).

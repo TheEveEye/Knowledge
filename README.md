@@ -35,19 +35,8 @@ Use Xcode 27 and the shared **Knowledge** scheme. See the [iOS README](apps/ios/
 
 ## Shared documentation
 
-- [What an imported subject should become](docs/Subject-Resources.md) and [examples of finished resources](docs/Subject-Resource-Examples.md)
-- [How Knowledge reads documents and prepares subject resources](docs/Import-Architecture.md)
-- [Import comparison and current limitations](docs/Import-Results.md)
-- [Tutor and the first session](docs/Tutor-First-Session.md)
-- [What we learned building Tutor and what to do next](docs/Tutor-Lessons-Learned.md)
-- [Tutor iteration history through 21 December 2026](docs/Tutor-Iteration-History-2026-12-21.md)
-- [How Tutor receives its instructions](docs/Tutor-Instructions.md)
-- [How to review material selection, voice delivery and assessment](docs/Tutor-Material-Diagnostics.md)
-- [Tutor improvement plan after four first lessons](docs/Tutor-Improvement-Plan-2026-12-23.md)
-- [Live voice and board sharing](docs/Tutor-Live-Feasibility.md)
-- [Recall question system](docs/Recall-Question-System.md)
-- [Recall grading instructions](docs/Recall-Grading-Instructions.md)
+Start with the [documentation index](docs/README.md) or go directly to [import](docs/Import-Architecture.md), [Tutor](docs/Tutor-Experience.md), [Practice](docs/Independent-Practice.md) or [Recall](docs/Recall-Question-System.md).
 
 ## Development policy
 
-Follow [AGENTS.md](AGENTS.md) throughout the repository. Do not add tests or test infrastructure. Manual and automated UI testing in the iOS Simulator is allowed. All other testing requires an explicit user request.
+Follow [AGENTS.md](AGENTS.md) throughout the repository, including its [verification rules](AGENTS.md#verification).
