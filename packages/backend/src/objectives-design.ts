@@ -13,7 +13,8 @@ import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
 import { placement, placementInstructions, reachablePlacement } from "./objective-graphs.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
-import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, readTutorMaterial, recommendsCare, reviewedTeaching,
+import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, practiceIssue,
+  readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
 export { requiresTreatmentEvaluation } from "./tutor-material.js";
 
@@ -285,7 +286,10 @@ function reviewedOpening(proposal: Plan["objectives"][number],
   criteria: LearningObjective["criteria"], topic: string): Opening | undefined {
   const task = proposal.openingActivity;
   if (!task || !review) return;
+  if ("outcome" in proposal && task.kind === "prompt" && (practiceIssue(task.prompt.trim(), 240) ||
+      !practiceAnswerHidden(review.answer, topic, proposal.title, task.prompt))) return;
   const ready = (candidate: Opening, verdict: z.output<typeof activityCheck>) =>
+    verdict.answer.isWellFormed() && !verdict.answer.includes("\0") &&
     usableActivity(candidate, criteria, topic, proposal) && checkedActivity(candidate, verdict, topic);
   if (!("placement" in review)) return ready(task, review) ? task : undefined;
   const base = { ...task, cases: [] };
@@ -637,9 +641,11 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   const tasks: ResourceDraft["tasks"] = [];
   // A sibling guide is visible on the same study page. Check the complete
   // set of accepted aids, including the compact projection, for an answer.
+  const opening = goal.openingActivity;
+  const boardCases = opening?.cases ?? [];
   const visibleAids = grouped ? [study?.explanation ?? "", study?.alternatives ?? "", ...workedSteps,
-    ...goal.openingActivity?.labels ?? [], ...goal.openingActivity?.graph?.plot.annotations.map(a => a.text) ?? [],
-    ...goal.openingActivity?.cases?.flatMap(c => [c.prompt, ...c.graph.plot.annotations.map(a => a.text)]) ?? [],
+    ...(opening?.labels ?? []), ...(opening?.graph?.plot.annotations.map(a => a.text) ?? []),
+    ...boardCases.flatMap(c => c.graph.plot.annotations.map(a => a.text)),
     ...choices.flatMap(({ note, insufficient }) => [note.outcome, note.explanation, note.connection,
       note.misconception, insufficient])] : [];
   const counts = grouped && "guideChecks" in check ? practiceCounts(proposal.criteria, check.guideChecks)
@@ -654,14 +660,14 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     casesReviewed++;
     const alternate = { prompt, kind: "prompt" as const, criterionIndices: indices, labels: [], points: [] };
     const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
-    const prior = [...workedSteps.slice(0, 1), ...tasks.map(t => t.prompt)];
+    const prior = [...workedSteps.slice(0, 1), ...boardCases.map(c => c.prompt), ...tasks.map(t => t.prompt)];
     const usable = usableActivity(alternate, criteria, visibleTopic, goal);
     const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
       key !== answer && tasks.some(t => objectiveText(t.answer) === objectiveText(key)));
     // Both questions can be on the same study page. Check for solutions
     // in both directions, giving priority to the earlier approved task.
     const disclosed = grouped && (!practiceAnswerHidden(answer, visibleTopic, prompt, goal.title, ...prior, ...visibleAids) ||
-      tasks.some(t => !practiceAnswerHidden(t.answer, "", prompt)));
+      tasks.some(t => !practiceAnswerHidden(t.answer, prompt)));
     if (!usable || repeated || disclosed) {
       if (!usable) casesUnusable++;
       else if (repeated) casesRepeated++;
@@ -691,13 +697,13 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   // A guide for a sibling criterion never changes the opening task's target.
   const usable = grouped ? choices.filter(({ note }) => readTutorMaterial(note, goal)) : choices;
   const primary = usable.find(c => c.note.criterionIndices[0] === goal.openingActivity?.criterionIndices[0]) ?? usable[0];
-  if (!study && !choices.length && !tasks.length) return {};
+  const guides = choices.filter(({ note, insufficient }) => note.explanation || note.misconception || note.connection || insufficient);
+  if (!study && !guides.length && !tasks.length) return {};
   const draft: ResourceDraft = { origin: "generated",
     explanation: study?.explanation || primary?.note.explanation || "", workedSteps,
     alternatives: study?.alternatives ?? "", insufficient: classic?.insufficient ?? primary?.insufficient ?? "",
     connection: primary?.note.connection ?? "", contrast: primary?.note.misconception ?? "", tasks,
-    ...(grouped && { guides: choices.filter(({ note, insufficient }) =>
-      note.explanation || note.misconception || note.connection || insufficient).map(({ note, insufficient }) => ({
+    ...(grouped && { guides: guides.map(({ note, insufficient }) => ({
       index: note.criterionIndices[0]!, explanation: note.explanation, contrast: note.misconception,
       connection: note.connection, insufficient,
     })) }),

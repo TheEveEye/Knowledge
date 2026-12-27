@@ -66,13 +66,9 @@ export const teachingCheck = z.strictObject({
 export function solutionHidden(solution: string, visibleTopic: string, ...visible: string[]) {
   const phrase = (text: string) => text.normalize("NFC").replace(/\u00ad/g, "").toLowerCase().replace(/\s+/gu, " ").trim()
     .replace(/^[“"'‘]+|[.。!?,“”"’']+$/gu, "").replace(/^(?:a|an|the) /u, "");
-  // A worked key starts with its conclusion. Appending a derivation must
-  // never hide a disclosed answer when the lesson pins this question.
-  const topic = phrase(visibleTopic), shown = visible.map(phrase);
-  const hidden = (answer: string) => !!answer && answer !== topic &&
-    shown.every(text => text !== answer && (answer.length < 5 || !text.includes(answer)));
-  const firstLine = solution.trim().split("\n", 1)[0]!;
-  return hidden(phrase(solution)) && (firstLine === solution || hidden(phrase(firstLine)));
+  const answer = phrase(solution);
+  return !!answer && answer !== phrase(visibleTopic) &&
+    visible.map(phrase).every(text => text !== answer && (answer.length < 5 || !text.includes(answer)));
 }
 
 export function needsReference(prompt: string, passage = false) {
@@ -122,18 +118,20 @@ function missingPracticeSource(text: string) {
 }
 
 // Classify a dropped suggestion without saving or logging unapproved text.
-export function practiceIssue(text: string) {
-  return teachingIssue(text, 210, true) ?? (missingPracticeSource(text) ? "reference" : !isSpokenTask(text) ? "format" : null);
+export function practiceIssue(text: string, limit = 210) {
+  return teachingIssue(text, limit, true) ?? (missingPracticeSource(text) ? "reference" : !isSpokenTask(text) ? "format" : null);
 }
 
 // A short answer can also be a necessary given. For example, the
 // requested height can equal the input. Reject explicit answer labels
 // without treating every occurrence of the same digit as a solution.
-export function practiceAnswerHidden(key: string, topic: string, ...visible: string[]) {
-  if (!solutionHidden(key, topic, topic, ...visible)) return false;
+export function practiceAnswerHidden(key: string, ...visible: string[]) {
+  // A grouped key can include a private derivation after its conclusion.
+  const conclusion = key.trim().split("\n", 1)[0]!;
+  if (!solutionHidden(conclusion, "", ...visible)) return false;
   const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/−/gu, "-");
-  const answer = normalize(key.split("\n", 1)[0]!.trim()).replace(/[.。]$/u, "");
-  return ![topic, ...visible].some(text => {
+  const answer = normalize(conclusion.trim()).replace(/[.。]$/u, "");
+  return !visible.some(text => {
     const line = normalize(text);
     for (const match of line.matchAll(/\b(?:answer|result|solution)\s*(?:is\b|[:=])\s*/gu)) {
       const rest = line.slice(match.index + match[0].length);

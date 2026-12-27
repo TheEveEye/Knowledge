@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { LearningObjective } from "@knowledge/contracts";
-import { guideFields, practiceIssue, recommendsCare, requiresTreatmentEvaluation, solutionHidden, teachingCheck, teachingText,
+import { guideFields, practiceAnswerHidden, practiceIssue, recommendsCare, requiresTreatmentEvaluation, teachingCheck, teachingText,
   type TutorMaterial } from "./tutor-material.js";
 
 // The learner's task belongs to the skill even when it needs no teaching aid.
@@ -152,7 +152,7 @@ function solved(value: z.output<typeof decision> | null): Solution | null {
 export function checkedGuides(goal: LearningObjective, topic: string, outcome: string, openingAnswer: string | undefined,
   criteria: Criterion[], checks: Checks): ReviewedChoice[] {
   if (requiresTreatmentEvaluation(goal)) return [];
-  const purpose = !openingAnswer || solutionHidden(openingAnswer, topic, outcome) ? outcome : "";
+  const purpose = !openingAnswer || practiceAnswerHidden(openingAnswer, topic, outcome) ? outcome : "";
   return criteria.flatMap((criterion, index) => {
     const check = checks["k" + index];
     if (!check) return [];
