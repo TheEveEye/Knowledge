@@ -13,7 +13,7 @@ import { checkNewTask, checkRepeatedQuestion, checkTeachingQuestion, conversatio
   withLearnerHandoff, type CourseMove, type TutorCue } from "./tutor-conversation.js";
 import { applicationQuestions, freshQuestion, practiceLadder, preparedQuestion } from "./tutor-application.js";
 import { hasSpokenClose, closingLine } from "./tutor-closing.js";
-import { asksForSuppliedAnswer, dialoguePlan, newReasoningTask, repeatsGivenAnswer, repeatsReasoning } from "./tutor-dialogue.js";
+import { asksForSuppliedAnswer, dialoguePlan, newReasoningTask, repeatsGivenAnswer, repeatsReasoning, repeatsSetup } from "./tutor-dialogue.js";
 import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import { localizedAssessment, localizedRecognition, reviewLanguage, reviewLanguageInstruction } from "./tutor-language.js";
 import { isSpokenTask } from "./tutor-live-question.js";
@@ -889,6 +889,7 @@ function replaceRecall(context: TutorContext, candidate: Candidate, draft: Draft
   const cases = idea?.criterionIndex === index ? applicationQuestions(candidate.goal, criterion, candidate.material) : null;
   const question = idea?.idea;
   if (!question || !cases || (question !== cases.application && question !== cases.review) ||
+      repeatsSetup(question, [explanation]) ||
       explanation.length + question.length >= 360 || asksForSuppliedAnswer(explanation + " " + question) ||
       reviewLanguage({ objective: candidate.goal, answer: question }) !== language) {
     invalid("Keep the explanation. Ask for one concrete decision about this case which the learner cannot answer by copying it.");

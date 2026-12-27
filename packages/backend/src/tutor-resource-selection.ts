@@ -4,7 +4,7 @@ import type { LessonResources } from "./tutor-resources.js";
 import { hash } from "./core.js";
 import { freshQuestion } from "./tutor-application.js";
 import { tutorCue } from "./tutor-conversation.js";
-import { repeatsExample } from "./tutor-dialogue.js";
+import { repeatsExample, repeatsSetup } from "./tutor-dialogue.js";
 import { activeBoundary } from "./tutor-guided-handoff.js";
 import { reviewLanguage } from "./tutor-language.js";
 import { helpRequest, teachingNeed } from "./tutor-live-focus.js";
@@ -30,7 +30,7 @@ function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number,
   const contributions = lesson.history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
     !m.live?.blocked && !m.live?.visual).map(m => m.text);
   return pin.examples.filter(e => e.criterionID === id && freshQuestion(previous, e.prompt) &&
-    !repeatsExample(e.prompt, contributions, meaning));
+    !repeatsSetup(e.prompt, previous) && !repeatsExample(e.prompt, contributions, meaning));
 }
 
 // For a direct request in a text lesson, use only the skill on the page.
