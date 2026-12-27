@@ -519,6 +519,10 @@ nonisolated enum TutorAction: String, Sendable {
 
 extension TutorBoardWork {
     nonisolated func fits(_ board: TutorBoard) -> Bool {
+        if board.sketch != nil {
+            guard board.kind == "diagram", board.edges.isEmpty, board.pointer == nil, selected.isEmpty,
+                  board.axes == nil, board.points.isEmpty, board.rows.isEmpty, board.columns.isEmpty else { return false }
+        }
         if let step = board.progression {
             guard ["equation", "steps"].contains(board.kind), (1...6).contains(step.count),
                   (1...step.count).contains(step.index), board.items.count == step.index,

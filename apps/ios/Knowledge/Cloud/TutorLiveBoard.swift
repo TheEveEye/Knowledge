@@ -123,8 +123,12 @@ nonisolated struct TutorLiveBoard {
             lines.append("\(board.kind) · \(board.title)")
             if progression == nil {
                 if instructionActive { lines.append(board.instructions) }
-                for (index, item) in board.items.enumerated() {
-                    lines.append("\(index + 1). \(item.label) \(item.detail)")
+                if let sketch = board.sketch {
+                    lines.append("Tutor drawing · \(sketch.summary)")
+                } else {
+                    for (index, item) in board.items.enumerated() {
+                        lines.append("\(index + 1). \(item.label) \(item.detail)")
+                    }
                 }
             }
             if !board.columns.isEmpty { lines.append(board.columns.joined(separator: " | ")) }
@@ -234,7 +238,7 @@ nonisolated struct TutorLiveBoard {
                 lines.append("Learner linked \(itemName(edge.from)) → \(itemName(edge.to)).")
             }
             if links.isEmpty { lines.append("No arrows.") }
-        } else if !board.connectsIdeas && !board.items.isEmpty && selected != prior?.selected {
+        } else if board.sketch == nil && !board.connectsIdeas && !board.items.isEmpty && selected != prior?.selected {
             // A new tap can point to just one line while the learner keeps
             // earlier highlights. Do not present every line as a new choice.
             if let prior {

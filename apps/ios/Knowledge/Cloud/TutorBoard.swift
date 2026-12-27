@@ -26,6 +26,9 @@ nonisolated struct TutorBoard: Codable, Equatable, Sendable, Identifiable {
     // Absent on older boards. Only validated, server-sampled geometry is
     // rendered. No function parser or executable content on the device.
     private(set) var drawing: Plot? = nil
+    // A scaled drawing can accompany a diagram. Its text items describe
+    // the figure for older clients and never imply a sequence of steps.
+    private(set) var sketch: TutorSketch? = nil
     // A one-row table can carry a server-verified atom inventory. Learner
     // work contains only the coefficients, never editable formulas.
     private(set) var reaction: Reaction? = nil
@@ -153,6 +156,7 @@ nonisolated struct TutorBoard: Codable, Equatable, Sendable, Identifiable {
     }
 
     var visibleEdges: [Edge] {
+        if sketch != nil { return [] }
         if kind == "diagram" && edges.isEmpty {
             return items.indices.dropFirst().map { .init(from: $0 - 1, to: $0) }
         }

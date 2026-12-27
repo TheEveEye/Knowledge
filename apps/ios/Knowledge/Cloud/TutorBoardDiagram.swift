@@ -16,6 +16,16 @@ struct TutorBoardDiagram: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        if let sketch = board.sketch {
+            TutorSketchView(sketch: sketch)
+                .frame(maxWidth: 600)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            flowDiagram
+        }
+    }
+
+    @ViewBuilder private var flowDiagram: some View {
         let edges = board.connectsIdeas ? (links ?? []).filter { $0.fits(board) } : board.visibleEdges
         // Keep the nodes and handwriting anchored while the learner changes
         // arrows. Grouping by topology is only suitable for a fixed diagram.
