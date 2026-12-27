@@ -68,9 +68,11 @@ export function declinedInvitation(text: string) {
   // A compliment can accompany a decline. Require both in full, so praise
   // alone or a trailing "but..." still leaves the floor with the learner.
   if (/^(?:no|nah|nope)[,.!]?\s+(?:(?:good|great|nice) (?:job|work)|well done)(?:[,.!]?\s+(?:thanks|thank you))?[.!]?$/iu.test(text.trim())) return true;
-  const answer = words(text).replace(/^(?:(?:well|uh|um|oh|ok|okay|yeah|yes|right|all right|alright|actually) )+/u, "");
+  const answer = words(text).replace(/^(?:(?:well|uh|um|oh|ok|okay|right|all right|alright|actually) )+/u, "");
   const thanks = /(?:^| )(?:thanks(?: a lot)?|thank you(?: very much)?|danke|merci|gracias|grazie|obrigad[oa])$/u;
-  const rest = answer.replace(thanks, "");
+  // Strip courtesy first. In "yes, thanks" the affirmative is the
+  // entire answer and may mean the learner still has a question.
+  const rest = answer.replace(thanks, "").replace(/^(?:(?:yeah|yes) )+/u, "");
   if (!rest) return thanks.test(answer);
   if (/^(?:i have )?no (?:more |further |other )?questions$/u.test(rest)) return true;
   if (/^(?:we can|let s) (?:finish|stop|wrap up)(?: here| now)?$/u.test(rest)) return true;
