@@ -6,6 +6,7 @@ import { functionInstructions, workspaceSchema } from "./practice-workspace.js";
 import { activityInstructions, activityReadings, activityState, activityUI, emptyActivity, validateActivity, validateActivityState } from "./tutor-activity.js";
 import { canBalance, reactionReadings, reactionTable, validCoefficients } from "./tutor-reaction.js";
 import { checkPlot, onTrack, plotInstructions, plotSchema, validateConstruction, type CurveTrack } from "./tutor-plot.js";
+import { checkSketch, type TutorSketch } from "./tutor-sketch.js";
 
 // Keep the generated shape in the strict Structured Outputs subset. The server
 // owns the board ID, the allowed dimensions and which fields can be edited.
@@ -24,7 +25,12 @@ const boardContent = z.strictObject({
   axes: bounds.nullable(),
   plot: plotSchema.nullable(),
 });
-type GeneratedBoard = z.output<typeof boardContent> & { ui?: NonNullable<ObjectiveActivity["ui"]> };
+type GeneratedBoard = z.output<typeof boardContent> & {
+  ui?: NonNullable<ObjectiveActivity["ui"]>;
+  // Only for a client that requested a spatial illustration. The ordinary
+  // diagram item list remains available as a text alternative.
+  sketch?: TutorSketch;
+};
 // Expose only fields the chosen kind can use. The persisted board shape
 // remains identical, including defaults required by earlier clients.
 const boardHeader = { title: z.string().min(1).max(100), instructions: z.string().min(1).max(360) };
@@ -293,6 +299,7 @@ export function editBoard(board: TutorBoard, work: TutorBoardWork, edit: TutorBo
 
 export function validatePointer(board: GeneratedBoard | TutorBoard | null, pointer: TutorPointer | null): void {
   if (!pointer) return;
+  if (board?.sketch) invalid("Use pointer=null for a notebook sketch.");
   const targets = !board ? 0 : pointer.kind === "point"
     ? board.kind === "graph" ? board.points.length : 0
     : pointer.kind === "row" ? board.kind === "table" ? board.rows.length : 0
@@ -308,7 +315,7 @@ export function checkRequestedInteraction(board: GeneratedBoard | TutorBoard, te
   if (board.kind === "connections" && /\b(?:drag|highlight|reorder|shuffle)\s+(?:the |a |these )?(?:nodes?|cards?|arrows?|items?|ideas?|boxes|words?)\b/i.test(text)) {
     invalid("Let the learner connect the ideas by tapping a source and choosing a destination. The nodes cannot be moved or highlighted.");
   }
-  if ((board.kind === "prompt" || board.kind === "canvas") &&
+  if ((board.kind === "prompt" || board.kind === "canvas" || board.sketch) &&
     /\b(?:select|tap|highlight|click|drag)\s+(?:the |a |one |these |both )?(?:correct |first |second )?(?:items?|lines?|nodes?|labels?|points?|arrows?|boxes?|cells?|phrases?)\b/i.test(text)) {
     invalid("This task has no selectable items or movable points. Ask for a spoken explanation or a sketch.");
   }
@@ -346,6 +353,10 @@ export function validateGeneratedBoard(board: GeneratedBoard): void {
   }
   text(board.title, 100, "board title");
   text(board.instructions, 360, "board instruction");
+  if (board.sketch) {
+    if (kind !== "diagram" || edges.length) invalid("Draw a sketch with marks, never diagram links.");
+    checkSketch(board.sketch);
+  }
   if (kind === "activity") {
     if (!board.ui || board.showSlopes) invalid("Supply ui on the activity and turn off slopes.");
     validateActivity(board.ui);
@@ -482,7 +493,7 @@ export function validateWork(board: TutorBoard, work: TutorBoardWork): void {
       new Set(links.map(e => e.from + "/" + e.to)).size !== links.length : links !== undefined) {
     throw new DomainError("INVALID_TUTOR_WORK", "Connect two different ideas on the current board once in each direction.");
   }
-  if (work.points.length !== board.points.length || work.cells.length !== board.rows.length ||
+  if (work.points.length !== board.points.length || work.cells.length !== board.rows.length || (board.sketch && work.selected.length) ||
       work.cells.some(row => row.length !== board.columns.length) ||
       work.selected.some(i => !Number.isInteger(i) || i < 0 || i >= board.items.length) || new Set(work.selected).size !== work.selected.length) {
     throw new DomainError("INVALID_TUTOR_WORK", "The submitted edits do not match this board.");
@@ -520,7 +531,7 @@ export function describeWork(board: TutorBoard, work: TutorBoardWork, previous?:
   }));
   const segments = board.kind === "graph" ? board.edges.map(({ from, to }) => segment(work.points, from, to)) : [];
   // Match the native renderer's implicit chain on older diagram boards.
-  const visible = board.kind === "diagram" && !board.edges.length
+  const visible = board.kind === "diagram" && !board.edges.length && !board.sketch
     ? { ...board, edges: board.items.slice(1).map((_, from) => ({ from, to: from + 1 })) }
     : board;
   const track = board.track;
