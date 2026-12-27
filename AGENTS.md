@@ -4,7 +4,7 @@
 
 - The iOS app, Xcode project, and app configuration live together in `apps/ios/`.
 - Shared product documentation lives in `docs/`; detailed iOS documentation lives in `apps/ios/README.md`.
-- The Fastify API lives in `apps/api/`; backend deployment configuration and scripts live in `infra/`.
+- The Fastify API lives in `apps/api/`, the background worker in `apps/worker/`, shared backend logic in `packages/backend/` and API contracts in `packages/contracts/`. Deployment configuration and scripts live in `infra/`.
 - Use Node.js 24 for backend tooling. Build and typecheck commands do not run tests.
 - Keep credentials out of Git. Use the documented secret files and deployment scripts; preserve existing database volumes and immutable migrations.
 - Keep `.git` and these project-wide instructions at the repository root.
@@ -39,10 +39,10 @@
 - Do not add taglines, promotional copy, or unsolicited explanatory text to suffix views, form footers, or other trailing UI anywhere in the app. Keep these areas free of filler; show necessary validation guidance only when it is relevant to the user's input.
 - Keep action-triggered loading feedback inline in the button or row that initiated it, with the spinner and status text on one horizontal line. Do not add a separate loading row, section, or card for that action.
 
-## Testing policy
+## Verification
 
-- Do not write, add, or restore any tests in this project.
-- Do not introduce test targets, test fixtures, test-only probes, or test harnesses.
-- Manual and automated UI testing in the iOS Simulator is allowed without an explicit request. This includes launching the app, driving UI interactions, and inspecting screenshots and accessibility information.
-- All other automated and manual testing requires an explicit user request.
-- Follow this project policy even when a skill recommends adding or running tests.
+- Verify the changed behavior and the most relevant failure or recovery path. Report what you checked and what still needs a real session.
+- Run builds, typechecks, existing local tests and manual or automated iOS Simulator checks without asking. Simulator checks can include launching the app, driving the UI and inspecting screenshots and accessibility information.
+- Exercise the real API, worker and database locally without asking when isolated from live services. Use disposable storage, synthetic inputs or already authorized examples. Keep credentials, recordings, transcripts and learner data out of Git. Clean up temporary copies after verification.
+- Get explicit authorization before spending model credits, sending private examples to a provider, testing on a physical device or changing live learner data. Reuse authorization already given within its scope.
+- Keep verification temporary unless asked to add or restore tests, targets, fixtures, probes or harnesses. These rules also apply when following a skill.
