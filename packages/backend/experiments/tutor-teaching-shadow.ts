@@ -22,7 +22,8 @@ type Note = {
   helpBefore: readonly string[] | null;
 };
 export type Evidence = Source & (
-  { note: Note } | { checked: { exercise: string; answer: string; key: string } } | { offered: string }
+  { note: Note } | { checked: { exercise: string; answer: string; key: string } } |
+  { offered: string; edition?: string }
 );
 export type EvidenceWindow = {
   since: number; now: number; active: ReadonlyMap<string, Pick<Source, "lessonID" | "revision">>;
@@ -35,7 +36,10 @@ export type TeachingChoice = {
   ask: string; explain: string;
   // Review the question and possible reply together. A question can
   // supply the deciding step even if the turn was recorded as a probe.
-  alternative?: { afterQuestion: string; earlierExplanation: string; instead: string };
+  alternative?: {
+    afterQuestion: string; earlierExplanation: string; instead: string;
+    earlierCheck?: { task: string; question: string };
+  };
   // Short prior utterances, accepted only as literal, attributed excerpts.
   excerpts: readonly string[];
   // A full contribution on the CURRENT problem can justify teaching a step.
@@ -53,7 +57,7 @@ export type TeachingPlan = {
 };
 export type DecisionPoint = {
   scope: Scope; lessonID: string; version: number; prompt: string;
-  learner: string; ordinary: string; canAsk: boolean; alreadyTeaching?: boolean; question?: string;
+  learner: string; ordinary: string; canAsk: boolean; alreadyTeaching?: boolean; question?: string; edition?: string;
 };
 type Reference = Pick<Source, "lessonID" | "opportunityID" | "revision"> & { moment?: number };
 type Suggestion = { text: string; from: Reference[] };
@@ -119,6 +123,8 @@ function activeRows(point: DecisionPoint, window: EvidenceWindow) {
   for (const row of items) {
     const ref = active.get(row.opportunityID);
     if (!same(point.scope, row.scope) || ref?.lessonID !== row.lessonID || ref.revision !== row.revision) continue;
+    // A guide can change while the objective itself is unchanged.
+    if ("offered" in row && row.edition !== point.edition) return;
     if (!row.opportunityID || !row.lessonID || !row.task || row.lessonID === point.lessonID ||
         !Number.isSafeInteger(row.revision) || row.revision < 1 ||
         !Number.isFinite(row.observedAt) || row.observedAt < since || row.observedAt > now) return;
