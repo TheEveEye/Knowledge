@@ -23,7 +23,8 @@ import { attempts, gapsFor, goalSummaries, lessonProgress, liveApplications, liv
 import { reviewPractice } from "./tutor-practice.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
-import { topicOpening } from "./tutor-opening.js";
+import { practiceExample, topicOpening } from "./tutor-opening.js";
+import { exampleAfterHelp, textHelp } from "./tutor-resource-selection.js";
 import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
 import * as c21 from "./tutor-live-c21-brief.js";
@@ -510,6 +511,7 @@ export class TutorService {
         nextGoal,
         wrapped: Boolean(current.wrapped), instructionActive: current.instructionActive !== false,
         canShowStep: !row.finished && !outdated && !closing && canShowStep(lesson),
+        ...(!row.finished && !outdated && !closing && exampleAfterHelp(lesson) && { canTryExample: true }),
         acceptsConstruction: Boolean(current.lineCheck && !current.checkedConstruction && current.instructionActive !== false && !row.finished),
         sharedConstruction: current.checkedConstruction?.version ?? null,
         checkedPoints, constructionQuestion: checkedLine?.followUp ?? null,
@@ -1028,6 +1030,8 @@ export class TutorService {
         cue === "decline" ? "stay" : cue === "return" ? "return" : turn.action;
       const version = row.version + 1;
       const heard = liveContext(lesson, turn.action === "voice" ? turn.message : "");
+      const example = action === "next" && !turn.message && !turn.draft && !turn.work.strokes.length &&
+        !turn.liveAssistance && exampleAfterHelp(lesson);
       const binding = () => "tutor-voice:" + hash([userID, id, row.version, incoming.boardID, incoming.work, incoming.message,
         incoming.draft, incoming.liveAssistance, action]);
       let reply: TutorReply | null = null;
@@ -1088,6 +1092,9 @@ export class TutorService {
           !lesson.suggestion && settings.mode === "topic" && !settings.sourceIDs.length) {
         replySource = "prepared board case";
         reply = nextPreparedCase(lesson);
+      } else if (example) {
+        replySource = "prepared practice example";
+        reply = practiceExample(objective, example);
       } else if (action === "check" && !turn.message && !turn.draft && !turn.work.strokes.length &&
           current.board.kind === "graph" && current.lineCheck?.followUp && current.instructionActive !== false &&
           current.constructionCriterionIDs?.length && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
@@ -1146,6 +1153,8 @@ export class TutorService {
         const recap = guided && lesson.liveRoot && (!successor || lesson.history.length <= 3) &&
           (action === "ask" || action === "answer" || action === "check")
           ? await this.db.transaction(tx => guidedSessionSummary(tx, row, lesson, true), readOnly) : null;
+        const help = (action === "explain" || action === "ask" && cue === "help") && !turn.work.strokes.length
+          ? textHelp(lesson) : undefined;
         const context: TutorContext = {
           ...strategy(settings, [objective]), action, message: turn.message, board: current.board, work: turn.work,
           checksGrouping: !!current.groupCheck,
@@ -1162,7 +1171,7 @@ export class TutorService {
           demonstratedCriterionIDs: demonstratedCriterionIDs(lesson, own),
           settledCriterionIDs: settledCriterionIDs(lesson, own),
           ...(intent === "continue" ? { sessionIntent: intent } : {}),
-          material: settings.sourceIDs.length || lesson.suspended || lesson.detour ? undefined : lesson.material,
+          material: settings.sourceIDs.length || lesson.suspended || lesson.detour ? undefined : help ?? lesson.material,
           guidance: progress?.direction,
           wrapped: current.wrapped === true,
           ...(current.lastShared ? { lastShared: current.lastShared } : {}),

@@ -6,15 +6,74 @@ import { freshQuestion } from "./tutor-application.js";
 import { tutorCue } from "./tutor-conversation.js";
 import { repeatsExample } from "./tutor-dialogue.js";
 import { activeBoundary } from "./tutor-guided-handoff.js";
+import { reviewLanguage } from "./tutor-language.js";
 import { helpRequest, teachingNeed } from "./tutor-live-focus.js";
+import type { TutorMaterial } from "./tutor-material.js";
 import { currentFindings, findingKind } from "./tutor-proficiency.js";
 import { sessionIntent } from "./tutor-session-intent.js";
+import { uses022Teaching } from "./tutor-version.js";
 
 type Option = {
   origin: "compact" | "study"; role: "application" | "evaluation" | "explanation" | "connection" | "misconception";
   text: string; version?: string;
 };
 type Choice = { target?: string; reason: string; option?: Option; canPractice?: boolean };
+
+function earlierQuestions({ guide, earlierTasks, current, history }: TutorLesson) {
+  return [...(guide?.earlierPrompts ?? []), ...(earlierTasks ?? []), current.board.instructions,
+    current.prompt.text, ...history.filter(m => m.role === "tutor").map(m => m.text)];
+}
+
+function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[]) {
+  const { id, meaning } = lesson.objective.criteria[index]!;
+  const contributions = lesson.history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
+    !m.live?.blocked && !m.live?.visual).map(m => m.text);
+  return pin.examples.filter(e => e.criterionID === id && freshQuestion(previous, e.prompt) &&
+    !repeatsExample(e.prompt, contributions, meaning));
+}
+
+// For a direct request in a text lesson, use only the skill on the page.
+// The same pinned public fields can support an explanation or repair a
+// request to parrot it. A private solution never enters the conversation.
+export function textHelp(lesson: TutorLesson): TutorMaterial | undefined {
+  const { settings, objective, current, resources } = lesson;
+  if (!uses022Teaching(settings.voiceVersion) || resources?.mode !== "study" || lesson.lastLiveVersion || lesson.spokenBoundary ||
+      settings.mode !== "topic" || settings.sourceIDs.length || current.wrapped || lesson.detour || lesson.suspended ||
+      lesson.suggestion || current.board.kind !== "prompt" || current.board.progression || current.supportingGraph || current.work.strokes.length ||
+      current.targetCriterionIDs?.length !== 1 || hash(objective) !== resources.proof) return;
+  const id = current.targetCriterionIDs[0]!;
+  const index = objective.criteria.findIndex(c => c.id === id && c.evidence.length);
+  if (index < 0 || lesson.declined.includes(id)) return;
+  const previous = earlierQuestions(lesson);
+  const examples = freshExamples(lesson, resources, index, previous);
+  const explanation = resources.aids.find(a => a.criterionID === id)?.explanation;
+  return {
+    criterionIndices: [index], outcome: "", misconception: "", connection: "",
+    explanation: explanation && !previous.some(p => p.includes(explanation)) ? explanation : "",
+    application: examples.find(e => e.role === "application")?.prompt ?? "",
+    evaluation: examples.find(e => e.role === "evaluation")?.prompt ?? "",
+  };
+}
+
+// An explicit change of example after help, never a reason to interrupt
+// an answer or advance automatically. Recheck at the version being used.
+export function exampleAfterHelp(lesson: TutorLesson) {
+  const { current, objective, history, settings } = lesson;
+  const last = history.at(-1), request = history.at(-2);
+  if (last?.role !== "tutor" || last.version !== current.prompt.version || last.live || current.draft ||
+      !(last.action === "hint" || last.action === "explain" ||
+        last.action === "ask" && request?.role === "student" && request.version === last.version &&
+        tutorCue(request.text, null, false, false) === "help")) return;
+  const help = textHelp(lesson);
+  if (!help) return;
+  const focus = objective.criteria[help.criterionIndices[0]!]!;
+  if (!current.assistedCriterionIDs.includes(focus.id)) return;
+  const stretch = settings.practice === "stretch" && settings.scope !== "required";
+  const prompt = stretch && help.evaluation ? help.evaluation : help.application;
+  if (!prompt) return;
+  const language = reviewLanguage({ objective, history });
+  if (language && reviewLanguage({ objective, question: prompt }) === language) return { focus, prompt };
+}
 
 // Work from the same corrected findings as the learner record. Choice of a
 // resource can neither award evidence nor turn a failed attempt into help.
@@ -61,20 +120,16 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   const { id: target, index, helped, partial } = focus;
   if (!grounded.has(index + 1)) return { target, reason: "no excerpt fitted" };
   const aid = pin.aids.find(a => a.criterionID === target);
-  const previous = [...(lesson.guide?.earlierPrompts ?? []), ...(lesson.earlierTasks ?? []),
-    current.board.instructions, current.prompt.text, ...history.filter(m => m.role === "tutor").map(m => m.text)];
+  const previous = earlierQuestions(lesson);
   // Keep the decision separate from availability. An explanation can
   // also be the only remaining aid when further practice is appropriate.
   const canPractice = !asked && (!partial || helped);
   if (canPractice) {
-    const contributions = history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
-      !m.live?.blocked && !m.live?.visual).map(m => m.text);
-    const meaning = objective.criteria[index]!.meaning;
+    const examples = freshExamples(lesson, pin, index, previous);
     const stretch = settings.practice === "stretch" && settings.scope !== "required";
     const roles = stretch ? ["evaluation", "application"] : ["application"];
     for (const role of roles) {
-      const match = pin.examples.find(e => e.criterionID === target && e.role === role &&
-        freshQuestion(previous, e.prompt) && !repeatsExample(e.prompt, contributions, meaning));
+      const match = examples.find(e => e.role === role);
       if (match) return { target, canPractice, reason: helped ? "after assistance" : "open decision",
         option: { origin: match.origin, role: match.role, text: match.prompt, ...(match.version && { version: match.version }) } };
     }
