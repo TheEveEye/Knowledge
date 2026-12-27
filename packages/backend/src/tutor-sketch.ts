@@ -75,12 +75,12 @@ export const sketchInstructions = [
   "Use reference figures only if they match this specific question. Page regions in thousandths locate the source, not points to draw. Preserve the current spoken values over any source example. Omit uncertain content, hints and answers.",
 ].join("\n");
 
-type Lever = { weight: string; distance: string; degrees: number; labelled: boolean; left: boolean };
+type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; left: boolean };
 
 // Measure along the position vector, never along the entire bar or an
 // inferred moment arm. The force begins at the exact end of that vector.
 // A dashed parallel to the weight places the given angle at the pivot.
-function drawLever({ weight, distance, degrees, labelled, left }: Lever, id: string): TutorBoard {
+function drawLever({ force, weight, distance, degrees, labelled, left }: Lever, id: string): TutorBoard {
   const rad = degrees * Math.PI / 180;
   const dx = Math.sin(rad), dy = Math.cos(rad);
   const reach = 194 + 115 * (1 - Math.abs(dy));
@@ -98,14 +98,14 @@ function drawLever({ weight, distance, degrees, labelled, left }: Lever, id: str
     mark("dashed", along(0, 9), along(0, 54)),
     mark("dashed", along(reach, 9), along(reach, 54)),
     mark("measure", along(0, 54), along(reach, 54), distance, along(reach / 2, 54 + gap)),
-    mark("arrow", load, p(fx, fy + 104), weight, p(fx + 30 + 7 * weight.length, fy + 52)),
+    mark("arrow", load, p(fx, fy + 104), force, p(fx + 30 + 7 * force.length, fy + 52)),
     mark("point", load),
   ];
   const items = [
     { label: "Pivot", detail: degrees === 0 || degrees === 180 ?
       "The marked point is directly " + (degrees ? "above" : "below") + " the pivot." :
       "From the pivot, the segment runs " + (left ? "left" : "right") + (degrees === 90 ? " horizontally." : degrees < 90 ? " and down." : " and up.") },
-    { label: "Weight", detail: weight + " vertically down from the marked point." },
+    { label: weight ? "Weight" : "Force", detail: force + " vertically down from the marked point." },
     { label: "Distance", detail: distance + " from the pivot to the marked point." },
   ];
   if (labelled && degrees > 0 && degrees < 180) {
@@ -115,11 +115,11 @@ function drawLever({ weight, distance, degrees, labelled, left }: Lever, id: str
     marks.push(mark("dashed", pivot, reference));
     if (degrees < 30) marks.push(mark("line", p(x - 25, y + 99), p(x + 80 * Math.sin(rad / 2), y + 80 * Math.cos(rad / 2))));
     marks.push(mark("angle", pivot, load, degrees + "°", at, reference));
-    items.push({ label: "Angle", detail: degrees + "° from the pivot-to-weight direction to the downward force." });
+    items.push({ label: "Angle", detail: degrees + "° between the position vector and the downward force." });
   }
   const sketch = { marks };
   checkSketch(sketch);
-  return { id, kind: "diagram", title: "Pivot and weight", instructions: items.map(i => i.detail).join(" "),
+  return { id, kind: "diagram", title: weight ? "Pivot and weight" : "Pivot and force", instructions: items.map(i => i.detail).join(" "),
     items, sketch, points: [], edges: [], rows: [], columns: [], axes: null, plot: null, showSlopes: false };
 }
 
@@ -139,43 +139,51 @@ function angleToWeight(task: string) {
     .replace(/\b(?:the |its )?(?:bar[’']s )?(?:position (?:vector|direction)|radius vector|bar|beam|rod)\b/gu, "radius")
     .replace(/\b(?:the |its )?(?:downward )?(?:force|weight)\b|\b(?:the )?downward vertical\b/gu, "gravity");
   return /(?:degrees?|°) (?:angle )?(?:to|with|from|relative to) (?:radius|gravity)\b/u.test(terms) ||
-    /\bangle between (?:radius and gravity|gravity and radius)\b/u.test(terms);
+    /(?:degrees?|°) (?:angle )?between (?:radius and gravity|gravity and radius)\b/u.test(terms) ||
+    /\bangle between (?:radius and gravity|gravity and radius) (?:is |of |measures |=[ ]?)?\d/u.test(terms);
 }
 
 // Only one fully specified case is eligible. A claimed torque (N·m) is
 // not the force or the distance. Never infer a centre of mass, let a
 // radius stand in for perpendicular distance, or silently pick an angle.
 export function leverSketch(text: string, id: string = randomUUID()): TutorBoard | undefined {
-  if (text.length > 2000) return;
+  if (text.length > 2000 || /[¹²³⁰⁴-⁹]/u.test(text)) return;
   const task = spokenNumbers(text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
     .split(/\b(?:now (?:take|use|consider)|change one (?:thing|fact)|new case|this time)\b/gu).at(-1)!
     .replace(/(?<=[a-z\d])[‐‑-](?=[a-z])/gu, " ").replace(/(?<=\d) °/gu, "°"))
     .replace(/(?<=[\d ])(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:(?:centi|milli)?met(?:er|re)s?|[cm]?m)\b/gu, "torque");
-  if (!/\b(?:weight|weighs?|gravity|downwards?)\b/u.test(task) ||
+  const weight = /\b(?:weight|weighs?|gravity)\b/u.test(task);
+  if (!(weight || /\bdownwards?\b/u.test(task)) ||
       !/\b(?:pivot|fulcrum|hinge)\b/u.test(task) ||
       /\b(?:upwards?|moments? arm|lever arm|perpendicular distance|springs?|tension|friction|counterweight|clockwise|anticlockwise|counterclockwise|midpoint|cent(?:er|re) of mass|not|instead of)\b/u.test(task) ||
-      /\b(?:minus|negative|hundred|thousand|half|quarter|point \d)|\d\s*(?:[,+/⁄]|to|and|\s)\s*\d|[−-]\s*\d/u.test(task)) return;
+      /\b(?:minus|negative|hundred|thousand|half|quarter)\b|\d\s*(?:[,+/⁄×*^x÷]|point|to|and|\s)\s*\d|[−-]\s*\d/u.test(task) ||
+      /\d\s*(?:[km]n|kg|kilograms?|lb|pounds?|grams?)\b/u.test(task)) return;
   const measures = [...task.matchAll(/(?<![\p{L}\d.,+-])(\d+(?:\.\d+)?)\s*(newtons?|n|(?:centi|milli)?met(?:er|re)s?|[cm]?m|degrees?|°)(?![\p{L}\d/])/gu)];
   if (measures.some(m => m[1]!.length > 8)) return;
   const weights = measures.filter(m => m[2]!.startsWith("n"));
   const lengths = measures.filter(m => m[2]!.includes("m"));
   const angles = measures.filter(m => /^(?:°|degree)/u.test(m[2]!));
   if (weights.length !== 1 || lengths.length !== 1 || angles.length > 1) return;
-  const weight = weights[0]![1]!, distance = lengths[0]![1]!, unit = lengths[0]![2]!;
-  if (!(Number(weight) > 0) || !(Number(distance) > 0) ||
-      !/^\s+(?:away |out |right |left |horizontally )?(?:from|(?:to )?the (?:left|right) of) (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u
-        .test(task.slice(lengths[0]!.index + lengths[0]![0].length))) return;
-  const horizontal = /\b(?:horizontal (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |lies |runs |remains )?horizontal(?:ly)?|horizontally from)\b/u.test(task);
-  const vertical = /\b(?:vertical (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |hangs? |stands? )?vertical(?:ly)?)\b/u.test(task);
-  const up = /\b(?:above|upwards?)\b/u.test(task);
-  const left = /\b(?:left (?:of|from)|extends (?:to the )?left|(?:pivot|hinge|fulcrum) (?:is )?(?:at|on) (?:the )?right)\b/u.test(task);
+  const force = weights[0]![1]!, distance = lengths[0]![1]!, unit = lengths[0]![2]!;
+  const relation = task.slice(lengths[0]!.index + lengths[0]![0].length).trimStart();
+  if (!(Number(force) > 0) || !(Number(distance) > 0) ||
+      !/^(?:(?:away |out |right |left |horizontally )?from|above|below|(?:to )?the (?:left|right) of) (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(relation)) return;
+  const horizontal = /^(?:horizontally|(?:to )?the (?:left|right) of)\b/u.test(relation) ||
+    /\b(?:horizontal (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |lies |runs |remains )?horizontal(?:ly)?)\b/u.test(task);
+  const vertical = /^(?:above|below)\b/u.test(relation) ||
+    /\b(?:vertical (?:bar|rod|beam|lever)|(?:bar|rod|beam|lever) (?:is |extends |hangs? |stands? )?vertical(?:ly)?)\b/u.test(task);
+  const end = /\b(?:pivot(?:ed|s)?|hinged?|fulcrum) (?:is )?(?:at|on) (?:the |its )?(right|left|top|bottom|upper|lower)\b/u.exec(task)?.[1];
+  const up = end === "bottom" || end === "lower" || /\babove (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(task);
+  const down = end === "top" || end === "upper" || /\bbelow (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(task);
+  const left = end === "right" || /\b(?:left (?:of|from)|extends (?:to the )?left)\b/u.test(task);
+  const right = end === "left" || /\b(?:right (?:of|from)|extends (?:to the )?right)\b/u.test(task);
   const angle = angles[0];
   const degrees = angle ? Number(angle[1]) : horizontal ? 90 : vertical ? (up ? 180 : 0) : NaN;
   if (!(degrees >= 0 && degrees <= 180) || degrees % 180 !== 0 && (degrees < 0.01 || degrees > 179.99) ||
       horizontal && degrees !== 90 || vertical && degrees % 180 !== 0 ||
-      up && degrees <= 90 || /\bbelow\b/u.test(task) && degrees >= 90 ||
+      up && degrees <= 90 || down && degrees >= 90 || left && right ||
       !angle && /\b(?:angle|inclined|slanted)\b/u.test(task)) return;
   if (angle && !angleToWeight(task)) return;
   const metres = unit.startsWith("c") ? "cm" : unit === "mm" || unit.startsWith("milli") ? "mm" : "m";
-  return drawLever({ weight: weight + " N", distance: distance + " " + metres, degrees, left, labelled: !!angle }, id);
+  return drawLever({ force: force + " N", weight, distance: distance + " " + metres, degrees, left, labelled: !!angle }, id);
 }
