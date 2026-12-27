@@ -784,6 +784,23 @@ function bind(input: ObjectiveInput, plan: Plan, review: Verdict): Design {
         materials.add(proof.material);
         evidence.set(hash(proof.ref), proof.ref);
       }
+      // A single passage can have a different e-key for each direct claim.
+      // Share only the exact citation within this skill. Keep both owners
+      // so removing either claim still invalidates the objective.
+      if (supported.size < required.size && review.coverageComplete) {
+        const direct = (m: Material) => !m.inferred && m.concepts.length === 1 && !m.supporting.length &&
+          review.coverageByMaterial[input.unitKeys.get(m.id)!];
+        const directCitations = new Set(references.flatMap(key => {
+          const { material, ref } = input.proofs.get(key)!;
+          return direct(material) ? [hash(ref)] : [];
+        }));
+        for (const { material, ref } of input.proofs.values()) {
+          const key = input.unitKeys.get(material.id)!;
+          if (!required.has(key) || supported.has(key) || !direct(material) || !directCitations.has(hash(ref))) continue;
+          materials.add(material);
+          supported.add(key);
+        }
+      }
       if (required.size && supported.size !== required.size) {
         reasons.push("criterion");
         for (const [id, key] of input.unitKeys) if (required.has(key)) rejected.add(id);
