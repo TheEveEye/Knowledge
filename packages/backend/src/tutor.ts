@@ -980,12 +980,26 @@ export class TutorService {
           lesson.topicTrail = [topicStep(objective)];
           lesson.settings = { ...lesson.settings, topicID: guide.topicID,
             conceptID: guide.topicID ? null : input.conceptID };
+        }
+        active.throwIfAborted();
+        const repeated = await pinResources(tx, userID, subjectID, lesson, resourceMode(lesson.settings.voiceVersion));
+        // A compact application can be the default return exercise even
+        // though it was delivered without an answer. Swap only for an
+        // eligible application on the same skill before planning a handoff.
+        const other = repeated && !input.continueFrom && !input.question && textExample(lesson);
+        let opening = reply;
+        if (other && lesson.resources?.examples.some(e => e.role === "application" && e.prompt === other.prompt)) {
+          opening = { ...practiceExample(objective, other), move: "stay" };
+          const fresh = newLesson(input, objective, opening);
+          lesson.current = fresh.current;
+          lesson.history = fresh.history;
+          if (trace) trace.origin = "return application";
+        }
+        if (input.guidedTopic) {
           await this.planNext(tx, userID, subjectID, lesson, trace);
           pinLivePurpose(lesson);
         }
-        active.throwIfAborted();
-        await pinResources(tx, userID, subjectID, lesson, resourceMode(lesson.settings.voiceVersion));
-        const receipt = await this.insertSession(tx, userID, subjectID, lesson, reply, input.diagnostics === true, trace);
+        const receipt = await this.insertSession(tx, userID, subjectID, lesson, opening, input.diagnostics === true, trace);
         if (input.audioReview) await this.recordings.enroll(tx, userID, subjectID, receipt.sessionID);
         return receipt;
       };
