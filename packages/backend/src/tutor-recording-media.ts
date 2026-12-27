@@ -92,8 +92,9 @@ export async function* readParts(db: Database, vault: CredentialVault, row: Reco
       try {
         yield vault.open<CapturePart>(sealed, recordingBinding(row, key));
       } catch { throw captureError(); }
-      // Preparing audio in the API must yield to other active calls.
-      if ((i + 1) % 4 === 0) await setImmediate();
+      // Short reconnects can each have fewer than four chunks. Yield at
+      // call boundaries too so a long chain cannot monopolize the API.
+      if ((i + 1) % 4 === 0 || i + 1 === call.chunks) await setImmediate();
     }
     return;
   }
