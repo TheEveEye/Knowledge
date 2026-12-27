@@ -8,6 +8,7 @@ import { repeatsExample } from "./tutor-dialogue.js";
 import { activeBoundary } from "./tutor-guided-handoff.js";
 import { reviewLanguage } from "./tutor-language.js";
 import { helpRequest, teachingNeed } from "./tutor-live-focus.js";
+import { voiceDisplay } from "./tutor-live-question.js";
 import type { TutorMaterial } from "./tutor-material.js";
 import { currentFindings, findingKind } from "./tutor-proficiency.js";
 import { sessionIntent } from "./tutor-session-intent.js";
@@ -89,15 +90,31 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   const learner = last?.role === "student" && !last.live?.withdrawn && !last.live?.blocked && !last.live?.uncertain
     ? last.text : "";
   const intent = sessionIntent(learner);
-  if (intent === "finish" || tutorCue(learner, null, false, false) === "next") return { reason: "leaving" };
+  const cue = tutorCue(learner, null, false, false);
+  if (intent === "finish" || cue === "next") return { reason: "leaving" };
   if (intent === "status") return { reason: "status request" };
   const need = teachingNeed(lesson);
   if (need && !["teach", "clarify", "apply"].includes(need.kind)) return { reason: "pending request" };
-  const asked = !!helpRequest(learner) || !!need && !need.followedUp && need.kind !== "apply";
+  const request = helpRequest(learner) ?? (need && !need.followedUp && need.kind !== "apply" ? need.kind : undefined);
+  const asked = !!request;
+  const currentTeaching = uses022Teaching(settings.voiceVersion);
+  if (currentTeaching && (request === "clarify" || !asked && need?.kind === "clarify"))
+    return { reason: "clarify the question" };
+  // Live can be developing a different case while the opening board
+  // stays put. Retire the spare task through that exchange, without
+  // judging the learner's answer or interrupting a request for help.
+  const spoken = currentTeaching && lesson.lastLiveVersion ? voiceDisplay(lesson).question : undefined;
+  const shown = spoken && pin.examples.find(e => spoken.text === e.prompt);
+  if (spoken?.sameCase === false && !asked && (!need || shown) && cue !== "stretch")
+    return { reason: "working on a spoken case" };
   const evidence = attempts.filter(a => a.sessionID === sessionID && a.objectiveID === objective.id &&
     a.objectiveVersion === objective.version && !a.appliedToSessionID).sort((a, b) => b.version - a.version);
   const findings = new Map(currentFindings(evidence).map(a => [a.criterionID, a]));
-  const targets = current.targetCriterionIDs;
+  // A specific request about a known question outranks unfinished work
+  // elsewhere. Don't infer a change of skill from an unrecognized paraphrase.
+  const question = currentTeaching && asked ? need?.question.trim() : undefined;
+  const targets = asked && shown ? [shown.criterionID] : current.targetCriterionIDs;
+  const anchored = shown || question?.endsWith(current.prompt.text.trim());
   const open = objective.criteria.flatMap(({ id }, index) => {
     if (lesson.declined.includes(id) || settings.mode === "gaps" && id !== settings.gapCriterionID) return [];
     const finding = findings.get(id);
@@ -109,7 +126,7 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
     // An explicit explanation about the current work is still useful
     // after a success. It must not turn into a retest or a new topic.
     if (kind === "demonstrated" && !(asked && active)) return [];
-    if (asked && !active && !here && !helped) return [];
+    if (asked && !active && (anchored || !here && !helped)) return [];
     // A concrete gap in the conversation takes precedence over the fixed
     // opening. Move to an untouched sibling only after the active skills.
     const rank = partial ? 0 : helped ? 1 : active ? 2 : 3;
@@ -121,6 +138,7 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   if (!grounded.has(index + 1)) return { target, reason: "no excerpt fitted" };
   const aid = pin.aids.find(a => a.criterionID === target);
   const previous = earlierQuestions(lesson);
+  if (spoken && !previous.includes(spoken.text)) previous.push(spoken.text);
   // Keep the decision separate from availability. An explanation can
   // also be the only remaining aid when further practice is appropriate.
   const canPractice = !asked && (!partial || helped);
@@ -135,7 +153,7 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
     }
   }
   if (aid) {
-    const order = partial ? ["misconception", "explanation", "connection"] as const
+    const order = partial && !(currentTeaching && asked) ? ["misconception", "explanation", "connection"] as const
       : ["explanation", "connection", "misconception"] as const;
     for (const role of order) {
       const text = aid[role];
