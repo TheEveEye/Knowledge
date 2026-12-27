@@ -21,7 +21,13 @@ final class TutorInkPage {
     enum Tool: Hashable { case pen, eraser, hand }
     nonisolated enum Sheet: Sendable { case wide, portrait, compact }
     var tool = Tool.pen
-    private(set) var ink = PKDrawing()
+    private(set) var ink = PKDrawing() {
+        didSet { markedSketch = nil }
+    }
+    // Invalidated by undo, redo, clear, erasure, a new stroke or a
+    // different drawing. Never interpret old ink on a replacement sketch.
+    @ObservationIgnored private(set) var markedSketch: TutorSketch?
+    @ObservationIgnored private var strokeSketch: TutorSketch?
     private(set) var sheet = Sheet.wide
     private(set) var sketchHidden = false
     private(set) var diagram: TutorNotebookDiagram?
@@ -55,24 +61,39 @@ final class TutorInkPage {
 
     func install(_ sketch: TutorSketch?) {
         guard diagram?.sketch != sketch else { return }
+        markedSketch = nil
         let previous = diagram
         diagram = sketch.map { TutorNotebookDiagram($0, page: self, previous: previous) }
         sketchHidden = false
     }
 
     func toggleDiagram() {
+        markedSketch = nil
         sketchHidden.toggle()
     }
 
-    func beginStroke() {
+    func beginStroke(sharing: Bool) {
         guard !writing else { return }
+        markedSketch = nil
+        strokeSketch = sharing && !sketchHidden ? diagram?.sketch : nil
         beforeStroke = ink
+    }
+
+    func forgetMark() {
+        strokeSketch = nil
+        markedSketch = nil
     }
 
     func endStroke() {
         guard let original = beforeStroke else { return }
         beforeStroke = nil
-        if ink != original { remember(original) }
+        defer { strokeSketch = nil }
+        guard ink != original else { return }
+        remember(original)
+        if tool == .pen, !sketchHidden, strokeSketch == diagram?.sketch,
+           ink.strokes.count == original.strokes.count + 1 {
+            markedSketch = strokeSketch
+        }
     }
 
     func accept(_ drawing: PKDrawing) {
@@ -186,7 +207,7 @@ struct TutorNotebookView: View {
             GeometryReader { area in
                 ZStack(alignment: .topLeading) {
                     TutorNotebookPaper(graph: graph, diagram: diagram, size: size, display: surface.display)
-                    TutorNotebookInk(page: page, size: size, interaction: surface.interaction)
+                    TutorNotebookInk(page: page, size: size, sharing: sharedInk != nil, interaction: surface.interaction)
                         .allowsHitTesting(surface.editable && (!canMove || page.tool != .hand))
                 }
                 .frame(width: size.width, height: size.height)
@@ -223,10 +244,12 @@ struct TutorNotebookView: View {
         .onChange(of: sharedInk) { old, new in
             // Turning sharing on or off is not a new edit.
             editedWhileSharing = old != nil && new != nil
+            if new == nil { page.forgetMark() }
         }
         .onDisappear {
             visible = false
             editedWhileSharing = false
+            page.forgetMark()
             surface.visibility(false)
         }
         .task(id: snapshot) {
@@ -422,6 +445,7 @@ struct TutorNotebookFrame: Equatable {
 private struct TutorNotebookInk: UIViewRepresentable {
     let page: TutorInkPage
     let size: CGSize
+    let sharing: Bool
     let interaction: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -477,7 +501,7 @@ private struct TutorNotebookInk: UIViewRepresentable {
         }
         func canvasViewDidBeginUsingTool(_ canvas: PKCanvasView) {
             drawing = true
-            parent.page.beginStroke()
+            parent.page.beginStroke(sharing: parent.sharing)
             parent.interaction(true)
         }
         func canvasViewDidEndUsingTool(_ canvas: PKCanvasView) {

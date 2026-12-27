@@ -537,6 +537,7 @@ final class TutorSessionController {
         }
         if active {
             notebookEdit = UUID()
+            if usesNotebook { voice.notebookFocus(nil, surface: surfaceID) }
             cancelClosing()
             cancelPendingVisual()
         }
@@ -1699,6 +1700,7 @@ extension TutorSessionController {
 
     func submitBoardFrame(_ frame: CGImage, surface: String) {
         guard surface == surfaceID, canShareSurface else { return }
+        if usesNotebook { voice.notebookFocus(nil, surface: surface) }
         voice.submitFrame(frame, surface: surface)
     }
 
@@ -1716,6 +1718,12 @@ extension TutorSessionController {
         let question = lesson.liveQuestion?.version ?? lesson.current?.version
         let page = notebook.page(for: notebookKey)
         let ink = page.ink
+        defer { page.forgetMark() }
+        if let sketch = page.markedSketch, sketch == notebookFigure?.sketch, page.diagram?.sketch == sketch,
+           !page.writing, !page.sketchHidden, visibleSurface == surface, confirmedSurface == surface,
+           visualRequest == nil, let detail = TutorNotebookInkFocus.describe(page: page) {
+            voice.notebookFocus(detail, surface: surface)
+        }
         notebookReview.offer(image, lesson: lesson, streamID: stream, elapsedMs: voice.recordingElapsedMs) { [weak self] in
             guard let self, self.notebookEdit == edit, self.lesson.id == session,
                   (self.lesson.liveQuestion?.version ?? self.lesson.current?.version) == question,
@@ -1731,6 +1739,7 @@ extension TutorSessionController {
         notebookEdit = UUID()
         // Restore is confirmed by the figure's own layout callback.
         guard !shown else { return }
+        voice.notebookFocus(nil, surface: surface)
         visibleSurface = nil
         confirmedSurface = nil
         voice.sendGuidance("Silent. The learner hid the diagram. Their paper remains. Do not refer to a visible diagram until restored.",
@@ -1997,6 +2006,7 @@ extension TutorSessionController {
     }
 
     private func installIllustration(_ next: TutorIllustration?) {
+        if usesNotebook { voice.notebookFocus(nil, surface: surfaceID) }
         let current = notebookFigure?.sketch
         let nextSketch = next?.board.sketch ?? (next == nil ? notebookLesson.notebookPage?.figure?.sketch : nil)
         let editingDrawing = usesNotebook && nextSketch.map { current?.sharesBase(with: $0) == true } == true &&
