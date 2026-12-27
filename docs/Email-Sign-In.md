@@ -57,8 +57,8 @@ Use the signed `set-auth-token` response header as the native bearer credential.
 
 ## iOS behavior and data ownership
 
-A Knowledge account is required to enter the app. Session restoration completes before the library appears; failures offer retry or another account. Sign-out returns to the entry screen and pauses AI work. Password/code fields clear when the flow changes or the view closes. **Account → AI connections → ChatGPT** remains independent.
+A Knowledge account is required to enter the app. Session restoration completes before the library appears. Sign-out closes the library on this device. Password and code fields clear when the flow changes or the view closes. **Account → AI connections → ChatGPT** remains independent.
 
-The library remains on this device. Sign-in does not claim, partition, upload, or transfer it. Account-scoped local storage and explicit ownership migration are still required before cloud sync. Account deletion, social sign-in, profile editing, and OpenAI API billing remain subsequent milestones.
+The server stores the active library under the Knowledge account. Queued and running server jobs can continue after sign-out. Use the job controls to pause or cancel work before signing out. See [Cloud library](Cloud-Library.md) for storage, account ownership and processing.
 
 References: [Better Auth email/password](https://better-auth.com/docs/authentication/email-password), [email verification](https://better-auth.com/docs/concepts/email), [email OTP verification and recovery](https://better-auth.com/docs/plugins/email-otp), [Resend sending API](https://resend.com/docs/api-reference/emails/send-email).
