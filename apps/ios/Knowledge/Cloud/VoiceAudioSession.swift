@@ -17,6 +17,16 @@ import OSLog
         self.playbackOnly = playbackOnly
     }
 
+    @available(iOS, obsoleted: 27)
+    static func observeInterruptionBegan(_ onBegin: @escaping @MainActor @Sendable () -> Void) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                               object: AVAudioSession.sharedInstance(), queue: nil) { notification in
+            let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in onBegin() }
+        }
+    }
+
     func activate() async throws {
         try Task.checkCancellation()
         guard Self.owner == nil else {

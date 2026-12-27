@@ -90,12 +90,17 @@ import WebKit
     }
     private func observeAudio() {
         guard audioObservers.isEmpty else { return }
-        audioObservers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, active, !connecting else { return }
-                fail("Voice audio was interrupted. Start voice again to resume.")
-            }
-        })
+        let interrupted: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, active, !connecting else { return }
+            fail("Voice audio was interrupted. Start voice again to resume.")
+        }
+        if #available(iOS 27, *) {
+            audioObservers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil) { _ in
+                Task { @MainActor in interrupted() }
+            })
+        } else {
+            audioObservers.append(VoiceAudioSession.observeInterruptionBegan(interrupted))
+        }
         audioObservers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] notification in
             let disconnected = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             Task { @MainActor [weak self] in

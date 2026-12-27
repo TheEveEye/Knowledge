@@ -2,7 +2,6 @@ import AVFoundation
 import CoreGraphics
 import CoreTransferable
 import Foundation
-import ImageIO
 import Observation
 import PhotosUI
 import SwiftUI
@@ -121,17 +120,6 @@ import UniformTypeIdentifiers
         guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
         try Task.checkCancellation()
         let types = item.supportedContentTypes.filter { $0.conforms(to: .image) } + [.jpeg, .png, .heic, .heif]
-        let options: [CFString: Any] = [
-            kCGImageSourceAllowableTypes: types.map(\.identifier),
-            kCGImageSourceShouldCache: false
-        ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else { return nil }
-        let thumbnail: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1280
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnail as CFDictionary)
+        return photoThumbnail(data, allowing: types, maxPixelSize: 1280)
     }
 }

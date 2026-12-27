@@ -1,5 +1,4 @@
 import CoreGraphics
-import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -77,15 +76,7 @@ struct CloudSourceRegion: View {
     @concurrent nonisolated private static func render(data: Data, page: Int, isPhoto: Bool) async -> CGImage? {
         let maximum = 1800
         if isPhoto {
-            let types: [UTType] = [.jpeg, .png, .heic, .heif]
-            let options: [CFString: Any] = [kCGImageSourceShouldCache: false, kCGImageSourceAllowableTypes: types.map(\.identifier)]
-            guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else { return nil }
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maximum,
-                kCGImageSourceShouldCacheImmediately: true
-            ] as CFDictionary)
+            return photoThumbnail(data, allowing: [.jpeg, .png, .heic, .heif], maxPixelSize: maximum)
         }
         guard let provider = CGDataProvider(data: data as CFData), let document = CGPDFDocument(provider),
               let sheet = document.page(at: page) else { return nil }

@@ -160,6 +160,7 @@ import UIKit
     private static var restoreIdleTimer = false
     private var audioReadiness: Task<Void, Never>?
     private var deactivationObserver: NotificationCenter.ObservationToken?
+    private var interruptionObserver: (any NSObjectProtocol)?
     private var backgroundObserver: NotificationCenter.ObservationToken?
     private var preparation: TutorLivePreparation?
     private var iceWaiter: CheckedContinuation<Void, Error>?
@@ -566,6 +567,12 @@ import UIKit
         // A system deactivation is a privacy boundary, even if the WebRTC
         // delegate has not yet reported the interruption. Never restart a
         // microphone or a paid call when the system suggests resuming.
+        guard #available(iOS 27, *) else {
+            interruptionObserver = VoiceAudioSession.observeInterruptionBegan { [weak self] in
+                self?.audioInterrupted()
+            }
+            return
+        }
         deactivationObserver = NotificationCenter.default.addObserver(
             of: AVAudioSession.sharedInstance(), for: AVAudioSession.DidBecomeInactiveMessage.self
         ) { [weak self] message in
@@ -803,6 +810,10 @@ import UIKit
         for id in Array(receiverReads.keys) { completeReceiverRead(id, nil) }
         backgroundObserver = nil
         deactivationObserver = nil
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+            self.interruptionObserver = nil
+        }
         firstAudio?.cancel()
         firstAudio = nil
         firstAudioStart = nil
