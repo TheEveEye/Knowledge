@@ -24,7 +24,7 @@ import { reviewPractice } from "./tutor-practice.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
 import { practiceExample, topicOpening } from "./tutor-opening.js";
-import { exampleAfterHelp, textHelp } from "./tutor-resource-selection.js";
+import { exampleAfterHelp, requestsExample, textExample, textHelp } from "./tutor-resource-selection.js";
 import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
 import * as c21 from "./tutor-live-c21-brief.js";
@@ -1030,8 +1030,10 @@ export class TutorService {
         cue === "decline" ? "stay" : cue === "return" ? "return" : turn.action;
       const version = row.version + 1;
       const heard = liveContext(lesson, turn.action === "voice" ? turn.message : "");
-      const example = action === "next" && !turn.message && !turn.draft && !turn.work.strokes.length &&
-        !turn.liveAssistance && exampleAfterHelp(lesson);
+      const example = !turn.draft && !turn.work.strokes.length && !turn.liveAssistance &&
+        (action === "next" && !turn.message ? exampleAfterHelp(lesson)
+          : action === "ask" && requestsExample(cue, turn.message) &&
+            (!current.draft || current.draft.trim() === turn.message) && textExample(lesson));
       const binding = () => "tutor-voice:" + hash([userID, id, row.version, incoming.boardID, incoming.work, incoming.message,
         incoming.draft, incoming.liveAssistance, action]);
       let reply: TutorReply | null = null;
