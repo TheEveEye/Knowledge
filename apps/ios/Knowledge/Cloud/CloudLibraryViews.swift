@@ -83,6 +83,7 @@ struct CloudLibraryView: View {
     @State private var selection: Selection?
     @State private var compactStudy: StudyRoute?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var columns = NavigationSplitViewVisibility.automatic
 
     private var selectedSubjectID: UUID? {
         switch selection {
@@ -122,7 +123,7 @@ struct CloudLibraryView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     var body: some View {
         @Bindable var library = library
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             List(selection: $selection) {
                 if !library.subjects.isEmpty {
                     CloudDailyStudyView(open: openStudy)
@@ -188,7 +189,9 @@ struct CloudLibraryView: View {
                     else { ProgressView("Loading your draft…").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 case nil: NavigationStack { ContentUnavailableView("Choose a subject", systemImage: "books.vertical") }
                 }
-            }.id(selection)
+            }
+            .id(selection)
+            .environment(\.tutorSidebar, $columns)
         }
         .allowsHitTesting(!chatExpanded)
         .accessibilityHidden(chatExpanded)
