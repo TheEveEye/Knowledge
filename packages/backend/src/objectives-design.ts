@@ -13,7 +13,7 @@ import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
 import { acceptPlacement, placement, placementInstructions } from "./objective-graphs.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
-import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, practiceIssue,
+import { contrastHistory, materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, practiceIssue,
   readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
 export { requiresTreatmentEvaluation } from "./tutor-material.js";
@@ -680,7 +680,8 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     const usable = usableActivity(alternate, criteria, visibleTopic, goal);
     // Discarded drafts and tasks for another criterion do not count.
     const priorCase = tasks.some(t => t.indices.includes(indices[0]!));
-    const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
+    const compared = contrastHistory(prior, probe?.openingContrast ? opening?.prompt : undefined);
+    const repeated = grouped && (!differentApplication(compared, prompt) || repeatsReasoning(prompt, prior) ||
       priorCase && probe && reviewerReportsRepeat(probe.change) ||
       key !== answer && tasks.some(t => objectiveText(t.answer) === objectiveText(key)));
     // Both questions can be on the same study page. Check for solutions
@@ -703,7 +704,8 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     // Disclosure checks use the short conclusion. Keep the requested work
     // with the answer in the private key, even for an explanation question.
     tasks.push({ role: first ? "opening" : role, prompt, indices, representations: ["prompt"], answer: key,
-      ...(probe ? { probe: { conclusion: answer, change: probe.change, shortcut: probe.shortcut } } : {}),
+      ...(probe ? { probe: { conclusion: answer, change: probe.change, shortcut: probe.shortcut,
+        ...(probe.openingContrast && { openingContrast: true }) } } : {}),
       ...(!first && role === "application" && classic?.change ? { change: classic.change } : {}) });
   }
   const practice = tasks.filter(task => task.role !== "opening");

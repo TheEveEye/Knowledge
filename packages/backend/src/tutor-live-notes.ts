@@ -268,8 +268,13 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
       lines[0] = line;
       if (choice?.canPractice && guide?.livePurpose?.version === "topic-v1" && !requiresTreatmentEvaluation(objective)) {
         remaining -= bytes;
-        add("Optional follow-up", "If another case helps, prefer a similar setup where one changed fact warrants " +
-          "a different conclusion or method. Give all needed facts. Let them spot what matters and decide.");
+        // This cue can outlive several replacements of the optional case.
+        // Its wording cannot assume how the next question differs.
+        add("Optional follow-up", settings.voiceVersion === tutor022
+          ? "If another case helps, prefer a similar setup where one changed fact warrants " +
+            "a different conclusion or method. Give all needed facts. Let them spot what matters and decide."
+          : "If using a supplied case, keep its givens and question intact. If you create a contrast, " +
+            "change one relevant condition. Let them decide what matters.");
       }
     } else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
   }

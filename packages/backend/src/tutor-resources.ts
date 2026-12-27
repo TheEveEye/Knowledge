@@ -5,12 +5,13 @@ import type { Database, Transaction } from "./database.js";
 import { entities, studyResources, tutorSessions, tutorTurns } from "./schema.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { applicationQuestions, freshQuestion } from "./tutor-application.js";
-import { readTutorMaterial, solutionHidden, type TutorMaterial } from "./tutor-material.js";
+import { contrastHistory, practiceAnswerHidden, readTutorMaterial, solutionHidden, type TutorMaterial } from "./tutor-material.js";
 import { tutor021, tutor022 } from "./tutor-version.js";
 
 export type ResourceMode = "criteria" | "study";
 type Origin = "compact" | "study";
-type Example = { criterionID: string; origin: Origin; role: "application" | "evaluation"; prompt: string; version?: string };
+type Example = { criterionID: string; origin: Origin; role: "application" | "evaluation"; prompt: string;
+  version?: string; openingContrast?: true };
 type Aid = Pick<TutorMaterial, "explanation" | "misconception" | "connection"> & { criterionID: string; origin: Origin };
 export type LessonResources = {
   mode: ResourceMode; proof: string; edition?: string; examples: Example[]; aids: Aid[];
@@ -146,22 +147,37 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
     for (const role of ["application", "evaluation"] as const) {
       const prompt = role === "application" ? reviewed.application : reviewed.review;
       if (!prompt || prompt === goal.openingActivity?.prompt || pin.examples.some(t => t.prompt === prompt) ||
-          (role === "application" && seen(criterionID, prompt)) || !freshQuestion(previous, prompt)) continue;
+          (role === "application" && seen(criterionID, prompt))) continue;
       // Older compact notes and explicit activity refreshes can stand on
       // their own. When a matching edition exists, apply the same check in
       // both arms. A compact copy must not bypass a rejected study case.
       const linked = study?.tasks.filter(t => t.prompt === prompt) ?? [];
-      const version = linked.find(task => {
+      let version: string | undefined;
+      let paired = false;
+      for (const task of linked) {
         if (task.role !== role || task.criterionIDs.length !== 1 || task.criterionIDs[0] !== criterionID ||
-            task.representations.length !== 1 || task.representations[0] !== "prompt") return false;
+            task.representations.length !== 1 || task.representations[0] !== "prompt") continue;
         const key = solutions?.[task.version];
-        if (!key || typeof key !== "object" || Array.isArray(key)) return false;
+        if (!key || typeof key !== "object" || Array.isArray(key)) continue;
         const answer = stringValue(key.answer).trim();
-        return !!answer && solutionHidden(answer, topic, goal.title, material?.outcome ?? "",
-          guide?.outcome ?? "", guide?.currentTopic ?? "", lesson.current.board.title, prompt);
-      })?.version;
+        // A grouped answer includes its derivation. Check the conclusion
+        // alone against the headings that have been added since review.
+        const hidden = key.probe ? practiceAnswerHidden : solutionHidden;
+        if (!answer || !hidden(answer, topic, goal.title, material?.outcome ?? "",
+          guide?.outcome ?? "", guide?.currentTopic ?? "", lesson.current.board.title, prompt)) continue;
+        version = task.version;
+        // Only a proof-matched study key can establish the relation to the
+        // opening. No text from the private comparison enters the lesson.
+        const { probe } = key, opening = goal.openingActivity;
+        paired = mode === "study" && role === "application" && opening?.kind === "prompt" &&
+          opening.criterionIndices[0] === note.criterionIndices[0] && !!probe && typeof probe === "object" &&
+          !Array.isArray(probe) && probe.openingContrast === true;
+        break;
+      }
       if (!version && (origin === "study" || linked.length)) continue;
-      pin.examples.push({ criterionID, origin, role, prompt, ...(version && { version }) });
+      if (!freshQuestion(contrastHistory(previous, paired ? goal.openingActivity?.prompt : undefined), prompt)) continue;
+      pin.examples.push({ criterionID, origin, role, prompt, ...(version && { version }),
+        ...(paired && { openingContrast: true }) });
     }
   }
 
