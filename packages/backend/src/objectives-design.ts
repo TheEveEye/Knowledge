@@ -11,6 +11,7 @@ import { differentApplication } from "./tutor-conversation.js";
 import { repeatsReasoning } from "./tutor-dialogue.js";
 import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
+import { placement, placementInstructions, reachablePlacement } from "./objective-graphs.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
 import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
@@ -124,6 +125,9 @@ const taskCheck = z.strictObject({
 });
 export const activityCheck = taskCheck.extend({
   caseChecks: z.array(taskCheck.extend({ aligned: z.boolean() })).max(2),
+});
+const graphReview = taskCheck.extend({
+  placement, caseChecks: z.array(taskCheck.extend({ aligned: z.boolean(), placement })).max(2),
 });
 
 const activityPoints = z.array(z.strictObject({ x: z.number(), y: z.number() }));
@@ -252,7 +256,8 @@ function verdict(plan: Plan, input: ObjectiveInput) {
   const decisions = plan.objectives.map((objective, i) => {
     const shared = {
       supported: z.boolean(), assessable: z.boolean(), prerequisitesSupported: z.boolean(), activityUsable: z.boolean(), studySound: z.boolean(), workedExampleSoundAndDistinct: z.boolean(),
-      activityCheck: objective.openingActivity ? activityCheck : z.null(),
+      activityCheck: !objective.openingActivity ? z.null() :
+        "outcome" in objective && objective.openingActivity.kind === "graph" ? graphReview : activityCheck,
     };
     const criteria = z.strictObject(Object.fromEntries(objective.criteria.map((_, j) => ["k" + j, z.boolean()])));
     // Let the independent reader select the original support. A citation
@@ -272,6 +277,34 @@ function verdict(plan: Plan, input: ObjectiveInput) {
   return z.strictObject({ coverageComplete: z.boolean(), coverageByMaterial, decisions: z.strictObject(Object.fromEntries(decisions)) });
 }
 type Verdict = z.infer<ReturnType<typeof verdict>>;
+
+// The reviewer checks each graph by position. Keep a sound opening if a
+// later board fails, and never shift a verdict onto a different case.
+function reviewedOpening(proposal: Plan["objectives"][number],
+  review: z.output<typeof activityCheck> | z.output<typeof graphReview> | null,
+  criteria: LearningObjective["criteria"], topic: string): Opening | undefined {
+  const task = proposal.openingActivity;
+  if (!task || !review) return;
+  const ready = (candidate: Opening, verdict: z.output<typeof activityCheck>) =>
+    usableActivity(candidate, criteria, topic, proposal) && checkedActivity(candidate, verdict, topic);
+  if (!("placement" in review)) return ready(task, review) ? task : undefined;
+  const base = { ...task, cases: [] };
+  if (!ready(base, { ...review, caseChecks: [] }) || !reachablePlacement(base, review.placement)) return;
+  if (task.cases.length !== review.caseChecks.length) return base;
+  const prompts = new Set([objectiveText(task.prompt)]);
+  const cases = task.cases.filter((item, index) => {
+    const verdict = review.caseChecks[index]!;
+    const prompt = objectiveText(item.prompt);
+    if (!verdict.aligned || prompts.has(prompt) || !task.graph) return false;
+    const candidate: Opening = { kind: "graph", labels: [], points: item.points, graph: item.graph,
+      prompt: item.prompt, criterionIndices: [item.criterionIndex] };
+    if (!ready(candidate, { ...verdict, caseChecks: [] }) || !reachablePlacement(candidate, verdict.placement)) return false;
+    prompts.add(prompt);
+    return true;
+  });
+  return { ...task, cases };
+}
+
 // Preserve case, accents, superscripts and mathematical operators in identity
 // and quotation checks. A search-normalized label can change their meaning.
 export const objectiveText = (s: string) => s.normalize("NFC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
@@ -754,10 +787,9 @@ function bind(input: ObjectiveInput, plan: Plan, review: Verdict): Design {
     // Equivalent requirements can be demonstrated by multiple sources. Titles
     // identify a capability, while its criteria and prerequisites version it.
     const version = hash([id, prerequisiteConceptIDs, criteria.map(c => c.id).sort()]);
+    const openingActivity = check.activityUsable && reviewedOpening(proposal, check.activityCheck, criteria, visibleTopic);
     const goal: LearningObjective = { id, version, title: proposal.title, dimension: proposal.dimension, conceptID: input.conceptID,
-      ...(check.activityUsable && proposal.openingActivity && usableActivity(proposal.openingActivity, criteria, visibleTopic, proposal)
-          && checkedActivity(proposal.openingActivity, check.activityCheck, visibleTopic)
-        ? { openingActivity: proposal.openingActivity } : {}),
+      ...(openingActivity && { openingActivity }),
       teachingIntent: proposal.teachingIntent, demonstrationForms: proposal.demonstrationForms, conceptIDs, materialIDs, prerequisiteConceptIDs, criteria };
     objectives.push(goal);
     const { note, draft } = preparedStudy(goal, proposal, check, visibleTopic);
@@ -799,7 +831,8 @@ export async function designObjectives(ai: AIService, userID: string, selection:
           ? { ...c, practice: { application: c.practice.application, alternative: c.practice.alternative } }
           : c])) }])) }]));
     const reviews = z.strictObject(Object.fromEntries(retained.map(([key, plan, input]) => [key, verdict(plan, input)])));
-    const verification = grouped ? reviewCriteria + guidance + coverageInstructions + openingReview
+    const graphs = retained.some(([, plan]) => plan.objectives.some(p => p.openingActivity?.kind === "graph"));
+    const verification = grouped ? reviewCriteria + guidance + coverageInstructions + openingReview + (graphs ? placementInstructions : "")
       : verifyInstructions + guidance + coverageInstructions + activityReview;
     const checked = await structured(ai, userID, selection, "objectives_verify", verification,
       { groups: Object.fromEntries(retained.map(([key, , input]) => [key, input.data])), plans: asJSON(labeled) }, reviews, signal, true, 2);
