@@ -5,11 +5,11 @@ import { hash } from "./core.js";
 import { freshQuestion } from "./tutor-application.js";
 import { tutorCue, type TutorCue } from "./tutor-conversation.js";
 import { repeatsExample, repeatsSetup } from "./tutor-dialogue.js";
-import { activeBoundary } from "./tutor-guided-handoff.js";
+import { activeBoundary, stopsTransition } from "./tutor-guided-handoff.js";
 import { reviewLanguage } from "./tutor-language.js";
-import { helpRequest, teachingNeed } from "./tutor-live-focus.js";
+import { conversationRepair, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { voiceDisplay } from "./tutor-live-question.js";
-import { spokenTaskVersion } from "./tutor-live-support.js";
+import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
 import type { TutorMaterial } from "./tutor-material.js";
 import { currentFindings, findingKind } from "./tutor-proficiency.js";
 import { sessionIntent } from "./tutor-session-intent.js";
@@ -21,9 +21,67 @@ type Option = {
 };
 type Choice = { target?: string; reason: string; option?: Option; canPractice?: boolean };
 
-function earlierQuestions({ guide, earlierTasks, current, history }: TutorLesson) {
-  return [...(guide?.earlierPrompts ?? []), ...(earlierTasks ?? []), current.board.instructions,
+type Message = TutorLesson["history"][number];
+
+function clear(live: Message["live"]) {
+  return live && !live.uncertain && !live.withdrawn && !live.blocked && !live.visual &&
+    !live.endedWithConnection && !live.continued && live.endMs > live.startMs;
+}
+
+// Only adjacent, ordered captions can supply missing words of a setup.
+// A proposed resource, by itself, is never part of this history.
+function spokenPassages(history: Message[]) {
+  const passages: string[] = [];
+  let prior: Message["live"];
+  for (const { role, live, text } of history) {
+    if (role !== "tutor" || !live || !clear(live)) {
+      prior = undefined;
+      continue;
+    }
+    if (prior && prior.streamID === live.streamID && prior.promptVersion === live.promptVersion &&
+        prior.endMs <= live.startMs && live.startMs - prior.endMs < 3000) {
+      passages[passages.length - 1] += " " + text;
+    } else passages.push(text);
+    prior = live;
+  }
+  return passages;
+}
+
+function earlierQuestions(lesson: TutorLesson) {
+  const { guide, earlierTasks, current, history } = lesson;
+  const previous = [...(guide?.earlierPrompts ?? []), ...(earlierTasks ?? []), current.board.instructions,
     current.prompt.text, ...history.filter(m => m.role === "tutor").map(m => m.text)];
+  if (uses022Teaching(lesson.settings.voiceVersion) && lesson.resources?.mode === "study" &&
+      (lesson.lastLiveVersion || lesson.spokenOpening)) {
+    for (const text of [openingExplanation(lesson), ...spokenPassages(history)]) {
+      if (text && !previous.includes(text)) previous.push(text);
+    }
+  }
+  return previous;
+}
+
+// A learner can use the current example immediately. Keep the final
+// alternative out of the opening until they have the floor. Neither a
+// repair nor an interrupted caption needs another task.
+function hasReply(lesson: TutorLesson) {
+  const task = spokenTaskVersion(lesson);
+  return lesson.history.some(({ role, live, text, version }) => role === "student" && version > task &&
+    live?.promptVersion === task && clear(live) && !live.requestedVisual &&
+    !conversationRepair(text) && !stopsTransition(text) && !sessionIntent(text));
+}
+
+// A direct explanation need not end in a question. Only the complete
+// aid in a clean reply to this request can make a case available early.
+// Leave the teaching need itself (including any handoff hold) untouched.
+function explained(history: Message[], version: number, explanation: string) {
+  const index = history.findLastIndex(m => m.role === "student");
+  const request = history[index], live = request?.live;
+  if (!live || !clear(live) || request.version !== version) return false;
+  const reply = history.slice(index + 1);
+  if (!reply.length || !reply.every(m => m.live && clear(m.live) && !m.live.requestedVisual &&
+      m.live.streamID === live.streamID && m.live.promptVersion === live.promptVersion &&
+      m.live.startMs >= live.endMs)) return false;
+  return spokenPassages(reply).some(text => text.includes(explanation));
 }
 
 function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[], message = "") {
@@ -93,7 +151,8 @@ export function exampleAfterHelp(lesson: TutorLesson) {
 // Work from the same corrected findings as the learner record. Choice of a
 // resource can neither award evidence nor turn a failed attempt into help.
 export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessionID: string,
-  attempts: Attempt[], grounded: Set<number>, next: string | null, closing: boolean): Choice {
+  attempts: Attempt[], grounded: Set<number>, next: string | null, closing: boolean,
+  fits?: (skill: number, role: string, text: string) => boolean): Choice {
   const { current, objective, settings, history } = lesson;
   if (settings.sourceIDs.length || hash(objective) !== pin.proof) return { reason: "unavailable proof" };
   if (closing || current.wrapped || activeBoundary(lesson) || lesson.detour || lesson.suspended || lesson.suggestion)
@@ -106,10 +165,9 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   const intent = sessionIntent(learner);
   const cue = tutorCue(learner, null, false, false);
   const currentTeaching = uses022Teaching(settings.voiceVersion);
-  const practice = currentTeaching && pin.mode === "study" && settings.mode === "topic" &&
-    requestsExample(cue, learner) && !current.draft && !current.supportingGraph &&
-    (!last?.live || !last.live.visual && !last.live.requestedVisual && !last.live.endedWithConnection &&
-      last.live.promptVersion === spokenTaskVersion(lesson) && last.live.endMs > last.live.startMs);
+  const study = currentTeaching && pin.mode === "study" && settings.mode === "topic";
+  const practice = study && (requestsExample(cue, learner) || cue === "stretch") && !current.draft && !current.supportingGraph &&
+    (!last?.live || clear(last.live) && !last.live.requestedVisual && last.live.promptVersion === spokenTaskVersion(lesson));
   if (intent === "finish" || cue === "next" && !practice) return { reason: "leaving" };
   if (intent === "status") return { reason: "status request" };
   const need = teachingNeed(lesson);
@@ -160,16 +218,22 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   if (spoken && !previous.includes(spoken.text)) previous.push(spoken.text);
   // Keep the decision separate from availability. An explanation can
   // also be the only remaining aid when further practice is appropriate.
-  const canPractice = !asked && (practice || !partial || helped);
+  const taught = study && need?.kind === "teach" && !need.followedUp && !shown && aid?.explanation &&
+    explained(history, need.version, aid.explanation);
+  const canPractice = (!asked || !!taught) && (practice || !partial || helped);
   if (canPractice) {
     const examples = freshExamples(lesson, pin, index, previous);
     const stretch = settings.practice === "stretch" && settings.scope !== "required";
     const roles = stretch ? ["evaluation", "application"] : ["application"];
-    for (const role of roles) {
-      const match = examples.find(e => e.role === role);
-      if (match) return { target, canPractice, reason: helped ? "after assistance" : "open decision",
-        option: { origin: match.origin, role: match.role, text: match.prompt, ...(match.version && { version: match.version }) } };
-    }
+    const ordered = roles.flatMap(role => examples.filter(e => e.role === role));
+    if (study && current.prompt.version === 1 && !practice && !helped && !need &&
+        ordered.length === 1 && !hasReply(lesson))
+      return { target, canPractice, reason: "awaiting first reply" };
+    // Keep an oversized first choice for the omission trace only when
+    // no complete same-skill alternative can travel with its evidence.
+    const match = ordered.find(e => !fits || fits(index + 1, e.role, e.prompt)) ?? ordered[0];
+    if (match) return { target, canPractice, reason: helped ? "after assistance" : "open decision",
+      option: { origin: match.origin, role: match.role, text: match.prompt, ...(match.version && { version: match.version }) } };
   }
   if (aid && !practice) {
     const order = partial && !(currentTeaching && asked) ? ["misconception", "explanation", "connection"] as const

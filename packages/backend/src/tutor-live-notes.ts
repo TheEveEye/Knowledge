@@ -96,12 +96,14 @@ function resourceRecord(items: unknown[], skill: number, role: string, text: str
 function activeRecordSpace(lesson: TutorLesson, grounded: Set<number>, remaining: number) {
   const { current, settings, resources, objective } = lesson;
   if (!resources || settings.voiceVersion !== tutor022 || current.board.kind !== "prompt" || current.board.progression) return 0;
+  const study = resources.mode === "study" && settings.mode === "topic";
   let space = 0;
   function consider(id: string, role: string, text: string) {
     if (!text) return;
     const skill = objective.criteria.findIndex(c => c.id === id) + 1;
     if (!grounded.has(skill)) return;
-    const bytes = Buffer.byteLength(resourceRecord([{ skill, helpGiven: true }], skill, role, text));
+    let bytes = Buffer.byteLength(resourceRecord([{ skill, helpGiven: true }], skill, role, text));
+    if (study && bytes > remaining) bytes = Buffer.byteLength(resourceRecord([], skill, role, text));
     if (bytes <= remaining) space = Math.max(space, bytes);
   }
   for (const aid of resources.aids) {
@@ -185,9 +187,17 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
   const items = observations(lesson, checks, sessionID);
   let record = JSON.stringify(items);
   const observationBytes = Buffer.byteLength(record);
+  const study = resources?.mode === "study" && settings.voiceVersion === tutor022 && settings.mode === "topic";
+  // The initial focus can stay on the phone for the whole task. Reserve
+  // the same room even when there were no related excerpts or the first
+  // record did not need a case yet.
+  const recordBudget = remaining;
+  const recordSpace = study ? reserved ?? activeRecordSpace(lesson, grounded, recordBudget) : 0;
+  const fits = (skill: number, role: string, text: string) =>
+    Buffer.byteLength(resourceRecord(items, skill, role, text)) <= recordBudget;
   if (resources && settings.voiceVersion === tutor022) remaining = Math.max(0, remaining - observationBytes);
   const choice = resources && chooseResource(lesson, resources, sessionID, checks, grounded,
-    state?.nextCriterionID ?? null, closing);
+    state?.nextCriterionID ?? null, closing, study ? fits : undefined);
   if (resources && choice) {
     const { target, option, reason } = choice;
     const skill = skills.find(s => s.c.id === target)?.index;
@@ -209,6 +219,7 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
         role: option?.role ?? null, origin: option?.origin ?? null, taskVersion: option?.version ?? null,
         text: option?.text ?? "", bytes };
     }
+    remaining = Math.min(remaining, recordBudget - recordSpace);
     for (const { index, prior } of skills) {
       if (prior && prior.sessionID !== sessionID && grounded.has(index))
         add("Previous visit for skill " + index, { result: prior.result, assisted: prior.assisted });
