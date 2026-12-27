@@ -14,7 +14,7 @@ type Option = {
   origin: "compact" | "study"; role: "application" | "evaluation" | "explanation" | "connection" | "misconception";
   text: string; version?: string;
 };
-type Choice = { target?: string; reason: string; option?: Option };
+type Choice = { target?: string; reason: string; option?: Option; canPractice?: boolean };
 
 // Work from the same corrected findings as the learner record. Choice of a
 // resource can neither award evidence nor turn a failed attempt into help.
@@ -63,8 +63,10 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
   const aid = pin.aids.find(a => a.criterionID === target);
   const previous = [...(lesson.guide?.earlierPrompts ?? []), ...(lesson.earlierTasks ?? []),
     current.board.instructions, current.prompt.text, ...history.filter(m => m.role === "tutor").map(m => m.text)];
-  const explain = asked || partial && !helped;
-  if (!explain) {
+  // Keep the decision separate from availability. An explanation can
+  // also be the only remaining aid when further practice is appropriate.
+  const canPractice = !asked && (!partial || helped);
+  if (canPractice) {
     const contributions = history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
       !m.live?.blocked && !m.live?.visual).map(m => m.text);
     const meaning = objective.criteria[index]!.meaning;
@@ -73,7 +75,7 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
     for (const role of roles) {
       const match = pin.examples.find(e => e.criterionID === target && e.role === role &&
         freshQuestion(previous, e.prompt) && !repeatsExample(e.prompt, contributions, meaning));
-      if (match) return { target, reason: helped ? "after assistance" : "open decision",
+      if (match) return { target, canPractice, reason: helped ? "after assistance" : "open decision",
         option: { origin: match.origin, role: match.role, text: match.prompt, ...(match.version && { version: match.version }) } };
     }
   }
@@ -82,10 +84,10 @@ export function chooseResource(lesson: TutorLesson, pin: LessonResources, sessio
       : ["explanation", "connection", "misconception"] as const;
     for (const role of order) {
       const text = aid[role];
-      if (text && !previous.some(p => p.includes(text))) return { target,
+      if (text && !previous.some(p => p.includes(text))) return { target, canPractice,
         reason: asked ? "requested help" : partial ? "partial reasoning" : "no fresh case",
         option: { origin: aid.origin, role, text } };
     }
   }
-  return { target, reason: explain ? "no fitting explanation" : "no fresh case" };
+  return { target, canPractice, reason: canPractice ? "no fresh case" : "no fitting explanation" };
 }

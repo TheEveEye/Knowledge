@@ -9,6 +9,7 @@ import { preparedQuestion } from "./tutor-application.js";
 import { chooseResource } from "./tutor-resource-selection.js";
 import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep } from "./tutor-guided-handoff.js";
 import { teachingNeed } from "./tutor-live-focus.js";
+import { requiresTreatmentEvaluation } from "./tutor-material.js";
 import { sessionOutcome } from "./tutor-session-arc.js";
 import { tutor022 } from "./tutor-version.js";
 
@@ -150,16 +151,18 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
   if (!grounded.size) add("Source", "No supporting passage available here");
   const items = observations(lesson, checks, sessionID);
   let record = JSON.stringify(items);
-  if (resources) {
-    const { target, option, reason } = chooseResource(lesson, resources, sessionID, checks, grounded,
-      state?.nextCriterionID ?? null, closing);
+  const observationBytes = Buffer.byteLength(record);
+  const choice = resources && chooseResource(lesson, resources, sessionID, checks, grounded,
+    state?.nextCriterionID ?? null, closing);
+  if (resources && choice) {
+    const { target, option, reason } = choice;
     const skill = skills.find(s => s.c.id === target)?.index;
     let bytes = 0;
     if (skill && option) {
       const field = option.role === "application" || option.role === "evaluation" ? "optionalCase" :
         option.role === "misconception" ? "possibleContrast" : option.role;
       const updated = JSON.stringify({ observations: items, availableResource: { skill, [field]: option.text } });
-      const cost = Buffer.byteLength(updated) - Buffer.byteLength(record);
+      const cost = Buffer.byteLength(updated) - observationBytes;
       if (cost <= remaining) {
         remaining -= cost;
         bytes = cost;
@@ -218,8 +221,16 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
     const line = "Task notes " + JSON.stringify({ lessonPurpose: wider, startingExercise: purpose,
       scope: settings.scope, practice: settings.practice });
     const bytes = Buffer.byteLength(line) - Buffer.byteLength(lines[0]!);
-    if (bytes <= remaining) lines[0] = line;
-    else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
+    if (bytes <= remaining) {
+      lines[0] = line;
+      if (choice?.canPractice && guide?.livePurpose?.version === "topic-v1" && !requiresTreatmentEvaluation(objective)) {
+        // The resource cost already includes the record wrapper. Leave
+        // room for the observations too before adding this optional line.
+        remaining = Math.max(0, remaining - bytes - observationBytes);
+        add("Optional follow-up", "If another case helps, prefer a similar setup where one changed fact warrants " +
+          "a different conclusion or method. Give all needed facts. Let them spot what matters and decide.");
+      }
+    } else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
   }
   return { focus: lines.join("\n"), transition: reservation(lesson, offer), record };
 }
