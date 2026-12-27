@@ -123,6 +123,8 @@ final class TutorSessionController {
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
     private var visibleSurface: String?
     private var confirmedSurface: String?
+    private var visibleNotebook: String?
+    let notebook = TutorNotebook()
     @ObservationIgnored private var sceneActive = true
     @ObservationIgnored private var illustratedPrompt: Int?
 
@@ -373,7 +375,7 @@ final class TutorSessionController {
 
     private func shareWork() {
         guard voice.active else { return }
-        if voice.sharing, illustration == nil, lesson.board.kind == "prompt", work.strokes.isEmpty {
+        if voice.sharing, !usesNotebook, illustration == nil, lesson.board.kind == "prompt", work.strokes.isEmpty {
             voice.stopSharing(userInitiated: false)
         }
         voice.updateBoard(lesson.board, work: work, version: lesson.version,
@@ -1521,13 +1523,33 @@ extension TutorSessionController {
         }
     }
 
+    var usesNotebook: Bool {
+        TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural)) && !exerciseHidden &&
+            !lesson.restricted && !lesson.finished && !earlierFeedback && editable &&
+            illustration?.overviewTitle == nil && voice.media.source == nil
+    }
+
+    func notebookVisibility(_ surface: String, visible: Bool, ownsSurface: Bool) {
+        guard surface == surfaceID else {
+            if !visible, voice.sharingSurface == surface { voice.stopSharing(userInitiated: false) }
+            return
+        }
+        visibleNotebook = visible ? surface : nil
+        if ownsSurface {
+            surfaceVisibility(surface, visible: visible)
+        } else {
+            updateBoardSharing()
+        }
+    }
+
     // Share an immutable rendering of the currently displayed paper. A
     // sheet, an old frame task or a late gesture cannot switch the source.
     private var canShareSurface: Bool {
         voice.active && voice.natural && visible && sceneActive && !covered && !exerciseHidden &&
+            (TutorNotebook.enabled ? usesNotebook && visibleNotebook == surfaceID : visibleSurface == surfaceID) &&
             illustration?.overviewTitle == nil &&
             library.isForeground && library.ready && library.activeSubjectID == lesson.subjectID &&
-            visibleSurface == surfaceID && confirmedSurface == surfaceID && !lesson.restricted &&
+            confirmedSurface == surfaceID && !lesson.restricted &&
             editable && !earlierFeedback && voice.media.source == nil
     }
 
@@ -1543,7 +1565,7 @@ extension TutorSessionController {
         let board = illustration?.board ?? lesson.board
         let edits = illustration?.work ?? work
         let visual = board.kind == "graph" || board.kind == "canvas" || !edits.strokes.isEmpty
-        guard manual || (library.automaticallyShareTutorBoards && visual &&
+        guard manual || (!TutorNotebook.enabled && library.automaticallyShareTutorBoards && visual &&
                          (!voice.awaitingGreeting || interacting)) else { return }
         voice.shareBoard(surface: surfaceID, manual: manual)
     }
@@ -1632,6 +1654,7 @@ extension TutorSessionController {
         cancelPendingVisual()
         lastVisualCue = nil
         visibleSurface = nil
+        visibleNotebook = nil
         confirmedSurface = nil
         illustratedPrompt = nil
         illustration = nil
@@ -1909,6 +1932,7 @@ extension TutorSessionController {
 private extension TutorSessionController {
     var hasDrawingSurface: Bool {
         guard !exerciseHidden else { return false }
+        if usesNotebook { return true }
         let board = illustration?.board ?? lesson.board
         return board.kind == "graph" || board.kind == "canvas" || !(illustration?.work ?? work).strokes.isEmpty
     }

@@ -148,6 +148,27 @@ struct TutorStartView: View {
                 Button("Session options", systemImage: "slider.horizontal.3") { sheet = .options }
                     .disabled(launch.action != nil || !available)
             }
+            if notebookLaunch {
+                if draft.mode == .topic, !library.conceptIndex.hierarchy.roots.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { submit(.randomVoice) } label: {
+                            if launch.action == .randomVoice {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "shuffle")
+                            }
+                        }
+                        .accessibilityLabel(launch.action == .randomVoice ? "Starting Tutor" : randomVoiceLabel)
+                        .accessibilityValue(library.activeSubject?.name ?? "")
+                        .help(randomVoiceLabel)
+                        .disabled(launch.action != nil || !available)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    primaryStart(.voice)
+                        .disabled(launch.action != nil || !available)
+                }
+            }
         }
         .sheet(item: $sheet) { page in sheetContent(page) }
         .navigationDestination(item: $launch.destination) { target in
@@ -343,12 +364,22 @@ struct TutorStartView: View {
         }
     }
 
+    private var notebookLaunch: Bool {
+        guard TutorNotebook.enabled, voiceAvailable, let catalog, launch.catalogError == nil,
+              startDraft.canStart(catalog) else { return false }
+        return TutorStartController.configured(library.selection(for: "chat"), in: library)
+    }
+
+    private var randomVoiceLabel: String {
+        launch.audioReview ? "Record voice with a random topic" : "Start voice with a random topic"
+    }
+
     @ViewBuilder private var launchBar: some View {
         VStack(spacing: 8) {
             if draft.mode == .topic, let actionError = launch.actionError, actionError.kind != .prepare {
                 InlineErrorMessage(message: actionError.message)
             }
-            if let catalog, launch.catalogError == nil, startDraft.canStart(catalog) {
+            if !notebookLaunch, let catalog, launch.catalogError == nil, startDraft.canStart(catalog) {
                 startButtons
             } else if draft.mode == .topic, catalog == nil, launch.catalogError == nil {
                 ActionProgressLabel(title: "Loading lesson…", isBusy: true)
@@ -371,8 +402,7 @@ struct TutorStartView: View {
                 primaryStart(voiceAvailable ? .voice : .text)
                 if voiceAvailable {
                     if draft.mode == .topic, !library.conceptIndex.hierarchy.roots.isEmpty {
-                        alternateStart(.randomVoice, symbol: "shuffle", label: launch.audioReview
-                                       ? "Record voice with a random topic" : "Start voice with a random topic")
+                        alternateStart(.randomVoice, symbol: "shuffle", label: randomVoiceLabel)
                             .accessibilityValue(library.activeSubject?.name ?? "")
                     }
                     alternateStart(.text, symbol: "keyboard", label: "Start with text")
@@ -419,7 +449,7 @@ struct TutorStartView: View {
                 .minimumScaleFactor(0.85)
             }
             .foregroundStyle(Color.black)
-            .frame(maxWidth: .infinity, minHeight: 26)
+            .frame(maxWidth: TutorNotebook.enabled ? nil : .infinity, minHeight: 26)
         }
         .buttonStyle(.borderedProminent)
         .accessibilityLabel(launch.action == kind ? "Starting Tutor" : title)

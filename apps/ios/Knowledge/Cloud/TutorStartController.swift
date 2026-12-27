@@ -51,9 +51,9 @@ final class TutorStartController {
     private(set) var voicePreparation: TutorLivePreparation?
     @ObservationIgnored private var operation: Task<Void, Never>?
     var destination: Destination?
-    var diagnostics = true
-    // Temporary default for internal Tutor trials in every configuration.
-    private static let defaultAudioReview = true
+    var diagnostics = !TutorNotebook.enabled
+    // New iPad lessons opt in to capture. Other devices keep their existing defaults.
+    private static let defaultAudioReview = !TutorNotebook.enabled
     var audioReview = TutorStartController.defaultAudioReview
     var loading: Bool { loadingID != nil }
 
@@ -266,7 +266,7 @@ final class TutorStartController {
                 opening = initial
                 voicePreparation = preparation
                 handedOff = true
-                diagnostics = true
+                diagnostics = !TutorNotebook.enabled
                 audioReview = Self.defaultAudioReview
                 destination = Destination(sessionID: id, startVoice: kind.startsVoice)
             } catch {
