@@ -1,6 +1,6 @@
 # Knowledge for iOS
 
-Knowledge is an iOS 27 SwiftUI client for an account-owned cloud study library. Open `apps/ios/Knowledge.xcodeproj` from the repository root in Xcode 27 and select the shared **Knowledge** scheme. The repository's deployment target is iOS 27.0.
+Knowledge is a SwiftUI client for an account-owned cloud study library. It runs on iOS and iPadOS 26.0 or later. Open `apps/ios/Knowledge.xcodeproj` from the repository root in Xcode 27 and select the shared **Knowledge** scheme.
 
 ## Accounts and library ownership
 

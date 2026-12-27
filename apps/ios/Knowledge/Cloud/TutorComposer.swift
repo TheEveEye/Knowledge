@@ -1,6 +1,16 @@
 import PhotosUI
 import SwiftUI
 
+private extension ToolbarContent {
+    @ToolbarContentBuilder func prioritizeVoiceControl() -> some ToolbarContent {
+        if #available(iOS 27, *) {
+            visibilityPriority(.high)
+        } else {
+            self
+        }
+    }
+}
+
 struct TutorVoiceToolbar: ToolbarContent {
     let model: TutorSessionController
     @Binding var usingKeyboard: Bool
@@ -11,7 +21,7 @@ struct TutorVoiceToolbar: ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
             TutorMicrophoneButton(voice: voice)
         }
-        .visibilityPriority(.high)
+        .prioritizeVoiceControl()
         ToolbarSpacer(.flexible, placement: .bottomBar)
         if voice.sharingAnything && !voice.boardIdle {
             ToolbarItem(placement: .bottomBar) {
@@ -26,23 +36,20 @@ struct TutorVoiceToolbar: ToolbarContent {
                 }
                 .accessibilityLabel(voice.media.isLoading ? "Cancel sharing" : "Stop sharing")
             }
-            .visibilityPriority(.high)
+            .prioritizeVoiceControl()
         } else {
             ToolbarItem(placement: .bottomBar) {
                 Button("Share camera", systemImage: "camera") { voice.shareCamera() }
                     .accessibilityHint("Shows the rear camera to Tutor during this call.")
             }
             ToolbarItem(placement: .bottomBar) {
-                PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label("Share a photo", systemImage: "photo")
-                }
-                .photosPickerMetadataOptions([.removeLocation, .removeCaptions])
-                .accessibilityHint("Shares the selected photo with Tutor during this call.")
-                .onChange(of: selectedPhoto) { _, item in
-                    guard let item else { return }
-                    selectedPhoto = nil
-                    voice.sharePhoto(item)
-                }
+                photoPicker
+                    .accessibilityHint("Shares the selected photo with Tutor during this call.")
+                    .onChange(of: selectedPhoto) { _, item in
+                        guard let item else { return }
+                        selectedPhoto = nil
+                        voice.sharePhoto(item)
+                    }
             }
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -58,7 +65,19 @@ struct TutorVoiceToolbar: ToolbarContent {
                 Label("End voice", systemImage: "phone.down.fill")
             }
         }
-        .visibilityPriority(.high)
+        .prioritizeVoiceControl()
+    }
+
+    @ViewBuilder private var photoPicker: some View {
+        let picker = PhotosPicker(selection: $selectedPhoto, matching: .images) {
+            Label("Share a photo", systemImage: "photo")
+        }
+        if #available(iOS 27, *) {
+            picker.photosPickerMetadataOptions([.removeLocation, .removeCaptions])
+        } else {
+            // Tutor shares rendered video frames only. The original photo stays local.
+            picker
+        }
     }
 }
 
