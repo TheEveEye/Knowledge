@@ -4,7 +4,6 @@ struct TutorStartView: View {
     let subjectID: UUID
     private var followUp: (id: UUID, goal: String, sources: Set<UUID>, next: String?)?
     @Environment(CloudLibraryStore.self) private var library
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searching = false
     @State private var search = ""
@@ -125,16 +124,6 @@ struct TutorStartView: View {
             }
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-        .safeAreaBar(edge: .top, spacing: 0) {
-            if !filtering {
-                Group {
-                    if typeSize.isAccessibilitySize { modes.pickerStyle(.menu) }
-                    else { modes.pickerStyle(.segmented) }
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-            }
-        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: filtering)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !searching { launchBar }
@@ -186,14 +175,6 @@ struct TutorStartView: View {
         .onChange(of: draft) { _, _ in launch.selectionChanged() }
         .onChange(of: available) { _, available in if !available { launch.cancel() } }
         .onDisappear { launch.cancel() }
-    }
-
-    private var modes: some View {
-        Picker("Session type", selection: $draft.mode) {
-            Text("Topic").tag(TutorStartDraft.Mode.topic)
-            Text("Problem").tag(TutorStartDraft.Mode.problem)
-            Text("Gaps").tag(TutorStartDraft.Mode.gaps)
-        }
     }
 
     private func history(_ sessions: [TutorStartCatalog.Session]) -> some View {

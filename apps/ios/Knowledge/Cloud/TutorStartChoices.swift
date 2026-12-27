@@ -300,11 +300,17 @@ struct TutorStartFocusRows: View {
 
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let choices = TutorTopicChoices(index: index, focus: focus, select: select)
+        let choices = TutorTopicChoices(index: index, focus: focus) { next in
+            // A tap on a topic in the tree selects it without changing its disclosure.
+            if query.isEmpty, next.topicID != nil {
+                revealed = Selection(focus: next, recommendationTap: recommendationTap)
+            }
+            select(next)
+        }
         let selection = Selection(focus: focus, recommendationTap: recommendationTap)
         if query.isEmpty {
             Section {
-                TutorStartChoice(title: "Whole subject", selected: focus == .init()) { select(.init()) }
+                choices.option(title: "Whole subject", target: .init())
                 ForEach(index.hierarchy.roots) { node in
                     TutorTopicBranch(node: node, choices: choices, expansion: $expansion)
                 }

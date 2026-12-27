@@ -5,6 +5,31 @@ struct TutorTopicChoices {
     let focus: TutorStartDraft.Focus
     let select: (TutorStartDraft.Focus) -> Void
 
+    func option(title: String, path: String? = nil, target: TutorStartDraft.Focus) -> some View {
+        let topic = target.topicID != nil
+        let selected = target.conceptID.map { focus.conceptID == $0 } ?? (focus == target)
+        return Button {
+            select(target)
+        } label: {
+            HStack {
+                if topic { Image(systemName: "folder").foregroundStyle(Color.secondary).accessibilityHidden(true) }
+                VStack(alignment: .leading) {
+                    Text(title).foregroundStyle(Color.primary)
+                    if let path, !path.isEmpty {
+                        Text(path).font(.subheadline).foregroundStyle(Color.primary.opacity(0.68))
+                    }
+                }
+                Spacer(minLength: 4)
+                TutorTopicIndicator(selected: selected)
+            }
+            .multilineTextAlignment(.leading)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(topic ? "\(title), topic" : title)
+        .accessibilityValue(path ?? "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     // The hierarchy already stores direct members in library order. Look up
     // visible rows by ID instead of filtering the entire subject per folder.
     func concepts(_ ids: [UUID]) -> some View {
@@ -54,70 +79,109 @@ struct TutorTopicBranch: View {
     let node: TopicLibraryNode
     let choices: TutorTopicChoices
     @Binding var expansion: TutorTopicExpansion
-    @Environment(CloudLibraryStore.self) private var library
+    var depth = 0
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var expanded: Binding<Bool> {
-        Binding {
-            expansion.contains(node.id)
-        } set: { open in
-            expansion.setExpanded(open, for: node.id, in: choices.index.hierarchy)
-        }
+    private var name: String { node.topic.name }
+    private var whole: TutorStartDraft.Focus { .init(topicID: node.id) }
+    private var open: Bool { expansion.contains(node.id) }
+    private var selected: Bool { choices.focus == whole }
+    private var choosingStart: Bool { !selected && choices.focus.topicID == node.id }
+    private var markTopic: Bool { selected || (choosingStart && !open) }
+    private var countLabel: String { node.conceptCount == 1 ? "1 concept" : "\(node.conceptCount) concepts" }
+    private var browseValue: String {
+        guard choosingStart, let id = choices.focus.conceptID, let concept = choices.index.byID[id] else { return countLabel }
+        return "\(countLabel), starting with \(concept.concept.title)"
     }
 
     var body: some View {
-        let count = node.conceptCount
-        let proficiency = library.displayProficiency(node.id, topic: true)
-        let target = TutorStartDraft.Focus(topicID: node.id)
-        let selected = choices.focus == target
-        let currentTopic = choices.focus.topicID == node.id
-        let choosingStart = currentTopic && !selected
-        DisclosureGroup(isExpanded: expanded) {
-            if count > 0 {
-                Button {
-                    choices.select(target)
-                } label: {
-                    Label {
-                        Text(selected ? "Topic selected" : choosingStart ? "Let Tutor choose" : "Study this topic")
-                            .foregroundStyle(Color.primary)
-                            .multilineTextAlignment(.leading)
-                    } icon: {
-                        Image(systemName: selected ? "checkmark" : "graduationcap")
-                    }
+        let inset = CGFloat(min(depth, 4)) * (typeSize >= .xxLarge ? 10 : 20)
+        HStack(spacing: 8) {
+            if node.conceptCount > 0 {
+                Button { choices.select(whole) } label: { title }
+                    .accessibilityLabel(choosingStart ? "Let Tutor choose where to start in \(name)" : "Select \(name)")
+                    .accessibilityValue(countLabel)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Button {
+                withAnimation(reduceMotion ? nil : .default) {
+                    expansion.setExpanded(!open, for: node.id, in: choices.index.hierarchy)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .labelStyle(.titleAndIcon)
-                .accessibilityLabel(choosingStart
-                                    ? "Let Tutor choose where to start in \(node.topic.name)"
-                                    : "Study \(node.topic.name)")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            ForEach(node.children) { child in
-                TutorTopicBranch(node: child, choices: choices, expansion: $expansion)
-            }
-            choices.concepts(node.conceptIDs)
-            if count == 0 { Text("No concepts yet").foregroundStyle(.secondary) }
-        } label: {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-            layout {
-                Label { Text(node.topic.name).foregroundStyle(Color.primary) } icon: { Image(systemName: "folder") }
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+            } label: {
                 HStack {
-                    ProficiencyRowLabel(proficiency: proficiency)
-                    Text(count.formatted()).foregroundStyle(.secondary).monospacedDigit()
-                    if currentTopic && !expansion.contains(node.id) {
-                        Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
-                    }
+                    if node.conceptCount == 0 { title }
+                    TutorTopicIndicator(selected: markTopic, count: node.conceptCount)
+                        .font(typeSize.isAccessibilitySize ? .caption : .body)
+                    Image(systemName: open ? "chevron.down" : "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(Color.primary.opacity(0.68))
+                .frame(minWidth: 44, minHeight: 44, maxHeight: .infinity, alignment: .trailing)
+                .contentShape(.rect)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(count == 1 ? "\(node.topic.name), 1 concept" : "\(node.topic.name), \(count) concepts")
+            .accessibilityLabel(open ? "Collapse \(name)" : "Expand \(name)")
+            .accessibilityValue(browseValue)
+            .accessibilityHint("Browse without changing your selection.")
         }
-        .listRowBackground(ProficiencyRowBackground(value: proficiency.value))
-        .accessibilityValue(proficiency.accessibilityValue)
-        .accessibilityAddTraits(currentTopic ? .isSelected : [])
+        .buttonStyle(.plain)
+        .padding(.leading, inset)
+        .listRowInsets(.vertical, 4)
+        if open {
+            ForEach(node.children) { child in
+                TutorTopicBranch(node: child, choices: choices, expansion: $expansion, depth: depth + 1)
+            }
+            choices.concepts(node.conceptIDs).padding(.leading, inset + 32)
+            if node.conceptCount == 0 {
+                Text("No concepts yet").foregroundStyle(.secondary).padding(.leading, inset + 32)
+            }
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder")
+                .foregroundStyle(Color.secondary)
+                .font(.body)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(minWidth: 22)
+            VStack(alignment: .leading) {
+                Text(name).foregroundStyle(Color.primary)
+                if choosingStart {
+                    Text("\(Image(systemName: "arrow.uturn.backward")) Let Tutor choose")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.primary.opacity(0.68))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
+    }
+}
+
+/// Keep the same space for the count and checkmark, even for long counts.
+private struct TutorTopicIndicator: View {
+    let selected: Bool
+    var count: Int?
+
+    var body: some View {
+        ZStack {
+            if let count {
+                Text(count.formatted())
+                    .monospacedDigit()
+                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .opacity(selected ? 0 : 1)
+            }
+            Image(systemName: "checkmark")
+                .fontWeight(.semibold)
+                .foregroundStyle(.tint)
+                .opacity(selected ? 1 : 0)
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 }
 
@@ -137,7 +201,6 @@ private struct TutorTopicOption: View {
     let item: TutorTopicItem
     let choices: TutorTopicChoices
     let showPath: Bool
-    @Environment(CloudLibraryStore.self) private var library
 
     var body: some View {
         switch item {
@@ -147,36 +210,11 @@ private struct TutorTopicOption: View {
                 let startsHere = selected && choices.focus.topicID != nil
                 let detail: String? = startsHere ? (showPath ? "\(row.path) · Starting point" : "Starting point")
                     : (showPath || selected ? row.path : nil)
-                option(title: row.concept.title, path: detail, target: .init(conceptID: id))
+                choices.option(title: row.concept.title, path: detail, target: .init(conceptID: id))
             }
         case .topic(let topic, let parent):
-            option(title: topic.name, path: parent, target: .init(topicID: topic.id))
+            choices.option(title: topic.name, path: parent, target: .init(topicID: topic.id))
         }
-    }
-
-    private func option(title: String, path: String?, target: TutorStartDraft.Focus) -> some View {
-        let topic = target.topicID != nil
-        let selected = topic ? choices.focus == target : choices.focus.conceptID == item.id
-        let proficiency = library.displayProficiency(item.id, topic: topic)
-        return Button {
-            choices.select(target)
-        } label: {
-            HStack {
-                if topic { Image(systemName: "folder").foregroundStyle(.tint).accessibilityHidden(true) }
-                VStack(alignment: .leading) {
-                    Text(title).foregroundStyle(Color.primary)
-                    if let path, !path.isEmpty { Text(path).font(.subheadline).foregroundStyle(Color.secondary) }
-                }
-                Spacer()
-                ProficiencyRowLabel(proficiency: proficiency)
-                if selected { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
-            }
-            .contentShape(.rect)
-        }
-        .listRowBackground(ProficiencyRowBackground(value: proficiency.value))
-        .accessibilityLabel(topic ? "\(title), topic" : title)
-        .accessibilityValue([path, proficiency.accessibilityValue].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
