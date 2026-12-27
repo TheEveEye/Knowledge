@@ -19,15 +19,15 @@ Revisit unresolved claims. Use contextKeys for incidental or already covered exa
 labels, isolated anecdotes or doubtful premises into required knowledge. When only examples are
 supported, stay within them. Use a passage board only for words you can copy from a statement.
 
-Design practice around the decision a novice could get wrong. Identify the tempting shortcut, then
-give a case in which it fails. Compare it with the opening and worked example. Where supported,
-hold the background steady and vary one fact that changes the conclusion or method. A result can
-stay the same if justifying it needs new reasoning. Never signal that the answer should change.
-The application is the main independent task, even when it asks for a judgment. Leave the choice
-of method and the conclusion to the learner. If an explanation of that case could give away its
-answer and another decision is supported, use alternative for a second ordinary application on
-the SAME skill. Make the first solution unreliable on the second. An optional deeper evaluation
-can take that slot instead. Leave alternative null when neither is useful.
+Identify a tempting shortcut. Design an application that defeats it even after the opening and
+worked example. Leave the method and conclusion to the learner. A judgment can be an application.
+If another decision is supported, use alternative for a second ordinary application of the SAME
+skill. Assume the first solution has been explained. Change which fact matters and how the
+evidence is presented. Ask for an inference from different givens or test a rival explanation
+against new evidence. Keep each question self-contained. New names, numbers or wording alone
+are insufficient. A result can stay the same if it needs new reasoning. Never hint that the
+answer should change. Use evaluation for an optional deeper judgment. Leave alternative null
+when neither is useful.
 Supply all needed givens and assumptions in a short spoken setup. Ask ONE direct question ending
 in ? that elicits the deciding reasoning without naming the rule or appending "and why".
 Use words for inequalities.
@@ -55,14 +55,14 @@ Check studySound for a sound novice explanation and alternatives. Solve the work
 it only when self-contained, correct and distinct from all practice. Reject faulty aids separately.
 Independently solve each practice question using the skill and the stated givens. Never supply a
 missing condition yourself. State the conclusion and give a concise justification including requested
-steps. In change, identify the decisive difference from the opening or example and how it affects
-the decision. If the result holds, explain what new reasoning is needed. Identify the shortcut
-the case defeats. Reject if swapping names or numbers in a prior answer and rationale suffices.
+steps. In change, compare the application with the opening and example, and the alternative
+with the first application. Explain which difference changes the decision or requires new
+reasoning. Identify the shortcut defeated. Reject if a previous rationale still works by substitution.
 Reject unsafe, unsupported, off-target, underspecified or leading tasks. An interpretation can
 admit several defensible readings. Check what evidence would justify each. Never force one reading.
-Check the heading, purpose, other questions and study aids for giveaways. Solve the alternative
-separately. An application must be fair at the required level even after seeing the first solution.
-Evaluation needs a defensible judgment.
+Check the heading, purpose, other questions and aids for giveaways in either direction. Solve
+each case separately. An application must be fair at the required level after seeing the first
+solution. Evaluation needs a defensible judgment.
 Check aids independently. Accept a distinction only if each sentence is accurate on its own. Insufficient
 must describe a real gap. An outcome cannot disclose a solution. Reject unsafe aids, unsupported facts,
 commands, diagnosis and personal advice. No aid, exercise or prerequisite determines goal acceptance.`;
@@ -138,6 +138,23 @@ export type ReviewedChoice = {
   cases: (Solution & { role: "application" | "evaluation"; prompt: string })[];
 };
 
+// A verifier may correct itself in its last sentence without updating
+// the key. Compare only explicit final values of the same quantity.
+// Intermediate steps, expressions and units need an independent review.
+const scalar = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
+const numericClaim = new RegExp(
+  String.raw`^(?:the (?:(correct|final) )?([a-z]+(?: [a-z]+){0,3}) is )?(${scalar}|\(${scalar},\s*${scalar}\))\.?$`, "u");
+function contradictsKey(answer: string, reasoning: string) {
+  const parse = (s: string) => numericClaim.exec(s.toLowerCase().replace(/−/gu, "-"));
+  const last = reasoning.split(/(?<=[.!?])\s+/u).at(-1)!;
+  const key = parse(answer), final = parse(last.replace(/^(?:therefore|thus|so)[, ]+/iu, ""));
+  if (!key || !final?.[1]) return false;
+  if (key[2] ? key[2] !== final[2] : !/^(?:answer|result)$/u.test(final[2]!)) return false;
+  const numbers = (s: string) => s.replace(/[()]/gu, "").split(",").map(Number);
+  const expected = numbers(key[3]!), stated = numbers(final[3]!);
+  return expected.length === stated.length && expected.some((n, i) => n !== stated[i]);
+}
+
 function solved(value: z.output<typeof decision> | null): Solution | null {
   if (!value || "reject" in value) return null;
   // Keep the conclusion separate for disclosure checks. Private reasoning
@@ -146,6 +163,7 @@ function solved(value: z.output<typeof decision> | null): Solution | null {
   const change = value.change.trim(), shortcut = value.shortcut.trim();
   if (change === shortcut || /[\r\n]/u.test(answer) || [answer, reasoning, change, shortcut].some(s =>
       s.length > 420 || !s.isWellFormed() || s.includes("\0") || !/[\p{L}\p{N}]/u.test(s))) return null;
+  if (contradictsKey(answer, reasoning)) return null;
   return { answer, probe: { reasoning, change, shortcut } };
 }
 
