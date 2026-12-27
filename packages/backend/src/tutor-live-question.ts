@@ -1,5 +1,6 @@
 import type { TutorLesson } from "./tutor-lesson.js";
 import { compareExercise } from "./tutor-exercise.js";
+import { leverSketch } from "./tutor-sketch.js";
 import { interruptedHint, spokenTaskVersion } from "./tutor-live-support.js";
 import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor-guided-handoff.js";
 import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
@@ -256,6 +257,15 @@ function comparableSetup(text: string) {
     .replace(/(\d)[ ‐‑–-]*(?:°|degrees?\b)/giu, "$1 degrees");
 }
 
+// Equal numbers do not imply equal geometry. Compare the public setups,
+// never a learner's answer or an inferred coordinate from their page.
+function changedSetup(previous: string, candidate: string) {
+  if (compareExercise(comparableSetup(previous), comparableSetup(candidate)) === "conflict") return true;
+  if (!/\b(?:hinge|pivot|fulcrum)\b/iu.test(candidate)) return false;
+  const drawing = leverSketch(candidate, "comparison");
+  return !!drawing && drawing.instructions !== leverSketch(previous, "comparison")?.instructions;
+}
+
 // A spoken case can start with a quotation or an ordinary statement.
 // Recognize its boundary only when the entire public prompt was heard,
 // never by filling in a matching question from the prepared material.
@@ -268,9 +278,30 @@ function completeExample(lesson: TutorLesson, speech: string) {
     (speech.length === prompt.length || /[.!。！]\s+$/u.test(speech.slice(0, -prompt.length))));
 }
 
-// Live can save the start and end of one sentence separately. Never join
-// across a learner turn, a completed question or a change of presentation.
-function displaySpeech(lesson: TutorLesson, index: number, live: NonNullable<Message["live"]>) {
+// The setup, a proposed result and the question can each be a separate
+// caption. Keep a short contiguous run for display only. Explanations
+// before the setup are not givens, and a number in feedback is not a case.
+function splitSetup(lesson: TutorLesson, prior: Display, prefix: string, speech: string) {
+  const joined = prefix + " " + speech;
+  if (completeExample(lesson, joined)) return joined;
+  const clauses = sentencesIn(prefix);
+  const first = clauses.findLastIndex(s => caseStart.test(s) || changeCase.test(s));
+  if (first >= 0) return clauses.slice(first).join(" ") + " " + speech;
+  // An ordinary declarative setup may have no "suppose" or "now".
+  // Require changed data about a previously specified quantity.
+  const setup = clauses.findIndex(s => /^(?:a|an|ein|eine)\s/iu.test(s));
+  if (setup < 0 || !uses022Teaching(lesson.settings.voiceVersion) ||
+      lesson.current.board.kind !== "prompt") return;
+  const candidate = clauses.slice(setup).join(" ");
+  const previous = prior.page?.text ?? lesson.current.board.instructions;
+  if (changedSetup(previous, candidate)) {
+    return candidate + " " + speech;
+  }
+}
+
+// Never join across a learner turn, a completed question or a change
+// of presentation. A caption cannot add a grading or history link.
+function displaySpeech(lesson: TutorLesson, prior: Display, index: number, live: NonNullable<Message["live"]>) {
   const { history, current } = lesson;
   const message = history[index]!;
   if (live.uncertain) {
@@ -281,24 +312,26 @@ function displaySpeech(lesson: TutorLesson, index: number, live: NonNullable<Mes
   }
   if (live.currentQuestionAt !== undefined) return message.text.slice(live.currentQuestionAt);
   let speech = message.text;
+  let prefix = "";
   let startMs = live.startMs;
-  for (let i = index - 1; i >= 0 && speech.length < 2000; i--) {
+  for (let i = index - 1; i >= 0 && i >= index - 6 && speech.length + prefix.length < 2000; i--) {
     const m = history[i]!;
     if (m.role !== "tutor" || !m.live || m.live.streamID !== live.streamID ||
         m.live.promptVersion !== live.promptVersion || m.live.blocked || m.live.withdrawn ||
-        m.live.visual || m.live.uncertain || /[?？؟…—–]$/u.test(m.text) ||
-        m.live.endMs <= m.live.startMs || m.live.endMs > startMs) break;
-    if (/[.!。！]$/u.test(m.text)) {
-      const joined = m.text + " " + speech;
-      if ((caseStart.test(m.text) || changeCase.test(m.text) || completeExample(lesson, joined)) &&
-          !isSpokenTask(m.text) && !invitesQuestions(m.text)) speech = joined;
-      break;
+        m.live.visual || m.live.uncertain || m.live.currentQuestionAt !== undefined || /[?？؟]|[…—–]$/u.test(m.text) ||
+        m.live.endMs <= m.live.startMs || m.live.endMs > startMs || startMs - m.live.endMs > 3000) break;
+    if (prefix || /[.!。！]$/u.test(m.text)) {
+      if (sentencesIn(m.text).some(isSpokenTask) || invitesQuestions(m.text)) break;
+      prefix = m.text + (prefix ? " " + prefix : "");
+      if (prefix.length + speech.length > 2000) break;
+      startMs = m.live.startMs;
+      continue;
     }
     if (!/[?？؟]$/u.test(speech) || /^\p{Lu}/u.test(speech)) break;
     speech = m.text + " " + speech;
     startMs = m.live.startMs;
   }
-  return speech;
+  return prefix ? splitSetup(lesson, prior, prefix, speech) ?? speech : speech;
 }
 
 function boardSetup(lesson: TutorLesson) {
@@ -316,7 +349,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   if (message.role !== "tutor" || !live || live.promptVersion !== prior.promptVersion ||
       live.withdrawn || live.visual || live.blocked || version <= prior.promptVersion) return prior;
   const anchor = { boardID: prior.boardID, promptVersion: prior.promptVersion, version };
-  const speech = displaySpeech(lesson, index, live);
+  const speech = displaySpeech(lesson, prior, index, live);
   if (!speech) return prior;
   if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, page: prior.page ?? null, retired: true };
   if (activeBoundary(lesson)) return prior;
@@ -359,7 +392,8 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
   const setupText = start >= 0 ? sentences.slice(start).join(" ") : "";
   const previous = prior.page?.text ?? current.board.instructions;
-  const changed = compareExercise(comparableSetup(previous), comparableSetup(setupText + " " + question)) === "conflict";
+  const probingAnswer = !setupText && /\b(?:how (?:did you|you) (?:get|got|arrive at|reach|obtain)|why (?:did you|you) (?:choose|pick)|your (?:answer|result) of)\b/iu.test(question);
+  const changed = !probingAnswer && changedSetup(previous, setupText + " " + question);
   const startsPage = !!example || changed || changeCase.test(question) ||
     (newCase || changeCase.test(setupText)) && !!setupText && !previous.includes(setupText);
   const continuing = !startsPage && start < 0 && continuesSpokenTask(question) && !prior.retired &&
