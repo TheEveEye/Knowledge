@@ -89,6 +89,7 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             "phraseID": .string(phrase.id.uuidString.lowercased()), "revision": .number(phrase.revision)
         ]
         if workspaces { fields["workspaceControls"] = .bool(true) }
+        if entry.notebookVersion != nil { fields["sketchControls"] = .bool(true) }
         if entry.advanceLine {
             guard let parent, parent.canExtend, parent.board.id == entry.illustration?.boardID else {
                 throw KnowledgeAccountError.invalidResponse

@@ -1,0 +1,25 @@
+import type { TutorLesson } from "./tutor-lesson.js";
+import { voiceDisplay } from "./tutor-live-question.js";
+import { leverSketch } from "./tutor-sketch.js";
+
+// Presentation only. Never promote a caption, an inferred diagram or a
+// learner's private notebook to an assigned exercise or evidence of work.
+export function notebookTask(lesson: TutorLesson, display = voiceDisplay(lesson)): string {
+  const { current, settings } = lesson;
+  if (display.retired || "pendingGoal" in lesson || current.wrapped || current.board.progression ||
+      lesson.suspended || lesson.suggestion || lesson.spokenBoundary || settings.sourceIDs.length) return "";
+  if (display.page) return display.page.text;
+  // Older saved displays may have a different exercise but no page identity.
+  if (display.page === undefined && display.question && !display.question.sameCase) return display.question.text;
+  return (current.instructionActive !== false && current.board.instructions.trim()) || current.prompt.text;
+}
+
+export function notebookPage(lesson: TutorLesson, display = voiceDisplay(lesson)) {
+  const { board } = lesson.current;
+  const version = display.page?.version ?? display.promptVersion;
+  const text = board.kind === "prompt" ? notebookTask(lesson, display) : "";
+  // Rebuild solely from the public exercise. The same task must have the
+  // same identity across refreshes, caption saves and reconnects.
+  const figure = text ? leverSketch(text, display.page?.phraseID ?? board.id) : undefined;
+  return { version, ...(figure && { figure }) };
+}

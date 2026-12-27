@@ -99,6 +99,11 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let sameCase: Bool
     }
 
+    struct NotebookPage: Decodable, Sendable {
+        let version: Int
+        let figure: TutorBoard?
+    }
+
     struct LiveRepair: Decodable, Sendable, Equatable {
         let version: Int
         let transitionID: String?
@@ -310,6 +315,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveProgress: LiveProgress?
     let liveCoverage: LiveCoverage?
     let liveQuestion: LiveQuestion?
+    let notebookPage: NotebookPage?
     let liveQuestionRetired: Bool?
     let liveGoal: NextGoal?
     let liveTaskPending: Bool?

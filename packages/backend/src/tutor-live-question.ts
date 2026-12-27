@@ -244,6 +244,17 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
 type Display = NonNullable<TutorLesson["voiceDisplay"]>;
 const sentencesIn = (text: string) => text.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
 const caseStart = /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|given|let|what if|angenommen|stell dir)\b/iu;
+const changeCase = /^(?:(?:now|next|then|so|okay|and)[, ]+)*(?:change (?:one|a|the|just|only|that)\b|(?:try|take|for|in|here['’]s|here is) (?:a |an |the )?(?:different|new|another|next) (?:example|case|problem|exercise|one)\b|what if\b|was wäre wenn\b)/iu;
+const drawingNotice = /^(?:(?:now|okay|so|yes|sure|and)[, ]+)*(?:(?:the |your |our |this )?(?:notebook|sketch|diagram|drawing|screen) (?:now |already )?(?:shows?|is (?:up|visible|ready|on))\b|(?:let me|i['’]ll|i will|i['’]ve) (?:draw|sketch|put|show|added|drawn)\b)/iu;
+
+// Compare the setup, not the last numeric answer. This normalization
+// affects page continuity only, never grading or cross-turn attribution.
+function comparableSetup(text: string) {
+  return text.replace(/(\d)[ ‐‑–-]*(?:N[·⋅ ]?m\b|newtons?[ ‐‑–-]+met(?:er|re)s?\b)/giu, "$1 torque")
+    .replace(/(\d)[ ‐‑–-]*(?:N|newtons?)\b/giu, "$1 newtons")
+    .replace(/(\d)[ ‐‑–-]*(?:m|met(?:er|re)s?)\b/giu, "$1 meters")
+    .replace(/(\d)[ ‐‑–-]*(?:°|degrees?\b)/giu, "$1 degrees");
+}
 
 // A spoken case can start with a quotation or an ordinary statement.
 // Recognize its boundary only when the entire public prompt was heard,
@@ -279,7 +290,8 @@ function displaySpeech(lesson: TutorLesson, index: number, live: NonNullable<Mes
         m.live.endMs <= m.live.startMs || m.live.endMs > startMs) break;
     if (/[.!。！]$/u.test(m.text)) {
       const joined = m.text + " " + speech;
-      if ((caseStart.test(m.text) || completeExample(lesson, joined)) && !isSpokenTask(m.text) && !invitesQuestions(m.text)) speech = joined;
+      if ((caseStart.test(m.text) || changeCase.test(m.text) || completeExample(lesson, joined)) &&
+          !isSpokenTask(m.text) && !invitesQuestions(m.text)) speech = joined;
       break;
     }
     if (!/[?？؟]$/u.test(speech) || /^\p{Lu}/u.test(speech)) break;
@@ -306,7 +318,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const anchor = { boardID: prior.boardID, promptVersion: prior.promptVersion, version };
   const speech = displaySpeech(lesson, index, live);
   if (!speech) return prior;
-  if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, retired: true };
+  if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, page: prior.page ?? null, retired: true };
   if (activeBoundary(lesson)) return prior;
   const example = live.currentQuestionAt === undefined ? completeExample(lesson, speech) : undefined;
   const sentences = sentencesIn(example?.prompt ?? speech);
@@ -314,7 +326,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const question = sentences.pop()?.trim();
   // Two cases can end with the identical request ("What is its
   // derivative?"). A fresh setup takes precedence over that match.
-  const newCase = !!example || sentences.some(s => caseStart.test(s) &&
+  const newCase = !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
     !current.prompt.text.includes(s) && !current.board.instructions.includes(s));
   if (!newCase && (restatesCurrentTask(lesson, message) || message.text.trim() === current.prompt.text.trim())) return anchor;
   if (!question || !asksLearner(lesson, question)) return prior;
@@ -331,17 +343,33 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
 
   // Never bring forward a previous question embedded in the same caption.
   sentences.splice(0, sentences.findLastIndex(isSpokenTask) + 1);
-  const setup = sentences.findLastIndex(s => caseStart.test(s) || /^(?:here is|now|next)\b/iu.test(s));
+  if (!example) {
+    // A display receipt or feedback about an earlier answer isn't a new
+    // premise. In particular it must not become the persistent question.
+    while (sentences.length && (drawingNotice.test(sentences[0]!) ||
+      /^(?:exactly|correct|right|yes|well done|good|nice|that['’]s right)\b/iu.test(sentences[0]!))) sentences.shift();
+  }
+  const setup = sentences.findLastIndex(s => caseStart.test(s) || changeCase.test(s) || /^(?:here is|now|next)\b/iu.test(s));
   const start = example ? 0 : setup >= 0 ? setup : sentences.findIndex(s =>
     /^(?:a|an|if|for|in|take|use|at|wenn)\b/iu.test(s) ||
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
-  const continuing = start < 0 && continuesSpokenTask(question) && !prior.retired &&
+  const setupText = start >= 0 ? sentences.slice(start).join(" ") : "";
+  const previous = prior.page?.text ?? current.board.instructions;
+  const changed = compareExercise(comparableSetup(previous), comparableSetup(setupText + " " + question)) === "conflict";
+  const startsPage = !!example || changed || changeCase.test(question) ||
+    (newCase || changeCase.test(setupText)) && !!setupText && !previous.includes(setupText);
+  const continuing = !startsPage && start < 0 && continuesSpokenTask(question) && !prior.retired &&
     compareExercise(prior.question?.text ?? current.prompt.text, question) !== "conflict";
-  const sameCase = live.currentQuestionAt !== undefined || continuing && prior.question?.sameCase !== false;
+  const sameCase = !startsPage && (live.currentQuestionAt !== undefined || continuing && prior.question?.sameCase !== false);
   const givens = start >= 0 ? sentences.slice(start).join(" ")
     : continuing ? prior.givens ?? (sameCase ? boardSetup(lesson) : undefined) : undefined;
   const text = writtenReaction(givens ? givens + " " + question : question);
-  return { ...anchor, question: { text, sameCase }, ...(givens && { givens }) };
+  // Revise the question without resetting a drawing already in use. A
+  // genuinely different exercise, including a one-fact variation on the
+  // same prepared board, gets its own paper and its own display receipt.
+  const page = startsPage && !(prior.page?.phraseID === live.phraseID && !changed)
+    ? { version, phraseID: live.phraseID, text } : prior.page ?? null;
+  return { ...anchor, page, question: { text, sameCase }, ...(givens && { givens }) };
 }
 
 // Older sessions have only the ordered transcript. Fold those once on

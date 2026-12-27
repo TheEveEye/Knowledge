@@ -6,7 +6,8 @@ import { DomainError, expected, hash, jsonObject, mutation, ownedSubject, requir
 import type { Database, Transaction } from "./database.js";
 import { tutorLiveReviews as reviews, tutorSessions, tutorTurns } from "./schema.js";
 import { mutationSchema, uuid } from "./structured.js";
-import { boardSnapshot, boardWorkSchema, validateWork } from "./tutor-board.js";
+import { boardSnapshot, boardWorkSchema, initialWork, validateWork } from "./tutor-board.js";
+import { notebookPage } from "./tutor-notebook.js";
 import { matchGroups, presentsActivity } from "./tutor-activity.js";
 import type { VisibleSheet } from "./tutor-progressive.js";
 import { matchesLine } from "./tutor-plot.js";
@@ -43,6 +44,7 @@ type SpeechContext = {
   supportByCriterion: TutorLesson["current"]["support"];
   timingUncertain: boolean;
   illustration?: VisibleSheet;
+  illustrationQuestionVersion?: number;
   correction?: boolean;
   entry?: boolean;
   clearPrefix?: string;
@@ -80,6 +82,8 @@ export const liveEventSchema = mutationSchema.extend({
   displayedCheckVersion: z.number().int().positive().optional(),
   requestGraph: z.literal(true).optional(),
   requestPrevious: z.literal(true).optional(),
+  sketchControls: z.literal(true).optional(),
+  displayedPage: z.strictObject({ version: z.number().int().positive(), figure: z.boolean() }).optional(),
   stepControls: z.literal(true).optional(),
   visualOutcomes: z.array(z.strictObject({ phraseID: uuid, revision: z.number().int().positive(),
     outcome: z.enum(["shown", "unavailable", "cancelled"]) })).max(8).optional(),
@@ -495,8 +499,14 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     }
     let illustration: VisibleSheet | undefined;
     let visualExpired = false;
+    // The device acknowledges layout only. Reconstruct the public layer
+    // from server state. Never trust geometry or ink sent as a receipt.
+    const page = sameTask && role === "student" && !input.visual && input.displayedPage
+      ? notebookPage(lesson) : undefined;
+    const matchedPage = page && page.version === input.displayedPage?.version ? page : undefined;
     if (sameTask && role === "student" && !input.visual && input.illustration) {
-      try {
+      if (input.displayedPage && (!matchedPage || input.displayedPage.figure)) visualExpired = true;
+      else try {
         illustration = readIllustration(vault, row, lesson, streamID, input.illustration.reference, input.illustration.work);
       } catch {
         // Never lose the transcript because an auxiliary surface expired.
@@ -769,9 +779,15 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       .map(m => m.version) : [];
     const intervening = correction ? lesson.history.slice(before.length + 1)
       .filter(m => m.role === "tutor" && m.live).slice(-3).map(m => m.version) : [];
-    const shown = original ? original.illustration : illustration;
+    const automatic = !input.illustration && input.displayedPage?.figure && matchedPage?.figure;
+    const shown = original ? original.illustration : illustration ??
+      (automatic ? { board: automatic, work: initialWork(automatic) } : undefined);
+    const illustrationQuestionVersion = original ? original.illustrationQuestionVersion
+      : shown && matchedPage && !crossing && !uncertain && !retired && !invalidated && !visualExpired &&
+        !checkVersion && !active.uncertain && !active.reserved && !active.unattributed &&
+        active.version >= matchedPage.version && String(active.version) === questionID ? active.version : undefined;
     const offered = student && sameTask && !stale && !retired && !invalidated && !input.visual && !visualExpired &&
-      !crossing && !input.illustration && !shown && input.work && !current.draft.trim() &&
+      !crossing && !input.illustration && !illustration && !original?.illustration && input.work && !current.draft.trim() &&
       (input.sharedBoardID === current.board.id || presented || !uncertain && offersWork(text));
     if (offered && !replaces && !continued) {
       next.current.lastShared = boardSnapshot(current.board, answerWork, version);
@@ -786,6 +802,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
         original?.answerVersions ?? answerVersions(before, streamID, task),
       assistedCriterionIDs: assistance, supportByCriterion, timingUncertain: uncertain,
       ...(shown && { illustration: shown }),
+      ...(illustrationQuestionVersion && { illustrationQuestionVersion }),
       ...(entry && { entry: true }), ...((correction || original?.correction) && { correction: true }),
       ...(prefix && { clearPrefix: prefix.answer }), ...(resumed && { resumedAfterOverlap: true }),
       ...(checkVersion && { displayedCheckVersion: checkVersion }),

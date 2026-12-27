@@ -378,6 +378,7 @@ final class TutorVoice {
             if requestOpening { query += "&opening=live" }
             else if resume { query += "&opening=resume" }
             if illustrations { query += "&workspace=live" }
+            if TutorNotebook.enabled { query += "&notebook=sketch" }
             if requestOpening && localPlan != nil { query += "&plan=local" }
             else if focusedPlan { query += "&plan=focused" }
             else if requestOpening { query += "&plan=staged" }
@@ -2148,7 +2149,7 @@ final class TutorVoice {
     // The local visibility callback is the authority on what is shown.
     // The reference is untrusted. Keep it off the instructions channel.
     func illustrationResult(_ summary: String, shown: Bool, restored: Bool = false, stamp expected: UUID, continueTurn: Bool,
-                            step: TutorBoard.Progression? = nil) {
+                            step: TutorBoard.Progression? = nil, onNotebook: Bool = false) {
         guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
         let delegation = display?.stamp == expected && display?.board == board ? display?.delegation : nil
         cancelIllustration()
@@ -2174,6 +2175,8 @@ final class TutorVoice {
         }
         let label = restored
             ? "Earlier workspace restored for discussion only. To resume, say “Let's return to the current exercise” and await display confirmation."
+            : shown && onNotebook
+            ? "Drawing visible on the current notebook page. The learner can write on it. Discard older drawings. Only shared frames can show their ink. No need to announce the display."
             : shown ? "Current visual confirmed. Discard older supporting visuals."
             : "No new visual appeared. Use only the confirmed workspace. No automatic retry."
         if continueTurn, stamp == expected, !muted, !awaitingAction, lastHandoff != expected {

@@ -588,7 +588,7 @@ nonisolated enum TutorSpeechRouting {
             || matches(text, "^" + lead + #"(?:(?:can|could) (?:i|we) (?:please )?(?:see|have|get) )?"# + target)
     }
 
-    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|visually|in writing)\b"#
+    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|(?:in|on|onto) (?:(?:the|my|our|your|this|a|shared) )*(?:note ?book|page)|visually|in writing)\b"#
     private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
 
     /// An early journal flush only. Keep the entire caption for routing so
@@ -606,7 +606,7 @@ nonisolated enum TutorSpeechRouting {
         let tail = text.suffix(240)
         let end = tail.suffix(60).lowercased()
         if end.contains(/\b(?:this|that|the same) (?:function|curve)$/) ||
-            (end.contains(/(?:screen|board|canvas|visually|writing)$/) && matches(end, screenDestination + "$")) {
+            (end.contains(/(?:screen|board|canvas|notebook|page|visually|writing)$/) && matches(end, screenDestination + "$")) {
             return workspaceAction(text, tutor: false) == .illustrate
         }
         guard let reason = tail.firstMatch(of: /(?i)\s+(?:because|since|['’]cause|so (?:that )?(?:i|we) can)\b/) else { return false }

@@ -29,10 +29,25 @@ final class TutorSessionController {
     private(set) var diagnostics: TutorDiagnostics
     private(set) var lesson: TutorSession {
         didSet {
+            if oldValue.audioReview?.recordingID != lesson.audioReview?.recordingID || lesson.finished || lesson.outdated {
+                notebookReview.clear()
+            }
             if oldValue.id != lesson.id || oldValue.board.id != lesson.board.id ||
                 oldValue.current?.version != lesson.current?.version || lesson.finished || lesson.outdated {
+                heldPaper = nil
                 voiceReference = nil
                 resetIllustrations()
+            } else if oldValue.notebookPage?.version != lesson.notebookPage?.version {
+                // A spoken variation is a new presentation, even though
+                // the prepared board and the transport both stayed put.
+                voiceReference = nil
+                if interacting && usesNotebook {
+                    if heldPaper == nil { heldPaper = oldValue }
+                    cancelPendingVisual()
+                    updateBoardSharing()
+                } else {
+                    resetIllustrations()
+                }
             }
         }
     }
@@ -125,6 +140,13 @@ final class TutorSessionController {
     private var confirmedSurface: String?
     private var visibleNotebook: String?
     let notebook = TutorNotebook()
+    let notebookReview = TutorNotebookReview()
+    let notebookHistory = TutorNotebookHistory()
+    private var heldPaper: TutorSession?
+    private var finishAfterStroke: String?
+    private var finishingOnPaper = false
+    @ObservationIgnored private var notebookEdit = UUID()
+    var notebookLesson: TutorSession { heldPaper ?? lesson }
     @ObservationIgnored private var sceneActive = true
     @ObservationIgnored private var illustratedPrompt: Int?
 
@@ -201,6 +223,16 @@ final class TutorSessionController {
 
     var editable: Bool { lesson.editable && !needsReload && !reloading }
     var canAct: Bool { editable && expiredConversation == nil && action == nil && !voice.connecting && !interacting }
+    var canRequestFinish: Bool {
+        canAct || (usesNotebook && interacting && finishAfterStroke == nil && action == nil &&
+                   editable && expiredConversation == nil && !voice.connecting)
+    }
+
+    func requestFinish() {
+        guard canRequestFinish, visible, sceneActive, !covered, !tooLong else { return }
+        if interacting { finishAfterStroke = surfaceID }
+        else { submit(.finish) }
+    }
     var canResumeVoice: Bool {
         canAct && !voice.active && !saving && journalTask == nil && journal.entries.isEmpty && !unsaved
     }
@@ -348,6 +380,8 @@ final class TutorSessionController {
 
     func suspend(reason: String) {
         visible = false
+        finishAfterStroke = nil
+        notebookReview.clear()
         progressTask?.cancel()
         progressTask = nil
         lastPresented = nil
@@ -359,6 +393,7 @@ final class TutorSessionController {
     }
 
     func stopVoice(reason: String = "End voice tapped") {
+        finishAfterStroke = nil
         if voice.active || voice.connecting {
             diagnostics.record("cue", reason + ". Stopping voice locally.", stream: voice.streamID)
         }
@@ -472,13 +507,25 @@ final class TutorSessionController {
 
     func boardInteraction(_ active: Bool) {
         if active {
+            notebookEdit = UUID()
             cancelClosing()
             cancelPendingVisual()
         }
         interacting = active
+        if !active, heldPaper != nil {
+            heldPaper = nil
+            resetIllustrations()
+        }
         updateBoardSharing()
         if active { boardActivity() }
         if !active {
+            if let surface = finishAfterStroke {
+                finishAfterStroke = nil
+                if surface == surfaceID, usesNotebook, canAct, !tooLong, visible, sceneActive, !covered {
+                    submit(.finish)
+                    return
+                }
+            }
             shareInkMeasurements()
             drainWaiting()
             displayed(version: lesson.version)
@@ -496,7 +543,7 @@ final class TutorSessionController {
     }
 
     func setCovered(_ value: Bool) {
-        if value { cancelClosing() }
+        if value { cancelClosing(); finishAfterStroke = nil }
         covered = value
         updateBoardSharing()
         if !covered {
@@ -762,6 +809,13 @@ final class TutorSessionController {
         let stream = action != .save && action != .finish && request == nil
         let uncertainEnd = CloudFailure(code: "MUTATION_UNCERTAIN", message: "Couldn’t confirm the end of the lesson. Reload the session to check.")
         let receipt: CloudJSON
+        if action == .finish, notebookReview.isEnabled(for: TutorNotebookReview.availableID(for: session)) {
+            let id = try library.tutorFinishOperationID(sessionID: session.id, fields: fields)
+            await notebookReview.finish(client: library.client, lesson: session, operationID: id)
+            try Task.checkCancellation()
+            guard library.ready, library.activeSubjectID == session.subjectID, lesson.id == session.id,
+                  lesson.version == session.version else { throw CancellationError() }
+        }
         do {
             receipt = try await library.mutate(path + (compact ? "/turns" : "/turns?view=session"),
                                                fields: fields, streaming: stream, jsonTimeout: action == .finish ? 12 : nil)
@@ -854,7 +908,10 @@ final class TutorSessionController {
         let typedConfirmation = kind == .ask && voice.media.source == nil && TutorSpeechRouting.acceptsGoal(message)
         let voiceReply = request != nil && voice.media.source == nil
         let offer = skipRequested ? skippableGoal : (kind == .advanceGoal || typedConfirmation || voiceReply ? offeredGoal : nil)
-        if kind == .finish { stopVoice(reason: finishOrigin.rawValue) }
+        if kind == .finish {
+            finishingOnPaper = usesNotebook
+            stopVoice(reason: finishOrigin.rawValue)
+        }
         else if request == nil { voice.flushTranscript() }
         saveDelay?.cancel()
         voice.clearReplyWatch()
@@ -1500,6 +1557,7 @@ private extension TutorSessionController {
 extension TutorSessionController {
     var surfaceID: String {
         let surface = exerciseHidden ? "hidden" : illustration?.board.id ?? lesson.board.id
+        if usesNotebook { return notebookKey + "-" + surface }
         // A prompt-only surface needs a fresh visibility receipt when its
         // words change. Never re-key an editable board for a spoken turn.
         let plain = !exerciseHidden && illustration == nil && lesson.board.kind == "prompt" && work.strokes.isEmpty
@@ -1509,7 +1567,7 @@ extension TutorSessionController {
 
     func setSceneActive(_ active: Bool) {
         sceneActive = active
-        if !active { cancelClosing("scene inactive"); cancelPendingVisual() }
+        if !active { finishAfterStroke = nil; cancelClosing("scene inactive"); cancelPendingVisual() }
         else { confirmVisibleSurface() }
         updateBoardSharing()
     }
@@ -1524,9 +1582,28 @@ extension TutorSessionController {
     }
 
     var usesNotebook: Bool {
-        TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural)) && !exerciseHidden &&
+        let finishing = action == .finish && finishingOnPaper
+        return TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural) || finishing) && !exerciseHidden &&
             !lesson.restricted && !lesson.finished && !earlierFeedback && editable &&
             illustration?.overviewTitle == nil && voice.media.source == nil
+    }
+
+    var notebookKey: String {
+        let task = notebookLesson
+        let board = illustration?.board ?? task.board
+        // A graph has its own axes. Plain paper and Tutor ink share a
+        // coordinate system, including after a redraw of the same case.
+        let base = board.kind == "graph" ? board.id : task.board.id
+        return "\(task.id)-\(base)-\(task.current?.version ?? 0)-\(task.notebookPage?.version ?? 0)"
+    }
+
+    var notebookFigure: TutorBoard? {
+        guard usesNotebook else { return nil }
+        if let sheet = illustration { return sheet.board.sketch == nil ? nil : sheet.board }
+        guard notebookLesson.board.kind == "prompt", work.strokes.isEmpty,
+              let figure = notebookLesson.notebookPage?.figure, figure.sketch != nil,
+              TutorBoardWork(board: figure).fits(figure) else { return nil }
+        return figure
     }
 
     func notebookVisibility(_ surface: String, visible: Bool, ownsSurface: Bool) {
@@ -1535,6 +1612,10 @@ extension TutorSessionController {
             return
         }
         visibleNotebook = visible ? surface : nil
+        if visible && usesNotebook {
+            notebookHistory.remember(id: notebookKey, page: notebook.page(for: notebookKey), lesson: notebookLesson,
+                                     graph: illustration?.board ?? notebookLesson.board, work: illustration?.work ?? work)
+        }
         if ownsSurface {
             surfaceVisibility(surface, visible: visible)
         } else {
@@ -1549,11 +1630,11 @@ extension TutorSessionController {
             (TutorNotebook.enabled ? usesNotebook && visibleNotebook == surfaceID : visibleSurface == surfaceID) &&
             illustration?.overviewTitle == nil &&
             library.isForeground && library.ready && library.activeSubjectID == lesson.subjectID &&
-            confirmedSurface == surfaceID && !lesson.restricted &&
+            (usesNotebook || confirmedSurface == surfaceID) && !lesson.restricted && heldPaper == nil &&
             editable && !earlierFeedback && voice.media.source == nil
     }
 
-    var canShareBoard: Bool { canShareSurface && !isClosing }
+    var canShareBoard: Bool { canShareSurface && !isClosing && action != .finish }
 
     func updateBoardSharing(manual: Bool = false) {
         if voice.sharing && (!canShareSurface || voice.sharingSurface != surfaceID) {
@@ -1578,6 +1659,40 @@ extension TutorSessionController {
     func submitBoardFrame(_ frame: CGImage, surface: String) {
         guard surface == surfaceID, canShareSurface else { return }
         voice.submitFrame(frame, surface: surface)
+    }
+
+    func settledNotebook(_ count: Int, image: CGImage, surface: String) {
+        guard surface == surfaceID, usesNotebook, canShareBoard, voice.sharingSurface == surface,
+              voice.boardTransmitting, !voice.boardIdle, !interacting else { return }
+        let stream = voice.streamID
+        let edit = UUID()
+        notebookEdit = edit
+        diagnostics.record("sharing", "Shared notebook edit settled · \(count) strokes.", stream: stream)
+        // A visible change is context for Live, not a request for a hint
+        // or a new turn. Never interrupt a learner between pen strokes.
+        let session = lesson.id
+        let question = lesson.liveQuestion?.version ?? lesson.current?.version
+        let page = notebook.page(for: notebookKey)
+        let ink = page.ink
+        notebookReview.offer(image, lesson: lesson, streamID: stream, elapsedMs: voice.recordingElapsedMs) { [weak self] in
+            guard let self, self.notebookEdit == edit, self.lesson.id == session,
+                  (self.lesson.liveQuestion?.version ?? self.lesson.current?.version) == question,
+                  self.voice.streamID == stream, self.usesNotebook, self.canShareBoard, self.surfaceID == surface,
+                  self.voice.sharingSurface == surface, self.voice.boardTransmitting, !self.voice.boardIdle,
+                  !self.interacting, page.ink == ink else { return false }
+            return true
+        }
+    }
+
+    func notebookDiagramVisibility(_ surface: String, shown: Bool) {
+        guard surface == surfaceID, usesNotebook else { return }
+        notebookEdit = UUID()
+        // Restore is confirmed by the figure's own layout callback.
+        guard !shown else { return }
+        visibleSurface = nil
+        confirmedSurface = nil
+        voice.sendGuidance("Silent. The learner hid the diagram. Their paper remains. Do not refer to a visible diagram until restored.",
+                           label: "Hid the notebook drawing.")
     }
 
     func shareInkMeasurements() {
@@ -1640,8 +1755,10 @@ extension TutorSessionController {
     }
 
     private func leaveVoiceWorkspace() {
+        finishAfterStroke = nil
+        heldPaper = nil
         cancelPendingVisual()
-        if let sheet = illustration, sheet.restored != true, confirmedSurface == surfaceID,
+        if !TutorNotebook.enabled, let sheet = illustration, sheet.restored != true, confirmedSurface == surfaceID,
            sheet.sessionID == lesson.id, sheet.boardID == lesson.board.id,
            sheet.promptVersion == lesson.current?.version, editable {
             voiceReference = (sheet.board, sheet.work)
@@ -1650,6 +1767,7 @@ extension TutorSessionController {
     }
 
     private func resetIllustrations() {
+        notebookEdit = UUID()
         if voice.sharing { voice.stopSharing(notify: voice.active && visible, userInitiated: false) }
         cancelPendingVisual()
         lastVisualCue = nil
@@ -1666,6 +1784,7 @@ extension TutorSessionController {
         guard voice.active, voice.natural, visible, sceneActive, !covered, !interacting, library.ready, library.isForeground,
               library.activeSubjectID == lesson.subjectID, entry.sessionID == lesson.id,
               entry.boardID == lesson.board.id, entry.promptVersion == lesson.current?.version,
+              entry.notebookVersion == nil || entry.notebookVersion == lesson.notebookPage?.version,
               entry.phrase.streamID == voice.streamID, entry.stamp == voice.stamp,
               !entry.visual, !entry.handoff, !entry.phrase.uncertain, draft.isEmpty,
               !unsaved, !saving, leaving == nil, !needsReload,
@@ -1881,11 +2000,13 @@ extension TutorSessionController {
         }
     }
 
-    private func confirmVisibleSurface() {
+    func confirmVisibleSurface() {
         defer { updateBoardSharing() }
         guard visibleSurface == surfaceID, confirmedSurface != surfaceID, !exerciseHidden, visible, !covered,
               sceneActive, library.isForeground, voice.active, voice.natural, voice.media.source == nil,
-              !lesson.finished else { return }
+              heldPaper == nil, !lesson.finished else { return }
+        let figure = notebookFigure
+        if figure != nil, voice.awaitingGreeting, visualRequest == nil { return }
         // Layout of the old board can arrive while a different one is still being prepared.
         if let request = visualRequest, request.previous != nil, !respectsVisualRequest(request.entry) {
             cancelPendingVisual()
@@ -1893,7 +2014,7 @@ extension TutorSessionController {
         }
         confirmedSurface = surfaceID
         let sheet = illustration
-        let board = sheet?.board ?? lesson.board
+        let board = figure ?? sheet?.board ?? lesson.board
         diagnostics.record("cue", "Visible workspace · \(board.kind) · \(board.id.prefix(8)).", stream: voice.streamID)
         if let stage = board.progression {
             diagnostics.record("cue", "Editable step \(stage.index) of \(stage.count) visible · \(board.id.prefix(8)).",
@@ -1903,14 +2024,15 @@ extension TutorSessionController {
         if let request = visualRequest, request.previous == nil { return }
         // The signed opening is already in Live's initial context. Do not
         // compete with the greeting by sending its contents again.
-        if sheet == nil, visualRequest == nil, earlierIllustrations.isEmpty {
+        if sheet == nil, figure == nil, visualRequest == nil, earlierIllustrations.isEmpty {
             if !voice.awaitingGreeting {
                 voice.sendGuidance("Current exercise is visible. Ignore earlier supporting visuals.",
                                    label: "Confirmed exercise visibility.")
             }
             return
         }
-        let shown = TutorLiveBoard(board: board, work: sheet?.work ?? work, instructionActive: true)
+        let displayWork = sheet?.work ?? (figure == nil ? work : TutorBoardWork(board: board))
+        let shown = TutorLiveBoard(board: board, work: displayWork, instructionActive: true)
             .summary(board: board, since: nil)
         let pending = visualRequest
         if let pending {
@@ -1923,7 +2045,8 @@ extension TutorSessionController {
         let speak = entry.map { respectsVisualRequest($0) && voice.waitingForVisualAnswer($0.phrase, stamp: $0.stamp) } ?? false
         voice.illustrationResult(shown, shown: true, restored: sheet?.restored == true,
                                  stamp: entry?.stamp ?? voice.stamp, continueTurn: speak,
-                                 step: sheet?.restored == true ? nil : sheet?.board.progression)
+                                 step: sheet?.restored == true ? nil : sheet?.board.progression,
+                                 onNotebook: figure != nil || (usesNotebook && board.kind == "graph"))
     }
 }
 
@@ -1952,22 +2075,31 @@ private extension TutorSessionController {
         let work: TutorBoardWork
         let illustration: TutorIllustration.Sample?
         let helped: Bool
+        let displayedFigure: Bool?
+        let pageVersion: Int?
     }
 
     func answerContext(for phrase: TutorLiveTranscript.Phrase) -> AnswerContext {
         let shareInk = phrase.role == "student" && !interacting && voice.sharingSurface == surfaceID &&
             voice.boardTransmitting && canShareSurface
-        let visible = confirmedSurface == surfaceID && visibleSurface == surfaceID
-            ? illustration?.sample(sharingInk: shareInk) : nil
+        let displayed = visible && !covered && sceneActive && heldPaper == nil &&
+            confirmedSurface == surfaceID && visibleSurface == surfaceID
+        let visible = displayed ? illustration?.sample(sharingInk: shareInk) : nil
+        let page = displayed && usesNotebook && visibleNotebook == surfaceID ? lesson.notebookPage?.version : nil
+        let automatic = page != nil && illustration == nil && notebookFigure != nil
         let helped = liveAssistance || (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
-        return AnswerContext(work: work, illustration: visible, helped: helped)
+        return AnswerContext(work: work, illustration: visible, helped: helped,
+                             displayedFigure: page != nil && (visible != nil || automatic) ? automatic : nil,
+                             pageVersion: page)
     }
 
     func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false, checked: AnswerContext? = nil) {
         guard voice.natural, phrase.streamID == voice.streamID else { return }
         let context = checked ?? answerContext(for: phrase)
+        let matches = context.pageVersion == nil || context.pageVersion == lesson.notebookPage?.version
         journal.enqueue(phrase, typed: typed, lesson: lesson, voice: voice, work: context.work,
-                        helped: context.helped, interacting: interacting, illustration: context.illustration)
+                        helped: context.helped, interacting: interacting, illustration: matches ? context.illustration : nil,
+                        displayedFigure: matches ? context.displayedFigure : nil)
         drainJournal()
     }
 

@@ -421,7 +421,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       const b = z.strictObject({ sdp: z.string().min(1).max(65_536), expectedVersion: z.number().int().positive(),
         dcid: z.number().int().min(0).max(65534).optional(), voiceOptions: tutorVoiceOptions.optional(),
         recording: recordingHandshake.optional() }).parse(r.body);
-      const { opening, dialogue, plan, workspace } = z.object({ opening: z.enum(["live", "resume"]).optional(),
+      const { opening, dialogue, plan, workspace, notebook } = z.object({ opening: z.enum(["live", "resume"]).optional(),
+        notebook: z.literal("sketch").optional(),
         dialogue: z.literal("live").optional(), workspace: z.literal("live").optional(),
         plan: z.enum(["staged", "focused", "local"]).optional() }).parse(r.query);
       const controller = new AbortController();
@@ -430,7 +431,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       reply.raw.once("close", disconnect);
       try { return await tutor.voice(userID(r), parseID(r, "sessionID"), b.expectedVersion, b.sdp,
         AbortSignal.any([shutdown.signal, controller.signal]), opening === "live", dialogue === "live", b.dcid, plan, workspace === "live",
-        opening === "resume", b.voiceOptions, b.recording); }
+        opening === "resume", b.voiceOptions, b.recording, notebook === "sketch"); }
       finally { reply.raw.off("close", disconnect); }
     });
     app.get("/subjects/:subjectID/objectives", r => objectives.list(userID(r), parseID(r, "subjectID")));

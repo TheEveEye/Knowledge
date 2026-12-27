@@ -32,6 +32,8 @@ import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
+import { notebookPage } from "./tutor-notebook.js";
+import { sketchFigures } from "./tutor-sketch-figures.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { earlierFeedback, spokenTaskVersion } from "./tutor-live-support.js";
 import { closingLine } from "./tutor-closing.js";
@@ -259,11 +261,15 @@ export class TutorService {
       signal, async active => {
         const notes = requestsOverview(lesson, illustrationAnchor(lesson, input)) && lesson.selection.funding === "chatgpt" &&
           lesson.selection.connectionID ? await this.db.transaction(tx => overviewNotes(tx, row, lesson), readOnly) : undefined;
-        const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes);
+        const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes,
+          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly));
         const proposal = sealIllustration(this.ai.vault, row, lesson, input.streamID, sheet);
         return async tx => {
           const saved = await this.session(userID, id, tx);
           const current = check(saved);
+          // A spoken variation can change the notebook without changing
+          // the prepared board while a drawing is being generated.
+          if (sheet.board.sketch) readIllustration(this.ai.vault, saved, current, input.streamID, proposal);
           await checkObjective(tx, userID, subjectID, current);
           active.throwIfAborted();
           // Preparing a visual does not prove that the phone displayed
@@ -474,6 +480,7 @@ export class TutorService {
             ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) } : message),
         liveProgress: progressReceipt, naturalVoice, liveGoal: confirmedClose ? null : liveGoal,
         liveQuestionRetired,
+        notebookPage: display && !current.wrapped ? notebookPage(lesson, display) : null,
         liveQuestion: liveAvailable && !current.wrapped && !current.board.progression && !liveQuestionRetired && display?.question
           ? { version: display.version, ...display.question } : null,
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
@@ -1324,7 +1331,7 @@ export class TutorService {
 
   async voice(userID: string, id: string, version: number, sdp: string, signal: AbortSignal, greet = false, natural = false,
     dcid?: number, planMode?: "staged" | "focused" | "local", illustrations = false, resume = false,
-    voiceOptions?: TutorVoiceOptions, recording?: RecordingHandshake) {
+    voiceOptions?: TutorVoiceOptions, recording?: RecordingHandshake, sketchControls = false) {
     signal.throwIfAborted();
     if (dcid !== undefined && (!natural || dcid !== liveChannelID)) {
       throw new DomainError("INVALID_TUTOR_OFFER", "The voice channel changed. Reopen this session.");
@@ -1406,6 +1413,7 @@ export class TutorService {
       illustrations: illustrations && natural && lesson.selection.funding === "chatgpt" &&
         Boolean(lesson.selection.connectionID) && !("pendingGoal" in lesson),
       workspaceControls: settings.workspaceControls === true && settings.activityControls === true,
+      sketchControls: natural && sketchControls && !settings.sourceIDs.length,
       language: language ?? null,
       topic: lesson.guide?.title ?? null,
       objective: "pendingGoal" in lesson ? "Hear the learner's own problem. They may also show it by camera or photo." : lesson.objective.title,

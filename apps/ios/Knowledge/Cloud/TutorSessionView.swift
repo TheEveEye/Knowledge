@@ -138,6 +138,8 @@ private struct TutorLessonView: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var panel: TutorPanel?
+    @State private var showsNotebookHistory = false
+    @State private var requestedNotebookReview: UUID?
     @State private var practiceOptions = false
     @State private var practiceSession: UUID?
     @State private var practicePreparation = PracticePreparation()
@@ -189,7 +191,8 @@ private struct TutorLessonView: View {
             model.draft.isEmpty && !model.unsaved && !model.saving
     }
     private var showingPanel: Bool {
-        panel != nil || source != nil || confirmReload || model.leaving != nil || practiceOptions || practiceSession != nil
+        panel != nil || source != nil || confirmReload || model.leaving != nil || practiceOptions || practiceSession != nil ||
+            showsNotebookHistory || requestedNotebookReview != nil
     }
     // Text mode puts only a trailing Tutor message beside the board.
     // A final student message can still be awaiting a reply.
@@ -369,6 +372,24 @@ private struct TutorLessonView: View {
         .sheet(item: $panel) { panel in
             TutorPanelView(panel: panel, model: model).cloudConnectionGate()
         }
+        .sheet(isPresented: $showsNotebookHistory) {
+            TutorNotebookHistoryView(entries: model.notebookHistory.entries).cloudConnectionGate()
+        }
+        .confirmationDialog("Include shared notebook pages in audio review?", isPresented: Binding(
+            get: { requestedNotebookReview != nil },
+            set: { if !$0 { requestedNotebookReview = nil } }
+        ), titleVisibility: .visible, presenting: requestedNotebookReview) { id in
+            Button("Include shared pages") {
+                if id == TutorNotebookReview.availableID(for: lesson), model.action != .finish {
+                    model.notebookReview.setEnabled(true, recordingID: id)
+                }
+            }
+        } message: { _ in
+            Text("At Finish, up to six images of pages you edit while sharing will be sent for review with the audio. Knowledge keeps the written observations. Turn this off before Finish to discard the images.")
+        }
+        .onChange(of: voice.awaitingGreeting) { _, awaiting in
+            if !awaiting { model.confirmVisibleSurface() }
+        }
         .sheet(item: $source) { presentation in
             EvidenceView(presentation: presentation).cloudConnectionGate()
         }
@@ -453,6 +474,9 @@ private struct TutorLessonView: View {
                     messageActions
                     if lesson.awaitingProblem != true { Section { TutorLessonActions(model: model) } }
                 }
+                if TutorNotebook.enabled {
+                    notebookActions
+                }
                 if !lesson.finished {
                     Button("Conversation", systemImage: "text.bubble") { panel = .conversation }
                 }
@@ -502,6 +526,23 @@ private struct TutorLessonView: View {
                 }
                 .disabled(!model.canAct || model.tooLong)
             }
+        }
+    }
+
+    @ViewBuilder private var notebookActions: some View {
+        if model.notebookHistory.entries.count > (model.usesNotebook ? 1 : 0) {
+            Button("Notebook pages", systemImage: "book.pages") { showsNotebookHistory = true }
+                .disabled(model.interacting)
+        }
+        if let id = TutorNotebookReview.availableID(for: lesson),
+           model.usesNotebook || model.notebookReview.isEnabled(for: id) {
+            Toggle("Include shared pages in review", systemImage: "doc.viewfinder", isOn: Binding(
+                get: { model.notebookReview.isEnabled(for: id) },
+                set: { enabled in
+                    if enabled { requestedNotebookReview = id }
+                    else { model.notebookReview.clear() }
+                }))
+            .disabled(model.action == .finish || model.isClosing)
         }
     }
 
@@ -727,11 +768,12 @@ private struct TutorLessonView: View {
 
     @ViewBuilder private var notebook: some View {
         let surface = model.surfaceID
-        let item = model.illustration?.board ?? lesson.board
+        let item = model.illustration?.board ?? model.notebookLesson.board
+        let sketch = model.notebookFigure?.sketch
         let graph = item.kind == "graph" && item.axes != nil
         let empty = (item.kind == "prompt" || item.kind == "canvas") &&
             (model.illustration?.work ?? model.work).strokes.isEmpty
-        let writing = model.notebook.page(for: "\(lesson.id)-\(item.id)")
+        let writing = model.notebook.page(for: model.notebookKey)
         let sharing = voice.sharingSurface == surface && !voice.boardIdle
         let context = TutorNotebookSurface(page: writing, editable: model.canDraw,
             canShare: model.canShareBoard, sharing: sharing,
@@ -739,19 +781,22 @@ private struct TutorLessonView: View {
                 guard surface == model.surfaceID else { return }
                 if sharing { voice.stopSharing() } else { model.updateBoardSharing(manual: true) }
             }, visibility: { visible in
-                model.notebookVisibility(surface, visible: visible, ownsSurface: empty || graph)
+                model.notebookVisibility(surface, visible: visible, ownsSurface: empty && sketch == nil)
             }, interaction: { active in
                 if surface == model.surfaceID { model.boardInteraction(active) }
-            }, submit: { model.submitBoardFrame($0, surface: surface) })
+            }, submit: { model.submitBoardFrame($0, surface: surface) },
+            sketchVisibility: { model.notebookDiagramVisibility(surface, shown: $0) },
+            settled: { model.settledNotebook($0, image: $1, surface: surface) },
+            display: { model.surfaceVisibility(surface, visible: $0) })
         if graph {
             board.environment(\.tutorNotebook, context)
         } else {
-            if !empty {
+            if !empty && sketch == nil {
                 board.environment(\.tutorNotebook, context)
             } else if item.kind == "canvas", !item.instructions.isEmpty, item.instructions != TutorCallPrompt.current(model)?.text {
                 TutorBoardText(item.instructions)
             }
-            TutorNotebookView(surface: context)
+            TutorNotebookView(surface: context, sketch: sketch)
         }
     }
 

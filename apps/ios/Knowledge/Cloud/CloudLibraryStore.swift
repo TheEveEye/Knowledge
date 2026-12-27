@@ -700,6 +700,13 @@ import Observation
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return digest(Data((path + ":" + method + ":").utf8) + (try encoder.encode(CloudJSON.object(fields))))
     }
+    // A one-shot optional notebook supplement belongs to the exact Finish
+    // operation. A retry of that turn must use the same idempotency key.
+    func tutorFinishOperationID(sessionID: UUID, fields: [String: CloudJSON]) throws -> UUID {
+        let path = "/api/v1/tutor/sessions/" + sessionID.uuidString.lowercased() + "/turns"
+        return try operationID(for: mutationKey(path, method: "POST", fields: fields))
+    }
+
     func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false,
                 jsonTimeout: TimeInterval? = nil, onProgress: ((String) -> Void)? = nil,
                 submission: [String: CloudJSON]? = nil, onSaved: ((Int) -> Void)? = nil) async throws -> CloudJSON {

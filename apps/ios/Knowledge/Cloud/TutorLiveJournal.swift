@@ -46,6 +46,8 @@ final class TutorLiveJournal {
         var displayedCheckVersion: Int?
         var sharedBoardID: String?
         var illustration: TutorIllustration.Sample?
+        var notebookVersion: Int?
+        var displayedFigure: Bool?
         var workspace: TutorSpeechRouting.WorkspaceAction?
         var advanceLine = false
         var topicOverview = false
@@ -83,6 +85,10 @@ final class TutorLiveJournal {
             if !handoff, !visual, !phrase.uncertain, workspace == .illustrate {
                 event["requestGraph"] = .bool(true)
                 event["stepControls"] = .bool(true)
+                if notebookVersion != nil { event["sketchControls"] = .bool(true) }
+            }
+            if !handoff, !visual, phrase.role == "student", let notebookVersion, let displayedFigure {
+                event["displayedPage"] = .object(["version": .number(notebookVersion), "figure": .bool(displayedFigure)])
             }
             if !handoff, !visual, phrase.uncertain, phrase.role == "tutor", let cleanTail = phrase.cleanTail {
                 event["cleanTail"] = .string(cleanTail)
@@ -193,7 +199,8 @@ final class TutorLiveJournal {
     }
 
     func enqueue(_ phrase: Phrase, typed: Bool, lesson: TutorSession, voice: TutorVoice,
-                 work: TutorBoardWork, helped: Bool, interacting: Bool, illustration: TutorIllustration.Sample?) {
+                 work: TutorBoardWork, helped: Bool, interacting: Bool, illustration: TutorIllustration.Sample?,
+                 displayedFigure: Bool? = nil) {
         guard let token = voice.receiptToken, phrase.streamID == voice.streamID,
               let current = lesson.current, !lesson.restricted, !lesson.finished else { return }
         let visual = voice.media.source != nil || voice.media.isLoading
@@ -204,6 +211,10 @@ final class TutorLiveJournal {
         var entry = Entry(sessionID: lesson.id, boardID: lesson.board.id, promptVersion: current.version,
                           receipt: token, phrase: phrase, typed: typed, visual: visual, helped: helped,
                           work: student ? work : nil, choice: next, stamp: voice.stamp, illustration: illustration)
+        if TutorNotebook.enabled {
+            entry.notebookVersion = lesson.notebookPage?.version
+            entry.displayedFigure = displayedFigure
+        }
         if !student, voice.releasedTransitionID == (lesson.liveGoal?.transitionID ?? lesson.pendingTransitionID) {
             entry.releasedTransitionID = voice.releasedTransitionID
         }
@@ -220,7 +231,8 @@ final class TutorLiveJournal {
         }
         if lesson.liveIllustrations == true, !visual, !interacting, !phrase.uncertain, next == nil,
            lesson.suggestion == nil {
-            let paper = illustration != nil || lesson.board.kind == "graph" || lesson.board.kind == "canvas" || !work.strokes.isEmpty
+            let paper = illustration != nil || displayedFigure == true || lesson.board.kind == "graph" ||
+                lesson.board.kind == "canvas" || !work.strokes.isEmpty
             entry.advanceLine = advanceLine
             entry.workspace = advanceLine ? .illustrate : TutorSpeechRouting.workspaceAction(
                 phrase.text, tutor: !student, hasPaper: paper, topicOverviews: lesson.supportsTopicOverview)
