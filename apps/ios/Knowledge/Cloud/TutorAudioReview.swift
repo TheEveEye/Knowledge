@@ -5,6 +5,8 @@ nonisolated struct TutorAudioReviewSummary: Decodable, Sendable {
     let status: String
     let expiresAt: String
     let problem: Bool
+    let retainsAudio: Bool?
+    let notebookReview: Bool?
 
     var recordingID: UUID? {
         guard status == "collecting", let expiry = CloudDates.date(expiresAt), expiry > .now else { return nil }
@@ -29,11 +31,12 @@ nonisolated struct TutorAudioReviewSummary: Decodable, Sendable {
         self.streamID = streamID
     }
 
+    var elapsedMs: Int { Int(start.duration(to: .now) / .milliseconds(1)) }
+
     func mark(_ kind: String) {
         guard events.count < 511 || kind == "ended" else { return }
         if kind == "connected" { start = .now }
-        let elapsed = Int(start.duration(to: .now) / .milliseconds(1))
-        events.append(.object(["kind": .string(kind), "elapsedMs": .number(min(43_200_000, max(0, elapsed)))]))
+        events.append(.object(["kind": .string(kind), "elapsedMs": .number(min(43_200_000, max(0, elapsedMs)))]))
     }
 
     func finish() {
@@ -191,6 +194,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
     }
 
     let available: Bool
+    let retainsAudio: Bool?
     let id: UUID?
     let status: String?
     let revision: Int?
@@ -201,7 +205,9 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
     let context: Context?
 
     var pending: Bool { ["collecting", "queued", "preparing", "assessing"].contains(status ?? "") }
-    var canReplay: Bool { status == "complete" || status == "failed" }
+    // Older reviews predate the retention flag and still have playable streams.
+    var allowsPlayback: Bool { retainsAudio != false }
+    var canReplay: Bool { allowsPlayback && (status == "complete" || status == "failed") }
 
     var title: String {
         switch status {
@@ -222,10 +228,10 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
         case "missingCall": "A voice connection could not be matched to the recording."
         case "storageLimit": "Recording stopped at the storage limit."
         case "disconnected", "lateAttach": "The recording connection broke or started too late."
-        case "shutdown", "interrupted": "Processing was interrupted. Check the saved audio."
+        case "shutdown", "interrupted": "The review stopped before it could finish."
         case "noAudio", "noCall": "No audio was recorded."
         case "missingTrack": "A call is missing one or both audio tracks."
-        case "storage", "unreadable", "invalidAudio": "Some of the recording could not be saved or read."
+        case "storage", "unreadable", "invalidAudio": "Part of the recording could not be processed."
         case "oversize": "The full lesson exceeds the input limit. No partial review was requested."
         case "allowance": "The server API allowance is unavailable."
         case "authorization": "The server could not authorize this audio request."
