@@ -533,7 +533,8 @@ export function describeWork(board: TutorBoard, work: TutorBoardWork, previous?:
   return { board: visible, points: work.points, segments, selected, cells: work.cells, editedCells, movedPoints, learnerLinks,
     ...(interaction && { interaction }),
     sincePreviousTurn: changesSince(board, work, previous),
-    slopesDisplayed: board.kind === "graph" && segments.length > 0 && board.showSlopes !== false,
+    slopesDisplayed: board.kind === "graph" && segments.length > 0 && board.showSlopes !== false &&
+      !(interaction?.kind === "secant" && !interaction.defined),
     changed: Boolean(movedPoints.length || selected.length || editedCells.length || learnerLinks.length ||
       interaction?.kind === "activity" && interaction.changed), strokeCount: work.strokes.length } satisfies JSONObject;
 }
@@ -545,7 +546,7 @@ export function readsDisplayedValue(message: string, work: ReturnType<typeof des
   const phrase = message.trim().normalize("NFKC").replace(/−/g, "-").replace(/[.!?]+$/, "").trim();
   if (!phrase || phrase.length > 120) return false;
   if (work.board.track) {
-    const readout = /^(?:(?:the )?(h|x|y|horizontal change)(?:\s*(?:is|equals|=|:)\s*|\s+))?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))$/iu.exec(phrase);
+    const readout = /^(?:(?:the )?(h|x|y|horizontal change)(?:\s*(?:is|equals|=|:)\s*|\s+))?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?)$/iu.exec(phrase);
     if (readout) {
       const key = readout[1]?.toLowerCase();
       const asked = question.split(/(?<=[.!?])\s+/u).at(-1) ?? "";

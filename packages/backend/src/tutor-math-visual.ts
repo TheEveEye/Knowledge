@@ -56,7 +56,7 @@ function readGiven(source: string): Given | undefined {
   const text = normalized(source);
   const definitions = [...text.matchAll(definition)];
   if (definitions.length !== 1 || /\b(?:piecewise|restricted|except|domain|interval|only for|degrees?)\b|[<>≥≤]\s*x\b|\bx\s*[<>≥≤≠∈]|\d,\d/u.test(text) ||
-      /\bx (?:is )?(?:in [([]|(?:strictly )?(?:non)?(?:positive|negative)\b)/u.test(text)) return;
+      /\bx (?:is )?(?:in [([]|between\b|(?:ranges? )?from\b|(?:strictly )?(?:non)?(?:positive|negative)\b)/u.test(text)) return;
   const found = definitions[0]!, tail = text.slice(found.index + found[0].length).trim();
   const formula = tail.split(/(?:[?!;,。]|\.(?!\d)|\s+(?:at|around|near|when|for) x\s*(?:=|equals\b|is\b))/u, 1)[0]!;
   const curve = expression(formula);
@@ -281,6 +281,7 @@ export function requestedGraph(text: string, board: TutorBoard, prepared?: Tutor
   if (explicit && !tangent) return graph(explicit);
   const inputs = [...request.matchAll(anchor)];
   if (inputs.length > 1) return;
+  const requestedInput = inputs.length ? Number(inputs[0]![1]!.replace(/\s/gu, "")) : undefined;
   const residual = request.replace(anchor, "");
   if (!explicit && /(?:\d|[=<>≤≥±√∛^*/+-]|[fgh]\s*\(|\b(?:equals|squared|cubed|sin|cos|log|absolute|cube root|sine|cosine|negative|positive|minus|plus|linear|quadratic|exponential)\b)/u.test(residual)) return;
   if (!/\b(?:graph|curve|function|secant|difference quotient|plot|graphen|funktion|tangent|visual|illustration)\b/u.test(request)) return;
@@ -291,14 +292,17 @@ export function requestedGraph(text: string, board: TutorBoard, prepared?: Tutor
     const named = readGiven(spoken);
     if (!named) return;
     if (!current || formula(named.curve) !== formula(current.curve) ||
-        named.input !== undefined && named.input !== current.input) return !secant && !tangent ? graph(named) : undefined;
+        named.input !== undefined && named.input !== current.input) {
+      if (secant || tangent || requestedInput !== undefined && named.input !== undefined && named.input !== requestedInput) return;
+      return graph(requestedInput === undefined ? named : { ...named, input: requestedInput });
+    }
   }
   if (!inputs.length && !tangent && prepared && (!secant || prepared.track?.kind === "secant")) {
     return { ...prepared, id: randomUUID() };
   }
   const given = explicit ?? current;
   if (!given) return;
-  const input = inputs.length ? Number(inputs[0]![1]!.replace(/\s/gu, "")) : given.input;
+  const input = requestedInput ?? given.input;
   if ((secant || tangent || given.compare) && input === undefined) return;
   const curve = tangent && input !== undefined ? { ...given.curve, tangentAt: input } : given.curve;
   return graph({ curve, ...(input !== undefined && { input }), compare: given.compare || secant });

@@ -176,6 +176,7 @@ export function varyGraph(source: Case, goal: LearningObjective, previous: strin
     }
   }
   // If the criterion names this exact curve, vary only the comparison.
+  if (/\bx\s*(?:=|is\b|equals\b)|\bat [−+-]?\d/iu.test(meaning)) return repeat;
   if (/\bcross(?:es|ing)?\b/iu.test(meaning) && slope === 0) {
     // Two markers close to the crossing can cover the very separation
     // a student needs to see. Check the gap on both sides at plot scale.

@@ -33,7 +33,12 @@ export function graphInk(board: TutorBoard, work: TutorBoardWork) {
   if (marks.length < 5) return;
   const x = (u: number) => xMin + width * u;
   const y = (v: number) => yMax - height * v;
-  const num = (n: number) => Number(n.toPrecision(4));
+  // Keep the precision of a small viewport even when it is far from zero.
+  const reading = (min: number, max: number) => {
+    const digits = Math.max(0, Math.min(12, 4 - Math.ceil(Math.log10(max - min))));
+    return (n: number) => Math.max(min, Math.min(max, Number(n.toFixed(digits))));
+  };
+  const readX = reading(xMin, xMax), readY = reading(yMin, yMax);
   const left = Math.min(...marks.map(p => p.x)), right = Math.max(...marks.map(p => p.x));
   if (right - left < 0.1) return;
 
@@ -52,7 +57,7 @@ export function graphInk(board: TutorBoard, work: TutorBoardWork) {
     // second curve or handwriting. Don't silently choose one of them.
     if (!hits.length || Math.max(...hits) - Math.min(...hits) > 0.025) return;
     const v = hits.reduce((sum, h) => sum + h, 0) / hits.length;
-    return [num(input), num(y(v))];
+    return [readX(input), readY(y(v))];
   }
 
   const samples: number[][] = [];
@@ -67,7 +72,7 @@ export function graphInk(board: TutorBoard, work: TutorBoardWork) {
         for (const divisor of [4, 6, 8, 12]) {
           const d = width / divisor, l = at(zero - d), r = at(zero + d);
           if (!l || !r) continue;
-          reference = num(zero);
+          reference = zero;
           samples.push(l, r);
           break;
         }
@@ -83,7 +88,7 @@ export function graphInk(board: TutorBoard, work: TutorBoardWork) {
   const top = marks.reduce((a, b) => a.y < b.y ? a : b);
   return {
     ...(reference !== undefined && { visibleLineZero: reference, equalOffsets: samples.slice(0, 2) }),
-    inkLow: [num(x(bottom.x)), num(y(bottom.y))], inkHigh: [num(x(top.x)), num(y(top.y))],
+    inkLow: [readX(x(bottom.x)), readY(y(bottom.y))], inkHigh: [readX(x(top.x)), readY(y(top.y))],
     approximateXY: samples.sort((a, b) => a[0]! - b[0]!),
   };
 }
