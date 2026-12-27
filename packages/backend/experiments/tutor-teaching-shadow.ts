@@ -3,7 +3,7 @@
 import type { AudioRun } from "../src/tutor-audio-observer.js";
 import type { ReviewContext } from "../src/tutor-recording-context.js";
 
-type Observation = NonNullable<AudioRun["observations"]>[number];
+export type Observation = NonNullable<AudioRun["observations"]>[number];
 type Scope = {
   userId: string; subjectId: string; revisionId: string; proof: string;
   objectiveVersion: string; criterionID: string;
@@ -22,7 +22,7 @@ type Note = {
   helpBefore: readonly string[] | null;
 };
 export type Evidence = Source & (
-  { note: Note } | { checked: { taskKey: string; answer: string; key: string } } | { offered: string }
+  { note: Note } | { checked: { exercise: string; answer: string; key: string } } | { offered: string }
 );
 export type EvidenceWindow = {
   since: number; now: number; active: ReadonlyMap<string, Pick<Source, "lessonID" | "revision">>;
@@ -33,13 +33,15 @@ export type EvidenceWindow = {
 // The observer cannot author questions, instructions or response predictions.
 export type TeachingChoice = {
   ask: string; explain: string;
-  // A different representation of the same step, with a learner handback.
-  alternative?: { earlierExplanation: string; instead: string };
+  // Review the question and possible reply together. A question can
+  // supply the deciding step even if the turn was recorded as a probe.
+  alternative?: { afterQuestion: string; earlierExplanation: string; instead: string };
   // Short prior utterances, accepted only as literal, attributed excerpts.
   excerpts: readonly string[];
   // A full contribution on the CURRENT problem can justify teaching a step.
   current: readonly string[];
-  // Independently prepared predictions for earlier exact Practice fields.
+  // Predictions keyed by the exact exercise in practiceParts, including
+  // labels, options and keys. The coarser opportunity ID is for deduplication.
   examples: ReadonlyMap<string, string>;
 };
 export type TeachingPlan = {
@@ -51,7 +53,7 @@ export type TeachingPlan = {
 };
 export type DecisionPoint = {
   scope: Scope; lessonID: string; version: number; prompt: string;
-  learner: string; ordinary: string; canAsk: boolean; alreadyTeaching?: boolean;
+  learner: string; ordinary: string; canAsk: boolean; alreadyTeaching?: boolean; question?: string;
 };
 type Reference = Pick<Source, "lessonID" | "opportunityID" | "revision"> & { moment?: number };
 type Suggestion = { text: string; from: Reference[] };
@@ -144,9 +146,9 @@ function proposal(plan: TeachingPlan, rows: Evidence[], withNotes: boolean, mini
       candidates = candidates.filter(c => c === choice);
       from.push({ lessonID, opportunityID, revision, moment: row.note.learnerMoment });
     } else {
-      const { taskKey, answer, key } = row.checked;
-      if (!answer.trim() || !key.trim() || key === answer || !plan.choices.every(c => c.examples.has(taskKey))) return;
-      candidates = candidates.filter(c => c.examples.get(taskKey) === answer);
+      const { exercise, answer, key } = row.checked;
+      if (!exercise || !answer.trim() || !key.trim() || key === answer || !plan.choices.every(c => c.examples.has(exercise))) return;
+      candidates = candidates.filter(c => c.examples.get(exercise) === answer);
       from.push({ lessonID, opportunityID, revision });
     }
     tasks.add(question(row.task));
@@ -194,12 +196,12 @@ export function teachingShadow(plan: TeachingPlan, point: DecisionPoint, window:
   if (point.alreadyTeaching) {
     const [latest] = rows;
     if (!latest || rows[1]?.observedAt === latest.observedAt) return unchanged;
-    // An attributed explanation in a typed Tutor turn can identify a repeat
-    // independently of any interpretation of the learner's earlier reasoning.
-    const targets = "offered" in latest ? plan.choices.filter(c => c.explain === point.ordinary) : matches;
-    const [choice] = targets;
-    if (targets.length !== 1 || choice?.explain !== point.ordinary ||
-        matches.some(c => c !== choice)) return unchanged;
+    // A repeat identifies what Tutor offered. Today's learner contribution
+    // must independently warrant this step, even when the ordinary reply
+    // repeats it verbatim. A correction can make both proposals obsolete.
+    const [choice] = matches;
+    if (matches.length !== 1 || choice?.explain !== point.ordinary || !point.question?.trim() ||
+        choice.alternative?.afterQuestion !== point.question) return unchanged;
     return { ...unchanged, vary: varyExplanation(latest, choice) ?? ordinary };
   }
   if (matches.length || !plan.askAbout.some(s => clean(s) === clean(point.learner))) return unchanged;
