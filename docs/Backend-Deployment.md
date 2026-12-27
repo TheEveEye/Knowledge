@@ -68,7 +68,11 @@ Do not use `docker compose down --volumes` or prune named volumes. Compose defin
 
 ## Tutor audio review
 
-Migration `0017_tutor_recordings` adds three temporary tables. The API captures opted-in calls and prunes expired records. The worker processes complete lessons using the server OpenAI API allowance. Keep the existing credential vault key consistent between both services. The [review guide](Tutor-Audio-Review.md) describes the seven-day lifetime, input limits and paid replay.
+Migration `0018_temporary_tutor_audio` adds a nullable capture owner to the tables from `0017_tutor_recordings`. Keep the credential vault key consistent between API and worker. Existing recordings retain their original expiry and can still be processed by the separate worker. The [review guide](Tutor-Audio-Review.md) covers the written review’s seven-day lifetime and paid replay for legacy recordings.
+
+Each API process runs one review at a time for new recordings. It holds encrypted media in RAM only, capped at 128 MiB per lesson and 256 MiB per process. Allow additional memory for the decoded tracks, JSON and HTTP request. Verify host headroom, swap and process dump settings before working with sensitive data. The application cannot control host snapshots or the provider’s retention.
+
+The supplied Compose project runs one API. A multi-instance deployment needs affinity from lesson creation through the final voice connection. Switching instances, restarting during capture or losing the observation lease can interrupt review. Finish recorded trials before updating both services together. Rolling back to a build before this migration restores that build’s database recording behavior.
 
 The [backup script](../infra/scripts/backup-archive.sh) excludes data from `knowledge.tutor_recording*` and `knowledge.tutor_diagnostic_batches` while retaining the schema. Keep those exclusions for pre-migration backups and after an application rollback. The newer tables remain in the database.
 

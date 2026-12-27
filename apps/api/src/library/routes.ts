@@ -49,7 +49,7 @@ function stream(reply: FastifyReply) {
 }
 export function registerLibraryRoutes(parent: FastifyInstance, db: Database, pool: pg.Pool, auth: Authentication, config: Config) {
   const files = new FileStore(), library = new LibraryService(db), queue = new JobQueue(db), ai = new AIService(db, pool), sources = new SourceService(db, files), importer = new ImportService(db, ai, queue), recall = new RecallService(db, ai, queue);
-  const shutdown = new AbortController(); parent.addHook("preClose", async () => { shutdown.abort(); await recall.close(); });
+  const shutdown = new AbortController();
   const recallVoice = new RecallVoiceService(recall, ai);
   const objectives = new ObjectiveService(db, ai, queue);
   const tutor = new TutorService(db, ai);
@@ -59,8 +59,13 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
   }); };
   const pruneTimer = setInterval(pruneTutorDiagnostics, 3_600_000);
   pruneTimer.unref();
-  parent.addHook("onReady", async () => { pruneTutorDiagnostics(); });
-  parent.addHook("preClose", async () => { clearInterval(pruneTimer); await Promise.all([tutor.diagnostics.close(), tutor.recordings.capture.close()]); });
+  let audioReviews: Promise<void> | undefined;
+  parent.addHook("onReady", async () => { pruneTutorDiagnostics(); audioReviews = tutor.recordings.run(shutdown.signal); });
+  parent.addHook("preClose", async () => {
+    clearInterval(pruneTimer);
+    shutdown.abort();
+    await Promise.all([recall.close(), tutor.diagnostics.close(), tutor.recordings.capture.close(), audioReviews]);
+  });
   const voiceDiagnostics = new VoiceDiagnostics();
   parent.addHook("preClose", async () => { await voiceDiagnostics.close(); });
   parent.addHook("preClose", async () => { await recallVoice.close(); });

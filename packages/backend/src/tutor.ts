@@ -352,7 +352,7 @@ export class TutorService {
         ...history.filter(item => item.objectiveID !== explicit.id),
       ] : history;
       const objectives = data.objectives.slice(0, 24);
-      return { ...data, objectives, sessions, proficiency: goalSummaries(reviewed, objectives),
+      return { ...data, objectives, sessions, temporaryAudioReview: true, proficiency: goalSummaries(reviewed, objectives),
         gaps: gapsFor(reviewed, data.objectives, input.objectiveID) };
     }, readOnly);
   }
