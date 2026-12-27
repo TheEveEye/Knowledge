@@ -82,7 +82,10 @@ struct TutorSessionView: View {
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: available ? retry : -1) {
-            if let unavailableReason { controller?.suspend(reason: unavailableReason); return }
+            if let unavailableReason {
+                controller?.suspend(reason: unavailableReason, interrupted: library.activeSubjectID == subjectID)
+                return
+            }
             if let controller {
                 controller.appear(startVoice: false)
                 // Removing evidence in an earlier goal changes this recap
@@ -120,7 +123,7 @@ struct TutorSessionView: View {
             if next == .background {
                 mayStartVoice = false
                 voicePreparation?.cancel()
-                controller?.suspend(reason: "App entered the background")
+                controller?.suspend(reason: "App entered the background", interrupted: true)
             }
             if next == .active, available { controller?.appear(startVoice: false) }
         }
@@ -179,7 +182,7 @@ private struct TutorLessonView: View {
     // Keep the workspace visible during that handoff, without flashing the
     // transcript or switching to the text composer.
     private var inCall: Bool {
-        voice.active || voice.connecting || (model.action == .finish && lesson.history.last?.isLive == true)
+        voice.active || voice.connecting || model.notebookPaused || (model.action == .finish && lesson.history.last?.isLive == true)
     }
     private var showActivityChoices: Bool {
         guard !model.isClosing, model.action != .finish else { return false }
@@ -355,7 +358,7 @@ private struct TutorLessonView: View {
                 TutorCallHeader(model: model, showsCaptions: showsCaptions, keyboard: usingKeyboard)
             }
             lessonContent
-            if model.editable && model.action != .finish {
+            if model.editable && model.action != .finish && !model.notebookPaused {
                 TutorComposer(model: model, usingKeyboard: $usingKeyboard)
                     .layoutPriority(1)
             }
@@ -653,6 +656,13 @@ private struct TutorLessonView: View {
                 .disabled(!model.canResumeVoice)
                 .accessibilityHint("Reconnects to GPT-Live 1.2 using the server allowance.")
             }
+            if model.notebookPaused {
+                Button("Continue with text", systemImage: "keyboard") {
+                    voice.continueWithText()
+                    usingKeyboard = true
+                }
+                .disabled(model.interacting)
+            }
         }
         if lesson.outdated {
             Label("The material changed. This session is available for review.", systemImage: "clock.arrow.circlepath")
@@ -731,7 +741,7 @@ private struct TutorLessonView: View {
                 if let detour = lesson.detour { Text(detour).font(.headline) }
                 else if lesson.caseKind == "transfer" { Text("New case").font(.subheadline).foregroundStyle(.secondary) }
                 prompt
-                if let reference = model.voiceReference {
+                if let reference = model.voiceReference, !TutorNotebook.enabled {
                     TutorBoardView(board: reference.board, work: .constant(reference.work),
                                    editable: false, sharing: false, onFrame: { _ in })
                 }

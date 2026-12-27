@@ -378,21 +378,21 @@ final class TutorSessionController {
         }
     }
 
-    func suspend(reason: String) {
+    func suspend(reason: String, interrupted: Bool = false) {
         visible = false
         finishAfterStroke = nil
         notebookReview.clear()
         progressTask?.cancel()
         progressTask = nil
         lastPresented = nil
-        stopVoice(reason: reason)
+        stopVoice(reason: reason, interrupted: interrupted)
         saveDelay?.cancel()
         // An explicit submission can already have committed. Let it resolve
         // its receipt rather than racing an older save against it on exit.
         if action == nil { saveIfNeeded() }
     }
 
-    func stopVoice(reason: String = "End voice tapped") {
+    func stopVoice(reason: String = "End voice tapped", interrupted: Bool = false) {
         finishAfterStroke = nil
         if voice.active || voice.connecting {
             diagnostics.record("cue", reason + ". Stopping voice locally.", stream: voice.streamID)
@@ -401,7 +401,9 @@ final class TutorSessionController {
         speech = nil
         waiting = nil
         if preparingVoice { operation?.cancel() }
-        voice.stop()
+        let paused = interrupted && voice.active
+        voice.stop(interrupted: paused)
+        if paused { voice.error = "Voice paused. Resume when you’re ready or continue with text." }
         leaveVoiceWorkspace()
         journal.resetContext()
         drainJournal()
@@ -1581,9 +1583,14 @@ extension TutorSessionController {
         }
     }
 
+    var notebookPaused: Bool {
+        TutorNotebook.enabled && voice.audioInterrupted && !voice.active && !voice.connecting &&
+            !lesson.finished && !notebookHistory.entries.isEmpty && action != .finish
+    }
+
     var usesNotebook: Bool {
         let finishing = action == .finish && finishingOnPaper
-        return TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural) || finishing) && !exerciseHidden &&
+        return TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural) || finishing || notebookPaused) && !exerciseHidden &&
             !lesson.restricted && !lesson.finished && !earlierFeedback && editable &&
             illustration?.overviewTitle == nil && voice.media.source == nil
     }
@@ -1600,6 +1607,7 @@ extension TutorSessionController {
     var notebookFigure: TutorBoard? {
         guard usesNotebook else { return nil }
         if let sheet = illustration { return sheet.board.sketch == nil ? nil : sheet.board }
+        if let voiceReference, voiceReference.board.sketch != nil { return voiceReference.board }
         guard notebookLesson.board.kind == "prompt", work.strokes.isEmpty,
               let figure = notebookLesson.notebookPage?.figure, figure.sketch != nil,
               TutorBoardWork(board: figure).fits(figure) else { return nil }
@@ -1758,7 +1766,9 @@ extension TutorSessionController {
         finishAfterStroke = nil
         heldPaper = nil
         cancelPendingVisual()
-        if !TutorNotebook.enabled, let sheet = illustration, sheet.restored != true, confirmedSurface == surfaceID,
+        if let sheet = illustration, sheet.restored != true,
+           (!TutorNotebook.enabled || sheet.board.sketch != nil),
+           (confirmedSurface == surfaceID || TutorNotebook.enabled && visibleNotebook != nil && visualRequest == nil),
            sheet.sessionID == lesson.id, sheet.boardID == lesson.board.id,
            sheet.promptVersion == lesson.current?.version, editable {
             voiceReference = (sheet.board, sheet.work)
@@ -2086,7 +2096,7 @@ private extension TutorSessionController {
             confirmedSurface == surfaceID && visibleSurface == surfaceID
         let visible = displayed ? illustration?.sample(sharingInk: shareInk) : nil
         let page = displayed && usesNotebook && visibleNotebook == surfaceID ? lesson.notebookPage?.version : nil
-        let automatic = page != nil && illustration == nil && notebookFigure != nil
+        let automatic = page != nil && illustration == nil && voiceReference == nil && notebookFigure != nil
         let helped = liveAssistance || (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
         return AnswerContext(work: work, illustration: visible, helped: helped,
                              displayedFigure: page != nil && (visible != nil || automatic) ? automatic : nil,

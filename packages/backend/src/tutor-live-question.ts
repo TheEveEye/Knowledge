@@ -243,7 +243,7 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
 
 type Display = NonNullable<TutorLesson["voiceDisplay"]>;
 const sentencesIn = (text: string) => text.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
-const caseStart = /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|given|let|what if|angenommen|stell dir)\b/iu;
+const caseStart = /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|given|let(?!['’]s|\s+(?:me|us)\b)|what if|angenommen|stell dir)\b/iu;
 const changeCase = /^(?:(?:now|next|then|so|okay|and)[, ]+)*(?:change (?:one|a|the|just|only|that)\b|(?:try|take|for|in|here['’]s|here is) (?:a |an |the )?(?:different|new|another|next) (?:example|case|problem|exercise|one)\b|what if\b|was wäre wenn\b)/iu;
 const drawingNotice = /^(?:(?:now|okay|so|yes|sure|and)[, ]+)*(?:(?:the |your |our |this )?(?:notebook|sketch|diagram|drawing|screen) (?:now |already )?(?:shows?|is (?:up|visible|ready|on))\b|(?:let me|i['’]ll|i will|i['’]ve) (?:draw|sketch|put|show|added|drawn)\b)/iu;
 
@@ -321,6 +321,10 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, page: prior.page ?? null, retired: true };
   if (activeBoundary(lesson)) return prior;
   const example = live.currentQuestionAt === undefined ? completeExample(lesson, speech) : undefined;
+  // The orientation can precede an exact reading of the displayed task.
+  // It must not be interpreted as givens for a new sheet of paper.
+  if (!example && !prior.page && current.board.instructions.trim() &&
+      speech.trim().endsWith(current.board.instructions.trim())) return anchor;
   const sentences = sentencesIn(example?.prompt ?? speech);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
   const question = sentences.pop()?.trim();

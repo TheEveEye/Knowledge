@@ -552,7 +552,17 @@ final class TutorVoice {
         recordingProblem = false
     }
 
-    func stop() {
+    func continueWithText() {
+        guard !active, !connecting, audioInterrupted else { return }
+        audioInterrupted = false
+        error = nil
+    }
+
+    func stop(interrupted: Bool = false) {
+        if interrupted, active, !audioInterrupted {
+            audioInterrupted = true
+            recordingMarkers?.mark("interrupted")
+        }
         resumeConversation()
         cancelIllustration()
         awaitingGreeting = false
@@ -968,12 +978,16 @@ final class TutorVoice {
             practiceOption = nil
             requestedTeaching = false
             displayedCheckVersion = nil
-            if sharedBoard != nil { deferredPlan = nil }
-            pendingMove = nil
-            if pending != nil || dispatched != nil {
-                diagnostics?.record("discarded", "Unfinished speech belonged to the previous task or question.", stream: connection)
+            // The first binding of a call is not a handoff. Its first
+            // caption or even learner speech may have arrived already.
+            if sharedBoard != nil {
+                deferredPlan = nil
+                pendingMove = nil
+                if pending != nil || dispatched != nil {
+                    diagnostics?.record("discarded", "Unfinished speech belonged to the previous task or question.", stream: connection)
+                }
+                resetTranscript()
             }
-            resetTranscript()
             sharedPromptVersion = promptVersion
         }
         // The board binding already coalesces a gesture into one edit.
@@ -1617,7 +1631,7 @@ final class TutorVoice {
             diagnostics?.record("error", "Couldn’t send a Live update.", stream: connection)
             // A missed background hint must never end or interrupt the call.
             if bestEffort { return false }
-            stop()
+            stop(interrupted: true)
             error = "Tutor lost the live connection. Your board is still here."
             return false
         }
@@ -1820,7 +1834,7 @@ final class TutorVoice {
         case "session.closed", "transport.closed":
             let reason = event.text("message")
             diagnostics?.record("connection", reason.isEmpty ? "The voice connection closed." : reason, stream: connection)
-            stop()
+            stop(interrupted: true)
             error = "Voice ended. You can reconnect or continue with text."
         case "transport.error", "error", "session.error":
             let rejection = event.value("error")
@@ -1858,7 +1872,7 @@ final class TutorVoice {
                 recordingMarkers?.mark("interrupted")
                 diagnostics?.record("interruption", "System audio interruption. Waiting for manual resume.", stream: connection)
             }
-            stop()
+            stop(interrupted: true)
             error = type == "transport.error" ? event.text("message") : "GPT-Live 1.2 couldn’t continue. Reconnect to try again."
         default: break
         }
