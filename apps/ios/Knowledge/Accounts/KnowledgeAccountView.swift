@@ -92,9 +92,12 @@ struct KnowledgeEmailSignInView: View {
     @State private var draft = KnowledgeCredentialDraft()
     @State private var requestingCode = false
     @State private var code = ""
-    @FocusState private var codeFocused: Bool
-    @FocusState private var passwordFocused: Bool
-    @State private var shortForm = false
+    private enum Field { case name, email, password, confirmation, code }
+    @FocusState private var focus: Field?
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
+
+    private var shortForm: Bool { height == .compact || (width == .compact && focus != nil) }
 
     private var isSignUp: Bool { account.flow == .signUp }
     private var validEmail: Bool { draft.email.contains("@") && draft.email.utf8.count <= 254 }
@@ -205,9 +208,6 @@ struct KnowledgeEmailSignInView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onGeometryChange(for: Bool.self) { geometry in
-            geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom < 380
-        } action: { shortForm = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             primaryAction
                 .foregroundStyle(Color(uiColor: .darkText))
@@ -235,9 +235,9 @@ struct KnowledgeEmailSignInView: View {
             let next = KnowledgeCredentialDraft(email: draft.email, name: draft.name)
             draft = next
             code = ""
-            if case .verifyEmail(let requested) = flow { next.email = requested; codeFocused = true }
-            else if case .resetPassword(let requested) = flow { next.email = requested; codeFocused = true }
-            else { codeFocused = false }
+            if case .verifyEmail(let requested) = flow { next.email = requested; focus = .code }
+            else if case .resetPassword(let requested) = flow { next.email = requested; focus = .code }
+            else { focus = nil }
         }
         .onDisappear {
             account.discardPendingPassword()
@@ -270,20 +270,22 @@ struct KnowledgeEmailSignInView: View {
         @Bindable var draft = draft
         if isSignUp {
             TextField("Name", text: $draft.name)
+                .focused($focus, equals: .name)
+                .submitLabel(.next)
+                .onSubmit { focus = .email }
                 .textContentType(.name)
                 .onChange(of: draft.name) { _, value in draft.name = String(value.prefix(80)) }
         }
         emailField
             .submitLabel(.next)
-            .onSubmit { passwordFocused = true }
+            .onSubmit { focus = .password }
         if isSignUp {
             newPasswordField
-                .focused($passwordFocused)
             confirmationField
         } else {
             SecureField("Password", text: $draft.password)
                 .accessibilityLabel("Password")
-                .focused($passwordFocused)
+                .focused($focus, equals: .password)
                 .textContentType(.password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -307,6 +309,7 @@ struct KnowledgeEmailSignInView: View {
     private var emailField: some View {
         @Bindable var draft = draft
         return TextField("Email address", text: $draft.email)
+            .focused($focus, equals: .email)
             .accessibilityLabel("Email address")
             .textContentType(.username)
             .keyboardType(.emailAddress)
@@ -316,6 +319,9 @@ struct KnowledgeEmailSignInView: View {
     private var newPasswordField: some View {
         @Bindable var draft = draft
         return SecureField(isSignUp ? "Password" : "New password", text: $draft.password)
+            .focused($focus, equals: .password)
+            .submitLabel(.next)
+            .onSubmit { focus = .confirmation }
             .accessibilityLabel(isSignUp ? "Password" : "New password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
@@ -324,6 +330,7 @@ struct KnowledgeEmailSignInView: View {
     private var confirmationField: some View {
         @Bindable var draft = draft
         return SecureField("Confirm password", text: $draft.confirmation)
+            .focused($focus, equals: .confirmation)
             .accessibilityLabel("Confirm password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
@@ -333,7 +340,7 @@ struct KnowledgeEmailSignInView: View {
         TextField("Verification code", text: $code)
             .textContentType(.oneTimeCode)
             .keyboardType(.numberPad)
-            .focused($codeFocused)
+            .focused($focus, equals: .code)
             .onChange(of: code) { _, value in code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6)) }
     }
     private func attemptButton(_ title: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
