@@ -255,7 +255,9 @@ private struct TutorLessonView: View {
                                     TutorTopicOverview(model: model, sheet: overview)
                                         .id(overview.board.id)
                                 }
-                                if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
+                                if model.usesNotebook {
+                                    notebook.id(model.surfaceID)
+                                } else if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
                                 if model.editable { practiceOffer }
                             } else {
                                 conversation
@@ -287,7 +289,7 @@ private struct TutorLessonView: View {
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 12)
-                        .frame(maxWidth: hasBoard ? 1050 : 680, alignment: .leading)
+                        .frame(maxWidth: hasBoard || model.usesNotebook ? 1050 : 680, alignment: .leading)
                         .frame(maxWidth: .infinity)
                         .id("sessionContent")
                     }
@@ -530,7 +532,7 @@ private struct TutorLessonView: View {
                     }
                 }
             }
-            if voice.media.source == nil {
+            if voice.media.source == nil && !TutorNotebook.enabled {
                 Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
                     .accessibilityHint("Send Tutor the visible graph or sketchpad during voice sessions.")
                 if hasBoard && model.illustration?.overviewTitle == nil && (!voice.sharing || voice.boardIdle) {
@@ -723,6 +725,36 @@ private struct TutorLessonView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder private var notebook: some View {
+        let surface = model.surfaceID
+        let item = model.illustration?.board ?? lesson.board
+        let graph = item.kind == "graph" && item.axes != nil
+        let empty = (item.kind == "prompt" || item.kind == "canvas") &&
+            (model.illustration?.work ?? model.work).strokes.isEmpty
+        let writing = model.notebook.page(for: "\(lesson.id)-\(item.id)")
+        let sharing = voice.sharingSurface == surface && !voice.boardIdle
+        let context = TutorNotebookSurface(page: writing, editable: model.canDraw,
+            canShare: model.canShareBoard, sharing: sharing,
+            changeSharing: {
+                guard surface == model.surfaceID else { return }
+                if sharing { voice.stopSharing() } else { model.updateBoardSharing(manual: true) }
+            }, visibility: { visible in
+                model.notebookVisibility(surface, visible: visible, ownsSurface: empty || graph)
+            }, interaction: { active in
+                if surface == model.surfaceID { model.boardInteraction(active) }
+            }, submit: { model.submitBoardFrame($0, surface: surface) })
+        if graph {
+            board.environment(\.tutorNotebook, context)
+        } else {
+            if !empty {
+                board.environment(\.tutorNotebook, context)
+            } else if item.kind == "canvas", !item.instructions.isEmpty, item.instructions != TutorCallPrompt.current(model)?.text {
+                TutorBoardText(item.instructions)
+            }
+            TutorNotebookView(surface: context)
+        }
+    }
+
     private var board: some View {
         let surface = model.surfaceID
         let extra = inCall ? model.illustration : nil
@@ -736,7 +768,7 @@ private struct TutorLessonView: View {
         let followUp = inCall && model.work.points == lesson.checkedPoints ? lesson.constructionQuestion : nil
         let edits = extra.map { model.illustrationBinding($0) } ?? model.workBinding(for: lesson.board)
         return TutorBoardView(board: extra?.board ?? lesson.board.displaying(followUp), work: edits,
-                              editable: model.canDraw, sharing: voice.sharingSurface == surface && !voice.boardIdle,
+                              editable: model.canDraw, sharing: !TutorNotebook.enabled && voice.sharingSurface == surface && !voice.boardIdle,
                               onFrame: { model.submitBoardFrame($0, surface: surface) },
                               showInstructions: showInstructions,
                               onInteractionChange: model.boardInteraction,
@@ -901,6 +933,9 @@ private struct TutorCallHeader: View {
             return source == .camera ? ("Sharing camera", "video.fill") : ("Sharing photo", "photo.fill")
         }
         if voice.sharing {
+            if model.usesNotebook {
+                return (voice.boardTransmitting ? "Sharing notebook" : "Starting notebook sharing…", "rectangle.on.rectangle")
+            }
             if voice.boardIdle { return ("Board video paused", "pause.rectangle") }
             return (voice.boardTransmitting ? "Sharing board" : "Starting board video…", "rectangle.on.rectangle")
         }
@@ -935,7 +970,7 @@ private struct TutorSpokenTurn: View {
 
     var body: some View {
         if let turn = model.voice.spokenTurn {
-            let plain = model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
+            let plain = !model.usesNotebook && model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
                 model.illustration == nil && !model.voice.sharingAnything && model.voice.visibleCheck == nil
             TutorCaptionText(text: turn.text, keyboard: keyboard,
                              capacity: !plain ? 3 : TutorCallPrompt.current(model) == nil ? 10 : 6)
@@ -1221,7 +1256,7 @@ private struct TutorCallWorkspace: View {
                                         model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(prompt.text)",
                                                                  stream: voice.streamID)
                                     }
-                                    if model.illustration == nil, lesson.board.kind == "prompt", model.work.strokes.isEmpty {
+                                    if !model.usesNotebook, model.illustration == nil, lesson.board.kind == "prompt", model.work.strokes.isEmpty {
                                         model.surfaceVisibility(surface, visible: shown)
                                     }
                                 }

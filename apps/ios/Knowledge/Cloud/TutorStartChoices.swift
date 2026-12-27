@@ -40,8 +40,10 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                         } label: {
                             LabeledContent("Tutor voice", value: options.summary)
                         }
-                        Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
-                            .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                        if !TutorNotebook.enabled {
+                            Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
+                                .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                        }
                         if library.apiEnabled {
                             Toggle("Record for audio review", isOn: $audioReview)
                         }
