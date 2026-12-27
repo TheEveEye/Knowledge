@@ -198,6 +198,18 @@ type Display = NonNullable<TutorLesson["voiceDisplay"]>;
 const sentencesIn = (text: string) => text.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
 const caseStart = /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|given|let|what if|angenommen|stell dir)\b/iu;
 
+// A spoken case can start with a quotation or an ordinary statement.
+// Recognize its boundary only when the entire public prompt was heard,
+// never by filling in a matching question from the prepared material.
+function completeExample(lesson: TutorLesson, speech: string) {
+  const { current, resources, settings } = lesson;
+  if (!uses022Teaching(settings.voiceVersion) || !resources || settings.sourceIDs.length ||
+      current.board.kind !== "prompt" || current.board.progression) return;
+  return resources.examples.find(({ prompt }) => prompt !== current.board.instructions &&
+    prompt !== current.prompt.text && speech.endsWith(prompt) &&
+    (speech.length === prompt.length || /[.!。！]\s+$/u.test(speech.slice(0, -prompt.length))));
+}
+
 // Live can save the start and end of one sentence separately. Never join
 // across a learner turn, a completed question or a change of presentation.
 function displaySpeech(lesson: TutorLesson, index: number, live: NonNullable<Message["live"]>) {
@@ -211,17 +223,21 @@ function displaySpeech(lesson: TutorLesson, index: number, live: NonNullable<Mes
   }
   if (live.currentQuestionAt !== undefined) return message.text.slice(live.currentQuestionAt);
   let speech = message.text;
+  let startMs = live.startMs;
   for (let i = index - 1; i >= 0 && speech.length < 2000; i--) {
     const m = history[i]!;
     if (m.role !== "tutor" || !m.live || m.live.streamID !== live.streamID ||
         m.live.promptVersion !== live.promptVersion || m.live.blocked || m.live.withdrawn ||
-        m.live.visual || m.live.uncertain || /[?？؟…—–]$/u.test(m.text)) break;
+        m.live.visual || m.live.uncertain || /[?？؟…—–]$/u.test(m.text) ||
+        m.live.endMs <= m.live.startMs || m.live.endMs > startMs) break;
     if (/[.!。！]$/u.test(m.text)) {
-      if (caseStart.test(m.text) && !isSpokenTask(m.text) && !invitesQuestions(m.text)) speech = m.text + " " + speech;
+      const joined = m.text + " " + speech;
+      if ((caseStart.test(m.text) || completeExample(lesson, joined)) && !isSpokenTask(m.text) && !invitesQuestions(m.text)) speech = joined;
       break;
     }
     if (!/[?？؟]$/u.test(speech) || /^\p{Lu}/u.test(speech)) break;
     speech = m.text + " " + speech;
+    startMs = m.live.startMs;
   }
   return speech;
 }
@@ -245,12 +261,13 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   if (!speech) return prior;
   if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, retired: true };
   if (activeBoundary(lesson)) return prior;
-  const sentences = sentencesIn(speech);
+  const example = live.currentQuestionAt === undefined ? completeExample(lesson, speech) : undefined;
+  const sentences = sentencesIn(example?.prompt ?? speech);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
   const question = sentences.pop()?.trim();
   // Two cases can end with the identical request ("What is its
   // derivative?"). A fresh setup takes precedence over that match.
-  const newCase = sentences.some(s => caseStart.test(s) &&
+  const newCase = !!example || sentences.some(s => caseStart.test(s) &&
     !current.prompt.text.includes(s) && !current.board.instructions.includes(s));
   if (!newCase && (restatesCurrentTask(lesson, message) || message.text.trim() === current.prompt.text.trim())) return anchor;
   if (!question || !asksLearner(lesson, question)) return prior;
@@ -268,7 +285,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   // Never bring forward a previous question embedded in the same caption.
   sentences.splice(0, sentences.findLastIndex(isSpokenTask) + 1);
   const setup = sentences.findLastIndex(s => caseStart.test(s) || /^(?:here is|now|next)\b/iu.test(s));
-  const start = setup >= 0 ? setup : sentences.findIndex(s =>
+  const start = example ? 0 : setup >= 0 ? setup : sentences.findIndex(s =>
     /^(?:a|an|if|for|in|take|use|at|wenn)\b/iu.test(s) ||
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
   const continuing = start < 0 && continuesSpokenTask(question) && !prior.retired &&
