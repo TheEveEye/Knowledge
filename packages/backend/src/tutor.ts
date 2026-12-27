@@ -30,7 +30,7 @@ import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
-import { displayedVoiceQuestion } from "./tutor-live-question.js";
+import { voiceDisplay } from "./tutor-live-question.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { earlierFeedback, spokenTaskVersion } from "./tutor-live-support.js";
 import { closingLine } from "./tutor-closing.js";
@@ -446,6 +446,8 @@ export class TutorService {
         finalGoal: !nextGoal && !liveGoal && !turn, progress, earlier: guided?.recap,
         currentTopic: guided?.currentTopic, next: practice?.suggestion });
       const closing = arc.phase === "closing";
+      const display = naturalVoice && !awaitingProblem ? voiceDisplay(lesson) : null;
+      const liveQuestionRetired = closing || !!arc.invitingQuestions || !!display?.retired;
       // Only a verified ending for this revision supersedes a pending
       // handoff on the phone. Keep the saved boundary and its evidence
       // intact in case the learner interrupts before playback finishes.
@@ -470,7 +472,9 @@ export class TutorService {
           live ? { ...message, phraseID: live.phraseID, phraseRevision: live.revision,
             ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) } : message),
         liveProgress: progressReceipt, naturalVoice, liveGoal: confirmedClose ? null : liveGoal,
-        liveQuestion: liveAvailable && !closing && !arc.invitingQuestions ? displayedVoiceQuestion(lesson) : null,
+        liveQuestionRetired,
+        liveQuestion: liveAvailable && !current.wrapped && !current.board.progression && !liveQuestionRetired && display?.question
+          ? { version: display.version, ...display.question } : null,
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
           lesson.selection.funding === "chatgpt" && Boolean(lesson.selection.connectionID),
         reuseOpeningPlan: naturalVoice && !awaitingProblem && row.version === 1 && !lesson.liveRoot && !!plan,

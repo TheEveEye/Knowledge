@@ -472,7 +472,7 @@ private struct TutorBoardPaper: View {
             let genericGraph = board.kind == "graph" && board.title == "Graph" && board.drawing?.series.isEmpty == false
             let genericReaction = board.reaction != nil && board.title == "Balance the equation"
             let genericActivity = board.kind == "activity" && board.title == "Activity"
-            let repeatedQuestion = board.progression != nil && board.title == board.instructions
+            let repeatedQuestion = (board.progression != nil || !showInstructions) && board.title == board.instructions
             if !genericGraph && !genericReaction && !genericActivity && !repeatedQuestion && (board.kind != "prompt" || showInstructions) {
                 TutorBoardText(board.title).font(.headline).accessibilityAddTraits(.isHeader)
                     .accessibilityValue(!drawing && !work.strokes.isEmpty

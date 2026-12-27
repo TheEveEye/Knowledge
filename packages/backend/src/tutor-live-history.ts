@@ -20,7 +20,7 @@ import { sessionIntent } from "./tutor-session-intent.js";
 import { liveParts } from "./tutor-progress.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
-import { activeQuestion, resumedAnswer } from "./tutor-live-question.js";
+import { activeQuestion, resumedAnswer, updateVoiceDisplay } from "./tutor-live-question.js";
 import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
@@ -338,7 +338,9 @@ export async function reviseLive(db: Database, userID: string, id: string, subje
     await withdrawLiveReview(tx, userID, id, last.version, "replaced");
     // Late transcript revisions change a message's version but preserve
     // its position. Keep the question that was actually asked.
-    lesson.history = lesson.history.slice(0, lesson.history.indexOf(last));
+    const index = lesson.history.indexOf(last);
+    if (lesson.history.slice(index).some(m => m.version === lesson.voiceDisplay?.version)) delete lesson.voiceDisplay;
+    lesson.history = lesson.history.slice(0, index);
     lesson.current.draft = last.text;
     await tx.update(tutorSessions).set({ state: jsonObject(lesson), version, updatedAt: new Date() }).where(sessionKey(userID, id));
     await tx.insert(tutorTurns).values({ userId: userID, subjectId: subjectID, sessionId: id, version, action: "restore",
@@ -697,6 +699,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       history: boundedHistory(messages, task) };
     if (role === "student" && sameTask && !replaces && input.work) next.current.work = input.work;
     if (sameTask) trackSpokenBoundary(next, message, existing);
+    if (sameTask && !stale && role === "tutor") updateVoiceDisplay(lesson, next, message, existing);
     // expectedVersion fences another device's edits. A newer local draft
     // stays in the composer and is saved separately after this receipt.
     if (role === "student" && sameTask && input.origin === "typed" && !existing) {

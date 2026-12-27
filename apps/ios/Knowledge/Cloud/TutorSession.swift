@@ -310,6 +310,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveProgress: LiveProgress?
     let liveCoverage: LiveCoverage?
     let liveQuestion: LiveQuestion?
+    let liveQuestionRetired: Bool?
     let liveGoal: NextGoal?
     let liveTaskPending: Bool?
     let liveFocus: String?
@@ -351,9 +352,20 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     // A saved transcript must never change that identity.
     var current: Message? { history.last { $0.role == "tutor" && !$0.isLive } }
 
+    var exerciseRetired: Bool {
+        liveQuestionRetired == true || sessionArc?.invitingQuestions == true || sessionArc?.phase == "closing"
+    }
+
+    var liveQuestionPhraseID: UUID? {
+        guard let liveQuestion else { return nil }
+        return history.last { $0.role == "tutor" && $0.version == liveQuestion.version }?.phraseID
+    }
+
+    var dialogue: [Message] { dialogue(keepingOriginals: false) }
+
     /// Keep dialogue chronological. Collapse only adjacent copies from the
     /// two paths, never repetitions that the same speaker actually made.
-    var dialogue: [Message] {
+    func dialogue(keepingOriginals: Bool) -> [Message] {
         guard history.contains(where: \.isLive) else { return history }
         var lines: [Message] = []
         var index = history.startIndex
@@ -372,7 +384,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             // result. A prepared line should not appear as a second question.
             let spokenPrompt = !first.isLive && first.role == "tutor" &&
                 (first.action == "start" || live.text.hasPrefix(first.text + " "))
-            guard same || spokenPrompt else {
+            guard same || (spokenPrompt && !keepingOriginals) else {
                 lines.append(first)
                 continue
             }

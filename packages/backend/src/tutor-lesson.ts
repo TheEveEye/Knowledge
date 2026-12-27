@@ -184,6 +184,12 @@ export type TutorLesson = {
   // Only a server-confirmed handoff can nominate an earlier workspace.
   previousBoardSessionID?: string;
   lastLiveVersion?: number;
+  // The transcript window can roll past an invitation or a case setup.
+  // Never use this presentation state for answer attribution.
+  voiceDisplay?: {
+    boardID: string; promptVersion: number; version: number;
+    retired?: true; question?: { text: string; sameCase: boolean }; givens?: string;
+  };
   // Present only between opening an empty voice problem and hearing the
   // student's actual question. Null means Tutor may choose within the scope.
   pendingGoal?: string | null;
