@@ -614,6 +614,19 @@ export function visibleObjectives(parts: ObjectivePart[], hidden: JSONObject) {
   return [...published.values()];
 }
 
+// The solver may approve a case but explicitly report repeating the task.
+// Limit this English check to direct assertions. A shared setting, method
+// or result alone says nothing about whether the decision changed.
+function reviewerReportsRepeat(change: string) {
+  const clauses = change.replace(/[.!]$/u, "").split(/(?:[.!;]\s+|\b(?:but|yet)\s+)/iu);
+  const last = clauses.pop()!.trim();
+  if (/\b(?:answer|conclusion|decision|sign|direction|outcome|result|choice|verdict|method)s?\b|\brevers\w*/iu.test(clauses.join(" ")) ||
+      /\b(?:not|no|if|whether|without|avoid\w*|never|unless|different|changes?|revers\w*|claims?|says?)\b/iu.test(last)) return false;
+  if (/^(?:(?:the|both) (?:[\p{L}-]+ ){0,5})?(?:reasoning|task|decision) (?:is|are|remains?|stays?) (?:the same|identical|unchanged)$/iu.test(last)) return true;
+  const action = last.replace(/^(?:it|this|the (?:new )?(?:exercise|case|question|practice)) /iu, "");
+  return /^(?:(?:keeps|retains|preserves) the same|repeats the (?:same|(?:worked )?(?:example|opening|question)['’]s)) (?:[\p{L}–-]+ ){0,4}(?:reasoning|task|decision)$/iu.test(action);
+}
+
 // Exercise review is independent of the curriculum verdict. Grouped goals
 // reserve the practice case even if the opening needs a fallback.
 function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][number],
@@ -663,7 +676,10 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
     const prior = [...workedSteps.slice(0, 1), ...boardCases.map(c => c.prompt), ...tasks.map(t => t.prompt)];
     const usable = usableActivity(alternate, criteria, visibleTopic, goal);
+    // Discarded drafts and tasks for another criterion do not count.
+    const priorCase = tasks.some(t => t.indices.includes(indices[0]!));
     const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
+      priorCase && probe && reviewerReportsRepeat(probe.change) ||
       key !== answer && tasks.some(t => objectiveText(t.answer) === objectiveText(key)));
     // Both questions can be on the same study page. Check for solutions
     // in both directions, giving priority to the earlier approved task.
