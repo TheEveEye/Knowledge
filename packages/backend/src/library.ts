@@ -30,6 +30,10 @@ function references(record: LibraryEntity): { id: string; kind: EntityKind; fiel
   const single: [string, EntityKind][] = [["conceptID", "concept"], ["fromConceptID", "concept"], ["toConceptID", "concept"], ["parentID", "topic"], ["topicID", "topic"]];
   for (const [field, kind] of single) { const value = record.fields[field]; if (typeof value === "string") result.push({ id: value, kind, field }); }
   for (const id of jsonArray(record.fields.supportingFactIDs)) if (typeof id === "string") result.push({ id, kind: "fact", field: "supportingFactIDs" });
+  if (record.kind === "fact") for (const id of jsonArray(record.fields.curriculumConceptIDs)) {
+    if (typeof id !== "string") throw new DomainError("INVALID_REFERENCE", "A curriculum link requires a concept.");
+    result.push({ id, kind: "concept", field: "curriculumConceptIDs" });
+  }
   if (record.redirectID) result.push({ id: record.redirectID, kind: record.kind, field: "redirectID" });
   if (record.kind === "contribution") result.push({ id: stringValue(record.fields.entityID), kind: stringValue(record.fields.entityKind) as EntityKind, field: "entityID" });
   return result;

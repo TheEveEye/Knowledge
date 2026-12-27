@@ -92,6 +92,41 @@
       "when": 1797768953000,
       "tag": "0012_tutor_live_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797976114094,
+      "tag": "0013_document_readings",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797978625173,
+      "tag": "0014_study_resources",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797980636878,
+      "tag": "0015_resource_requirements",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798287889791,
+      "tag": "0016_independent_practice",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798319032412,
+      "tag": "0017_tutor_recordings",
+      "breakpoints": true
     }
   ]
 }

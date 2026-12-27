@@ -89,3 +89,38 @@ export async function releaseOperation(db: Database, userId: string, operationID
 }
 export function jsonArray(value: JSONValue | undefined): JSONValue[] { return Array.isArray(value) ? value : []; }
 export function stringValue(value: JSONValue | undefined): string { return typeof value === "string" ? value : ""; }
+
+// Paid model calls run outside transactions. Retries reuse their operation
+// receipt and the final commit always reclaims ownership under the subject lock.
+export async function learningCommand<T extends JSONObject & { version: number }>(
+  db: Database, resource: string, userID: string, subjectID: string, operationID: string, request: unknown, signal: AbortSignal,
+  prepare: (signal: AbortSignal) => Promise<(tx: Transaction) => Promise<T>>,
+) {
+  const reserved = await reserveOperation(db, userID, operationID, request, subjectID);
+  if (reserved.completed) return reserved.completed;
+  const lease = requireValue(reserved.leaseID), controller = new AbortController();
+  const combined = AbortSignal.any([signal, controller.signal]);
+  let beating = false, committed = false;
+  const heartbeat = setInterval(() => {
+    if (beating) return;
+    beating = true;
+    void heartbeatOperation(db, userID, operationID, lease).catch(() => controller.abort()).finally(() => { beating = false; });
+  }, 15_000);
+  try {
+    combined.throwIfAborted();
+    const commit = await prepare(combined);
+    combined.throwIfAborted();
+    const result = await mutation(db, userID, operationID, request, async tx => {
+      await ownedSubject(tx, userID, subjectID, true);
+      combined.throwIfAborted();
+      const receipt = await commit(tx);
+      if (!receipt.proposal) await invalidate(tx, userID, resource, subjectID, receipt.version);
+      return receipt;
+    }, lease);
+    committed = true;
+    return result;
+  } finally {
+    clearInterval(heartbeat);
+    if (!committed) await releaseOperation(db, userID, operationID, lease).catch(() => {});
+  }
+}

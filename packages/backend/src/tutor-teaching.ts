@@ -29,6 +29,7 @@ export type TutorContext = {
   action: "start" | "answer" | "hint" | "explain" | "ask" | "check" | "detour" | "stay" | "next" | "voice";
   mode: "topic" | "problem" | "gaps";
   activityControls?: boolean;
+  workspaceControls?: boolean;
   checksGrouping?: boolean;
   scope: "required" | "further" | "explore";
   feedback: "direct" | "perspective" | "supportive";
@@ -244,7 +245,7 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
     (moves.includes("stay") && (visual || board?.kind === "prompt" && ["hint", "explain"].includes(action))));
   const edits = fresh || moves.every(m => m === "wrap" || m === "moveOn") ? [] : submitted.availableEdit;
   const surface = context.startingStrokeCount ? "canvas" as const : create && !submitted.practiceRequest
-    ? requestedSurface(context.message || (action === "start" ? context.question : ""), !!context.activityControls) : undefined;
+    ? requestedSurface(context.message || (action === "start" ? context.question : ""), !!context.activityControls, !!context.workspaceControls) : undefined;
   const pointer = pointerOptions(fresh && !startingGraph ? null : board, create, surface);
   const newTargets = action !== "detour" && !detour &&
     (fresh || moves.some(m => ["step", "moveOn", "teachAndApply", "understood"].includes(m)));
@@ -279,7 +280,7 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
     ...(moves.includes("probe") && { probeIndex: fields.probeIndex }),
     ...(newTargets && { targetIndices: fields.targetIndices.max(3) }),
     ...(boardTargets && { boardEvidenceIndices: fields.boardEvidenceIndices.max(3), partialBoardIndices: fields.partialBoardIndices.max(3) }),
-    ...(create && { board: boardDraft(!!context.activityControls, false, surface).nullable() }),
+    ...(create && { board: boardDraft(!!context.activityControls, false, surface, !!context.workspaceControls).nullable() }),
     ...(create && visual && { visualRequest: fields.visualRequest }),
     ...(pointer && { pointer: pointer.nullable() }),
     ...(edits.length && { edit: boardEditSchema.extend({ kind: z.enum(edits) }).nullable() }),
@@ -574,11 +575,19 @@ function copiesAnswer(words: string, context: TutorContext) {
 
 function submission(context: TutorContext, learnerProposal: boolean) {
   const work = context.board && context.work ? describeWork(context.board, context.work, context.lastShared) : null;
+  const activity = context.work?.activity;
+  const reading = work?.interaction?.kind === "activity" ? work.interaction : undefined;
+  // A hint updates the discussion baseline without submitting the work.
+  const activityActions = reading && activity && (context.action === "check" || context.action === "answer")
+    ? [...reading.groups.filter((_, i) => activity.groups[i]!.length),
+       ...reading.fields.filter((_, i) => activity.answers
+         ? activity.answers[i]?.some(value => value.trim()) : activity.fields[i]?.trim())]
+    : reading?.changes ?? [];
   const actions = work ? [
     ...work.movedPoints.map(p => `${work.board.points[p.index]!.label} → (${p.x}, ${p.y})`),
     ...work.editedCells.map(c => `Row ${c.row + 1}, ${work.board.columns[c.column]} → “${c.after}”`),
     ...work.selected.map(i => ["Selected " + (i.index + 1), i.label, i.detail].filter(Boolean).join(" · ")),
-    ...(work.interaction?.kind === "activity" ? work.interaction.changes : []),
+    ...activityActions,
     ...work.learnerLinks.map(edge => `Linked “${edge.source}” → “${edge.destination}”`),
   ].map((description, index) => ({ index, description })) : [];
   const offered = refersToWork(context.message);
@@ -919,6 +928,7 @@ function nextCase(context: TutorContext, draft: Draft, board: TutorBoard | null,
 
 function bindBoard(context: TutorContext, draft: Draft) {
   if (draft.board?.kind === "activity" && !context.activityControls) invalid("This device needs a standard board. Use ui=null.");
+  if (draft.board?.ui?.workspace && !context.workspaceControls) invalid("This device needs a standard activity.");
   const conversation = ["voice", "ask", "answer", "check"].includes(context.action);
   if (!conversation && draft.move !== "stay" && !(context.action === "explain" && context.mode === "problem" &&
       !context.detour && draft.move === "wrap")) invalid("Use move=stay on this explicit command.");
@@ -1479,7 +1489,7 @@ export async function teach(ai: AIService, userID: string, requestedSelection: A
       ? "Supply the new board." : context.detour ? "Keep the original board on return."
       : "Supply a board for a new case. Preserve the current board on step or wrap. A visual can support a verbal task."),
     options.visual && options.create && "Use visualRequest only for the exact quoted request to show this task. Never overwrite edited work.",
-    options.create ? boardInstructions(!!context.activityControls, { edits: options.edits, surface: options.surface })
+    options.create ? boardInstructions(!!context.activityControls, { edits: options.edits, surface: options.surface, workspaces: !!context.workspaceControls })
       : options.edits.length ? "Use only an available edit on the current board." : "",
   ].filter(Boolean).join("\n");
   const schema = options.schema.transform(draft => bindTurn(context, candidates, submitted, draft));

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { JSONObject, ObjectiveActivity } from "@knowledge/contracts";
 import { DomainError } from "./core.js";
+import { functionInstructions, workspaceSchema } from "./practice-workspace.js";
 import { activityInstructions, activityReadings, activityState, activityUI, emptyActivity, validateActivity, validateActivityState } from "./tutor-activity.js";
 import { canBalance, reactionReadings, reactionTable, validCoefficients } from "./tutor-reaction.js";
 import { checkPlot, onTrack, plotInstructions, plotSchema, validateConstruction, type CurveTrack } from "./tutor-plot.js";
@@ -50,6 +51,9 @@ const connections = z.strictObject({
   })).min(2).max(6),
 });
 const interactive = z.strictObject({ ...boardHeader, kind: z.enum(["activity"]), ui: activityUI });
+const workspace = z.strictObject({
+  ...boardHeader, kind: z.literal("workspace"), workspace: workspaceSchema.omit({ prompt: true }),
+});
 const blank = z.strictObject({ ...boardHeader, kind: z.enum(["canvas"]) });
 const plain = z.strictObject({ ...boardHeader, kind: z.enum(["prompt", "canvas"]) });
 
@@ -57,9 +61,18 @@ type Surface = Exclude<GeneratedBoard["kind"], "prompt">;
 
 // Narrow only an explicit, unambiguous representation request. The model
 // keeps its choice of representation during an open teaching exchange.
-export function requestedSurface(text: string, activities: boolean): Surface | undefined {
+export function requestedSurface(text: string, activities: boolean, workspaces = false): Surface | undefined {
+  if (activities && workspaces && /^(?:please )?(?:let me|can i|could i|i'd like to) (?:just )?(?:select|tap|pick|choose|highlight) (?:a |an |the )?(?:excerpt|phrase|row|data point|bar)(?: here| on (?:the |this )?(?:graph|chart|table|passage)| myself| please)?[.!?]*$/iu.test(text.trim())) return "activity";
   if (!/\b(?:show|draw|plot|display|make|build|create|give|put|open|see|write|sketch|zeig\w*|zeichne\w*)\b/iu.test(text) ||
       /\b(?:don't|don’t|do not|without|instead of|not|ohne|nicht)\b/iu.test(text)) return;
+  // Keep the existing graph board for plain sketches and ink.
+  if (activities && workspaces && /\b(?:function|parabola|tangent|polynomial|curve|integral|graph|plot)\b/iu.test(text) &&
+      /\b(?:interactive|trace|slider|adjust|shad(?:e|ing)|moving tangent|vary|coefficient)\b/iu.test(text)) return "activity";
+  if (activities && workspaces && (
+    /\b(?:interactive|selectable|tappable)\s+(?:data\s+)?(?:tables?|passages?|excerpts?|charts?|bar graphs?|scatter ?plots?)\b/iu.test(text) ||
+    /\b(?:tap|pick|choose|select|highlight|selectable)\b.{0,55}\b(?:rows?|bars?|data points?|graph points?|excerpts?|phrases?)\b/iu.test(text) ||
+    /\b(?:table|passage|graph|chart)\b.{0,65}\b(?:stepper|slider|tap|choose|select|highlight|pick)\b/iu.test(text)
+  )) return "activity";
   const surfaces: [Surface, RegExp][] = [
     ["graph", /\b(?:graph(?:s|en)?|plot|coordinate plane)\b/iu],
     ["table", /\b(?:tables?|tabelle)\b/iu],
@@ -67,34 +80,38 @@ export function requestedSurface(text: string, activities: boolean): Surface | u
     ["connections", /\b(?:editable links|connect(?:ing)? (?:the )?ideas|build (?:the )?connections)\b/iu],
     ["canvas", /\b(?:blank (?:board|page)|canvas|sketchpad|whiteboard)\b/iu],
     ["passage", /\b(?:passage|selectable (?:lines|text))\b/iu],
-    ["equation", /\b(?:equations?|formulas?|formulae|formeln?|gleichungen?)\b/iu],
-    ["activity", /\b(?:interactive (?:activity|model)|movable pieces|sorting task|builder)\b/iu],
+    ["equation", /\b(?:equations?|formulas?|formulae|formeln?|gleichung(?:en)?)\b/iu],
+    ["activity", /\b(?:interactive (?:activity|model|exercise|workspace|question)|movable pieces|sorting task|builder|steppers?|sliders?)\b/iu],
   ];
   const selected = surfaces.filter(([, phrase]) => phrase.test(text));
   const kind = selected.length === 1 ? selected[0]![0] : undefined;
   return kind === "activity" && !activities ? undefined : kind;
 }
 
-export function boardDraft(activities: boolean, visualOnly = false, surface?: Surface) {
+export function boardDraft(activities: boolean, visualOnly = false, surface?: Surface, workspaces = false) {
   switch (surface) {
     case "graph": return graph;
     case "table": return table;
     case "diagram": return diagram;
     case "connections": return connections;
-    case "activity": if (activities) return interactive; break;
+    case "activity": if (activities) return workspaces ? z.union([interactive, workspace]) : interactive; break;
     case "canvas": return blank;
     case "equation": case "passage": case "steps": return lines.extend({ kind: z.enum([surface]) });
   }
   return z.union([visualOnly ? blank : plain, lines, diagram, connections, graph, table,
-    ...(activities ? [interactive] : [])]);
+    ...(activities ? [interactive] : []), ...(activities && workspaces ? [workspace] : [])]);
 }
-export function boardOutput(activities: boolean, visualOnly = false, surface?: Surface) {
-  return boardDraft(activities, visualOnly, surface).transform((content): GeneratedBoard => ({
-    items: [], columns: [], rows: [], points: [], edges: [], axes: null, plot: null, showSlopes: false,
-    ...content,
-  }));
+export function boardOutput(activities: boolean, visualOnly = false, surface?: Surface, workspaces = false) {
+  return boardDraft(activities, visualOnly, surface, workspaces).transform((content): GeneratedBoard => {
+    const empty = { items: [], columns: [], rows: [], points: [], edges: [], axes: null, plot: null, showSlopes: false };
+    if (content.kind !== "workspace") return { ...empty, ...content };
+    const { instructions, title, workspace } = content;
+    return { ...empty, kind: "activity", title, instructions, ui: {
+      pieces: [], groups: [], fields: [], layout: "list", links: "none", workspace: { ...workspace, prompt: instructions },
+    } };
+  });
 }
-export const generatedBoardSchema = boardOutput(true);
+export const generatedBoardSchema = boardOutput(true, false, undefined, true);
 export const tutorPointerSchema = z.strictObject({
   kind: z.enum(["item", "point", "row"]), index: z.number().int().min(0).max(9),
 });
@@ -211,9 +228,8 @@ export function graphAtFirstQuestion(board: TutorBoard, work: TutorBoardWork) {
 // The ordinary teacher needs the semantics of each available surface.
 // Detailed layout instructions stay with validated builders and specialist
 // requests. No additional model call is needed to choose a representation.
-export function boardInstructions(activities: boolean, options: { visual?: boolean; surface?: Surface | undefined; edits?: TutorBoardEdit["kind"][] } = {}) {
-  const edits = options.edits ?? [];
-  const surface = options.surface;
+export function boardInstructions(activities: boolean, options: { visual?: boolean; surface?: Surface | undefined; edits: TutorBoardEdit["kind"][]; workspaces?: boolean }) {
+  const { surface, edits } = options;
   const can = (kind: Surface) => !surface || surface === kind;
   return [
     !surface && !options.visual && "Use prompt for a verbal case (text is the task, ≤360 characters). Use a visual when it helps the learner decide.",
@@ -226,6 +242,11 @@ export function boardInstructions(activities: boolean, options: { visual?: boole
     can("graph") && (surface === "graph" ? plotInstructions : "If plotting, give motion per point. Polynomial coefficients ascend from the constant. Other curves use [a,b,c,d] for a·f(bx+c)+d. A point and slope alone do not determine a curve."),
     activities && can("activity") && (surface === "activity" ? activityInstructions :
       "Activity supports grouping, ordering, links within groups and fields. Specify the requested state. Use links only when meaningful. Allow room without disclosing answers."),
+    activities && can("activity") && options.workspaces &&
+      "Use workspace across any subject to combine an optional scenario and graph, small table or token model with 1–3 labelled decisions. Prefer workspace for interactive charts, tables, comparisons or text evidence. Make the task fit a phone. Keep instructions short. Use Unicode, no markup or links. Hide answers.",
+    activities && can("activity") && options.workspaces &&
+      "Pair choices to compare cases. A passage field highlights one of its verbatim unique excerpts. Add text to ask why. Use order with shuffled items, number with units, count with tokens for a live group model ([] for just a count), scale for a stepped value. Use one select field to choose a visible table row or plotted observation, or one point to place on a graph. Steps divide the range exactly.",
+    activities && can("activity") && options.workspaces && functionInstructions,
     surface !== "canvas" && surface !== "activity" && "Use zero-based indices. Revealing highlights and values supply help.",
     edits.includes("addStep") && "addStep needs [label, detail].",
     edits.includes("addRow") && "addRow needs a value per column.",
@@ -295,7 +316,8 @@ export function checkRequestedInteraction(board: GeneratedBoard | TutorBoard, te
     invalid("Activity controls use taps. Use add, move, link or select, without prescribing unsupported gestures.");
   }
   const canMove = board.kind === "graph" && board.points.some(p => p.movable) ||
-    board.kind === "activity" && !!board.ui?.pieces.length;
+    board.kind === "activity" && (!!board.ui?.pieces.length ||
+      !!board.ui?.workspace?.fields.some(f => f.kind === "order" || f.kind === "point"));
   if (board.kind === "graph") {
     for (const match of text.matchAll(/\b(?:drag|move)\s+(?:the\s+)?(?:point\s+)?([\p{L}\d_]{1,8})(?=\s+(?:to|up|down|left|right|along|until|by|so)\b)/giu)) {
       if (board.points.some(p => !p.movable && p.label.trim() === match[1])) {

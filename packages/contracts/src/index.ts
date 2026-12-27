@@ -17,9 +17,27 @@ export interface Subject {
 }
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface Mutation { operationID: string; expectedVersion: number }
-export interface SourcePassage { id: string; page: number | null; section: string | null; text: string }
+export interface PhotoPage {
+  name: string; byteCount: number; digest: string; mediaType: "image/jpeg" | "image/png" | "image/heic";
+}
+export const sourceRoles = ["heading", "body", "equation", "step", "figure", "table", "row", "instruction",
+  "question", "given", "blank", "response", "solution", "annotation", "deleted"] as const;
+export interface SourceReading {
+  method: "text" | "layout" | "vision";
+  role: typeof sourceRoles[number];
+  parentID: string | null;
+  /** [left, top, right, bottom] in thousandths of the displayed page. Visual estimates are approximate. */
+  region?: number[];
+  marks?: string;
+  uncertainty?: string;
+  cells?: string[];
+  links?: { label: string; targetID: string }[];
+  turn?: number;
+}
+export interface SourcePassage { id: string; page: number | null; section: string | null; text: string; reading?: SourceReading }
 export interface Source {
-  id: string; subjectID: string; title: string; kind: "pdf" | "text" | "markdown";
+  id: string; subjectID: string; title: string; kind: "pdf" | "text" | "markdown" | "images";
+  photos?: PhotoPage[];
   digest: string; byteCount: number; status: "uploaded" | "ready" | "failed";
   error: string | null; archived: boolean; createdAt: string;
   reviewNotes?: string[];
@@ -84,8 +102,29 @@ export interface GraphExercise {
   /** Private check on a reviewed opening override. Never sent to a graph renderer. */
   lineCheck?: { slope: number; intercept: number; followUp?: string | undefined } | undefined;
 }
+export type StudyAxis = { label: string; min: number; max: number };
+export type StudyFigure =
+  | { kind: "graph"; x: StudyAxis; y: StudyAxis; style: "function"; curves: GraphPlot["curves"];
+      interaction: "trace" | "tangent" | "area" | "construct" | "coefficient" | "plot"; coefficient: number | null;
+      points: { x: number; y: number; label: string }[] }
+  | { kind: "graph"; x: StudyAxis; y: StudyAxis; style: "points" | "line" | "bars"; points: { x: number; y: number; label: string }[] }
+  | { kind: "table"; columns: string[]; rows: string[][] }
+  | { kind: "model"; groups: { label: string; tokens: string[]; count: number }[] };
+export type StudyField = { label: string } & (
+  | { kind: "choice"; options: string[] }
+  | { kind: "select" }
+  | { kind: "number"; unit: string }
+  | { kind: "count"; max: number; tokens: string[] }
+  | { kind: "scale"; unit: string; min: number; max: number; step: number }
+  | { kind: "text" }
+  | { kind: "order"; items: string[] }
+  | { kind: "passage"; passage: string; excerpts: { label: string; quote: string }[] }
+  | { kind: "point"; xStep: number; yStep: number }
+);
+export type StudyWorkspace = { scenario: string | null; prompt: string; figure: StudyFigure | null; fields: StudyField[] };
 /** Authored controls only. Content has no code, URLs, answers or scoring rules. */
 export type TutorActivityUI = {
+  workspace?: StudyWorkspace;
   pieces: { label: string; count: number }[];
   groups: { label: string; capacity: number }[];
   layout: "cluster" | "sequence" | "list";
@@ -114,6 +153,34 @@ export interface LearningObjective {
 export interface SubjectObjectives {
   subjectID: string; revisionID: string; objectives: LearningObjective[];
   pendingConceptIDs: string[]; issueConceptIDs: string[];
+}
+/** A resource is replaceable without revising the capability or awarding progress. */
+export interface StudyTask {
+  id: string; version: string; role: "opening" | "application" | "evaluation";
+  prompt: string; criterionIDs: string[]; representations: string[];
+  change?: string;
+}
+/** Optional study help for one observable criterion. Case solutions stay private. */
+export interface CriterionGuide {
+  criterionID: string;
+  explanation: string; contrast: string; connection: string; insufficient: string;
+}
+export interface StudyResource {
+  id: string; version: string; origin: "generated" | "authored";
+  conceptID: string; objectiveID: string; objectiveVersion: string;
+  explanation: string; workedSteps: string[]; alternatives: string; insufficient: string;
+  connection: string; contrast: string; tasks: StudyTask[];
+  guides?: CriterionGuide[];
+  table?: { title: string; headings: string[]; rows: string[][] };
+  prerequisiteObjectiveIDs?: string[];
+  backgroundClaimIDs?: string[];
+  relatedConceptIDs?: string[];
+  /** Only a separately authored decision can specify course obligations. */
+  requirement?: { scope: "required" | "optional"; method: string | null; rationale: string; authorID: string };
+}
+export interface SubjectStudy {
+  revisionID: string;
+  resources: (StudyResource & Pick<LearningObjective, "title" | "criteria" | "demonstrationForms">)[];
 }
 export interface RecallSession { id: string; subjectID: string; version: number; finished: boolean; state: JSONObject; updatedAt: string }
 export interface RecallSessionSummary { completed: number; independent: number; supported: number; needsPractice: number; skipped: number; additionalRecalled: number }
@@ -150,7 +217,7 @@ export interface DailyStudy {
 export interface LibraryBootstrap {
   study: DailyStudy;
   subjects: Subject[]; drafts: ImportDraftSummary[]; preferences: AccountPreferences;
-  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean; recallChatGPTSwitchV1?: boolean };
+  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean; recallChatGPTSwitchV1?: boolean; photoImportV1?: boolean; studyResourcesV1?: boolean; practiceV1?: boolean; functionGraphsV1?: boolean };
 }
 /** Navigation includes a draft body only for the import currently under review. */
 export interface SubjectImport extends Omit<ImportDraft, "draft"> { draft: JSONObject | null }

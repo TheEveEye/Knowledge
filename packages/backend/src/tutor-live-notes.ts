@@ -1,0 +1,225 @@
+import type { TutorLesson } from "./tutor-lesson.js";
+import type { Attempt } from "./tutor-progress.js";
+import type { objectiveState } from "./tutor-proficiency.js";
+import type { LivePlan } from "./tutor-live-brief.js";
+import type { BriefTrace } from "./tutor-diagnostic-trace.js";
+import type { GuidedRecap } from "./tutor-topic-summary.js";
+import { activityRequirements } from "./tutor-activity.js";
+import { preparedQuestion } from "./tutor-application.js";
+import { chooseResource } from "./tutor-resource-selection.js";
+import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep } from "./tutor-guided-handoff.js";
+import { teachingNeed } from "./tutor-live-focus.js";
+import { sessionOutcome } from "./tutor-session-arc.js";
+import { tutor022 } from "./tutor-version.js";
+
+type State = ReturnType<typeof objectiveState>;
+type Offer = { topic: string; question: string } | null;
+
+// An observation describes only the cited opportunity. Keep a later partial
+// alongside an earlier success. No assessor-generated dialogue enters Live.
+function observations(lesson: TutorLesson, checks: Attempt[], sessionID: string) {
+  const { current, objective } = lesson;
+  const here = checks.filter(a => a.sessionID === sessionID && a.episodeID === current.episodeID &&
+    a.objectiveID === objective.id && a.objectiveVersion === objective.version && !a.appliedToSessionID &&
+    a.result !== "unclear").sort((a, b) => b.version - a.version);
+  const items = objective.criteria.flatMap((c, i) => {
+    const attempts = here.filter(a => a.criterionID === c.id);
+    const latest = attempts[0];
+    const success = attempts.find(a => a.result === "met" || a.result === "understood");
+    if (!latest && !current.assistedCriterionIDs.includes(c.id)) return [];
+    return [{
+      skill: i + 1,
+      ...(current.assistedCriterionIDs.includes(c.id) && { helpGiven: true }),
+      ...(success && { shown: success.assisted ? "with help" : "unaided", at: success.version,
+        ...(success.originalApplication && { ownApplication: true }) }),
+      ...(latest && latest !== success && { laterObservation: latest.part ?? latest.result, atTurn: latest.version }),
+    }];
+  });
+  return items;
+}
+
+function reservation(lesson: TutorLesson, offer: Offer) {
+  if (!offer || lesson.detour || lesson.suggestion || lesson.suspended || lesson.current.wrapped ||
+      teachingNeed(lesson) || activeBoundary(lesson)) return null;
+  if (!lesson.guide) return "Optional invitation requiring acceptance " + JSON.stringify(offer.question);
+  const step = reservedStep(lesson);
+  if (!step || step.guidedPrompt !== offer.question) return null;
+  const display = displayBeforeAsking(lesson, step);
+  const phrase = display ? presentationBridge(lesson) : step.guidedPrompt;
+  if (!phrase) return null;
+  return "Optional route " + JSON.stringify({ topic: step.topic, [display ? "display announcement" : "question"]: phrase });
+}
+
+// Scope belongs to the chosen topic. Keep the exercise outcome untouched for
+// selection, review and the user-facing recap. Never disclose a reserved task
+// or assume that a second activity has to be completed.
+export function pinLivePurpose(lesson: TutorLesson) {
+  const { guide, settings, guidedNext } = lesson;
+  if (process.env.KNOWLEDGE_TUTOR_LIVE_PURPOSE !== "topic-v1" ||
+      settings.voiceVersion !== tutor022 || settings.mode !== "topic" || !settings.guidedTopic ||
+      settings.sourceIDs.length || settings.scope === "required" || settings.continueFrom || settings.question ||
+      !guide?.topicID || !guide.startTopic || guide.steps !== 1 || guide.livePurpose) return;
+  const topic = guide.title.trim().replace(/\s+/gu, " ");
+  const start = guide.startTopic;
+  if (!topic || topic.length > 100 || start.length >= 100 || topic === start) return;
+  const next = guide.outline?.[0];
+  const hasRoute = guidedNext && next?.id === guidedNext.objectiveID && next.version === guidedNext.objectiveVersion;
+  const text = hasRoute
+    ? `For the learner to use “${start}” independently in a new case and explain a connection to another idea in “${topic}”.`
+    : `For the learner to apply “${start}” independently in a different situation within “${topic}”.`;
+  if (Buffer.byteLength(JSON.stringify(text)) <= 320) guide.livePurpose = { version: "topic-v1", text };
+}
+
+function livePurpose(lesson: TutorLesson) {
+  if (lesson.settings.scope === "required" || lesson.detour || lesson.suspended || lesson.suggestion ||
+      lesson.current.wrapped || activeBoundary(lesson)) return;
+  return lesson.guide?.livePurpose?.text;
+}
+
+export function openingNotes(lesson: TutorLesson) {
+  if (lesson.settings.sourceIDs.length || "pendingGoal" in lesson) return "";
+  const outcome = JSON.stringify(sessionOutcome(lesson));
+  const purpose = livePurpose(lesson);
+  return purpose ? "Lesson purpose " + JSON.stringify(purpose) + "\nStarting exercise " + outcome : "Purpose " + outcome;
+}
+
+// One bounded reference for entry, handoff and reconnect. A quoted line is
+// either intact or omitted. Subsequent reviews replace only the record.
+export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Attempt[], state: State | null,
+  offer: Offer, earlier?: GuidedRecap, trace?: BriefTrace, closing = false): LivePlan {
+  const { objective, current, guide, settings, material, resources } = lesson;
+  if (settings.sourceIDs.length) return { focus: "", transition: null };
+  if ("pendingGoal" in lesson) return { focus: "Awaiting their own problem.", transition: null };
+  const lines: string[] = [];
+  let remaining = 2600;
+  if (trace) trace.limit = remaining;
+  function add(field: string, data: unknown, traceField = field) {
+    const line = field + " " + JSON.stringify(data);
+    const bytes = Buffer.byteLength(line) + 1;
+    if (bytes > remaining) {
+      trace?.skipped.push({ field: traceField, line, bytes, remaining });
+      return false;
+    }
+    remaining -= bytes;
+    lines.push(line);
+    return true;
+  }
+  const purpose = sessionOutcome(lesson);
+  const hasTaskNotes = add("Task notes", { purpose, scope: settings.scope, practice: settings.practice });
+  if (lesson.detour) {
+    add("Agreed detour", lesson.detour);
+    return { focus: lines.join("\n"), transition: null };
+  }
+  if (current.board.ui) add("Workspace", activityRequirements(current.board.ui, !!current.groupCheck));
+  if (lesson.suggestion) add("Awaiting agreement", lesson.suggestion.question ?? lesson.suggestion.skill);
+  if (current.wrapped) add("Exercise", "closed");
+  if (objective.title !== purpose) add("Current aim", objective.title);
+  // The phone refreshes the record independently of the task notes. Keep
+  // the excerpt order stable as findings arrive so a newly selected skill
+  // cannot rely on a quotation that never fitted at entry.
+  const skills = objective.criteria.map((c, i) => ({
+    c, index: i + 1, active: !current.targetCriterionIDs?.length || current.targetCriterionIDs.includes(c.id),
+    prior: state?.criteria.find(s => s.criterionID === c.id)?.current,
+  })).sort((a, b) => Number(b.active) - Number(a.active) ||
+    (resources ? 0 : Number(b.c.id === state?.nextCriterionID) - Number(a.c.id === state?.nextCriterionID)));
+  const sources = new Map<string, number>();
+  const grounded = new Set<number>();
+  for (const { c, index, active, prior } of skills) {
+    if (resources) {
+      // Include the complete set atomically. One sentence can qualify
+      // another, and a reference may reuse only the identical set.
+      const quotes = [...new Set(c.evidence.map(e => e.quote))];
+      const key = JSON.stringify(quotes), shared = sources.get(key);
+      if (quotes.length && add("Skill " + index, { [active ? "aim" : "related"]: c.meaning,
+        ...(shared ? { sourceAsSkill: shared } : { sources: quotes }) })) {
+        if (!shared) sources.set(key, index);
+        grounded.add(index);
+      }
+      continue;
+    }
+    for (const { quote } of c.evidence) {
+      const shared = sources.get(quote);
+      if (!add("Skill " + index, { [active ? "aim" : "related"]: c.meaning,
+        ...(shared ? { sourceAsSkill: shared } : { source: quote }),
+        ...(prior && prior.sessionID !== sessionID && { previousVisit: prior.result, assisted: prior.assisted }) })) continue;
+      if (!shared) sources.set(quote, index);
+      grounded.add(index);
+      break;
+    }
+  }
+  if (!grounded.size) add("Source", "No supporting passage available here");
+  const items = observations(lesson, checks, sessionID);
+  let record = JSON.stringify(items);
+  if (resources) {
+    const { target, option, reason } = chooseResource(lesson, resources, sessionID, checks, grounded,
+      state?.nextCriterionID ?? null, closing);
+    const skill = skills.find(s => s.c.id === target)?.index;
+    let bytes = 0;
+    if (skill && option) {
+      const field = option.role === "application" || option.role === "evaluation" ? "optionalCase" :
+        option.role === "misconception" ? "possibleContrast" : option.role;
+      const updated = JSON.stringify({ observations: items, availableResource: { skill, [field]: option.text } });
+      const cost = Buffer.byteLength(updated) - Buffer.byteLength(record);
+      if (cost <= remaining) {
+        remaining -= cost;
+        bytes = cost;
+        record = updated;
+      } else trace?.skipped.push({ field: option.role, line: option.text, bytes: cost, remaining });
+    }
+    if (trace) {
+      trace.target = target ?? null;
+      trace.hasExcerpt = grounded.size > 0;
+      trace.matched = !!option;
+      trace.resource = { mode: resources.mode, edition: resources.edition ?? null, reason,
+        role: option?.role ?? null, origin: option?.origin ?? null, taskVersion: option?.version ?? null,
+        text: option?.text ?? "", bytes };
+    }
+    for (const { index, prior } of skills) {
+      if (prior && prior.sessionID !== sessionID && grounded.has(index))
+        add("Previous visit for skill " + index, { result: prior.result, assisted: prior.assisted });
+    }
+  }
+  const target = skills.find(s => s.active && grounded.has(s.index));
+  const matched = target && material?.criterionIndices.includes(target.index - 1) ? material : undefined;
+  if (trace && !resources) {
+    trace.hasExcerpt = grounded.size > 0;
+    trace.target = target?.c.id ?? null;
+    trace.matched = !!matched;
+    trace.practice = "optional";
+  }
+  if (earlier) add("Earlier observations", earlier);
+  const link = guide?.earlierIdeas?.at(-1);
+  if (link) add("Earlier idea", { topic: link.topic, aim: link.focus });
+  if (!resources && target && !current.wrapped && !lesson.suggestion && !lesson.suspended) {
+    if (current.board.kind === "prompt" && !current.board.progression && !current.work.strokes.length) {
+      const recent = [...(guide?.earlierPrompts ?? []), ...(lesson.earlierTasks ?? []), current.prompt.text,
+        ...lesson.history.filter(m => m.role === "tutor").map(m => m.text)];
+      const example = preparedQuestion(objective, target.c, matched, recent,
+        settings.practice === "stretch" && settings.scope !== "required", guide?.currentTopic);
+      if (example) {
+        const included = add("Optional case for skill " + target.index, example, "application");
+        if (trace) trace.practice = included ? "prepared case" : "case omitted for space";
+      } else if (trace) trace.practice = "no fresh case";
+    }
+    if (matched?.explanation) add("Explanation", matched.explanation, "explanation");
+    if (matched?.connection) add("Possible connection", matched.connection, "connection");
+    if (matched?.misconception) add("Possible contrast", matched.misconception, "misconception");
+  }
+  if (!resources) for (const { c, index } of skills) {
+    if (!grounded.has(index)) continue;
+    for (const { quote } of c.evidence) {
+      if (!sources.has(quote) && add("Source for skill " + index, quote)) sources.set(quote, index);
+    }
+  }
+  // Spend only the remaining bytes. The wider purpose must never displace
+  // a quotation, board instruction or available practice case.
+  const wider = !closing && hasTaskNotes && livePurpose(lesson);
+  if (wider) {
+    const line = "Task notes " + JSON.stringify({ lessonPurpose: wider, startingExercise: purpose,
+      scope: settings.scope, practice: settings.practice });
+    const bytes = Buffer.byteLength(line) - Buffer.byteLength(lines[0]!);
+    if (bytes <= remaining) lines[0] = line;
+    else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
+  }
+  return { focus: lines.join("\n"), transition: reservation(lesson, offer), record };
+}

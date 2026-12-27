@@ -171,6 +171,20 @@ function draw(axes: Axes, plot: GraphPlot) {
     const boundary = family === "polynomial" ? undefined : -c[2]! / c[1]!;
     const xs = new Set(Array.from({ length: 257 }, (_, i) => i === 256 ? xMax : xMin + i * (xMax - xMin) / 256));
     if (boundary !== undefined && boundary > xMin && boundary < xMax) xs.add(boundary);
+    if (boundary !== undefined && (family === "reciprocal" || family === "log")) {
+      // Include the visible endpoints even if an entire branch leaves the
+      // viewport between the last regular sample and the asymptote.
+      for (const y of [yMin, yMax]) {
+        const v = (y - c[3]!) / c[0]!;
+        const x = ((family === "reciprocal" ? 1 / v : Math.exp(v)) - c[2]!) / c[1]!;
+        if (x >= xMin && x <= xMax) xs.add(x);
+      }
+      for (let i = 1; i <= 16; i++) {
+        const dx = (xMax - xMin) / 256 / 2 ** i;
+        if (boundary - dx >= xMin && boundary - dx <= xMax) xs.add(boundary - dx);
+        if (boundary + dx >= xMin && boundary + dx <= xMax) xs.add(boundary + dx);
+      }
+    }
     // Sample both sides densely near a vertical tangent. Keep the point
     // itself in the path, without manufacturing a finite tangent slope.
     if (family === "cbrt" && boundary !== undefined && boundary >= xMin && boundary <= xMax) {

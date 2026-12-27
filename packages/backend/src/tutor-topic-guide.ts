@@ -22,6 +22,8 @@ export type GuidedTopic = {
   // replanning so exploring one idea doesn't become a tour of the folder.
   outline?: { id: string; version: string }[];
   outcome?: string;
+  // Frozen on a new guided start. Older lessons keep their exercise-only brief.
+  livePurpose?: { version: "topic-v1"; text: string };
   startTopic?: string;
   currentTopic?: string;
   earlierIdeas?: EarlierIdea[];

@@ -1,5 +1,5 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import type { JSONObject, LibraryEntity } from "@knowledge/contracts";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import type { JSONObject, LearningObjective, LibraryEntity } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { hash, invalidate, jsonArray, jsonObject, ownedSubject, requireValue, stringValue } from "./core.js";
@@ -8,6 +8,7 @@ import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { designObjectives, objectiveInputs, objectivePolicy, objectiveText, recordObjectives, sourceKey, visibleObjectives, type ObjectiveGroup, type ObjectiveHistory, type ObjectiveInput } from "./objectives-design.js";
 import { entities, jobs, objectiveGroups, passages, recallMaterials, sources } from "./schema.js";
 import { asJSON } from "./structured.js";
+import { publishResources, type ResourceDraft } from "./study-resources.js";
 import { readTutorMaterial } from "./tutor-material.js";
 
 type Scope = Record<string, string>;
@@ -55,7 +56,8 @@ function readingContext(original: string, section: string | null, previous: stri
 export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string[],
   scope: { revisionID: string } | { sourceIDs: string[] }) {
   const rows = await tx.select({ entry: entities.record }).from(entities).where(and(active(job), inArray(entities.kind, ["fact", "connection"]),
-    inArray(sql<string>`coalesce(${entities.record}->'fields'->>'conceptID', ${entities.record}->'fields'->>'fromConceptID')`, ids)));
+    or(inArray(sql<string>`coalesce(${entities.record}->'fields'->>'conceptID', ${entities.record}->'fields'->>'fromConceptID')`, ids),
+      sql`${entities.record}->'fields'->'curriculumConceptIDs' ?| ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`)));
   const claims = new Map(rows.map(({ entry }) => [entry.id, entry]));
   const supporting = new Set(rows.flatMap(({ entry }) => jsonArray(entry.fields.supportingFactIDs).map(stringValue).filter(id => id && !claims.has(id))));
   if (supporting.size) {
@@ -239,19 +241,22 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
     const results = await Promise.allSettled(wave.map((batch, index) => withImportBatch(offset + start + index, async () => {
       const entries = batch.filter(w => live.has(w.group.conceptID));
       const inputs = entries.flatMap(w => w.input ? [w.input] : []);
-      const parts = inputs.length ? await designObjectives(ai, job.userId, selection, inputs, signal, state.hints, currentGroups) : [];
+      const parts = inputs.length ? await designObjectives(ai, job.userId, selection, inputs, signal, state.hints, currentGroups,
+        job.input.design === "criteria") : [];
       return { entries, parts };
     })));
     signal.throwIfAborted();
-    const changed = new Set<ObjectiveGroup>();
+    const changed = new Set<ObjectiveGroup>(), resources = new Map<LearningObjective, ResourceDraft>();
     for (const result of results) if (result.status === "fulfilled") {
       let next = 0;
       for (const { group, input } of result.value.entries) {
         if (input) {
-          const { part, teaching } = requireValue(result.value.parts[next++]);
+          const { part, teaching, resources: drafts } = requireValue(result.value.parts[next++]);
           recordObjectives(group, part);
           const prepared = state.prepared.get(group.conceptID)!;
           for (const goal of part.objectives) {
+            const resource = drafts.get(goal);
+            if (resource) resources.set(goal, resource);
             const choices = teaching.get(goal);
             if (choices) prepared.teaching[hash(goal)] ??= choices;
           }
@@ -280,6 +285,11 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
           if (done) { completed++; if (issue) issues++; }
         }
       }
+      for (const goal of resources.keys()) if (obsolete.has(goal.conceptID)) resources.delete(goal);
+      const completedParts = job.input.design === "criteria" ? [...changed]
+        .filter(group => !obsolete.has(group.conceptID) && remaining.get(group.conceptID) === 0)
+        .map(group => group.accepted) : [];
+      await publishResources(tx, job, resources, completedParts);
       const version = current.version + 1;
       await tx.update(jobs).set({ progress: { ...current.progress, ...progress(), ...importMetrics() },
         checkpoint: { batches: offset + start }, version, updatedAt: new Date() }).where(eq(jobs.id, job.id));

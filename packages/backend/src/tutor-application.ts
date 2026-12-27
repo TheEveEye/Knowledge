@@ -6,9 +6,10 @@ import { differentApplication } from "./tutor-conversation.js";
 import { asksForSuppliedAnswer, repeatsReasoning } from "./tutor-dialogue.js";
 import { isSpokenTask } from "./tutor-live-question.js";
 import type { TutorMaterial } from "./tutor-material.js";
+import type { BriefTrace } from "./tutor-diagnostic-trace.js";
 
 type Cases = { application: string; review: string };
-type Ladder = { apply: string; evaluate: string };
+type Ladder = { apply: string; evaluate: string; checkedApplication?: string; checkedEvaluation?: string };
 
 // The same check applies to an opening and to a follow-up embedded in
 // feedback. A new task has to be more than a change of wording or numbers.
@@ -94,7 +95,7 @@ const moves: Record<LearningObjective["dimension"], Ladder> = {
 };
 
 export function practiceLadder(goal: LearningObjective, criterion: ObjectiveCriterion, current: string,
-  recent: string[], material?: TutorMaterial): Ladder {
+  recent: string[], material?: TutorMaterial, trace?: BriefTrace): Ladder {
   if (requiresTreatmentEvaluation(goal)) return {
     apply: "Ask which part of the claim the quoted evidence supports. Keep this about the course, never personal care.",
     evaluate: "Ask what comparison would help evaluate the claim. Do not prescribe an action or invent a finding.",
@@ -105,5 +106,10 @@ export function practiceLadder(goal: LearningObjective, criterion: ObjectiveCrit
   const previous = [current, ...recent];
   const apply = freshQuestion(previous, cases.application) ? cases.application : fallback.apply;
   const evaluate = freshQuestion([...previous, apply], cases.review) ? cases.review : fallback.evaluate;
-  return { apply, evaluate };
+  if (trace) {
+    if (cases.application) trace.application = apply === cases.application ? "prepared" : "repeated";
+    if (cases.review) trace.evaluation = evaluate === cases.review ? "prepared" : "repeated";
+  }
+  return { apply, evaluate, ...(apply === cases.application && { checkedApplication: apply }),
+    ...(evaluate === cases.review && { checkedEvaluation: evaluate }) };
 }

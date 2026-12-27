@@ -23,7 +23,11 @@ export const walkthrough = z.strictObject({
 });
 type Line = z.output<typeof line>;
 type Plan = z.output<typeof walkthrough>;
-export type VisibleSheet = { board: TutorBoard; work: TutorBoardWork; restoredAt?: number; suppliedCriterionIDs?: string[] };
+export type VisibleSheet = {
+  board: TutorBoard; work: TutorBoardWork; restoredAt?: number; suppliedCriterionIDs?: string[];
+  // A read-only reference, even when opened later from a recorded moment.
+  topicOverview?: true;
+};
 // The remaining lines live only inside the existing authenticated,
 // opaque reference. They are never presented, summarized or assessed.
 export type StepSheet = VisibleSheet & { remaining?: Line[] };

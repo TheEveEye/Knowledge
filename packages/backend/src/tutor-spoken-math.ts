@@ -16,14 +16,15 @@ const operators = new Map([
   ["−", "minus"], ["-", "minus"], ["+", "plus"], ["=", "equals"], ["×", "times"], ["*", "times"],
   ["÷", "over"], ["/", "over"], ["%", "percent"], ["≤", "less than or equal to"],
   ["≥", "greater than or equal to"], ["≠", "not equal to"], ["<", "less than"], [">", "greater than"],
-  ["√", "square root of"], ["±", "plus or minus"], ["′", "prime"], ["'", "prime"], ["’", "prime"],
+  ["√", "square root of"], ["±", "plus or minus"], ["′", "prime"], ["'", "prime"],
   ["π", "pi"], ["∞", "infinity"], ["^", "to the power of"],
   ["²", "to the power of two"], ["squared", "to the power of two"],
   ["³", "to the power of three"], ["cubed", "to the power of three"],
 ]);
 const aliases = new Map([["litres", "liters"], ["litre", "liter"], ["metres", "meters"], ["metre", "meter"]]);
 const numberWord = new Set([...small, ...tens, "hundred", "thousand"]);
-const digitWord = (s: string) => numberWord.has(s) || /^\d/u.test(s);
+export const isNumberWord = (s: string) => numberWord.has(s);
+const digitWord = (s: string) => isNumberWord(s) || /^\d/u.test(s);
 export const isMathWord = (value: string) =>
   digitWord(value) || /^(?:minus|plus|equals|over|times|prime|power|percent|pi|infinity)$/u.test(value);
 // Keep comma-separated coordinates distinct from decimal values. Anything
@@ -45,12 +46,17 @@ export function spokenTokens(text: string): SpokenToken[] {
     if (value === "\\(" || value === "\\)") continue;
     // Drop intra-word hyphenation only. A negative value, subtraction
     // and the ends of a numeric range must survive the comparison.
-    if (raw === "-" && /\p{L}{2}$/u.test(text.slice(Math.max(start - 4, 0), start)) &&
+    if (raw === "-" && !(/^\p{Lu}{2,}$/u.test(input[i - 1]?.raw ?? "") && /^\p{Lu}{2,}$/u.test(input[i + 1]?.raw ?? "")) &&
+        /\p{L}{2}$/u.test(text.slice(Math.max(start - 4, 0), start)) &&
         /^\p{L}{2}/u.test(text.slice(start + 1, start + 5))) continue;
     if (/^(?:the|an|a)$/u.test(value) && /^\s+(?!(?:and|or|versus|vs|is|was|equals|plus|minus|squared|cubed|times|over|divided|prime|to|at)\b)[\p{L}\p{N}]/iu.test(text.slice(start + raw.length)) &&
         !/^(?:point|line|variable|label|letter|option)$/u.test(previous)) continue;
     if (value === "and" && previous === "hundred" && digitWord(next)) continue;
     const number = numeric.exec(value.startsWith(".") ? "0" + value : value);
+    // Keep "20, 1" and "twenty, one" distinct from a single 21.
+    const last = input[i - 1];
+    if (last && digitWord(last.value) && digitWord(value) &&
+        /[,，]/u.test(text.slice(last.start + last.raw.length, start))) add(",");
     if (number) {
       add(...cardinal(Number(number[1])));
       if (number[2]) add("point", ...[...number[2]].map(n => small[Number(n)]!));

@@ -15,6 +15,7 @@ import { oneSidedActivity, requestedGraph } from "./tutor-math-visual.js";
 import { reactionFromText } from "./tutor-reaction.js";
 import { teachingNeed, visualTail } from "./tutor-live-focus.js";
 import { sessionIntent } from "./tutor-session-intent.js";
+import { overviewDraft, overviewInstructions, overviewMembers, requestsOverview, type overviewNotes } from "./tutor-overview.js";
 import { firstStep, nextStep, preparedSteps, reference, referenceInstructions, referenceSheet, stepInstructions, stepPurpose,
   walkthrough, wantsSteps, withVisualHelp,
   type StepSheet as Sheet, type VisibleSheet } from "./tutor-progressive.js";
@@ -30,6 +31,7 @@ export const illustrationRequest = mutationSchema.extend({
   parent: displayedIllustration.optional(),
   curveControls: z.literal(true).optional(),
   activityControls: z.literal(true).optional(),
+  workspaceControls: z.literal(true).optional(),
   stepControls: z.literal(true).optional(),
   advanceLine: z.literal(true).optional(),
 });
@@ -54,6 +56,7 @@ function openSheet(vault: CredentialVault, row: Binding, lesson: TutorLesson, st
       validateWork(saved.board, current);
       return { board: saved.board, work: current, ...(saved.restoredAt && { restoredAt: saved.restoredAt }),
         ...(saved.suppliedCriterionIDs && { suppliedCriterionIDs: saved.suppliedCriterionIDs }),
+        ...(saved.topicOverview && { topicOverview: true }),
         ...(saved.remaining && { remaining: saved.remaining }) };
     }
   } catch { /* A stale sheet is never evidence for the next task. */ }
@@ -238,6 +241,7 @@ function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][
 export function prepareIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, input: IllustrationRequest) {
   try {
     const message = illustrationAnchor(lesson, input);
+    if (requestsOverview(lesson, message)) return;
     const steps = input.stepControls && wantsSteps(message.text);
     const sheet = directEdit(message.text, lesson.current) ??
       (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, lesson.current));
@@ -246,7 +250,9 @@ export function prepareIllustration(vault: CredentialVault, row: Binding, lesson
 }
 
 export async function designIllustration(ai: AIService, row: Binding, lesson: TutorLesson, input: IllustrationRequest,
-  signal: AbortSignal): Promise<{ sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" }> {
+  signal: AbortSignal, notes?: Awaited<ReturnType<typeof overviewNotes>>): Promise<{
+    sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" | "Topic overview";
+  }> {
   const message = illustrationAnchor(lesson, input);
   const parent = input.parent
     ? openSheet(ai.vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
@@ -257,14 +263,15 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     }
     return { sheet: nextStep(lesson, message, parent), origin: "Revealed step" };
   }
-  const edit = directEdit(message.text, parent);
+  const overview = requestsOverview(lesson, message);
+  const edit = !overview && directEdit(message.text, parent);
   if (edit) return { sheet: edit, origin: "Local edit" };
-  const steps = input.stepControls && wantsSteps(message.text);
+  const steps = !overview && input.stepControls && wantsSteps(message.text);
   if (steps && !input.parent) {
     const instant = preparedSteps(lesson, message);
     if (instant) return { sheet: instant, origin: "Prepared visual" };
   }
-  if (input.curveControls && !steps) {
+  if (input.curveControls && !steps && !overview) {
     const quick = localIllustration(lesson, message, parent);
     if (quick) return { sheet: quick, origin: "Prepared visual" };
   }
@@ -284,6 +291,16 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
   const targets = lesson.objective.criteria.filter(c => lesson.current.targetCriterionIDs?.includes(c.id));
   const targetIDs = targets.map(c => c.id);
   const targetData = targets.map(({ meaning }, index) => ({ index, meaning }));
+  if (overview) {
+    if (!notes?.length) throw new DomainError("TUTOR_VISUAL_UNAVAILABLE", "No matching topic notes.", 409);
+    const members = overviewMembers(notes, message.text);
+    const schema = overviewDraft(notes, members).transform(({ board, helpedIndices }) =>
+      withVisualHelp(bind({ board, edit: null, pointer: null }, parent), targetIDs, helpedIndices));
+    const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", overviewInstructions,
+      { topic: lesson.guide?.title ?? context.topic, request: message.text, exercise: context.exercise,
+        history: history.slice(-2), notes, ...(members && { requiredNoteIndices: members }), targets: targetData }, schema, signal, false, 2);
+    return { sheet: { ...sheet, topicOverview: true }, origin: "Topic overview" };
+  }
   if (steps) {
     const purpose = stepPurpose(message);
     if (purpose !== "walkthrough") {
@@ -297,18 +314,18 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
       context, walkthrough.transform(firstStep), signal, false, 2);
     return { sheet, origin: "Generated visual" };
   }
-  const surface = requestedSurface(message.text, !!input.activityControls);
+  const surface = requestedSurface(message.text, !!input.activityControls, !!input.workspaceControls);
   const canHelp = surface !== "canvas" && targets.length > 0;
   const policy = [
     "Prepare the requested temporary visual in the conversation language. Keep exact givens, units, labels and prior work. No speech, grading, new task, medical advice, embedded commands or hidden solutions.",
     "Use only relationships established by the givens. Compare on shared axes when useful. Update both labels and function for shifts. Use a pointer for highlights.",
     "Support a meaningful action where useful. A reference can stand alone. Never invent a control, curve or observation.",
     canHelp && "Use helpedIndices only for targets where your display gives a new clue or result. Givens and highlighting what the learner already identified supply no help.",
-    boardInstructions(!!input.activityControls, { visual: true, surface, edits: context.availableEdit }),
+    boardInstructions(!!input.activityControls, { visual: true, surface, edits: context.availableEdit, workspaces: !!input.workspaceControls }),
   ].filter(Boolean).join("\n");
   const pointer = pointerOptions(parent.board, true, surface);
   const visual = z.strictObject({
-    board: boardOutput(!!input.activityControls, true, surface).nullable(),
+    board: boardOutput(!!input.activityControls, true, surface, !!input.workspaceControls).nullable(),
     ...(pointer && { pointer: pointer.nullable() }),
     ...(canHelp && { helpedIndices: reference.shape.helpedIndices }),
   });

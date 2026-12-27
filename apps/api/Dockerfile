@@ -11,7 +11,9 @@ COPY apps/worker ./apps/worker
 COPY packages ./packages
 RUN npm run build && npm prune --omit=dev
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-trixie-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libvips-tools libheif-plugin-libde265 poppler-utils fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
 ARG APP_REVISION=development
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 APP_REVISION=$APP_REVISION
 LABEL org.opencontainers.image.source="https://github.com/TheEveEye/Knowledge"

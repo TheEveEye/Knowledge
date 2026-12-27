@@ -3,7 +3,8 @@ import { DomainError, jsonArray, jsonObject, stringValue } from "./core.js";
 
 interface SourceBatch { index: number; required: SourcePassage[]; segments: SourcePassage[] }
 
-/** Preserve the production native 4,000-character / 24-passage budget, including preceding context. */
+/** Cut at a nearby section boundary so that a header travels with its children.
+ * Existing jobs always retain the original partition in their saved plan. */
 export function sourceBatches(passages: SourcePassage[], legacy = false): SourceBatch[] {
   const result: SourceBatch[] = []; let required: SourcePassage[] = [], size = 0, previous: SourcePassage | undefined;
   const emit = () => {
@@ -13,7 +14,8 @@ export function sourceBatches(passages: SourcePassage[], legacy = false): Source
   };
   for (const passage of passages) {
     const length = legacy ? passage.text.length : Array.from(passage.text).length;
-    if (required.length && (size + length > (legacy ? 12_000 : 4_000) || (!legacy && required.length >= 24))) emit();
+    const startsSection = passage.reading?.role === "heading" && (size >= 1_800 || required.length >= 16);
+    if (required.length && (size + length > (legacy ? 12_000 : 4_000) || (!legacy && (required.length >= 26 || startsSection)))) emit();
     required.push(passage); size += length;
   }
   emit(); return result;
@@ -105,7 +107,20 @@ export function batchContext(batch: SourceBatch, passages: SourcePassage[], char
       if (p && after < charactersPerSide && bytes + cost <= 128_000) { upper++; after += Array.from(p.text).length; bytes += cost; } else right = false;
     }
   }
-  return passages.slice(lower, upper);
+  const window = passages.slice(lower, upper);
+  const known = new Set(window.map(p => p.id));
+  const index = new Map(passages.map(p => [p.id, p]));
+  const outside: SourcePassage[] = [];
+  for (const p of batch.required) {
+    for (let ancestor = p.reading?.parentID; ancestor && !known.has(ancestor);) {
+      const row = index.get(ancestor);
+      if (!row || outside.length >= 16) break;
+      known.add(row.id);
+      outside.push(row);
+      ancestor = row.reading?.parentID;
+    }
+  }
+  return outside.length ? passages.filter(p => known.has(p.id)) : window;
 }
 
 function sourceSections(passages: SourcePassage[], batches: SourceBatch[]): JSONValue[] {

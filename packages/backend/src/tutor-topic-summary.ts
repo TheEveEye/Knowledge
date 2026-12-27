@@ -9,7 +9,7 @@ import type { TutorLesson } from "./tutor-lesson.js";
 import { attempts, type Attempt } from "./tutor-progress.js";
 import { currentFindings, findingKind, intactSummary } from "./tutor-proficiency.js";
 
-type Session = Pick<typeof tutorSessions.$inferSelect, "id" | "userId" | "subjectId">;
+type Session = Pick<typeof tutorSessions.$inferSelect, "id" | "userId" | "subjectId"> & { finished?: boolean };
 type Step = { id: string; next: string; title: string; pending: number; goal: LearningObjective | null;
   helped: string[] | null; topic: string | null; skipped: boolean };
 export type RelatedGoal = { sessionID: string; topic: string; objective: LearningObjective; helped: string[] };
@@ -20,7 +20,7 @@ type Earlier = {
 export type GuidedRecap = Partial<Record<"demonstrated" | "assisted" | "revisit", { topic: string; detail: string }>>;
 export type GoalRecap = { sessionID: string; topic: string; objective: string;
   kind: keyof GuidedRecap | "developing" | "pending" | "unassessed" | "skipped" | "unavailable";
-  detail?: string; total?: number; evidence?: ReturnType<typeof reviewEvidence> };
+  detail?: string; total?: number; singleTask?: boolean; evidence?: ReturnType<typeof reviewEvidence> };
 type Summary = { title: string; steps: number; earlier: Earlier[]; recap?: GuidedRecap; currentTopic?: string;
   approved?: RelatedGoal[]; goals?: GoalRecap[] };
 type Finding = { category: keyof GuidedRecap; reason: string; skill: string };
@@ -31,14 +31,29 @@ function reviewEvidence(items: Attempt[]) {
     criterionID: item.criterionID, kind: findingKind(item) ?? "unassessed", assisted: item.assisted }));
 }
 
-export function reviewedGoal(goal: LearningObjective, items: Attempt[]): Pick<GoalRecap, "kind" | "evidence" | "total"> {
-  const evidence = reviewEvidence(items).filter(e => goal.criteria.some(c => c.id === e.criterionID));
+export function reviewedGoal(goal: LearningObjective, items: Attempt[]): Pick<GoalRecap, "kind" | "evidence" | "total" | "singleTask"> {
+  const relevant = items.filter(e => goal.criteria.some(c => c.id === e.criterionID));
+  const evidence = reviewEvidence(relevant);
+  // Keep the earlier success in history. If later work exposes an open
+  // part on that same task, represent that narrower finding in the recap.
+  for (const item of evidence) {
+    if (item.kind !== "demonstrated" && item.kind !== "assisted") continue;
+    const latest = relevant.find(a => a.criterionID === item.criterionID && a.result !== "unclear");
+    if (latest?.part && latest.sessionID === item.sessionID && latest.version > item.version) {
+      item.kind = "developing";
+      item.version = latest.version;
+      item.assisted = latest.assisted;
+    }
+  }
   const kinds = new Set(evidence.map(e => e.kind));
   const complete = evidence.length === goal.criteria.length && !kinds.has("unassessed");
   const kind = kinds.has("revisit") ? "revisit" :
     kinds.has("developing") || !complete && (kinds.has("demonstrated") || kinds.has("assisted")) ? "developing" :
     kinds.has("assisted") ? "assisted" : kinds.has("demonstrated") ? "demonstrated" : "unassessed";
-  return { kind, evidence, total: goal.criteria.length };
+  const successes = relevant.filter(a => !a.assisted && (a.result === "met" || a.result === "understood"));
+  const singleTask = kind === "demonstrated" && successes.every(a => a.opportunityID !== "unknown") &&
+    new Set(successes.map(a => a.opportunityID)).size === 1;
+  return { kind, evidence, total: goal.criteria.length, ...(singleTask && { singleTask }) };
 }
 
 async function approvedSteps(tx: Transaction, row: Session, lesson: TutorLesson, steps: Step[]) {
@@ -116,9 +131,9 @@ async function linkedSteps(tx: Transaction, row: Session, lesson: TutorLesson, w
       ${withGoals ? sql`case when ${tutorSessions.state}#>>'{objective,id}' = ${tutorSessions.objectiveId}
         and ${tutorSessions.state}#>>'{objective,version}' = ${tutorSessions.objectiveVersion}
         then ${tutorSessions.state}->'objective' end` : sql`null`} as goal,
-      (select count(*)::int from ${tutorLiveReviews} pending
+      ${row.finished ? sql`(select count(*)::int from ${tutorLiveReviews} pending
        where pending.user_id = ${tutorSessions.userId} and pending.subject_id = ${tutorSessions.subjectId}
-         and pending.session_id = ${tutorSessions.id} and pending.status in ('queued','running')) as pending
+         and pending.session_id = ${tutorSessions.id} and pending.status in ('queued','running'))` : sql`0`} as pending
     from ${tutorSessions}
     cross join lateral (select successor.id as next, link.payload->>'move' is not distinct from 'skip' as skipped ${handoff}) edge
     where ${tutorSessions.userId} = ${row.userId} and ${tutorSessions.subjectId} = ${row.subjectId}
@@ -156,20 +171,22 @@ export async function guidedSessionSummary(tx: Transaction, row: Session, lesson
     pending: s.pending, demonstrated: 0, assisted: 0, revisit: 0, developing: 0 }));
   const summary: Summary = { title: guide.title, steps: guide.steps, earlier };
   if (!earlier.length) return summary;
-  const approved = includeRecap ? await approvedSteps(tx, row, lesson, steps.filter(s => !s.pending).slice(-24)) : [];
+  // Practice uses approved objectives even when a background review is
+  // pending. Only the finished recap waits for those findings.
+  const approved = includeRecap ? await approvedSteps(tx, row, lesson, steps.slice(-24)) : [];
   if (includeRecap) summary.approved = approved;
   const goals = new Map(approved.map(s => [s.sessionID, s.objective]));
-  // Use the same challenge, withdrawal, assistance and correction rules as
-  // the individual goal, map and practice views. Never rank the notes a
-  // second time in a separate SQL query.
+  // A handoff closes an individual step. Wait for the end of the whole
+  // lesson before including voice findings in its linked recap.
   const history = await attempts(tx, row.userId, { subjectID: row.subjectId, sourceIDs: lesson.settings.sourceIDs,
+    ...(row.finished && { voiceReviews: "recap" as const }),
     linked: { earlier: earlier.map(s => s.sessionID), current: row.id,
       ...(includeRecap && { goals: approved.map(s => s.objective) }) } });
   const grouped = Map.groupBy(history, a => a.appliedToSessionID ?? a.sessionID);
   const candidates: { goal: LearningObjective; findings: Finding[] }[] = [];
   for (const step of earlier) {
     const goal = goals.get(step.sessionID);
-    if (includeRecap && !goal) continue;
+    if (includeRecap && (!goal || step.pending)) continue;
     const items = grouped.get(step.sessionID) ?? [];
     const findings: Finding[] = [];
     const active = currentFindings(items);

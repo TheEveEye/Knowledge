@@ -366,6 +366,9 @@ const groupSize = 4, maxGroups = 4;
 type ReviewResult = { input: string; verdict: SourceReviewVerdict | DomainError; peers: SourceReviewIssue[] };
 
 export function passageIssue(coverage: JSONObject, citedByFact: boolean): SourceReviewIssue | undefined {
+  // An explicit semantic hold is not a missing quotation. A source fidelity
+  // pass cannot resolve it by reasserting what is already visible in print.
+  if (coverage.role === "review") return;
   if (coverage.disposition !== "uncertain" && !coverage.contextRequest && (coverage.contentKind !== "substantive" || citedByFact)) return;
   return { id: randomUUID(), entryID: null, passageID: stringValue(coverage.segmentID),
     reason: stringValue(coverage.reason) || "Check that every teachable claim is represented as an individual fact." };

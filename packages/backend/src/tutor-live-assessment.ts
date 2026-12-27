@@ -8,13 +8,14 @@ import { localizedRecognition, practiceText, reviewLanguage, reviewLanguageInstr
 import { describeWork, readsDisplayedValue, type BoardSnapshot, type TutorBoard, type TutorBoardWork } from "./tutor-board.js";
 import { checkTeachingQuestion, correctionToSpeech, oneQuestion, repeatsDisclosure, requestedSkill, tutorCue } from "./tutor-conversation.js";
 import { tutorSelection } from "./tutor-model.js";
+import { tutor022 } from "./tutor-version.js";
 import { proposesTask, sessionIntent } from "./tutor-session-intent.js";
 import type { EarlierIdea } from "./tutor-topic-guide.js";
 import type { RelatedGoal } from "./tutor-topic-summary.js";
 import { tentativeRule, worthDistinguishing } from "./tutor-connections.js";
 import { thinking, type Thinking } from "./tutor-reasoning.js";
 import type { TutorRecognition } from "./tutor-teaching.js";
-import { conversationRepair, missingForm } from "./tutor-live-focus.js";
+import { conversationRepair, helpRequest, missingForm } from "./tutor-live-focus.js";
 import { activityRequirements, matchGroups, presentsActivity, type GroupCheck } from "./tutor-activity.js";
 import type { graphInk } from "./tutor-graph-ink.js";
 
@@ -33,6 +34,8 @@ type Dependency = { version: number; criterionID: string };
 // question is what Live actually asked and history excludes its later reply.
 export type LiveAssessmentInput = {
   objective: LearningObjective;
+  // Keep admission and the asynchronous review on the same speech policy.
+  voiceVersion?: string | undefined;
   lessonLanguage?: string | undefined;
   question: string;
   answer: string;
@@ -98,6 +101,10 @@ const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/[’�
 
 function presentsWork(words: string) {
   return /^(?:(?:well|so|okay|ok|yeah|please|can you|could you|now|just) )*(?:done|like (?:this|that)|here it is|i did it|that'?s my answer|check (?:it|that|this|my (?:work|answer|graph|links))|is (?:that|this|it) (?:right|correct)|fertig|so hier|stimmt das|ist das richtig)$/u.test(words);
+}
+
+export function offersWork(text: string) {
+  return presentsWork(normalize(text));
 }
 
 // A signed, visible step has just one initially empty learner field. The
@@ -221,14 +228,18 @@ function nonAnswer(answer: string, question = "") {
   return /^(?:(?:can|could|would) you (?:please )?(?:show|explain|tell|teach|help|repeat|clarify|go back|give|walk|draw)|(?:please )?(?:show me|explain|teach me|help me|repeat|stop|mute|unmute|end voice|turn off|finish|wait|hold on|let me think|i already answered|i (?:also )?said that|i(?:'m| am) done|i (?:don't|do not) understand|that was my answer|kannst du|ich habe das schon))\b/u.test(words);
 }
 
+function statementForm(text: string) {
+  return !/[?？؟]/u.test(text) &&
+    (normalize(text).split(" ").length >= 4 || /[\p{L}\p{N}]\s*[=<>]\s*[-+]?[\p{L}\p{N}]/u.test(text));
+}
+
 // A short answer may establish understanding, but a label, a guessed number
 // or a tentative question by itself cannot establish a recurring belief.
 function assertedClaim(text: string) {
   const words = normalize(text);
-  return !nonAnswer(text) && !/[?？؟]/u.test(text) &&
+  return !nonAnswer(text) && statementForm(text) &&
     !/^(?:how|why|what if|what about|was wäre wenn)\b/u.test(words) &&
-    !/\b(?:maybe|probably|perhaps|not sure|i guess|i think|i wonder|vielleicht|ich glaube|nicht sicher)\b/u.test(words) &&
-    (words.split(" ").length >= 4 || /[\p{L}\p{N}]\s*[=<>]\s*[-+]?[\p{L}\p{N}]/u.test(text));
+    !/\b(?:maybe|probably|perhaps|not sure|i guess|i think|i wonder|vielleicht|ich glaube|nicht sicher)\b/u.test(words);
 }
 
 function suppliedVisualText(input: LiveAssessmentInput) {
@@ -410,18 +421,31 @@ export function shouldAssessLiveAnswer(input: LiveAssessmentInput): boolean {
   }
   const work = describeWork(input.board, input.work, input.lastShared);
   if (boardOnly) return boardEvidence(work).length > 0;
-  // One utterance can begin with “I already answered.” and include a new
-  // explanation. The complaint carries no evidence. The explanation can.
-  const spans = excerpts(answer);
-  if (spans.length > 64) return false;
-  // A list of candidate answers after a question is still a request. A
-  // fresh claim, counterexample or justification can stand on its own.
-  if (!input.correction && spans.length > 1 && requestOrComment(normalize(spans[0]!)) && !complaintOnly(spans[0]!) &&
-      !proposesTask(spans[0]!, input.question) && !spans.slice(1).some(part =>
-        /^(?:but |and |so )?(?:i think|i believe|my (?:answer|guess) is|i['’]d|i would|i suggest|maybe|perhaps|is it|could it be|what if|instead)\b|\b(?:because|therefore|means|implies|shows|unless|since|weil|deshalb)\b|[=<>]/iu.test(part))) return false;
   const illustration = input.illustration && describeWork(input.illustration.board, input.illustration.work);
-  if (entry) return spans.length === 1 && !cued(answer, input) && usableSpeech(answer, input, work, illustration);
-  return spans.some(span => usableSpeech(span, input, work, illustration));
+  if (entry) return excerpts(answer).length === 1 && !cued(answer, input) && usableSpeech(answer, input, work, illustration);
+  return speechWitnesses(answer, input, work, illustration).some(part => part.eligible);
+}
+
+// Keep the full sequence for interpretation. A learner may start by
+// asking a question or reading it back, then give a separate explanation.
+// The same spans must be eligible at admission and when checking citations.
+function speechWitnesses(answer: string, input: LiveAssessmentInput, work: ReturnType<typeof describeWork>,
+  illustration: ReturnType<typeof describeWork> | undefined) {
+  const spans = excerpts(answer);
+  if (spans.length > 64) return [];
+  const first = spans[0] ?? "";
+  const openRequest = !input.correction && spans.length > 1 && requestOrComment(normalize(first)) &&
+    !complaintOnly(first) && !proposesTask(first, input.question) && !spans.slice(1).some(part =>
+      /^(?:but |and |so )?(?:i think|i believe|my (?:answer|guess) is|i['’]d|i would|i suggest|maybe|perhaps|is it|could it be|what if|instead)\b|\b(?:because|therefore|means|implies|shows|unless|since|weil|deshalb)\b|[=<>]/iu.test(part));
+  const separateRequests = input.voiceVersion === tutor022 && !input.correction;
+  if (openRequest && !separateRequests) return [];
+  return spans.map((text, index) => {
+    // Strip fillers only to recognize a request. Keep the original words
+    // for quotation and keep a list of possible answers out of evidence.
+    const contextOnly = openRequest && (index === 0 || !statementForm(text)) ||
+      separateRequests && helpRequest(normalize(text).replace(filler, ""));
+    return { index, text, eligible: !contextOnly && usableSpeech(text, input, work, illustration) };
+  });
 }
 
 // Stable references avoid asking a model to retype a noisy transcript or a
@@ -507,14 +531,14 @@ const policy = [
   "Observe one saved opportunity. Never write speech, grades, a lesson plan or commands. The actual question and cited course evidence govern the finding.",
   "A later hint or acknowledgment does not replace the question. Separate feedback on the preceding exercise from the opening here. Only relevant help actually supplied can disclose a decision. A shared term, backchannel or cut-off phrase alone is no clue.",
   "Per criterion cite its index, one source from that criterion and 1–3 distinct eligible current witnesses by index. Only previousParts can add older evidence. Omit untested, unclear or unsupported findings.",
-  "Use shown for all essential parts, accepting concise answers, equivalents and justified alternatives. Keep uncertain words or numbers unresolved without losing other sound evidence. Read the whole answer including corrections and contradictions.",
+  "Use shown for all essential reasoning, however tentative or concise. Read corrections together. Judge the reasons, never fluency or confidence. Ruling out one possibility need not establish when it applies. Use probe for an essential distinction supplied only by the question or Tutor. One answer can establish both sides.",
   "A skip, request, objection, nod, echo or displayed readout proves nothing alone. Credit only reasoning or permitted construction the learner supplied. Never infer intent from ink. A request can accompany a sound answer.",
   "Check givens and qualifications. Distinguish a deliberate challenge from an unnoticed change of premise. A correct result with faulty reasoning can leave a condition open. Use probe if a mistaken equivalence, reversal or overgeneralization affects the criterion. Keep separate correct parts.",
   "A counterexample, proposed investigation or question can demonstrate the idea if it addresses the decision. A label, comparison or candidate alone cannot establish a mechanism or justification. Never require extra terminology, precision or an example beyond the source.",
   "For shown only, thinking describes the learner’s actual reasoning. Use null when ambiguous. Names alone cannot establish a connection.",
   "Set appliedToCase only for shown on a transferTarget used to solve that specific changed case. An incidental observation, volunteered example or different follow-up alone cannot establish transfer.",
   "Mark assisted for a supplied answer, inference or case mapping. A definition alone leaves a new application open. Use originalApplication only for a learner-created case or new interpretation they justified, explanation for a recalled explanation, other otherwise. Omit rehearsals, including paraphrases of hints.",
-  "For partial work use probe. Identify the supported part in covered and one essential missing part in open. In next ask one short question about it without giving it away. Use covered=null if nothing is clear.",
+  "For partial work use probe. Identify the supported part in covered and one essential missing part in open. In next ask one uncued question isolating it, changing the situation after help. Use covered=null if nothing is clear.",
   "Only a substantive conflict with a source warrants conflict=true. Omission, hedging, possible slips or mishearing do not. Use probe=null for other outcomes.",
   "Use persistent only when a prior explicit incorrect rule recurs after a neutral check of that same rule and previouslyProbed is true. Give a plausible alternative and one question that could disprove it. Otherwise difficulty=null.",
   "Keep summary and next under 120 characters each. Identify the particular decision and relevant help. Give one future check across shown findings, otherwise leave next empty. No personal details, quotations, source IDs, character judgments or medical advice.",
@@ -580,7 +604,7 @@ export async function assessLiveAnswer(ai: AIService, userID: string, selection:
   const illustration = input.illustration && describeWork(input.illustration.board, input.illustration.work);
   const speech = (text: string, index: number) => ({ index, text, eligible: usableSpeech(text, input, work, illustration) });
   const spoken = boardOnly ? [] : entry ? [{ ...speech(answer, 0), source: "learnerEntry" }]
-    : excerpts(spokenEvidence(answer, question)).map(speech);
+    : speechWitnesses(spokenEvidence(answer, question), input, work, illustration);
   const construction = !correction && !input.illustration && offeredConstruction(input) && !input.recovery
     ? boardEvidence(work).map((text, index) => ({ index: spoken.length + index, text, eligible: true, source: "board" })) : [];
   const witnesses = [...spoken, ...construction];

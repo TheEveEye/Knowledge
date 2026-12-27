@@ -11,6 +11,7 @@ import { rateComparison, varyGraph } from "./tutor-graph-variants.js";
 import { criterionCurve, curveOpening, rateQuestion } from "./tutor-math-visual.js";
 import { practicePriority } from "./tutor-progress.js";
 import type { TutorContext, TutorReply } from "./tutor-teaching.js";
+import type { OpeningTrace } from "./tutor-diagnostic-trace.js";
 
 // Shuffling labels can reverse an instruction that refers to their positions.
 // Only recover a relation supported by the selected criterion. The learner
@@ -196,7 +197,8 @@ function clarification(goal: LearningObjective, topic: string) {
   }
 }
 
-type Opportunity = { task: ObjectiveActivity; focus: ObjectiveCriterion; supplemental: boolean; board?: TutorBoard };
+type Opportunity = { task: ObjectiveActivity; focus: ObjectiveCriterion; supplemental: boolean; board?: TutorBoard;
+  origin?: string };
 function verbal(text: string, goal: LearningObjective, focus: ObjectiveCriterion): ObjectiveActivity {
   return { kind: "prompt", prompt: text, labels: [], points: [], criterionIndices: [goal.criteria.indexOf(focus)] };
 }
@@ -222,11 +224,13 @@ function opening(choice: Opportunity, goal: LearningObjective, assessable = true
 
 // Older exercises and local alternatives must pass the same interaction
 // checks as newly prepared boards. A rejected one leaves the goal usable.
-function firstValid(choices: Opportunity[], goal: LearningObjective, accept: (prompt: string) => boolean) {
+function firstValid(choices: Opportunity[], goal: LearningObjective, accept: (prompt: string) => boolean, trace?: OpeningTrace) {
   for (const choice of choices) {
     if (!accept(choice.task.prompt)) continue;
     try {
-      return opening(choice, goal);
+      const reply = opening(choice, goal);
+      if (trace && choice.origin) trace.origin = choice.origin;
+      return reply;
     } catch (error) {
       if (!(error instanceof DomainError) || error.code !== "INVALID_TUTOR_BOARD") throw error;
     }
@@ -262,7 +266,13 @@ function availableOpening(candidate: ObjectiveActivity | null | undefined, goal:
 // Build a question from the goal without calling a second model on launch.
 export function topicOpening(context: TutorContext, goal: LearningObjective, lastPrompt?: string,
   refreshed?: ObjectiveActivity | null, visibleTopic = "", workedOn: string[] = [], opened: string[] = [],
-  material?: TutorMaterial, curveControls = false): TutorReply {
+  material?: TutorMaterial, curveControls = false, observation?: OpeningTrace): TutorReply {
+  // Keep the selection path outside the reply, including for a reserved
+  // handoff. This records the successful branch, never a proposed answer.
+  function selected<T extends TutorReply | null | undefined>(reply: T, path: string): T {
+    if (reply && observation) observation.path = path;
+    return reply;
+  }
   const state = !context.restricted && context.proficiency?.objectiveID === goal.id &&
     context.proficiency.objectiveVersion === goal.version ? context.proficiency : null;
   const prior = context.previousEvidence.filter(e => e.objectiveID === goal.id);
@@ -305,7 +315,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
           const ready = firstValid([{ task: activity, focus: criterion, supplemental: false }], goal, () => true);
           if (ready) {
             if (adapted) ready.groupCheck = { criterionID: criterion.id, groups: adapted.expected, whole: adapted.whole };
-            if (freshQuestion(discussed, ready.text)) return ready;
+            if (freshQuestion(discussed, ready.text)) return selected(ready, adapted ? "adapted activity" : "prepared activity");
             familiar.push(ready);
           }
         }
@@ -321,7 +331,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
       }
       const reply = opening({ task: verbal(board.instructions, goal, criterion), focus: criterion, supplemental: false, board }, goal);
       const exercise = { ...reply, constructionCriterionIDs: [criterion.id] };
-      if (freshQuestion(discussed, exercise.text)) return exercise;
+      if (freshQuestion(discussed, exercise.text)) return selected(exercise, "constructed board");
       familiar.push(exercise);
     }
   }
@@ -329,7 +339,8 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     if (candidate.kind === "graph" && candidate.graph) {
       const { points, graph, prompt, cases = [], criterionIndices } = candidate;
       const original = { points, graph, prompt, criterionIndex: criterionIndices[0]! };
-      const chain = [original, ...cases].map(c => varyGraph(c, goal, previous, visibleTopic));
+      const originals = [original, ...cases];
+      const chain = originals.map(c => varyGraph(c, goal, previous, visibleTopic));
       const focusIndex = goal.criteria.indexOf(focus);
       if (!chain.some(c => c.criterionIndex === focusIndex)) {
         const comparison = rateComparison(original, goal, focusIndex, previous, visibleTopic);
@@ -337,7 +348,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
         // original construction as an independent attempt afterward.
         if (comparison) prepared.push({ task: { kind: "graph", labels: [], points: comparison.points,
           graph: comparison.graph, prompt: comparison.prompt, criterionIndices: [focusIndex] },
-          focus, supplemental: true });
+          focus, supplemental: true, origin: "graph comparison" });
       }
       // A later board can address a different, still-open criterion.
       // Start there instead of silently turning it into a verbal task.
@@ -346,7 +357,8 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
         if (!eligible.includes(target)) continue;
         prepared.push({ task: { kind: "graph", labels: [], points: exercise.points, graph: exercise.graph,
           prompt: exercise.prompt, criterionIndices: [exercise.criterionIndex], cases: chain.slice(index + 1, index + 3) },
-          focus: target, supplemental: false });
+          focus: target, supplemental: false, origin: exercise !== originals[index] ? "graph variation" :
+            index ? "prepared graph case" : "prepared graph" });
       }
       continue;
     }
@@ -354,7 +366,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     if (!eligible.includes(target)) continue;
     const task = oriented(candidate, target);
     if (!task || (task.kind === "prompt" && leadingQuestion(task.prompt))) continue;
-    prepared.push({ task, focus: target, supplemental: false });
+    prepared.push({ task, focus: target, supplemental: false, origin: task !== candidate ? "oriented variation" : "prepared task" });
   }
 
   // A verified application can open a return visit. A reviewed challenge
@@ -364,12 +376,12 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     const cases = applicationQuestions(goal, target, material, visibleTopic);
     const step = firstStep(target);
     if (cases?.application) {
-      const option = { task: verbal(cases.application, goal, target), focus: target, supplemental: true };
+      const option = { task: verbal(cases.application, goal, target), focus: target, supplemental: true, origin: "application" };
       if (step === "direct") prepared.push(option);
       else prepared.unshift(option);
     }
     if (cases?.review && step === "review") {
-      prepared.unshift({ task: verbal(cases.review, goal, target), focus: target, supplemental: true });
+      prepared.unshift({ task: verbal(cases.review, goal, target), focus: target, supplemental: true, origin: "evaluation" });
     }
   }
   const visuals = prepared.filter(c => c.task.kind !== "prompt");
@@ -387,7 +399,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
       function offer(board: TutorBoard, supplemental: boolean) {
         const task = verbal(board.instructions, goal, criterion);
         if (leadingQuestion(task.prompt) || !usableActivity(task, goal.criteria, visibleTopic, goal)) return;
-        visuals.push({ task, focus: criterion, supplemental, board });
+        visuals.push({ task, focus: criterion, supplemental, board, origin: "curve representation" });
       }
       for (const source of sources) {
         const board = curveOpening(source.task.prompt, source.focus, criterion, previous);
@@ -409,11 +421,11 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     return previous.findLastIndex(seen) + (discussed.some(seen) ? previous.length : 0);
   };
   const visual = firstValid(visuals.sort((a, b) => recency(a) - recency(b)), goal, prompt =>
-    freshQuestion(discussed, prompt));
-  if (visual) return visual;
+    freshQuestion(discussed, prompt), observation);
+  if (visual) return selected(visual, "visual");
   const fresh = (prompt: string) => freshQuestion(previous, prompt);
-  const ready = firstValid(prepared, goal, fresh);
-  if (ready) return ready;
+  const ready = firstValid(prepared, goal, fresh, observation);
+  if (ready) return selected(ready, "prepared");
 
   const topic = namedTopic(goal, visibleTopic);
   if (requiresTreatmentEvaluation(goal)) {
@@ -421,7 +433,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     const text = topic
       ? "What evidence would you need to evaluate the claim about “" + topic + "”?"
       : "What evidence would you look for before accepting this claim?";
-    return opening({ task: verbal(text, goal, focus), focus, supplemental: false }, goal, false);
+    return selected(opening({ task: verbal(text, goal, focus), focus, supplemental: false }, goal, false), "qualification fallback");
   }
 
   // If the first tied skill has already been practised, prefer a fresh,
@@ -447,10 +459,13 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
   if (previousMove) broad.sort((a, b) => Number(previousMove.test(a.task.prompt)) - Number(previousMove.test(b.task.prompt)));
   const options = [...specific, ...broad];
   const skipped = (prompt: string) => prompt !== lastPrompt && freshQuestion(discussed, prompt);
-  return firstValid(specific, goal, fresh) ?? firstValid(prepared, goal, skipped) ??
-    familiar[0] ?? firstValid(visuals, goal, () => true) ?? firstValid(broad, goal, fresh) ??
-    firstValid(options, goal, skipped) ??
-    firstValid(options, goal, prompt => prompt !== lastPrompt) ?? firstValid(options, goal, () => true) ??
-    firstValid(prepared, goal, () => true) ??
-    opening({ task: verbal(clarification(goal, topic), goal, focus), focus, supplemental: false }, goal, false);
+  return selected(firstValid(specific, goal, fresh), "specific fallback") ??
+    selected(firstValid(prepared, goal, skipped, observation), "skipped prepared case") ??
+    selected(familiar[0], "familiar board") ?? selected(firstValid(visuals, goal, () => true, observation), "repeated visual") ??
+    selected(firstValid(broad, goal, fresh), "broad fallback") ??
+    selected(firstValid(options, goal, skipped), "skipped fallback") ??
+    selected(firstValid(options, goal, prompt => prompt !== lastPrompt), "alternate fallback") ??
+    selected(firstValid(options, goal, () => true), "repeated fallback") ??
+    selected(firstValid(prepared, goal, () => true, observation), "repeated prepared case") ??
+    selected(opening({ task: verbal(clarification(goal, topic), goal, focus), focus, supplemental: false }, goal, false), "clarification fallback");
 }

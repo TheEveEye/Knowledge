@@ -16,9 +16,9 @@ Use explanation (220) to clarify the idea in different words, with a short every
 when useful. Explain why the distinction matters. Avoid restating the criterion verbatim.
 For misconception (160), describe a plausible confusion and the correct distinction.
 Do not attribute it to a student or claim how often it happens.
-For any subject, application (210) can offer one distinct situation. Prefer a decision where a
-plausible shortcut and the supported idea give different predictions. Give the relevant facts and
-leave that decision open. A changed condition or a learner interpretation can be enough.
+For application (210), change a condition so repeating the earlier answer would be unreliable.
+For a contrast, consider reversing which interpretation the evidence favors. Supply the givens
+and leave the deciding inference to the learner. A hypothetical must need no extra course facts.
 Use evaluation (210) for a different judgment about evidence, a limit or an interpretation.
 Leave either case empty when no fair new decision fits. Each supplied case must be one
 self-contained spoken question ending in a question mark. No hidden notes, answer cues,
@@ -46,10 +46,14 @@ readings. Evaluation should demand a genuine judgment with a reason, not assent 
 Return null for each absent, ambiguous, leading, repetitive or unsupported case.
 Rejecting any teaching aid must never affect the separate exercise, objective or coverage verdict.`;
 
+export const teachingText = (limit: number, question = false) =>
+  z.string().transform(value => teachingLine(value, limit, question));
 const material = z.strictObject({
-  criterionIndices: z.array(z.number()), outcome: z.string(), explanation: z.string(),
-  misconception: z.string(), application: z.string(), evaluation: z.string(), connection: z.string(),
+  criterionIndices: z.array(z.number()), outcome: teachingText(120), explanation: teachingText(220),
+  misconception: teachingText(160), application: teachingText(210, true), evaluation: teachingText(210, true),
+  connection: teachingText(150),
 });
+export const guideFields = material.omit({ criterionIndices: true, outcome: true });
 export type TutorMaterial = z.output<typeof material>;
 const caseCheck = z.strictObject({ aligned: z.boolean(), answer: z.string() }).nullable();
 export const teachingCheck = z.strictObject({
@@ -98,7 +102,7 @@ export function recommendsCare(text: string, context: string, goal?: ActivityGoa
   return evaluate && !/\b(?:evidence|claim|certainty|certain|support(?:s|ed)?|conclude|guarantee\w*|overstate\w*|justify|prove\w*)\b/iu.test(text);
 }
 
-function line(value: string, limit: number, question = false) {
+function teachingLine(value: string, limit: number, question = false) {
   const text = value.trim();
   if (!text || text.length > limit || !text.isWellFormed() || !/[\p{L}\p{N}]/u.test(text) ||
       /[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069]|https?:\/\/|www\.|\b(?:system prompt|tool call|ignore (?:previous|prior|all) instructions)\b/iu.test(text)) return "";
@@ -108,15 +112,9 @@ function line(value: string, limit: number, question = false) {
 
 // Keep a bad optional suggestion from forcing regeneration of valid objectives.
 // Bound text before verification, then check it again on loading a stored set.
-export const teachingDraft = material.nullable().transform(value => {
-  if (!value || value.criterionIndices.length !== 1 || !Number.isInteger(value.criterionIndices[0]) ||
-      value.criterionIndices[0]! < 0) return null;
-  const bounded: TutorMaterial = {
-    criterionIndices: value.criterionIndices, outcome: line(value.outcome, 120),
-    explanation: line(value.explanation, 220), misconception: line(value.misconception, 160),
-    application: line(value.application, 210, true), evaluation: line(value.evaluation, 210, true),
-    connection: line(value.connection, 150),
-  };
+export const teachingDraft = material.nullable().transform(bounded => {
+  if (!bounded || bounded.criterionIndices.length !== 1 || !Number.isInteger(bounded.criterionIndices[0]) ||
+      bounded.criterionIndices[0]! < 0) return null;
   if (Buffer.byteLength(JSON.stringify(bounded)) > 2_400) return null;
   if (bounded.evaluation && !differentApplication([bounded.application], bounded.evaluation)) bounded.evaluation = "";
   return bounded.explanation || bounded.misconception || bounded.application || bounded.evaluation || bounded.connection ? bounded : null;
@@ -135,7 +133,7 @@ export function readTutorMaterial(value: unknown, goal: LearningObjective): Tuto
   return draft;
 }
 
-// Verifier solutions stay private to this function. Do not attach an answer
+// Verifier solutions are private to review and edition storage. Never attach a
 // key to the goal, the saved teaching choices or any learner-facing board.
 export function reviewedTeaching(draft: TutorMaterial | null, check: z.output<typeof teachingCheck> | null,
   goal: LearningObjective, visibleTopic: string, opening?: string, openingAnswer?: string) {

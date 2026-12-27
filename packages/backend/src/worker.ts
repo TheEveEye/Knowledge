@@ -13,6 +13,7 @@ import { ObjectiveService } from "./objectives.js";
 import { sources } from "./schema.js";
 import { LibraryService } from "./library.js";
 import { runLiveReviews } from "./tutor-live-worker.js";
+import { runAudioReviews } from "./tutor-recording-worker.js";
 
 export async function runWorker(signal: AbortSignal) {
   configureImportConcurrency(Number(process.env.IMPORT_AI_CONCURRENCY ?? 4));
@@ -29,7 +30,7 @@ export async function runWorker(signal: AbortSignal) {
         const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, combined); combined.throwIfAborted();
         await queue.complete(job, tx => storePassages(tx, job.userId, job.subjectId, source.id, extracted));
       } else if (job.kind === "import") {
-        const prepared = await prepareImportSource(db, queue, files, job, combined);
+        const prepared = await prepareImportSource(db, queue, files, job, combined, ai);
         combined.throwIfAborted();
         await importer.process(prepared, combined);
       }
@@ -48,6 +49,7 @@ export async function runWorker(signal: AbortSignal) {
   }
   const shutdown = new AbortController();
   const reviews = runLiveReviews(db, ai, AbortSignal.any([signal, shutdown.signal]));
+  const audio = runAudioReviews(db, ai, AbortSignal.any([signal, shutdown.signal]));
   try {
     while (!signal.aborted) {
       if (Date.now() - lastHeartbeat > 10_000) { await queue.workerHeartbeat(id); lastHeartbeat = Date.now(); }
@@ -60,7 +62,7 @@ export async function runWorker(signal: AbortSignal) {
     }
   } finally {
     shutdown.abort();
-    const leases = [...running.keys()]; await Promise.allSettled([reviews, ...running.values()]); await queue.shutdown(leases); await pool.end();
+    const leases = [...running.keys()]; await Promise.allSettled([reviews, audio, ...running.values()]); await queue.shutdown(leases); await pool.end();
   }
 }
 function processError(message: string) { process.stderr.write(message + "\n"); }

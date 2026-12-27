@@ -108,7 +108,7 @@ function criterionState(criterionID: string, history: Attempt[], now: number) {
       parts.push({ ...a.part, assisted: a.assisted, summary: a.reason, version: a.version, sessionID: a.sessionID });
     }
   }
-  const met = meaningful.filter(a => a.origin === "submission" && a.result === "met");
+  const met = meaningful.filter(a => (a.origin === "submission" || a.origin === "practice") && a.result === "met");
   const unaided = met.filter(a => !a.assisted);
   const helped = met.filter(a => a.assisted);
   const conversational = meaningful.filter(a => a.origin === "conversation" && a.result === "understood");

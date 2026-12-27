@@ -71,6 +71,7 @@ services:
       PORT: "3000"
       APP_REVISION: ${APP_REVISION:-development}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      KNOWLEDGE_TUTOR_LIVE_PURPOSE: ${KNOWLEDGE_TUTOR_LIVE_PURPOSE:-topic-v1}
       AUTH_BASE_URL: ${AUTH_BASE_URL:-https://knowledge.kiwiapps.dev}
       AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-}
       AUTH_TRUST_CLOUDFLARE: ${AUTH_TRUST_CLOUDFLARE:-true}

@@ -11,9 +11,10 @@ import type { AccountPreferences, APIError, ImportDraft, Invalidation, JSONObjec
 import type { Authentication } from "../auth/auth.js";
 import { authHeaders, forwardHeaders } from "../auth/routes.js";
 import type { Config } from "../config.js";
-import { RecallVoiceService, voiceCommandSchema, voicePresentedSchema } from "@knowledge/backend";
-import { ObjectiveService } from "@knowledge/backend";
-import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tutorDiagnosticBatch, tutorDiagnosticChange,
+import { RecallVoiceService, tutorVoiceOptions, voiceCommandSchema, voicePresentedSchema } from "@knowledge/backend";
+import { ObjectiveService, subjectStudy } from "@knowledge/backend";
+import { PracticeService, afterRecall, practiceEdit, practiceScope, practiceStart, practiceTurn, studyActivity } from "@knowledge/backend";
+import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tutorDiagnosticBatch, tutorDiagnosticChange, recordingHandshake, recordingMarkers,
   tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema } from "@knowledge/backend";
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
@@ -28,7 +29,7 @@ const chatMessages = z.array(z.strictObject({ role: z.enum(["user", "assistant"]
   .transform(messages => messages.filter(m => m.content.trim().length > 0));
 const parseID = (r: FastifyRequest, key: string) => uuid.parse((r.params as Record<string, unknown>)[key]);
 const userID = (r: FastifyRequest) => requireValue((r as FastifyRequest & { knowledgeUserID: string | null }).knowledgeUserID);
-const sourceDTO = (s: Awaited<ReturnType<SourceService["get"]>>): Source => ({ id: s.id, subjectID: s.subjectId, title: s.title, kind: s.kind as Source["kind"], digest: s.digest, byteCount: s.byteCount, status: s.status as Source["status"], error: s.error, archived: s.archived, createdAt: s.createdAt.toISOString() });
+const sourceDTO = (s: Awaited<ReturnType<SourceService["get"]>>): Source => ({ id: s.id, subjectID: s.subjectId, title: s.title, kind: s.kind as Source["kind"], digest: s.digest, byteCount: s.byteCount, status: s.status as Source["status"], error: s.error, archived: s.archived, createdAt: s.createdAt.toISOString(), ...(s.photos ? { photos: s.photos } : {}) });
 // Keep pagination on collection endpoints, without making app startup pay a
 // phone-to-server round trip for every page.
 async function collectPages<T>(read: (cursor?: string) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
@@ -52,13 +53,14 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
   const recallVoice = new RecallVoiceService(recall, ai);
   const objectives = new ObjectiveService(db, ai, queue);
   const tutor = new TutorService(db, ai);
-  const pruneTutorDiagnostics = () => { void tutor.diagnostics.prune().catch(() => {
+  const practice = new PracticeService(db, ai, recall);
+  const pruneTutorDiagnostics = () => { void Promise.all([tutor.diagnostics.prune(), tutor.recordings.prune()]).catch(() => {
     parent.log.warn("Unable to prune expired Tutor diagnostics");
   }); };
   const pruneTimer = setInterval(pruneTutorDiagnostics, 3_600_000);
   pruneTimer.unref();
   parent.addHook("onReady", async () => { pruneTutorDiagnostics(); });
-  parent.addHook("preClose", async () => { clearInterval(pruneTimer); });
+  parent.addHook("preClose", async () => { clearInterval(pruneTimer); await Promise.all([tutor.diagnostics.close(), tutor.recordings.capture.close()]); });
   const voiceDiagnostics = new VoiceDiagnostics();
   parent.addHook("preClose", async () => { await voiceDiagnostics.close(); });
   parent.addHook("preClose", async () => { await recallVoice.close(); });
@@ -102,7 +104,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         recall.dailyStudy(owner),
       ]);
       return { subjects, drafts, study, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
-        configuration: { items: connections, recallChatGPTSwitchV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
+        configuration: { items: connections, recallChatGPTSwitchV1: true, photoImportV1: true, studyResourcesV1: true, practiceV1: true, functionGraphsV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
       const owner = userID(r), id = parseID(r, "subjectID");
@@ -141,6 +143,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.get("/subjects/:subjectID/entries", r => { const q = pageSchema.extend({ kind: z.enum(entityKinds).optional(), search: z.string().max(200).optional() }).parse(r.query); return library.entries(userID(r), parseID(r, "subjectID"), q.kind, q.cursor ? uuid.parse(q.cursor) : undefined, q.limit, q.search); });
     app.patch("/subjects/:subjectID/entries/:entityID", r => { const b = mutationSchema.extend({ fields: object }).parse(r.body); return library.edit(userID(r), parseID(r, "subjectID"), parseID(r, "entityID"), b.operationID, b.expectedVersion, b.fields as JSONObject); });
     app.post("/subjects/:subjectID/entries/:entityID/suggestions/:sourceID/undo", r => { const b = mutationSchema.extend({ wordingIndex: z.number().int().nonnegative().nullable().default(null) }).parse(r.body); return library.undoSuggestion(userID(r), parseID(r, "subjectID"), parseID(r, "entityID"), parseID(r, "sourceID"), b.operationID, b.expectedVersion, b.wordingIndex); });
+    app.get("/subjects/:subjectID/entries/:entityID/study", r => subjectStudy(db, userID(r), parseID(r, "subjectID"), parseID(r, "entityID")));
     app.get("/subjects/:subjectID/entries/:entityID", r => library.entry(userID(r), parseID(r, "subjectID"), parseID(r, "entityID")));
     app.put("/subjects/:subjectID/placements/:conceptID", r => { const b = mutationSchema.extend({ topicID: uuid.nullable(), locked: z.boolean() }).parse(r.body); return library.move(userID(r), parseID(r, "subjectID"), parseID(r, "conceptID"), b.operationID, b.expectedVersion, b.topicID, b.locked); });
     app.get("/subjects/:subjectID/history", r => { const q = pageSchema.parse(r.query); return library.history(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
@@ -149,7 +152,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.get("/subjects/:subjectID/sources", async r => { const q = pageSchema.parse(r.query), page = await sources.page(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); return { ...page, items: page.items.map(sourceDTO) }; });
     const uploadFields = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) });
     const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish() };
-    const uploadImport = uploadFields.extend(importSettings);
+    const uploadImport = uploadFields.extend({ ...importSettings, kind: z.enum(["pdf", "text", "markdown", "images"]),
+      photos: z.array(z.strictObject({ name: z.string().min(1).max(160), byteCount: z.number().int().positive() })).min(1).max(32).optional() });
     app.post("/subjects/:subjectID/sources", { bodyLimit: 25 * 1024 * 1024 }, async r => {
       const q = uploadFields.parse(r.query);
       if (!Buffer.isBuffer(r.body)) throw new DomainError("INVALID_SOURCE", "Upload source bytes as application/octet-stream.");
@@ -164,7 +168,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       catch { throw new DomainError("INVALID_REQUEST", "The import settings could not be read."); }
       const b = uploadImport.parse(metadata);
       return sources.upload(userID(r), parseID(r, "subjectID"), b.operationID, b.title, b.kind, r.body,
-        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null });
+        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos });
     });
     app.get("/sources/:sourceID", async r => {
       const source = await sources.get(userID(r), parseID(r, "sourceID"));
@@ -173,7 +177,16 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       return { ...sourceDTO(source), reviewNotes };
     });
     app.get("/sources/:sourceID/passages", r => { const q = pageSchema.parse(r.query); return sources.passages(userID(r), parseID(r, "sourceID"), q.cursor ? z.coerce.number().int().min(-1).parse(q.cursor) : -1, q.limit); });
-    app.get("/sources/:sourceID/download", async (r, reply) => { const source = await sources.get(userID(r), parseID(r, "sourceID")); reply.header("Content-Type", source.kind === "pdf" ? "application/pdf" : "text/plain; charset=utf-8").header("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(source.title)); return reply.send(files.stream(source.storageKey)); });
+    app.get("/sources/:sourceID/download", async (r, reply) => {
+      const source = await sources.get(userID(r), parseID(r, "sourceID"));
+      const { page } = z.object({ page: z.coerce.number().int().positive().optional() }).parse(r.query);
+      const photo = source.photos?.[(page ?? 1) - 1];
+      if ((source.kind === "images" || page !== undefined) && !photo) throw new DomainError("NOT_FOUND", "This source page is unavailable.", 404);
+      const start = source.photos?.slice(0, (page ?? 1) - 1).reduce((sum, p) => sum + p.byteCount, 0) ?? 0;
+      reply.header("Content-Type", photo?.mediaType ?? (source.kind === "pdf" ? "application/pdf" : "text/plain; charset=utf-8"))
+        .header("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(photo?.name ?? source.title));
+      return reply.send(files.stream(source.storageKey, photo ? { start, end: start + photo.byteCount - 1 } : undefined));
+    });
     app.get("/subjects/:subjectID/imports", r => { const q = pageSchema.parse(r.query); return importer.list(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.post("/subjects/:subjectID/imports", r => {
       const b = z.strictObject({ operationID: uuid, sourceID: uuid, ...importSettings }).parse(r.body);
@@ -253,21 +266,22 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     // Keep requests alive while the text model works. Never send an unchecked
     // draft, partial assessment or voice handshake over this progress stream.
-    async function tutorCommand(r: FastifyRequest, reply: FastifyReply,
-      work: (signal: AbortSignal) => ReturnType<TutorService["turn"]>, canIncludeView = true) {
+    async function studyCommand(r: FastifyRequest, reply: FastifyReply,
+      work: (signal: AbortSignal, progress?: (phase: string) => void) => Promise<Record<string, unknown>>,
+      presenter: TutorService | PracticeService | null = tutor) {
       const { view } = z.object({ view: z.literal("session").optional() }).parse(r.query);
       const owner = userID(r);
       reply.header("Cache-Control", "no-store");
       const controller = new AbortController();
       const signal = AbortSignal.any([shutdown.signal, controller.signal]);
-      async function complete() {
-        const receipt = await work(signal);
-        if (!canIncludeView || view !== "session" || signal.aborted || typeof receipt.sessionID !== "string") return receipt;
+      async function complete(progress?: (phase: string) => void) {
+        const receipt = await work(signal, progress);
+        if (!presenter || view !== "session" || signal.aborted || typeof receipt.sessionID !== "string") return receipt;
         // The operation retains only its receipt. A compact, confirmed view
         // saves another trip to the Pi at start and on each subsequent turn.
-        // A read failure must never turn a committed lesson into a failed POST.
+        // A read failure must never turn a committed command into a failed POST.
         try {
-          const session = await tutor.presentation(owner, receipt.sessionID);
+          const session = await presenter.presentation(owner, receipt.sessionID);
           if (session.version === receipt.version && Buffer.byteLength(JSON.stringify(session)) < 384_000) {
             return { ...receipt, session };
           }
@@ -279,21 +293,57 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       try {
         if (!r.headers.accept?.includes("text/event-stream")) return await complete();
         const emit = stream(reply);
-        try { emit("completed", await complete()); }
+        // Only stage names cross the stream before the verified session commits.
+        try { emit("completed", await complete(phase => emit("progress", { phase }))); }
         catch (error) {
           emit("failed", error instanceof DomainError ? { code: error.code, message: error.message }
+            : presenter === practice ? { code: "PRACTICE_INTERRUPTED", message: "Practice was interrupted. Retry to pick up your work." }
             : { code: "TUTOR_INTERRUPTED", message: "Tutor was interrupted. Retry to pick up your work." });
         } finally { if (!reply.raw.destroyed) reply.raw.end(); }
       } finally { reply.raw.off("close", disconnect); }
     }
-    app.post("/subjects/:subjectID/tutor/catalog", r => tutor.catalog(userID(r), parseID(r, "subjectID"), tutorCatalogSchema.parse(r.body)));
+    app.get("/study/activity", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { subjectID } = z.strictObject({ subjectID: uuid.optional() }).parse(r.query);
+      return studyActivity(db, userID(r), subjectID);
+    });
+    app.get("/recall/sessions/:sessionID/practice", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return afterRecall(db, userID(r), parseID(r, "sessionID"));
+    });
+    app.post("/subjects/:subjectID/practice/catalog", r =>
+      practice.catalog(userID(r), parseID(r, "subjectID"), practiceScope.parse(r.body)));
+    app.post("/subjects/:subjectID/practice/sessions", (r, reply) => {
+      const input = practiceStart.parse(r.body), subjectID = parseID(r, "subjectID");
+      return studyCommand(r, reply, (signal, progress) => practice.start(userID(r), subjectID, input, signal, progress), practice);
+    });
+    app.get("/practice/sessions/:sessionID", (r, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return practice.presentation(userID(r), parseID(r, "sessionID"));
+    });
+    app.post("/practice/sessions/:sessionID/edit", r =>
+      practice.edit(userID(r), parseID(r, "sessionID"), practiceEdit.parse(r.body)));
+    app.post("/practice/sessions/:sessionID/turn", (r, reply) => {
+      const input = practiceTurn.parse(r.body), session = parseID(r, "sessionID");
+      return studyCommand(r, reply, signal => practice.turn(userID(r), session, input, signal), practice);
+    });
+    app.post("/subjects/:subjectID/tutor/catalog", async r => {
+      const { voiceVersions } = z.object({ voiceVersions: z.string().max(512).optional() }).parse(r.query);
+      const catalog = await tutor.catalog(userID(r), parseID(r, "subjectID"), tutorCatalogSchema.parse(r.body));
+      if (!voiceVersions) return catalog;
+      const supported = new Set(voiceVersions.split(","));
+      for (const session of catalog.sessions) {
+        if (session.voiceVersion && !supported.has(session.voiceVersion)) session.voiceVersion = null;
+      }
+      return { ...catalog, voiceVersions: tutorStartSchema.shape.voiceVersion.unwrap().options };
+    });
     app.get("/subjects/:subjectID/tutor/activity", (r, reply) => {
       reply.header("Cache-Control", "no-store");
       return tutor.mapActivity(userID(r), parseID(r, "subjectID"));
     });
     app.post("/subjects/:subjectID/tutor/sessions", { bodyLimit: 1_500_000 }, (r, reply) => {
       const input = tutorStartSchema.parse(r.body), subjectID = parseID(r, "subjectID");
-      return tutorCommand(r, reply, signal => tutor.start(userID(r), subjectID, input, signal));
+      return studyCommand(r, reply, signal => tutor.start(userID(r), subjectID, input, signal));
     });
     app.get("/tutor/sessions/:sessionID", (r, reply) => {
       reply.header("Cache-Control", "no-store");
@@ -312,22 +362,41 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       tutor.diagnostics.append(userID(r), parseID(r, "sessionID"), tutorDiagnosticBatch.parse(r.body)));
     app.post("/tutor/sessions/:sessionID/diagnostics/settings", r =>
       tutor.diagnostics.change(userID(r), parseID(r, "sessionID"), tutorDiagnosticChange.parse(r.body)));
+    app.get("/tutor/sessions/:sessionID/audio-review", (r, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      return tutor.recordings.inspect(userID(r), parseID(r, "sessionID"));
+    });
+    app.post("/tutor/sessions/:sessionID/audio-review/markers", { bodyLimit: 65536 }, r =>
+      tutor.recordings.mark(userID(r), parseID(r, "sessionID"), recordingMarkers.parse(r.body)));
+    app.get("/tutor/sessions/:sessionID/audio-review/:recordingID/audio/:streamID", async (r, reply) => {
+      const { track, from, to } = z.strictObject({ track: z.enum(["learner", "tutor", "both"]),
+        from: z.coerce.number().int().nonnegative(), to: z.coerce.number().int().positive() }).parse(r.query);
+      const clip = await tutor.recordings.playback(userID(r), parseID(r, "sessionID"), parseID(r, "recordingID"),
+        parseID(r, "streamID"), track, from, to);
+      return reply.header("Cache-Control", "private, no-store").type("audio/wav").send(clip);
+    });
+    app.delete("/tutor/sessions/:sessionID/audio-review/:recordingID", r =>
+      tutor.recordings.remove(userID(r), parseID(r, "sessionID"), parseID(r, "recordingID")));
+    app.post("/tutor/sessions/:sessionID/audio-review/:recordingID/replay", r => {
+      const body = z.strictObject({ revision: z.number().int().positive() }).parse(r.body);
+      return tutor.recordings.replay(userID(r), parseID(r, "sessionID"), parseID(r, "recordingID"), body.revision);
+    });
     app.post("/tutor/sessions/:sessionID/turns", { bodyLimit: 1_500_000 }, (r, reply) => {
       const input = tutorTurnSchema.parse(r.body), id = parseID(r, "sessionID");
-      return tutorCommand(r, reply, signal => tutor.turn(userID(r), id, input, signal),
-        !input.preview && (input.action !== "save" || !!input.sharedGraph));
+      return studyCommand(r, reply, signal => tutor.turn(userID(r), id, input, signal),
+        !input.preview && (input.action !== "save" || !!input.sharedGraph) ? tutor : null);
     });
     app.post("/tutor/sessions/:sessionID/live-events", { bodyLimit: 1_500_000 }, (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), event = tutorLiveEventSchema.parse(r.body);
-      return tutorCommand(r, reply, () => tutor.recordSpeech(owner, id, event));
+      return studyCommand(r, reply, () => tutor.recordSpeech(owner, id, event));
     });
     app.post("/tutor/sessions/:sessionID/illustrations", { bodyLimit: 1_500_000 }, (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), input = tutorIllustrationSchema.parse(r.body);
-      return tutorCommand(r, reply, signal => tutor.illustrate(owner, id, input, signal), false);
+      return studyCommand(r, reply, signal => tutor.illustrate(owner, id, input, signal), null);
     });
     app.post("/tutor/sessions/:sessionID/live-events/revise", (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), input = tutorReviseLiveSchema.parse(r.body);
-      return tutorCommand(r, reply, () => tutor.correctSpeech(owner, id, input));
+      return studyCommand(r, reply, () => tutor.correctSpeech(owner, id, input));
     });
     app.get("/tutor/sessions/:sessionID/live-progress", (r, reply) => {
       reply.header("Cache-Control", "no-store");
@@ -336,19 +405,22 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.post("/tutor/sessions/:sessionID/live-reviews/retry", (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID");
       const input = mutationSchema.extend({ connectionID: uuid, token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(r.body);
-      return tutorCommand(r, reply, () => tutor.retrySpeech(owner, id, input));
+      return studyCommand(r, reply, () => tutor.retrySpeech(owner, id, input));
     });
     app.post("/tutor/sessions/:sessionID/next", (r, reply) => {
       const key = z.string().regex(/^[a-f0-9]{64}$/);
       const input = mutationSchema.extend({ boardID: uuid, objectiveID: key, objectiveVersion: key, transitionID: key.optional(),
-        diagnostics: z.boolean(), liveVersion: z.number().int().positive().optional(), guidedSkip: z.literal(true).optional() })
-        .refine(v => !(v.guidedSkip && v.liveVersion)).parse(r.body);
+        diagnostics: z.boolean(), liveVersion: z.number().int().positive().optional(), guidedSkip: z.literal(true).optional(),
+        resolveTransition: z.enum(["current", "next"]).optional() })
+        .refine(v => !(v.guidedSkip && v.liveVersion) &&
+          (!v.resolveTransition || !!v.transitionID && !v.guidedSkip && !v.liveVersion)).parse(r.body);
       const id = parseID(r, "sessionID");
-      return tutorCommand(r, reply, signal => tutor.advanceTopic(userID(r), id, input, signal));
+      return studyCommand(r, reply, signal => tutor.advanceTopic(userID(r), id, input, signal));
     });
     app.post("/tutor/sessions/:sessionID/voice", { bodyLimit: 110_000 }, async (r, reply) => {
       const b = z.strictObject({ sdp: z.string().min(1).max(65_536), expectedVersion: z.number().int().positive(),
-        dcid: z.number().int().min(0).max(65534).optional() }).parse(r.body);
+        dcid: z.number().int().min(0).max(65534).optional(), voiceOptions: tutorVoiceOptions.optional(),
+        recording: recordingHandshake.optional() }).parse(r.body);
       const { opening, dialogue, plan, workspace } = z.object({ opening: z.enum(["live", "resume"]).optional(),
         dialogue: z.literal("live").optional(), workspace: z.literal("live").optional(),
         plan: z.enum(["staged", "focused", "local"]).optional() }).parse(r.query);
@@ -358,7 +430,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       reply.raw.once("close", disconnect);
       try { return await tutor.voice(userID(r), parseID(r, "sessionID"), b.expectedVersion, b.sdp,
         AbortSignal.any([shutdown.signal, controller.signal]), opening === "live", dialogue === "live", b.dcid, plan, workspace === "live",
-        opening === "resume"); }
+        opening === "resume", b.voiceOptions, b.recording); }
       finally { reply.raw.off("close", disconnect); }
     });
     app.get("/subjects/:subjectID/objectives", r => objectives.list(userID(r), parseID(r, "subjectID")));

@@ -233,9 +233,10 @@ export function checkRepeatedQuestion(previous: string, next: string, message: s
 }
 
 export function checkNewTask(old: TutorBoard, board: Omit<TutorBoard, "id">) {
-  const sameContent = old.kind === board.kind &&
-    normalized(JSON.stringify([old.items, old.points, old.rows, old.columns])) ===
-    normalized(JSON.stringify([board.items, board.points, board.rows, board.columns]));
+  const content = ({ items, points, rows, columns, edges, plot, ui }: Omit<TutorBoard, "id">) =>
+    JSON.stringify([normalized(JSON.stringify([items, points, rows, columns])), edges, plot?.curves ?? [],
+      ui?.workspace ?? (ui ? [ui.pieces, ui.groups, ui.links, ui.fields] : null)]);
+  const sameContent = old.kind === board.kind && content(old) === content(board);
   const before = normalized(old.instructions), after = normalized(board.instructions);
   const beforeWords = new Set(before.split(" ")), afterWords = new Set(after.split(" "));
   const overlap = [...beforeWords].filter(word => afterWords.has(word)).length / Math.max(beforeWords.size, afterWords.size);

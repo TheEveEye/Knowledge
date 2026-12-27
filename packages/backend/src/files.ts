@@ -3,13 +3,15 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, stat, statfs, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
-import type { AISelection, JSONObject, SourcePassage } from "@knowledge/contracts";
+import type { AISelection, JSONObject, PhotoPage, Source, SourcePassage } from "@knowledge/contracts";
 import { maximumSourceBytes, maximumSourceCharacters } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
 import { completedOperation, DomainError, expected, invalidate, mutation, ownedSubject, requireValue } from "./core.js";
 import { enqueueImport, importSettings, initialExtraction } from "./import-intake.js";
 import { importMetrics, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
+import { photoManifest, type Recognition } from "./document-vision.js";
+import { reconstructDocument } from "./document-layout.js";
 import { fileCleanup, imports, jobs, passages, sources } from "./schema.js";
 
 export class FileStore {
@@ -31,7 +33,7 @@ export class FileStore {
   }
   async remove(key: string) { try { await unlink(this.path(key)); } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error; } }
   async bytes(key: string) { return readFile(this.path(key)); }
-  stream(key: string) { return createReadStream(this.path(key)); }
+  stream(key: string, range?: { start: number; end: number }) { return createReadStream(this.path(key), range); }
   async cleanup(db: Database) {
     // Backups take the exclusive form of this same advisory lock while copying bytes.
     await db.transaction(async tx => {
@@ -55,70 +57,59 @@ export class FileStore {
     }
   }
 }
-export async function extractPassages(bytes: Buffer, kind: string, signal?: AbortSignal): Promise<SourcePassage[]> {
+export async function extractPassages(bytes: Buffer, kind: string, signal?: AbortSignal, ctx?: Recognition, photos: PhotoPage[] | null = null): Promise<SourcePassage[]> {
   signal?.throwIfAborted();
-  let pages: string[];
-  if (kind === "pdf") {
-    const { getDocument, PasswordResponses } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false });
-    task.onPassword = (_update: (password: string) => void, reason: number) => { if (reason === PasswordResponses.NEED_PASSWORD || reason === PasswordResponses.INCORRECT_PASSWORD) void task.destroy(); };
-    try {
-      const pdf = await task.promise; pages = []; let length = 0;
-      for (let page = 1; page <= pdf.numPages; page++) {
-        signal?.throwIfAborted();
-        const content = await (await pdf.getPage(page)).getTextContent();
-        const text = content.items.map(item => "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "").join("").trim();
-        if (!text) throw new DomainError("NEEDS_OCR", `Page ${page} has no selectable text. Import a searchable PDF.`);
-        pages.push(text);
-        length += text.length;
-        if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
-      }
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (error instanceof DomainError) throw error;
-      throw new DomainError("UNREADABLE_PDF", "This PDF is unreadable or password protected. Export an unlocked searchable PDF.");
-    } finally { await task.destroy(); }
-  } else {
-    let encoding: "utf-8" | "utf-16le" | "utf-16be" = "utf-8";
-    if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = "utf-16le";
-    if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = "utf-16be";
-    try { pages = [new TextDecoder(encoding, { fatal: true }).decode(bytes).replace(/^\uFEFF/, "")]; }
-    catch { throw new DomainError("UNREADABLE_TEXT", "Use a UTF-8 or UTF-16 text file."); }
-    if (pages[0]!.includes("\0")) throw new DomainError("UNREADABLE_TEXT", "This file contains binary data.");
+  if (kind === "pdf" || kind === "images") {
+    if (kind === "images" && !photos?.length) throw new DomainError("INVALID_SOURCE", "The page list is missing.");
+    return reconstructDocument(bytes, photos, signal, ctx);
   }
-  if (!pages.join("").trim()) throw new DomainError("EMPTY_SOURCE", "This source has no readable text.");
-  if (pages.reduce((n, page) => n + [...page].length, 0) > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
+  let encoding: "utf-8" | "utf-16le" | "utf-16be" = "utf-8";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = "utf-16be";
+  let page: string;
+  try { page = new TextDecoder(encoding, { fatal: true }).decode(bytes).replace(/^\uFEFF/, ""); }
+  catch { throw new DomainError("UNREADABLE_TEXT", "Use a UTF-8 or UTF-16 text file."); }
+  if (page.includes("\0")) throw new DomainError("UNREADABLE_TEXT", "This file contains binary data.");
+  if (!page.trim()) throw new DomainError("EMPTY_SOURCE", "This source has no readable text.");
+  if ([...page].length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
   const result: SourcePassage[] = [];
   let section: string | null = null;
-  pages.forEach((page, index) => {
-    // Match the native pipeline: keep headings and individual bullets addressable.
-    for (const line of page.replace(/\r\n?/g, "\n").split("\n")) {
-      if (!line.trim()) continue;
-      const heading = line.trim();
-      if (heading.startsWith("#") || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading))) section = heading;
-      const characters = Array.from(line);
-      let start = 0;
-      while (start < characters.length) {
-        let end = Math.min(start + 1800, characters.length);
-        if (end < characters.length) {
-          let space = end - 1; while (space > start + 900 && !/\s/u.test(characters[space]!)) space--;
-          if (space > start + 900) end = space + 1;
-        }
-        const text = characters.slice(start, end).join(""); start = end;
-        result.push({ id: `p${index + 1}-s${result.length + 1}`, page: kind === "pdf" ? index + 1 : null, section, text });
+  const parents: { depth: number; id: string }[] = [];
+  for (const line of page.replace(/\r\n?/g, "\n").split("\n")) {
+    if (!line.trim()) continue;
+    const heading = line.trim();
+    const prefix = heading.match(/^(#{1,6})\s+/u)?.[1];
+    const isHeading = !!prefix || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading));
+    if (isHeading) section = heading;
+    const depth = isHeading ? (prefix?.length ?? 1) : 7 + line.length - line.trimStart().length;
+    while (parents.length && parents.at(-1)!.depth >= depth) parents.pop();
+    const parentID = parents.at(-1)?.id ?? null;
+    const characters = Array.from(line);
+    let start = 0;
+    while (start < characters.length) {
+      let end = Math.min(start + 1800, characters.length);
+      if (end < characters.length) {
+        let space = end - 1; while (space > start + 900 && !/\s/u.test(characters[space]!)) space--;
+        if (space > start + 900) end = space + 1;
       }
+      const text = characters.slice(start, end).join(""), id = "p1-s" + (result.length + 1);
+      result.push({ id, page: null, section, text, reading: { method: "text", role: isHeading ? "heading" : "body", parentID } });
+      if (!start && (isHeading || /^(?:[-*•]|\d+[.)])\s/u.test(heading))) parents.push({ depth, id });
+      start = end;
     }
-  });
+  }
   return result;
 }
 export class SourceService {
   constructor(readonly db: Database, readonly files: FileStore) {}
-  async upload(userId: string, subjectID: string, operationID: string, title: string, kind: "pdf" | "text" | "markdown", bytes: Buffer,
-               intent?: { selection: AISelection; objectiveSelection?: AISelection | null }) {
+  async upload(userId: string, subjectID: string, operationID: string, title: string, kind: Source["kind"], bytes: Buffer,
+               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
     await ownedSubject(this.db, userId, subjectID);
     const settings = intent && importSettings(intent.selection, intent.objectiveSelection);
+    if (kind !== "images" && intent?.photos) throw new DomainError("INVALID_SOURCE", "Only photo imports have an image list.");
+    const photos = kind === "images" ? photoManifest(bytes, intent?.photos ?? []) : null;
     const digest = createHash("sha256").update(bytes).digest("hex");
-    const input = settings ? { action: "uploadImport", subjectID, title, kind, digest, ...settings }
+    const input = settings ? { action: "uploadImport", subjectID, title, kind, digest, ...settings, ...(photos ? { photos } : {}) }
       : { action: "upload", subjectID, title, kind, digest };
     const receipt = await completedOperation(this.db, userId, operationID, input);
     if (receipt) return receipt;
@@ -126,7 +117,7 @@ export class SourceService {
     // Keep unsuccessful/duplicate upload bytes for the delayed orphan sweep; never remove a committed source on an uncertain transaction result.
     return mutation(this.db, userId, operationID, input, async (tx): Promise<JSONObject> => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
-      const source = requireValue((await tx.insert(sources).values({ userId, subjectId: subjectID, title, kind, storageKey: stored.key, digest, byteCount: stored.byteCount }).returning())[0]);
+      const source = requireValue((await tx.insert(sources).values({ userId, subjectId: subjectID, title, kind, photos, storageKey: stored.key, digest, byteCount: stored.byteCount }).returning())[0]);
       await invalidate(tx, userId, "sources", subjectID, 1);
       if (!settings) {
         await tx.insert(jobs).values({ userId, subjectId: subjectID, kind: "extract", input: { sourceID: source.id } });
@@ -162,12 +153,14 @@ export class SourceService {
       query.trim() ? (matches.length ? or(literal, ...matches) : literal) : undefined))
       .orderBy(...(matches.length ? [desc(score)] : []), asc(passages.sourceId), asc(passages.ordinal)).offset(offset).limit(limit + 1);
     return { items: rows.slice(0, limit).map(p => ({ sourceID: p.sourceId, id: p.id, page: p.page, section: p.section, text: p.text,
+      ...(p.reading ? { role: p.reading.role, method: p.reading.method, uncertainty: p.reading.uncertainty ?? null,
+        parentID: p.reading.parentID, links: p.reading.links ?? [] } : {}),
       citationURL: "knowledge-source://" + p.sourceId + "/" + encodeURIComponent(p.id) })), nextOffset: rows.length > limit ? offset + limit : null };
   }
   async passages(userId: string, id: string, cursor = -1, limit = 100) {
     await this.get(userId, id);
     const rows = await this.db.select().from(passages).where(and(eq(passages.userId, userId), eq(passages.sourceId, id), sql`${passages.ordinal} > ${cursor}`)).orderBy(asc(passages.ordinal)).limit(limit + 1);
-    return { items: rows.slice(0, limit).map(p => ({ id: p.id, page: p.page, section: p.section, text: p.text })), nextCursor: rows.length > limit ? String(rows[limit - 1]!.ordinal) : null };
+    return { items: rows.slice(0, limit).map(p => ({ id: p.id, page: p.page, section: p.section, text: p.text, ...(p.reading ? { reading: p.reading } : {}) })), nextCursor: rows.length > limit ? String(rows[limit - 1]!.ordinal) : null };
   }
 }
 export async function storePassages(tx: Transaction, userId: string, subjectId: string, sourceId: string, values: SourcePassage[]) {
@@ -177,20 +170,21 @@ export async function storePassages(tx: Transaction, userId: string, subjectId: 
 }
 
 /** Only jobs created with new bytes own preparation. Existing sources and rechecks keep their passage IDs. */
-export async function prepareImportSource(db: Database, queue: JobQueue, files: FileStore, job: ClaimedJob, signal: AbortSignal): Promise<ClaimedJob> {
+export async function prepareImportSource(db: Database, queue: JobQueue, files: FileStore, job: ClaimedJob, signal: AbortSignal, ai: Recognition["ai"]): Promise<ClaimedJob> {
   const sourceID = job.input.sourceID;
   if (job.progress.stage !== "preparingSource" || typeof sourceID !== "string" || job.checkpoint.batchPlan) return job;
   const { extracted, checkpoint, progress: initialProgress } = await withImportStage("preparingSource", async () => {
     signal.throwIfAborted();
-    const source = requireValue((await db.select({ storageKey: sources.storageKey, kind: sources.kind, status: sources.status, version: imports.version })
+    const source = requireValue((await db.select({ storageKey: sources.storageKey, kind: sources.kind, photos: sources.photos, status: sources.status, version: imports.version })
       .from(sources).innerJoin(imports, and(eq(imports.userId, sources.userId), eq(imports.subjectId, sources.subjectId), eq(imports.sourceId, sources.id)))
       .where(and(eq(sources.userId, job.userId), eq(sources.subjectId, job.subjectId), eq(sources.id, sourceID), eq(imports.id, requireValue(job.importId)))))[0]);
     expected(source.version, Number(job.input.inputVersion));
     if (source.status === "ready") throw new DomainError("INVALID_CHECKPOINT", "The saved import plan is unavailable. Your original passages are kept.", 409);
 
-    const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, signal);
+    const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, signal, { job, ai, signal, queue }, source.photos);
     signal.throwIfAborted();
-    return { extracted, ...initialExtraction(extracted, job.checkpoint) };
+    const { readings: _readings, ...remaining } = job.checkpoint;
+    return { extracted, ...initialExtraction(extracted, remaining) };
   });
   const progress = { ...initialProgress, ...importMetrics() };
   // Publish readiness and the exact batch plan together. A lost lease, pause or discard

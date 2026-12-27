@@ -2,11 +2,18 @@ import type { TutorLesson } from "./tutor-lesson.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { interruptedHint, spokenTaskVersion } from "./tutor-live-support.js";
 import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor-guided-handoff.js";
+import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
 import { writtenReaction } from "./tutor-reaction.js";
-import { speechAside as aside, isSpokenTask } from "./tutor-spoken-task.js";
+import { speechAside as aside, directQuestionAfterOverlap, invitesExplanation, isSpokenTask } from "./tutor-spoken-task.js";
+import { uses022Teaching } from "./tutor-version.js";
+import { invitesQuestions } from "./tutor-closing.js";
 export { isSpokenTask } from "./tutor-spoken-task.js";
 
 type Message = TutorLesson["history"][number];
+
+function asksLearner(lesson: TutorLesson, text: string) {
+  return isSpokenTask(text) || uses022Teaching(lesson.settings.voiceVersion) && invitesExplanation(text);
+}
 
 // A prepared board can stay up through several different spoken cases.
 // Only a follow-up about a decision already made can connect their parts.
@@ -49,12 +56,37 @@ function interruptedQuestion(history: readonly Message[], index: number, task: n
   return { question, versions: [lead.version, ...replies.map(m => m.version)] };
 }
 
+function questionAfterOverlap(lesson: TutorLesson, history: readonly Message[], message: Message) {
+  const { text, live } = message;
+  const tail = live?.uncertain && live.cleanTail;
+  if (!tail || !text.endsWith(tail) || !isSpokenTask(tail)) return null;
+  const prefix = text.slice(0, -tail.length);
+  if (/[?？؟]/u.test(prefix)) return null;
+  if (/[?？؟]$/u.test(tail)) return { tail };
+
+  // Without a question mark require both the phone's sentence boundary
+  // and a matching learner interval. Never use a later overlap, a bare
+  // fragment, or the absence of timing information to clear uncertainty.
+  const boundary = live.cleanTailAfterMs;
+  if (!uses022Teaching(lesson.settings.voiceVersion) || boundary === undefined ||
+      boundary <= live.startMs || live.endMs - boundary < 1000 || !/[.!。！\n]\s*$/u.test(prefix) ||
+      isSpokenTask(prefix) || !directQuestionAfterOverlap(tail)) return null;
+  const replies = history.filter(m => m.role === "student" && m.live?.streamID === live.streamID);
+  const overlap = replies.findLast(({ live: reply }) => reply && reply.promptVersion === live.promptVersion &&
+    !reply.withdrawn && !reply.blocked && !reply.visual && reply.endMs === boundary && reply.startMs < boundary);
+  if (!overlap || replies.some(({ live: reply }) => reply && reply.startMs < live.endMs && reply.endMs > boundary)) return null;
+  return { tail, overlap: overlap.version };
+}
+
 /** Work in conversational order. A transcript revision keeps its original
  * position even when its storage version is newer than later turns. */
 export function activeQuestion(lesson: TutorLesson, history: readonly Message[] = lesson.history, streamID?: string) {
   const task = spokenTaskVersion(lesson);
   const board = lesson.current.prompt.text;
   let question = board, version = task, uncertain = false, reserved = false;
+  // An overlap can obscure words without changing the owner of the
+  // answer. A different task, stream or display has no such guarantee.
+  let unattributed = false;
   let joined: ReturnType<typeof interruptedQuestion> = null;
   let stream = streamID;
   const contextVersions: number[] = [];
@@ -66,7 +98,7 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     }
     if (m.live.promptVersion !== task || m.version <= task) {
       // An interrupted handoff is saved for the transcript only.
-      if (m.role === "tutor") uncertain = true;
+      if (m.role === "tutor") unattributed = true;
       break;
     }
     stream ??= m.live.streamID;
@@ -75,22 +107,20 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     if (m.live.streamID !== stream) {
       // A reconnect may resume the confirmed board. Do not silently use a
       // follow-up from a different conversation as a new assessment.
-      if (!m.text.trim().endsWith(board.trim()) || m.live.uncertain) uncertain = true;
+      if (!m.text.trim().endsWith(board.trim()) || m.live.uncertain) unattributed = true;
       break;
     }
     if (m.live.visual || m.live.blocked || m.live.withdrawn) {
-      uncertain = true;
+      unattributed = true;
       break;
     }
     // A clipped dash left by a previous client contains no spoken help.
     // Never ignore questions, symbols used as answers, or actual words.
     if (/^[—–]+$/u.test(m.text.trim()) && m.live.endMs - m.live.startMs <= 400) continue;
-    const tail = m.live.uncertain && m.live.cleanTail;
-    // An overlap at the beginning of a long reply must not contaminate a
-    // complete, separately timestamped question later in that reply. Keep
-    // the whole message in history so its disclosures still count as help.
-    const recovered = tail && isSpokenTask(tail) && /[?？؟]$/u.test(tail) &&
-      !/[?？؟]/u.test(m.text.slice(0, -tail.length)) ? tail : null;
+    // Keep the whole message in history so its disclosures still count as help.
+    const clean = questionAfterOverlap(lesson, history, m);
+    const recovered = clean?.tail;
+    if (clean?.overlap) contextVersions.push(clean.overlap);
     const combined = !recovered && !lesson.current.work.strokes.length
       ? interruptedQuestion(history, i, task) : null;
     if (m.live.uncertain && !recovered && !combined) uncertain = true;
@@ -100,15 +130,16 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     // Exclusion is deliberately stricter than navigation. If Live already
     // asked the reserved question and a switch was interrupted, an answer
     // must not earn credit against the old objective.
+    if (uses022Teaching(lesson.settings.voiceVersion) && invitesQuestions(m.text)) continue;
     const current = m.live.currentQuestionAt;
     reserved = current === undefined && !restatesCurrentTask(lesson, m) && (isReservedQuestion(lesson, m.text) || !!recovered && isReservedQuestion(lesson, recovered) ||
       !!combined && isReservedQuestion(lesson, combined.question) ||
       !!lead && (isReservedQuestion(lesson, lead.text) || isReservedQuestion(lesson, lead.text + " " + m.text)));
-    if (!reserved && !combined && !isSpokenTask(m.text) && !m.text.trim().endsWith(board.trim())) continue;
+    if (!reserved && !combined && !asksLearner(lesson, m.text) && !m.text.trim().endsWith(board.trim())) continue;
     question = current !== undefined ? m.text.slice(current) : combined?.question ?? recovered ?? m.text;
     // Ending an announcement frees the workspace. It does not by itself
     // prove which task a reply concerns. Keep ambiguous attribution open.
-    if (current !== undefined && compareExercise(board, question) !== "same") uncertain = true;
+    if (current !== undefined && compareExercise(board, question) !== "same") unattributed = true;
     if (combined) {
       joined = combined;
       contextVersions.push(...combined.versions);
@@ -121,7 +152,8 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
   // is already talking about the successor. Retain the exclusion until
   // that task is installed, corrected or replaced.
   if (activeBoundary(lesson)) reserved = true;
-  return { question, version, spoken: version !== task, uncertain: uncertain || reserved, reserved, contextVersions, joined };
+  return { question, version, spoken: version !== task, uncertain: uncertain || reserved || unattributed,
+    unattributed, reserved, contextVersions, joined };
 }
 
 // A spoken follow-up can change the question without changing the editable
@@ -132,25 +164,26 @@ export function displayedVoiceQuestion(lesson: TutorLesson) {
   if (!lesson.lastLiveVersion || current.wrapped || current.board.progression || lesson.suggestion ||
       lesson.settings.sourceIDs.length || "pendingGoal" in lesson) return null;
   const active = activeQuestion(lesson);
-  if (!active.spoken || active.uncertain || !isSpokenTask(active.question)) return null;
-  const message = history.find(m => m.version === active.version && m.role === "tutor");
+  if (!active.spoken || active.uncertain || !asksLearner(lesson, active.question)) return null;
+  const index = history.findIndex(m => m.version === active.version && m.role === "tutor");
+  const message = history[index];
   if (!message?.live || restatesCurrentTask(lesson, message)) return null;
   // An opening paraphrase is weaker than the already visible source task.
   const prompt = message.live.promptVersion;
-  if (!history.some(m => m.role === "student" && m.live && m.live.promptVersion === prompt &&
-      m.version < active.version && !m.live.withdrawn) && !current.checkedConstruction) return null;
+  if (!current.checkedConstruction && !history.slice(0, index).some(m =>
+      m.role === "student" && m.live && m.live.promptVersion === prompt && !m.live.withdrawn)) return null;
 
   const sentences = active.question.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
   const question = sentences.pop()?.trim();
-  if (!question || !isSpokenTask(question)) return null;
+  if (!question || !asksLearner(lesson, question)) return null;
   // Keep the new givens with the question, even when the previous answer
   // and a different problem were saved in the same speech turn.
   const setup = sentences.findLastIndex(s =>
     /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|here is|what if|now|next|angenommen|stell dir)\b/iu.test(s));
   const givens = setup >= 0 ? setup : sentences.findIndex(s =>
     /^(?:given|if|for|in|let|take|use|at|wenn)\b/iu.test(s) ||
-    /[\p{N}=+×÷√]|[-‑](?:two|three|four|five|six|seven|eight|nine)\b/u.test(s));
+    /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
   const text = givens < 0 ? question : [...sentences.slice(givens), question].join(" ");
   const sameCase = message.live.currentQuestionAt !== undefined || givens < 0 && continuesSpokenTask(question);
   return { version: active.version, text: writtenReaction(text), sameCase };
@@ -160,7 +193,7 @@ export function displayedVoiceQuestion(lesson: TutorLesson) {
 // a clear answer. Recover only the later answer, never the overlapping
 // words. Keep the interrupted hint available for assistance attribution.
 export function resumedAnswer(lesson: TutorLesson, before: readonly Message[], active: ReturnType<typeof activeQuestion>,
-  streamID: string, startMs: number, withInk = false, answer = "") {
+  streamID: string, startMs: number, withInk: boolean, answer: string) {
   if (!active.uncertain || active.reserved || lesson.spokenBoundary || !active.question.trim()) return null;
   const task = spokenTaskVersion(lesson);
   const anchor = before.findLastIndex(m => m.role === "tutor" && m.version === active.version);

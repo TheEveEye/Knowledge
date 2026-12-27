@@ -9,7 +9,8 @@ import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, heartbeatOperation, invalidate, jsonArray, jsonObject, mutation, ownedSubject, releaseOperation, requireValue, reserveOperation, stringValue } from "./core.js";
 import { snapshot } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
-import { aiConnections, entities, jobs, learningEvents, operations, recallMaterials, recallSessions, recallTargets, passages, subjects } from "./schema.js";
+import { aiConnections, entities, jobs, learningEvents, operations, practiceSessions, recallMaterials, recallSessions, recallTargets,
+  passages, subjects, tutorSessions } from "./schema.js";
 import type { DailyStudy } from "@knowledge/contracts";
 import { asJSON, selectionSchema, structured } from "./structured.js";
 import { designBankSchema, extraDecisionSchema, initialJudgmentSchema, judgmentSchema, keyed, learningPlanSchema, questionSchema, verificationSchema, voiceJudgmentSchema, type Question } from "./recall-contracts.js";
@@ -26,6 +27,7 @@ const scheduler = fsrs({ request_retention: 0.9, enable_fuzz: false, enable_shor
 type Unit = { key: string; materialID: string; entity: LibraryEntity; signature: string; snapshot: JSONObject };
 type Session = typeof recallSessions.$inferSelect;
 type Target = typeof recallTargets.$inferSelect;
+export type PracticeReservation = { id: string; version: number; questionID: string };
 type ExtraCandidate = { key: string; targetID: string; targetVersion: number; signature: string; claim: string; question: Question };
 const extraCheckTimeoutMs = 12_000;
 function extraEvidence(value: JSONValue | undefined, candidate: ExtraCandidate, answer: string) {
@@ -169,7 +171,9 @@ export class RecallService {
         for (const direction of [-1, 1]) {
           let characters = 0;
           for (let i = index + direction; i >= 0 && i < source.length && characters < 1000; i += direction) {
-            const p = source[i]!, reference = { sourceID: p.sourceId, segmentID: p.id, quote: p.text };
+            const p = source[i]!;
+            if (p.reading?.uncertainty || p.reading && ["blank", "response", "deleted", "solution", "question", "instruction"].includes(p.reading.role)) continue;
+            const reference = { sourceID: p.sourceId, segmentID: p.id, quote: p.text };
             characters += p.text.length;
             const size = Buffer.byteLength(JSON.stringify(reference)); if (extraBytes + size > 6000) break;
             if (!evidence.some(e => jsonObject(e).sourceID === p.sourceId && jsonObject(e).segmentID === p.id)) { evidence.push(reference); extraBytes += size; }
@@ -550,6 +554,81 @@ export class RecallService {
     }
     return result;
   }
+  // Practice may suggest a single, already due question. Use only a
+  // verified standalone question on the exact source entity. Nothing is
+  // reserved until the learner explicitly chooses Recall.
+  async practiceReviews(tx: Database | Transaction, userId: string, subjectID: string, materialIDs: string[], practiceID: string) {
+    if (!materialIDs.length) return [];
+    const subject = await ownedSubject(tx, userId, subjectID);
+    const t = recallTargets, m = recallMaterials;
+    // The current task is checked for direct and semantic disclosure by
+    // Practice. Treat the same material in any other recent lesson or
+    // workspace as potentially seen. Do not copy transcripts into grading
+    // requests or change a target's schedule, version or undo eligibility.
+    const since = new Date(Date.now() - 600_000);
+    const p = practiceSessions, l = tutorSessions;
+    const unseen = sql`not exists (
+      select 1 from ${p} where ${p.userId} = ${t.userId} and ${p.subjectId} = ${t.subjectId}
+        and ${p.id} <> ${practiceID} and ${p.updatedAt} > ${since}
+        and (${p.state}->'materialIDs') ? (${m.entityId})::text
+    ) and not exists (
+      select 1 from ${l} where ${l.userId} = ${t.userId} and ${l.subjectId} = ${t.subjectId}
+        and ${l.updatedAt} > ${since} and (${l.state}#>'{objective,materialIDs}') ? (${m.entityId})::text
+    )`;
+    const candidates = await tx.select({ target: t }).from(t).innerJoin(m, and(eq(t.userId, m.userId),
+      eq(t.subjectId, m.subjectId), eq(t.materialId, m.id), eq(t.signature, m.signature)))
+      .where(and(eq(t.userId, userId), eq(t.subjectId, subjectID), inArray(m.entityId, materialIDs),
+        eq(t.excluded, false), eq(t.retired, false), eq(m.status, "ready"), eq(m.revisionId, subject.revisionId),
+        lte(t.dueAt, new Date()), or(isNull(t.exposedAt), lte(t.exposedAt, since)), unseen))
+      .orderBy(asc(t.dueAt), asc(t.id));
+    if (!candidates.length) return [];
+    const reserved = await this.reservedTargets(tx, userId, subjectID);
+    return candidates.flatMap(({ target }) => {
+      if (!target.memory || reserved.has(target.id)) return [];
+      const question = verifiedQuestions(target).find(q => q.input.kind === "text" && !contextIssue(q.prompt) &&
+        q.targetSignatures?.[target.id] === target.signature && q.criteria.length > 0 &&
+        q.criteria.every(c => c.unitKey === target.id) && !jsonArray(jsonObject(asJSON(q.verification ?? {})).disclosures).length);
+      if (!question) return [];
+      return [{ reservation: { id: target.id, version: target.version, questionID: question.id },
+        prompt: question.prompt, answer: question.expectedAnswer, meanings: question.criteria.map(c => c.requiredMeaning) }];
+    }).slice(0, 4);
+  }
+
+  // The caller holds the same subject lock as newSession. Re-evaluate the
+  // queue and proof at commit, then use Recall's normal episode and undo.
+  async reservePracticeReview(tx: Transaction, userId: string, subjectID: string, materialIDs: string[],
+    practiceID: string, reservation: PracticeReservation, selection: AISelection) {
+    const choices = await this.practiceReviews(tx, userId, subjectID, materialIDs, practiceID);
+    if (!choices.some(c => hash(c.reservation) === hash(reservation))) {
+      throw new DomainError("REVIEW_UNAVAILABLE", "This review is no longer available. You can finish Practice.", 409);
+    }
+    const state: JSONObject = { queue: [reservation.id], index: 0, selection: asJSON(selection), episode: null,
+      practiceID, practiceQuestionID: reservation.questionID, topicID: null, mode: "text", policyVersion: recallPolicyVersion, schedulerVersion };
+    const row = requireValue((await tx.insert(recallSessions).values({ userId, subjectId: subjectID, state }).returning())[0]);
+    const session = await this.initializeEpisode(tx, row);
+    if (session.finished) throw new DomainError("REVIEW_UNAVAILABLE", "This review is no longer available.", 409);
+    await invalidate(tx, userId, "recall", subjectID, session.version);
+    return session.id;
+  }
+
+  // The learner can leave a one-question review, then open a source or
+  // request more feedback on its parent. Treat that like revealing a source
+  // in Recall. Preserve a completed first answer and any other reservation.
+  async discloseToPracticeReview(tx: Transaction, userId: string, subjectID: string, practiceID: string, reviewID: string) {
+    const r = recallSessions, t = recallTargets;
+    const [review] = await tx.select({ state: r.state }).from(r).where(and(eq(r.id, reviewID), eq(r.userId, userId),
+      eq(r.subjectId, subjectID), eq(r.finished, false))).for("update");
+    if (!review || review.state.practiceID !== practiceID) return;
+    const episode = jsonObject(review.state.episode ?? {}), targetID = stringValue(episode.targetID);
+    const last = jsonArray(episode.assessments).at(-1);
+    if (!targetID || episode.sourceRevealed || last && !jsonObject(last).followUp && !episode.assessmentPending) return;
+    const [target] = await tx.select().from(t).where(and(eq(t.id, targetID), eq(t.userId, userId),
+      eq(t.subjectId, subjectID), eq(t.retired, false))).for("update");
+    if (!target || target.signature !== episode.signature) return;
+    await this.recordExposure(tx, target, reviewID);
+    await invalidate(tx, userId, "recall", subjectID, target.version + 1);
+  }
+
   async newSession(userId: string, subjectID: string, operationID: string, selection: AISelection, topicID: string | null = null, mode: "text" | "voice" = "text") {
     return mutation(this.db, userId, operationID, { action: "newRecallSession", subjectID, selection, topicID, ...(mode === "voice" ? { mode } : {}) }, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
@@ -937,6 +1016,7 @@ export class RecallService {
   private async selectQuestion(tx: Transaction | Database, session: Session, target: Target, exposedMaterials: Set<string> = new Set()) {
     const questions = verifiedQuestions(target).sort((a,b) => (session.state.mode === "voice" ? Number(b.input.kind === "text") - Number(a.input.kind === "text") : 0) || presentationPriority(b) - presentationPriority(a) || a.id.localeCompare(b.id));
     for (const question of questions) {
+      if (session.state.practiceQuestionID && session.state.practiceQuestionID !== question.id) continue;
       if (contextIssue(question.prompt)) continue;
       question.prompt = displayPrompt(question.prompt);
       try {
@@ -1299,7 +1379,7 @@ export class RecallService {
       if (confirmed.length && !signal.aborted) {
         const participants = await this.participants(tx, latest, episode.question as unknown as Question);
         if (participants.some(p => Number(jsonObject(episode.targetVersions)[p.id]) !== p.version)) return;
-        const reserved = await this.reservedByOtherSessions(tx, latest);
+        const reserved = await this.reservedTargets(tx, userId, subjectId, id);
         for (const credit of confirmed) {
           const targetID = stringValue(credit.targetID);
           if (!reserved.has(targetID) && !jsonArray(latest.state.seenTargetIDs).includes(targetID) &&
@@ -1318,11 +1398,14 @@ export class RecallService {
       if (first.additionalCredits || check.blocksPreview) await invalidate(tx, userId, "recallSessions", subjectId, latest.version);
     });
   }
-  private async reservedByOtherSessions(tx: Transaction | Database, session: Session) {
-    const sessions = await tx.select().from(recallSessions).where(and(eq(recallSessions.userId, session.userId), eq(recallSessions.subjectId, session.subjectId), eq(recallSessions.finished, false)));
-    return new Set(sessions.filter(s => s.id !== session.id).flatMap(s => jsonArray(s.state.queue).slice(Number(s.state.index ?? 0))));
+  private async reservedTargets(tx: Transaction | Database, userId: string, subjectId: string, exceptID?: string) {
+    const sessions = await tx.select({ id: recallSessions.id, queue: sql<string[]>`${recallSessions.state}->'queue'`,
+      index: sql<number>`coalesce((${recallSessions.state}->>'index')::int, 0)` }).from(recallSessions)
+      .where(and(eq(recallSessions.userId, userId), eq(recallSessions.subjectId, subjectId), eq(recallSessions.finished, false)));
+    return new Set(sessions.flatMap(s => s.id === exceptID ? [] : s.queue.slice(s.index)));
   }
   private async additionalCandidates(session: Session, question: Question, answer: string): Promise<ExtraCandidate[]> {
+    if (session.state.practiceID) return [];
     if (answer.trim().split(/\s+/u).length < 8 && !candidateQuantities(answer).size) return [];
     const subject = await ownedSubject(this.db, session.userId, session.subjectId), records = await snapshot(this.db, session.userId, session.subjectId), units = this.units(records);
     const primaryIDs = new Set(question.criteria.map(c => c.unitKey)), primary = units.filter(u => primaryIDs.has(u.key));
@@ -1331,7 +1414,7 @@ export class RecallService {
     for (const u of units) if (jsonArray(u.snapshot.relatedConceptIDs).some(id => anchors.has(id))) for (const id of jsonArray(u.snapshot.relatedConceptIDs)) related.add(id);
     const topics = new Set(records.filter(r => r.kind === "placement" && anchors.has(stringValue(r.fields.conceptID))).map(r => r.fields.topicID));
     for (const r of records) if (r.kind === "placement" && topics.has(r.fields.topicID) && r.fields.topicID) related.add(stringValue(r.fields.conceptID));
-    const reserved = await this.reservedByOtherSessions(this.db, session);
+    const reserved = await this.reservedTargets(this.db, session.userId, session.subjectId, session.id);
     const materials = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, session.userId), eq(recallMaterials.subjectId, session.subjectId), eq(recallMaterials.status, "ready"), eq(recallMaterials.revisionId, subject.revisionId)));
     const targets = await this.db.select().from(recallTargets).where(and(eq(recallTargets.userId, session.userId), eq(recallTargets.subjectId, session.subjectId), eq(recallTargets.excluded, false), eq(recallTargets.retired, false)));
     const result: ExtraCandidate[] = []; let bytes = 0;
@@ -1375,7 +1458,7 @@ export class RecallService {
         seen.add(participant.id);
       }
       const credits = !skip && !episode.disputed && !episode.sourceRevealed ? jsonArray(assessments[0]?.additionalCredits) : [];
-      const reserved = credits.length ? await this.reservedByOtherSessions(tx, latest) : new Set();
+      const reserved = credits.length ? await this.reservedTargets(tx, userId, latest.subjectId, id) : new Set();
       for (const raw of credits) {
         const credit = jsonObject(raw), targetID = stringValue(credit.targetID);
         if (seen.has(targetID) || reserved.has(targetID)) continue;

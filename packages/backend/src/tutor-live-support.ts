@@ -23,8 +23,7 @@ export const rehearsalPrompt = "(^|[.!?] +)(using (that|this|my|the same) wordin
 const rehearsal = new RegExp(rehearsalPrompt, "iu");
 export const asksForRehearsal = (prompt: string) => rehearsal.test(prompt);
 
-// Synchronous, conservative evidence of disclosure. A manual check can
-// arrive before the background assessor, or when assessment is unavailable.
+// Track disclosure directly from the conversation for later checks.
 // Only prior speech can affect the *next* opportunity.
 const normalized = (s: string) => s.normalize("NFC").toLowerCase().replace(/[’‘]/gu, "'")
   .replace(/\s+/gu, " ").trim().replace(/[.?!。！？]+$/u, "");
@@ -59,9 +58,11 @@ function cardinals(words: string[]) {
   return values;
 }
 
+const tokens = (text: string) => normalized(text).match(/\p{N}+(?:[.,]\p{N}+)?|\p{L}[\p{L}\p{M}]*/gu) ?? [];
+const contentWord = (w: string) => number.test(w) || (w.length > 2 && !contextWords.has(w));
 function terms(text: string) {
-  const words = normalized(text).match(/\p{N}+(?:[.,]\p{N}+)?|\p{L}[\p{L}\p{M}]*/gu) ?? [];
-  return new Set([...cardinals(words), ...words.filter(w => number.test(w) || (w.length > 2 && !contextWords.has(w)))]);
+  const words = tokens(text);
+  return new Set([...cardinals(words), ...words.filter(contentWord)]);
 }
 
 const clauses = (text: string) => text.split(/(?<=[.!?。！？؟;])\s+|\n+/u);
@@ -105,11 +106,24 @@ export function repeatsSpokenExplanation(answer: string, prompt: string): boolea
   if (sentences.length < 2 || !/[?？]/u.test(sentences.at(-1)!)) return false;
   const spoken = sentences.slice(0, -1).filter(s => !/[?？]/u.test(s)).join(" ");
   if (!spoken || /[=+×÷*/^<>]|\b(?:because|therefore|instead|unlike|although|whereas|whereby|if|unless|but|not|weil|wenn|aber|nicht)\b/iu.test(answer)) return false;
-  const words = (s: string) => terms(s.replace(/\b(?:well|um|uh|yeah|yes|okay|that's|it's|basically|just|said|like)\b/giu, " "));
+  const words = (s: string) => tokens(s.replace(/\b(?:well|um|uh|yeah|yes|okay|that's|it's|basically|just|said|like)\b/giu, " "))
+    .filter(contentWord);
   const provided = words(spoken), response = words(answer);
-  if (response.size < 3) return false;
-  const joined = [...provided].join(" ");
-  return [...response].every(w => provided.has(w) || (w.length >= 6 && joined.replaceAll(" ", "").includes(w)));
+  if (new Set(response).size < 3) return false;
+  // A role reversal uses the same vocabulary but makes a different claim.
+  let cursor = 0;
+  for (const word of response) {
+    while (cursor < provided.length && provided[cursor] !== word) {
+      if (word.length >= 6 && word === provided.slice(cursor, cursor + 2).join("")) {
+        cursor++;
+        break;
+      }
+      cursor++;
+    }
+    if (cursor >= provided.length) return false;
+    cursor++;
+  }
+  return true;
 }
 
 function seeksHelp(text: string) {

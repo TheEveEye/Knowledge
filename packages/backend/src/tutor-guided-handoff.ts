@@ -6,13 +6,15 @@ import { matchesLine } from "./tutor-plot.js";
 import { matchGroups } from "./tutor-activity.js";
 import { reviewLanguage } from "./tutor-language.js";
 import { isMathWord, spokenTokens as words } from "./tutor-spoken-math.js";
-import { announcedStep, equivalentStart, naturalLead, presentationCue } from "./tutor-transition-language.js";
+import { announcedStep, equivalentStart, naturalLead, presentationCue, sequencedStart, suffixStart } from "./tutor-transition-language.js";
 import { hasSpokenClose } from "./tutor-closing.js";
+import { uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { conversationRepair, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { isSpokenTask } from "./tutor-spoken-task.js";
 import { proposesTask, sessionIntent } from "./tutor-session-intent.js";
 
+type Step = NonNullable<ReturnType<typeof reservedStep>>;
 type Message = TutorLesson["history"][number];
 type LiveMessage = Message & { live: NonNullable<Message["live"]> };
 
@@ -77,7 +79,7 @@ export function constructionTurn(lesson: TutorLesson, stream: string, before: nu
   return saved.version;
 }
 
-export function displayBeforeAsking(lesson: TutorLesson, next: NonNullable<ReturnType<typeof reservedStep>>) {
+export function displayBeforeAsking(lesson: TutorLesson, next: Step) {
   // Keep the prepared notation on screen. Spoken numbers can drop the
   // parentheses in a coordinate or the grouping in a formula.
   return lesson.current.board.kind !== "prompt" || next.opening.board?.kind !== "prompt" ||
@@ -107,23 +109,14 @@ const leadIn = /(?:^|[.!。！]\s*)(?:(?:yes|right|good|exactly|correct|okay|ok|
 const mention = /(?:\b(?:for (?:example|instance)|hypothetically|imagine (?:me|us|someone) asking|you (?:asked|said)|question (?:was|says|(?:might|could|would) be)|ein beispiel)\b[.,:：—– ]*|["'‘“«‹])$/iu;
 
 function taskStart(speech: string, target: ReturnType<typeof words>) {
-  const spoken = words(speech);
-  const offset = spoken.length - target.length;
-  if (target.length < 2 || offset < 0 || target.some((word, i) => word.value !== spoken[offset + i]!.value)) return null;
-  // Matching "one" inside the expansion of "21" would change a given.
-  if (offset && spoken[offset - 1]!.start === spoken[offset]!.start) return null;
-  const start = spoken[offset]!.start;
-  const article = /(?:^|\s)(?:the|a|an)\s+$/iu.exec(speech.slice(0, start));
-  return article?.index ?? start;
+  return suffixStart(speech, words(speech), target, 2);
 }
 
 // Detection has no authority to advance. A paraphrase, altered quantity,
 // interrupted bridge or a promise to show a board can only suspend credit.
 // Compare ordered word pairs so ordinary shared subject vocabulary alone
 // cannot retire the current question.
-function possibleTransition(lesson: TutorLesson, speech: string) {
-  const next = reservedStep(lesson);
-  if (!next || !lesson.guide) return false;
+function possibleTransition(lesson: TutorLesson, next: Step, speech: string) {
   const tail = speech.trim().slice(-1600);
   const normalized = (s: string) => words(s).map(t => t.value);
   const spoken = normalized(tail);
@@ -161,11 +154,11 @@ function possibleTransition(lesson: TutorLesson, speech: string) {
     (/[?？؟]/u.test(tail) || matched >= Math.ceil(distinctive.size * 0.8));
 }
 
-function directPresentation(text: string, lesson?: TutorLesson) {
-  const guide = lesson?.guide;
+function directPresentation(text: string, lesson: TutorLesson) {
+  const guide = lesson.guide;
   const cue = presentationCue(text, guide ? [
-    guide.currentTopic ?? "", guide.startTopic ?? "", guide.title, lesson?.guidedNext?.topic ?? "",
-    ...(guide.earlierIdeas ?? []).map(idea => idea.topic), ...(lesson?.guidedNext?.outlook ?? []).map(idea => idea.topic),
+    guide.currentTopic ?? "", guide.startTopic ?? "", guide.title, lesson.guidedNext?.topic ?? "",
+    ...(guide.earlierIdeas ?? []).map(idea => idea.topic), ...(lesson.guidedNext?.outlook ?? []).map(idea => idea.topic),
   ] : []);
   return cue && directIntroduction(text.slice(0, cue.start).trim(), "") ? cue : null;
 }
@@ -199,6 +192,7 @@ export function isReservedQuestion(lesson: TutorLesson, question: string) {
     return deliveredTail(question, target, false) !== null;
   }
   if (taskStart(question, target) !== null ||
+      uses022Teaching(lesson.settings.voiceVersion) && sequencedStart(question, planned) !== null ||
       /[?？؟]\s*$/u.test(planned) && equivalentStart(question, target) !== null) return true;
   const bridge = presentationBridge(lesson);
   if (bridge && bridge !== planned && taskStart(question, words(bridge)) !== null) return true;
@@ -206,7 +200,7 @@ export function isReservedQuestion(lesson: TutorLesson, question: string) {
   // or a new wording in the same phrase. Preserve the exclusion only.
   return (/[?？؟]\s*$/u.test(planned) && question.split(/(?<=[?？؟])/u).some(clause =>
     /[?？؟]$/u.test(clause) && deliveredTail(clause, target, true) !== null)) ||
-    possibleTransition(lesson, question);
+    possibleTransition(lesson, step, question);
 }
 
 // A confirmed delivery lives on the reserved step, independently of the
@@ -235,7 +229,7 @@ export function guidedTurn(lesson: TutorLesson, version: number) {
   const { objectiveID, objectiveVersion, topic, guidedPrompt, opening } = step;
   const boundary = activeBoundary(lesson);
   const confirmed = confirmedStep(lesson);
-  const spoken = confirmed ?? deliveredGuidedQuestion(lesson, version, guidedPrompt);
+  const spoken = confirmed ?? deliveredGuidedQuestion(lesson, version, step)?.delivery ?? null;
   const delivery = confirmed && { streamID: confirmed.streamID, phraseID: confirmed.phraseID,
     revision: confirmed.revision, version: confirmed.version, endMs: confirmed.endMs };
   const offer = { objectiveID, objectiveVersion, topic, question: guidedPrompt, guidedPrompt, automatic: true,
@@ -246,6 +240,19 @@ export function guidedTurn(lesson: TutorLesson, version: number) {
   return { step, boundary, confirmed, spoken, offer };
 }
 
+// Offer a choice only while the same reservation is unresolved. A tap
+// starts a fresh presentation. It cannot certify what Live said or unlock
+// answers from before the choice.
+export function canResolveTransition(lesson: TutorLesson, turn: ReturnType<typeof guidedTurn>) {
+  const { current, settings, history } = lesson;
+  const learner = history.findLast(m => m.role === "student");
+  return !!turn?.boundary?.transitionID && !turn.spoken && !turn.boundary.delivery &&
+    uses022Teaching(settings.voiceVersion) && settings.guidedTopic && settings.mode === "topic" &&
+    !settings.sourceIDs.length && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
+    !("pendingGoal" in lesson) && !current.draft.trim() && !current.wrapped &&
+    (!learner || !stopsTransition(learner.text));
+}
+
 // A later confirmation cannot retroactively repair a changed premise. Only
 // a question that independently preserves the reserved task can anchor
 // held evidence. A generic announcement carries no givens.
@@ -253,6 +260,12 @@ export function heldQuestion(lesson: TutorLesson, question: string) {
   const step = reservedStep(lesson);
   if (!step || step.objectiveID === lesson.objective.id || step.opening.board?.kind !== "prompt" ||
       !/[?？؟]\s*$/u.test(step.guidedPrompt) || !/[?？؟]\s*$/u.test(question)) return null;
+  // A held reply may arrive before the display commits. Reuse an
+  // already verified reading only for the very same spoken question.
+  const delivery = activeBoundary(lesson)?.delivery;
+  if (delivery && !delivery.present && question.endsWith(delivery.question) &&
+      lesson.history.some(m => m.version === delivery.version && m.text === question) &&
+      sequencedStart(delivery.question, step.guidedPrompt) === 0) return delivery.question;
   return deliveredTail(question, words(step.guidedPrompt), true, step.topic, true);
 }
 
@@ -298,7 +311,7 @@ export function interruptMove(lesson: TutorLesson, text: string, visual: boolean
 
 // Recompute the proposal in conversational order. Only a verified delivery
 // can be committed. A later question can always return to this exercise.
-export function trackSpokenBoundary(lesson: TutorLesson, message: Message) {
+export function trackSpokenBoundary(lesson: TutorLesson, message: Message, previous?: Message) {
   const live = message.live, next = reservedStep(lesson), id = transitionID(lesson);
   if (!live || !lesson.guide || !next || !id) return;
   const task = spokenTaskVersion(lesson);
@@ -318,6 +331,24 @@ export function trackSpokenBoundary(lesson: TutorLesson, message: Message) {
   }
   if (message.role === "student") return;
   const revised = prior?.phraseIDs.includes(live.phraseID) || prior?.delivery?.phraseID === live.phraseID;
+  if (revised && previous && prior?.delivery && prior.streamID === live.streamID &&
+      prior.delivery.phraseID !== live.phraseID) {
+    // Recheck the exchange in spoken order. A revision changes the journal
+    // version of a premise, but the final phrase still anchors the delivery.
+    const end = lesson.history.findIndex(m => m.version === prior.delivery!.version);
+    const index = lesson.history.indexOf(message);
+    if (index >= 0 && index < end) {
+      const history = lesson.history.slice(0, end + 1);
+      history[index] = { ...message, version: previous.version };
+      const version = prior.delivery.version;
+      const verified = deliveredGuidedQuestion({ ...lesson, history, lastLiveVersion: version }, version, next);
+      if (verified && verified.delivery.present === prior.delivery.present) {
+        prior.phraseIDs = verified.phraseIDs;
+        prior.delivery = { ...prior.delivery, ...verified.delivery };
+        return;
+      }
+    }
+  }
   if (revised) delete lesson.spokenBoundary;
   const resumed = currentFollowUp(lesson, message, prior);
   if (resumed !== undefined) live.currentQuestionAt = resumed;
@@ -325,7 +356,8 @@ export function trackSpokenBoundary(lesson: TutorLesson, message: Message) {
     delete lesson.spokenBoundary;
     return;
   }
-  const delivered = deliveredGuidedQuestion(lesson, message.version, next.guidedPrompt);
+  const match = deliveredGuidedQuestion(lesson, message.version, next);
+  const delivered = match?.delivery;
   if (prior && !revised && prior.streamID === live.streamID && prior.delivery) {
     // A verified, fully spoken task supersedes an earlier announcement
     // if the phone was still unable to commit. Do not speak it twice.
@@ -334,9 +366,9 @@ export function trackSpokenBoundary(lesson: TutorLesson, message: Message) {
   let pending = !revised && prior?.streamID === live.streamID ? prior : undefined;
   if (!pending) {
     if (prior && !revised && lesson.history.at(-1) !== message) return;
-    const phraseIDs = announcementPhrases(lesson, message, live.streamID, task, revised ? prior : undefined);
-    if (!phraseIDs && !delivered) return;
-    pending = { streamID: live.streamID, promptVersion: task, phraseIDs: phraseIDs ?? [live.phraseID] };
+    const phraseIDs = match?.phraseIDs ?? announcementPhrases(lesson, message, live.streamID, task, revised ? prior : undefined);
+    if (!phraseIDs) return;
+    pending = { streamID: live.streamID, promptVersion: task, phraseIDs };
   }
   if (pending.anchorVersion === undefined) {
     const index = lesson.history.findIndex(m => !!m.live && pending.phraseIDs.includes(m.live.phraseID));
@@ -353,8 +385,9 @@ export function trackSpokenBoundary(lesson: TutorLesson, message: Message) {
       constructionTurn(lesson, live.streamID, first.version) !== null));
     pending.repairVersion = revised && prior?.repairVersion ? prior.repairVersion : message.version;
   }
-  if (delivered) {
-    pending.delivery = { ...delivered, version: message.version, phraseID: live.phraseID,
+  if (match) {
+    pending.phraseIDs = match.phraseIDs;
+    pending.delivery = { ...match.delivery, version: message.version, phraseID: live.phraseID,
       revision: live.revision, endMs: live.endMs };
   }
   lesson.spokenBoundary = pending;
@@ -461,10 +494,9 @@ export function liveRepair(lesson: TutorLesson, version: number, canAdvance: boo
       lesson.detour || lesson.suspended || lesson.suggestion || "pendingGoal" in lesson ||
       current.draft.trim() || current.wrapped || !last || last.version !== version || !live ||
       live.promptVersion !== task || live.visual || live.withdrawn || live.endMs <= live.startMs) return null;
-  const crossed = boundary?.promptVersion === task;
-  if (crossed && (boundary.delivery || boundary.repairVersion !== undefined && boundary.repairVersion !== version)) return null;
-  if (!crossed && restatesCurrentTask(lesson, last)) return null;
-  const introduced = crossed && boundary.streamID === live.streamID && boundary.phraseIDs.includes(live.phraseID);
+  if (boundary && (boundary.delivery || boundary.repairVersion !== undefined && boundary.repairVersion !== version)) return null;
+  if (!boundary && restatesCurrentTask(lesson, last)) return null;
+  const introduced = boundary && boundary.streamID === live.streamID && boundary.phraseIDs.includes(live.phraseID);
   // An announcement can straddle caption packets. Reconstruct only the
   // exact contiguous phrases which introduced this unresolved boundary.
   const parts = history.slice(-(introduced ? boundary.phraseIDs.length : 1));
@@ -475,7 +507,7 @@ export function liveRepair(lesson: TutorLesson, version: number, canAdvance: boo
   const speech = parts.map(m => m.text).join(" ");
   const need = teachingNeed(lesson);
   const next = reservedStep(lesson);
-  const unfinished = (!!next || !!need) && last.role === "tutor" && hasSpokenClose(speech);
+  const unfinished = (!!need || !!next && !usesLiveTeacher(settings.voiceVersion)) && last.role === "tutor" && hasSpokenClose(speech);
   const cue = last.role === "tutor" ? directPresentation(speech, lesson) : null;
   if (!next && !need && !cue?.board) return null;
   const learner = history.findLast(m => m.role === "student" && m.live?.streamID === live.streamID &&
@@ -483,12 +515,12 @@ export function liveRepair(lesson: TutorLesson, version: number, canAdvance: boo
   if (learner && (stopsTransition(learner.text) || learner.live?.visual || learner.live?.withdrawn ||
       learner.live?.blocked && !learner.live.heldForTransition)) return null;
   const premature = need && last.role === "tutor" && isReservedQuestion(lesson, speech);
-  if (!introduced && !unfinished && !cue && !premature && !(crossed && last.role === "student" && live.heldForTransition)) return null;
+  if (!introduced && !unfinished && !cue && !premature && !(boundary && last.role === "student" && live.heldForTransition)) return null;
   if (last.role === "tutor" && (live.uncertain || live.blocked || permission.test(speech) ||
       reference.test(speech) || mention.test(speech) || (learner?.live && learner.live.endMs > parts[0]!.live!.startMs))) return null;
   const planned = presentationBridge(lesson);
   const announcement = (introduced || premature) && planned && deliveredTail(speech, words(planned), false) !== null;
-  const canRepair = !need && canAdvance && (!crossed || boundary.streamID === live.streamID && boundary.mayRepair !== false);
+  const canRepair = !need && canAdvance && (!boundary || boundary.streamID === live.streamID && boundary.mayRepair !== false);
   // Give the missing question, not another announcement of the question.
   // Only actual speech that passes matchDelivery can commit the reservation.
   // A failed board announcement cannot authorize a different display.
@@ -497,7 +529,7 @@ export function liveRepair(lesson: TutorLesson, version: number, canAdvance: boo
     ? next.guidedPrompt : null;
   const bridge = question ?? (canRepair && !announcement ? planned : null);
   const currentTask = (need?.question || current.prompt.text).trim();
-  const onScreen = unfinished && need?.kind === "verify" && !crossed && !/[?？؟]/u.test(speech) &&
+  const onScreen = unfinished && need?.kind === "verify" && !boundary && !/[?？؟]/u.test(speech) &&
     !isSpokenTask(speech) && !need.followedUp;
   if (!bridge && !onScreen && (!currentTask || currentTask.length > 1000)) return null;
   return {
@@ -633,20 +665,45 @@ function spokenLead(history: Message[], cursor: number, part: LiveMessage, speec
 
 /** Match only the reserved activity in the latest exchange. This uses
  * conversation order and task identity, never an assessment or a grade. */
-export function deliveredGuidedQuestion(lesson: TutorLesson, version: number, planned: string): Delivery | null {
-  if (reservedStep(lesson)?.guidedPrompt !== planned || teachingNeed(lesson)) return null;
-  const delivered = matchDelivery(lesson, version, planned);
+function deliveredGuidedQuestion(lesson: TutorLesson, version: number, step: Step) {
+  if (teachingNeed(lesson)) return null;
+  const planned = step.guidedPrompt;
+  const delivered = matchDelivery(lesson, version, step, planned);
   if (delivered) return delivered;
   const bridge = presentationBridge(lesson);
   if (!bridge || bridge === planned) return null;
-  const announcement = matchDelivery(lesson, version, bridge, true);
-  return announcement && { ...announcement, present: true };
+  return matchDelivery(lesson, version, step, bridge, true);
 }
 
-function matchDelivery(lesson: TutorLesson, version: number, planned: string, presentation = false): Delivery | null {
+// An altered reading needs a neutral introduction. Do not silently drop
+// a condition or a changed given immediately before the matched suffix.
+function sequencedQuestion(speech: string, planned: string, topic: string) {
+  const start = sequencedStart(speech, planned);
+  if (start === null) return null;
+  const prefix = speech.slice(0, start).trim();
+  if (!directIntroduction(prefix, topic)) return null;
+  if (!prefix) return speech.slice(start);
+  const clauses = prefix.replace(/[.!。！:：—–]+$/u, "").split(/[.!。！]/u);
+  const intro = clauses.pop()!.trim();
+  const connection = /^(?:now |next )?(?:connect|relate|link) (?:it|this|that) to (.+)$/iu.exec(intro);
+  const named = connection?.[1]?.toLowerCase() === topic.toLowerCase();
+  if (!named && !leadIn.test(intro) && !naturalLead(intro, topic)) return null;
+  if (clauses.length) {
+    // Completed feedback may accompany an explicit bridge to the new
+    // topic. A separate instruction or revised given is not feedback.
+    const feedback = clauses.join(".").trim();
+    if (!named || !acknowledgment.test(feedback) || indirect.test(feedback) ||
+        /\p{N}|\b(?:cancel|skip|ignore|wait|stop|never|unless|if|except|answer|question)\b/iu.test(feedback)) return null;
+    const givens = new Set(words(planned.slice(0, planned.lastIndexOf("."))).map(t => t.value));
+    if (words(feedback).some(t => t.value.length > 2 && givens.has(t.value))) return null;
+  }
+  return speech.slice(start);
+}
+
+function matchDelivery(lesson: TutorLesson, version: number, guidedNext: Step, planned: string, presentation = false):
+  { delivery: Delivery; phraseIDs: string[] } | null {
   const { current, settings, history } = lesson;
-  const guidedNext = reservedStep(lesson);
-  if (!lesson.guide || !guidedNext || !settings.guidedTopic ||
+  if (!lesson.guide || !settings.guidedTopic ||
       settings.mode !== "topic" || settings.sourceIDs.length || lesson.suspended || lesson.detour || lesson.suggestion ||
       "pendingGoal" in lesson || current.draft.trim() ||
       lesson.lastLiveVersion !== version || !planned.trim() || planned.length > 1000 ||
@@ -661,6 +718,10 @@ function matchDelivery(lesson: TutorLesson, version: number, planned: string, pr
   if (target.length < 2) return null;
   const question = /[?？؟]\s*$/u.test(planned);
   if (deliveredTail(current.prompt.text, target, question) || deliveredTail(current.board.instructions, target, question)) return null;
+  const sequence = question && !presentation && guidedNext.opening.board?.kind === "prompt" &&
+    uses022Teaching(settings.voiceVersion) && /\bthen\b/iu.test(planned);
+  if (sequence && (sequencedStart(current.prompt.text, planned) !== null ||
+      sequencedStart(current.board.instructions, planned) !== null)) return null;
   let speech = "";
   let cursor = history.length - 1;
   // A scenario can span multiple adjacent phrases. A pause is harmless
@@ -680,7 +741,13 @@ function matchDelivery(lesson: TutorLesson, version: number, planned: string, pr
     // its presentation, but can never count as speaking the prompt itself.
     const visual = guidedNext.opening.board?.kind !== "prompt";
     const delivered = deliveredTail(speech, target, question, topic,
-      released && (question || visual || presentation), visual);
+      released && (question || visual || presentation), visual) ??
+      // Read adjacent tutor captions together. A pause must not strip
+      // "ignore this example" from the front of a reordered question.
+      (sequence && released && history[cursor]?.role !== "tutor" &&
+        history.slice(cursor + 1).every(m => m.role !== "tutor" ||
+          !m.live?.uncertain && m.live?.releasedTransitionID === part.live.releasedTransitionID)
+        ? sequencedQuestion(speech, planned, topic) : null);
     if (part.live.uncertain) {
       // Check the whole original first, including any quoted or hypothetical
       // preface. A clean suffix may rescue only a COMPLETE delivered task.
@@ -697,7 +764,9 @@ function matchDelivery(lesson: TutorLesson, version: number, planned: string, pr
       // an intervening reply. In particular, never infer a board change.
       if (!answered && (guidedNext.opening.board?.kind !== "prompt" || !question || !/[?？؟]$/u.test(delivered) ||
           history.slice(cursor + 1).some(m => m.live?.uncertain) || !followsUnansweredTask(lesson, cursor, part, eligible))) return null;
-      return { question: delivered, lead: spokenLead(history, cursor, part, speech, delivered, eligible), unanswered: !answered };
+      const phraseIDs = history.slice(cursor + 1).filter(m => m.role === "tutor").map(m => m.live!.phraseID);
+      return { phraseIDs, delivery: { question: delivered, lead: spokenLead(history, cursor, part, speech, delivered, eligible),
+        unanswered: !answered, ...(presentation && { present: true }) } };
     }
     const tail = words(speech);
     const suffixMatches = tail.length < target.length &&

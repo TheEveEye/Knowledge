@@ -12,7 +12,7 @@ const frames: [RegExp, string][] = [
   [/^(?:(?:comes|gets) closer (?:and closer )?to|approaches|tends to)$/, "approaches"],
   [/^(?:given that|knowing that|assuming that|if)$/, "if"],
   [/^(?:on|from) both sides of$/, "both sides of"],
-  [/^(?:what is|what's) (?:that|this|its)$/, "what is this"],
+  [/^what is (?:that|this|its)$/, "what is this"],
 ];
 
 function frame(tokens: SpokenToken[]) {
@@ -44,12 +44,35 @@ function frame(tokens: SpokenToken[]) {
   return out;
 }
 
+// In a two-event case, “The X then …” and “then the X …” can
+// describe the same second event. Require the exact repeated subject and
+// compare the original wording, not normalized tokens. In particular do
+// not move “then” across a verb, a condition or another event, or combine
+// this allowance with a second paraphrase.
+export function sequencedStart(text: string, planned: string) {
+  if (text.length > 2000 || planned.length > 1000 || text.length < planned.length ||
+      /\b(?:if|unless|otherwise|until)\b/iu.test(planned) || planned.match(/\bthen\b/giu)?.length !== 1) return null;
+  const match = /^((?:[Aa]n?|[Tt]he) ([a-z]+) [^.!?]+)\. The \2 then ([^.!?]+\. [^.!?]+\?)$/u.exec(planned);
+  if (!match) return null;
+  const start = text.length - planned.length;
+  const opening = match[1]!, rest = " the " + match[2] + " " + match[3];
+  const actual = text.slice(start);
+  if (actual[0]!.toLowerCase() !== opening[0]!.toLowerCase() ||
+      actual.slice(1, opening.length) !== opening.slice(1)) return null;
+  const second = actual.slice(opening.length);
+  return second === ", then" + rest || second === ". Then" + rest ? start : null;
+}
+
 export function equivalentStart(text: string, expected: SpokenToken[]) {
   if (expected.length < 5 || text.length > 2000 || !/[?？؟]\s*$/u.test(text)) return null;
-  const actual = frame(spokenTokens(text)), target = frame(expected);
+  return suffixStart(text, frame(spokenTokens(text)), frame(expected), 3);
+}
+
+export function suffixStart(text: string, actual: SpokenToken[], target: SpokenToken[], minimum: number) {
   const first = actual.length - target.length;
-  if (target.length < 3 || first < 0 || target.some((t, i) => t.value !== actual[first + i]?.value)) return null;
+  if (target.length < minimum || first < 0 || target.some((t, i) => t.value !== actual[first + i]?.value)) return null;
   const start = actual[first]!.start;
+  // Matching "one" inside the expansion of "21" would change a given.
   if (actual[first - 1]?.start === start) return null;
   return /(?:^|\s)(?:the|a|an)\s+$/iu.exec(text.slice(0, start))?.index ?? start;
 }
@@ -74,7 +97,7 @@ export function naturalLead(intro: string, topic: string) {
 // Live can repeat the name of an earlier board, including one no longer
 // in the transcript. Recognize the presentation wording independently of
 // its destination. A reference to a feature of this board isn't a switch.
-export function presentationCue(text: string, known: readonly string[] = []) {
+export function presentationCue(text: string, known: readonly string[]) {
   const end = text.trimEnd().replace(/[.!。！]+$/u, "");
   const clause = end.slice(-241).split(/[.!。！:：—–]/u).at(-1)?.trimStart();
   if (!clause || clause.length > 240) return null;

@@ -2,11 +2,12 @@ import type { JSONObject, JSONValue } from "@knowledge/contracts";
 import { DomainError, jsonArray, stringValue } from "./core.js";
 import { closingLine } from "./tutor-closing.js";
 import { c21Greeting, c21Instructions } from "./tutor-live-c21.js";
+import { uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
+import { teacherInstructions } from "./tutor-live-teacher.js";
 import { plotLabels } from "./tutor-plot.js";
 import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import type { GraphPlot } from "@knowledge/contracts";
-
-const tutorLiveModel = "gpt-live-1.2";
+import { tutorDelivery, tutorLiveModel, type TutorVoiceOptions } from "./tutor-voice-options.js";
 
 function offersCodec(section: string, codec: RegExp) {
   const [header, ...attributes] = section.split(/\r?\n/);
@@ -145,6 +146,7 @@ function voiceTeaching(context: JSONObject) {
 // Only static, trusted policy belongs here. Keep the actual course content
 // in input or quiet context. A student's reply never depends on a grade.
 function naturalInstructions(context: JSONObject) {
+  if (usesLiveTeacher(context.voiceVersion)) return teacherInstructions(context);
   if (context.voiceVersion === "c21") return c21Instructions(context);
   // Protocol phrases are consumed by the device and by the server's
   // delivery checks. A silent update alone never gives the speaker a turn.
@@ -173,12 +175,23 @@ function openingInstruction(context: JSONObject) {
     context.language === "pt" ? "Portuguese" : context.language === "es" ? "Spanish" : "the language of the task";
   if (context.voiceVersion === "c21") return c21Greeting(context, language);
   const start = "Speak first now in " + language + ". ";
+  if (context.mode === "topic" && usesLiveTeacher(context.voiceVersion)) {
+    const foundation = uses022Teaching(context.voiceVersion)
+      ? (context.introducePrerequisite === true
+        ? "If the task assumes unfamiliar language, use part of that time to explain just the prerequisite. Skip it if they’re familiar or want to dive in. "
+        : "") + "If a title or goal names the answer, describe the broader topic. Leave the deciding feature, label and prediction to them. "
+      : "";
+    return start + "Before asking anything, greet the learner warmly and name today's topic. " +
+      "In one or two conversational sentences (about 10–15 seconds), say why it matters and what you'll work toward together. " +
+      "Use the supplied purpose in everyday words. Avoid hints, answers and promises of specific activities. " + foundation +
+      "Go straight into the supplied first task once, preserving all givens and the exact target. Then listen.";
+  }
   return start + (context.mode === "problem"
     ? "Invite the learner to describe or show their problem. Then listen."
     : "Briefly introduce the purpose without revealing the answer. Ask the supplied task once with all givens and the exact target. Then listen.");
 }
 
-export function tutorLiveSession(context: JSONObject) {
+export function tutorLiveSession(context: JSONObject, options?: TutorVoiceOptions) {
   // Only allowlisted wording goes into instructions. Everything derived from
   // lesson content, including text on the board, is conversational input.
   const opening = context.opening === true, natural = context.natural === true;
@@ -206,10 +219,14 @@ export function tutorLiveSession(context: JSONObject) {
       content: [{ type: role === "student" ? "input_text" : "output_text", text: content }] }];
   });
   return {
-    model: tutorLiveModel, instructions, store: false, speech_eagerness: "medium",
+    model: tutorLiveModel, instructions: [instructions,
+      context.illustrations === true && context.workspaceControls === true &&
+        "For this task you can offer an interactive chart, table, passage, comparison or model in any subject. Name the decision, wait for the display to be confirmed and use its actual controls. An edit alone is not a request for grading.",
+      options && tutorDelivery(options)].filter(Boolean).join("\n"),
+    store: false, speech_eagerness: options?.timing ?? "medium",
     // Reserve time to cancel the *spoken filler* with the immediate empty
     // thinking append. This does not delay delivery of the delegation.
-    audio: { output: { voice: "marin" } }, delegation: { type: "client", acknowledgement_delay_ms: 800 },
+    audio: { output: { voice: options?.voice ?? "marin" } }, delegation: { type: "client", acknowledgement_delay_ms: 800 },
     client: { data_channel: { allowed_client_events: ["session.close", "session.thinking.append", "session.commentary.append", "session.instructions.append"] } },
     input: [
       ...(brief && !greeting ? [{ type: "message", role: "user", content: [{ type: "input_text", text: brief }] }] : []),

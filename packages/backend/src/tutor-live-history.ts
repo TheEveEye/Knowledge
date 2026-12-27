@@ -8,29 +8,71 @@ import { tutorLiveReviews as reviews, tutorSessions, tutorTurns } from "./schema
 import { mutationSchema, uuid } from "./structured.js";
 import { boardSnapshot, boardWorkSchema, validateWork } from "./tutor-board.js";
 import { matchGroups, presentsActivity } from "./tutor-activity.js";
-import { preparedQuestion } from "./tutor-application.js";
+import type { VisibleSheet } from "./tutor-progressive.js";
 import { matchesLine } from "./tutor-plot.js";
 import { taskSample, type TutorTurn } from "./tutor-lesson.js";
 import { correctionToSpeech, tutorCue } from "./tutor-conversation.js";
 import type { TutorDiagnostics } from "./tutor-diagnostics.js";
-import { restrictedVoice, retainSpokenHelp, retainVisualHelp, supportBefore, type TutorLesson } from "./tutor-lesson.js";
-import { backchannel, incompleteRequest, presentsEntry, shouldAssessLiveAnswer, unfinishedClaim,
-  type LiveAssessmentInput } from "./tutor-live-assessment.js";
+import { spokenMatch } from "./tutor-diagnostic-trace.js";
+import { restrictedVoice, retainSpokenHelp, retainVisualHelp, availableSupport, type TutorLesson } from "./tutor-lesson.js";
+import { backchannel, incompleteRequest, offersWork, presentsEntry, unfinishedClaim } from "./tutor-live-assessment.js";
 import { sessionIntent } from "./tutor-session-intent.js";
-import { liveParts, liveProbeActive } from "./tutor-progress.js";
+import { liveParts } from "./tutor-progress.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
-import { activeQuestion, continuesSpokenTask, isSpokenTask, resumedAnswer } from "./tutor-live-question.js";
+import { activeQuestion, resumedAnswer } from "./tutor-live-question.js";
+import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
-import { reviewLanguage } from "./tutor-language.js";
 import { displayedIllustration, prepareIllustration, readIllustration } from "./tutor-illustration.js";
-import { conversationRepair, extendsVisualRequest, helpRequest, teachingNeed, visualTail } from "./tutor-live-focus.js";
+import { conversationRepair, extendsVisualRequest, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { checkedVisualInk, graphInk, visualInk } from "./tutor-graph-ink.js";
 import { hasSpokenClose } from "./tutor-closing.js";
-
+import { tracesLesson } from "./tutor-version.js";
 type Row = typeof tutorSessions.$inferSelect;
 type Message = TutorLesson["history"][number];
+
+// The transcript owns its evidence. Revisions must see the question, work
+// and help that existed when the learner spoke, even with no recording or
+// review. The board and work already live on the journal turn.
+type SpeechContext = {
+  question: string;
+  contextVersions: number[];
+  answerVersions: number[];
+  assistedCriterionIDs: string[];
+  supportByCriterion: TutorLesson["current"]["support"];
+  timingUncertain: boolean;
+  illustration?: VisibleSheet;
+  correction?: boolean;
+  entry?: boolean;
+  clearPrefix?: string;
+  resumedAfterOverlap?: boolean;
+  displayedCheckVersion?: number;
+};
+
+async function previousSpeech(tx: Transaction, row: Row, version: number) {
+  const [turn] = await tx.select({ boardID: tutorTurns.boardId, payload: tutorTurns.payload,
+    legacy: reviews.input, status: reviews.status }).from(tutorTurns)
+    .leftJoin(reviews, eq(reviews.turnId, tutorTurns.id)).where(and(eq(tutorTurns.userId, row.userId),
+      eq(tutorTurns.subjectId, row.subjectId), eq(tutorTurns.sessionId, row.id), eq(tutorTurns.version, version),
+      eq(tutorTurns.action, "live"))).limit(1);
+  if (!turn) return;
+  const saved = turn.payload as unknown as {
+    speech?: SpeechContext; work?: TutorLesson["current"]["work"]; graphInk?: ReturnType<typeof graphInk>;
+    questionID: string; promptVersion: number;
+  };
+  const source = { status: turn.status, liveAssistance: turn.payload.liveAssistance === true };
+  if (saved.speech) return { ...source, input: { ...saved.speech, boardID: turn.boardID, work: saved.work,
+    graphInk: saved.graphInk, questionID: saved.questionID, promptVersion: saved.promptVersion } };
+  // Older journals kept the immutable snapshot on the comparison job.
+  const legacy = turn.legacy as unknown as (SpeechContext & {
+    board: { id: string }; work: TutorLesson["current"]["work"]; recovery?: { kind: string };
+    graphInk?: ReturnType<typeof graphInk>; questionID: string; promptVersion: number;
+  }) | null;
+  return { ...source, input: legacy ? { ...legacy, boardID: legacy.board.id, entry: legacy.recovery?.kind === "entry",
+    resumedAfterOverlap: legacy.recovery?.kind === "resumed" } : undefined };
+}
+
 const clock = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const liveEventSchema = mutationSchema.extend({
   receiptToken: z.string().min(20).max(2048), phraseID: uuid, streamID: uuid,
@@ -72,7 +114,7 @@ function beforeOverlap(event: LiveEvent) {
   const end = marks.findLast(mark => mark.index < prefix.length)?.index;
   if (end === undefined) return null;
   const answer = text.slice(0, end + 1), remainder = text.slice(end + 1).trim();
-  if (!remainder || /[?？؟]/u.test(answer) || sessionIntent(remainder) || correctionToSpeech(remainder) !== null ||
+  if (/[?？؟]/u.test(answer) || sessionIntent(remainder) || correctionToSpeech(remainder) !== null ||
       /^(?:(?:uh|um|oh|well|so|and)[, ]+)*(?:no|not|but|wait|hold on|except|unless|nein|aber|warte)\b/iu.test(remainder) ||
       /\b(?:actually|scratch that|i mean|i meant|take that back|i was wrong|on second thought|ich meinte)\b/iu.test(remainder) ||
       !/[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(answer)) return null;
@@ -80,12 +122,12 @@ function beforeOverlap(event: LiveEvent) {
 }
 
 const bySession = (userID: string, id: string) => and(eq(reviews.userId, userID), eq(reviews.sessionId, id));
-const sessionKey = (userID: string, id: string) => and(eq(tutorSessions.userId, userID), eq(tutorSessions.id, id));
+export const sessionKey = (userID: string, id: string) => and(eq(tutorSessions.userId, userID), eq(tutorSessions.id, id));
 const tokenKey = (row: Row, lesson: TutorLesson) =>
   ["tutor-live-v1", row.userId, row.subjectId, lesson.liveRoot ?? row.id].join("/");
 
-// Only a successfully connected natural Live call can enqueue observations.
-// The receipt follows explicit next-goal handoffs, never an unrelated lesson.
+// Only a connected natural Live call can append speech. The receipt
+// follows explicit next-goal handoffs, never an unrelated lesson.
 export function liveReceipt(vault: CredentialVault, row: Row, lesson: TutorLesson) {
   const now = Date.now();
   return vault.seal({ expires: now + 12 * 60 * 60 * 1000, continuation: continuationAnchor(row, lesson, now) },
@@ -100,27 +142,24 @@ export function verifyReceipt(vault: CredentialVault, row: Row, lesson: TutorLes
   throw new DomainError("TUTOR_LIVE_EXPIRED", "Reconnect voice to save further conversation.", 409);
 }
 
-// A continuation may supersede an incomplete caption, never a published
-// finding, withdrawal or failed request. The session lock prevents a worker
-// from publishing new evidence while the two fragments are being joined.
+// Join speech from the recorded task and transcript. A withdrawal or
+// replacement stays final, even for an older session with an outstanding review.
 async function continuation(tx: Transaction, row: Row, lesson: TutorLesson, input: LiveEvent,
   anchor: ContinuationAnchor | undefined, existing: Message | undefined) {
   const match = reconnectCandidate(row, lesson, input, anchor, existing);
   if (!match) return;
   const versions = existing ? [match.prefix.version, existing.version] : [match.prefix.version];
   const saved = await tx.select({ version: tutorTurns.version, payload: tutorTurns.payload,
-    status: reviews.status, result: reviews.result }).from(tutorTurns)
+    status: reviews.status }).from(tutorTurns)
     .leftJoin(reviews, eq(reviews.turnId, tutorTurns.id)).where(and(eq(tutorTurns.userId, row.userId),
       eq(tutorTurns.subjectId, row.subjectId), eq(tutorTurns.sessionId, row.id), eq(tutorTurns.action, "live"),
       eq(tutorTurns.boardId, input.boardID), eq(tutorTurns.objectiveId, row.objectiveId),
       eq(tutorTurns.objectiveVersion, row.objectiveVersion), inArray(tutorTurns.version, versions)));
-  if (saved.length !== versions.length || saved.some(({ version, payload, status, result }) =>
+  if (saved.length !== versions.length || saved.some(({ version, payload, status }) =>
     payload.inputAction !== "voice" || payload.episodeID !== lesson.current.episodeID ||
     payload.promptVersion !== input.promptVersion || payload.liveAssistance === true ||
     (version === match.prefix.version && payload.questionID !== String(match.task.version)) ||
-    (status !== null && !["queued", "running", "complete"].includes(status)) ||
-    result?.recognition || result?.partial || result?.parts || result?.applications ||
-    result?.probeCriterionID || result?.retryConnectionID)) return;
+    status === "withdrawn" || status === "replaced")) return;
   return match;
 }
 
@@ -196,9 +235,8 @@ function lastAnswer(lesson: TutorLesson) {
   return message?.live?.promptVersion === task && message.version > task ? message : null;
 }
 
-// Unlike the broader evidence window, this contains only the learner's
-// uninterrupted answer. A short acknowledgment ("Yes—") gives the floor
-// back. A hint, follow-up, display request or new stream ends the answer.
+// Link only the learner's uninterrupted answer. A short acknowledgment
+// gives the floor back. A hint, display request or new stream ends it.
 function answerVersions(before: Message[], streamID: string, task: number) {
   const versions: number[] = [];
   for (const m of before.slice(-18).reverse()) {
@@ -215,48 +253,8 @@ function answerVersions(before: Message[], streamID: string, task: number) {
   return versions;
 }
 
-// Freeze the opportunity before the worker runs. An acknowledgment must
-// neither consume a slot nor bridge a real interruption, edit or topic change.
-function evidenceWindow(before: Message[], input: LiveEvent, task: number, built?: number) {
-  const answers: number[] = [], context: number[] = [];
-  let latest = input.startMs;
-  for (const m of before.slice(-18).reverse()) {
-    // A matched graph has a journal version but no invented student
-    // message. Insert it at that point, only if no boundary came first.
-    if (built && m.version < built) {
-      answers.push(built);
-      if (answers.length === 6) break;
-      built = undefined;
-    }
-    const live = m.live;
-    if (!live || live.promptVersion !== task || live.streamID !== input.streamID ||
-        live.blocked || live.visual || live.withdrawn || live.requestedVisual || live.visibleStep ||
-        live.continued || live.endedWithConnection || live.endMs > latest) break;
-    latest = live.startMs;
-    if (live.uncertain) {
-      // Only a verified board witness can cross this speech boundary.
-      // The worker checks the same saved arrangement and cited group counts.
-      if (m.role === "student" && live.presentedGroups) answers.push(m.version);
-      break;
-    }
-    if (m.role === "tutor") {
-      if (!continuesSpokenTask(m.text)) break;
-      context.push(m.version);
-    }
-    else {
-      if (backchannel(m.text)) { context.push(m.version); continue; }
-      if (sessionIntent(m.text) || correctionToSpeech(m.text) !== null || conversationRepair(m.text) ||
-          helpRequest(m.text) || /^(?:(?:well|sorry|wait)[, ]+)*(?:actually|scratch that|i mean|i meant|i was wrong|ich meinte)\b/iu.test(m.text)) break;
-      answers.push(m.version);
-      if (answers.length === 6) break;
-    }
-  }
-  return { answers, context };
-}
-
-// A legacy or late packet can still arrive as its own phrase. Only the
-// phone can join audio fragments. Keep a dangling tail in the transcript
-// without treating it as another opportunity on the same question.
+// Keep a dangling tail in the transcript without transferring it as an
+// independent answer when the phone sends a separate late packet.
 function interruptedTail(input: LiveEvent, before: Message[]) {
   if (input.origin !== "speech" || input.role !== "student" || input.text.split(/\s+/u).length > 3) return false;
   const ack = before.at(-1), earlier = before.at(-2);
@@ -300,31 +298,33 @@ export function liveContext(lesson: TutorLesson, delegated = "") {
 
 // An explicit skip is independent of evidence. A bare affirmative must
 // follow the actual invitation to this goal in the same live stream.
-export function acceptsLiveGoal(lesson: TutorLesson, version: number, topic: string): boolean {
+export function liveGoalMove(lesson: TutorLesson, version: number, topic: string): "advance" | "skip" | null {
   const reply = lesson.history.at(-1), offer = lesson.history.at(-2);
   const held = reply?.live?.heldForTransition && activeBoundary(lesson)?.streamID === reply.live.streamID;
   if (!reply?.live || reply.live.uncertain && !held || reply.live.visual || reply.live.withdrawn ||
       reply.role !== "student" || reply.version !== version ||
-      reply.live.promptVersion !== spokenTaskVersion(lesson) || lesson.settings.sourceIDs.length) return false;
+      reply.live.promptVersion !== spokenTaskVersion(lesson) || lesson.settings.sourceIDs.length) return null;
   const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/[’‘]/gu, "'")
     .replace(/(?<=\p{L})[-‐‑](?=\p{L})/gu, " ").replace(/[,\s]+/gu, " ").trim();
   const phrase = normalize(reply.text).replace(/[.!。！]+$/u, "");
   const skip = phrase.replace(/[?？]+$/u, "").replace(/^(?:(?:well|please|okay|ok|yes|sure|yeah|can we|could we|let's|lets|i want to|i'd like to|bitte) )+/u, "");
-  if (/^(?:move on(?: to the next (?:one|topic|goal))?|skip(?: this| this one| this topic| this question)?|(?:go to the )?next (?:topic|goal)|weiter zum nächsten (?:thema|lernziel)|nächstes (?:thema|lernziel)|(?:(?:können wir|lass uns) (?:das )?)?überspringen)(?: please| now| or what's next| bitte)?$/u.test(skip)) return true;
+  if (/^(?:move on(?: to the next (?:one|topic|goal))?|skip(?: this| this one| this topic| this question)?|(?:go to the )?next (?:topic|goal)|weiter zum nächsten (?:thema|lernziel)|nächstes (?:thema|lernziel)|(?:(?:können wir|lass uns) (?:das )?)?überspringen)(?: please| now| or what's next| bitte)?$/u.test(skip)) return "skip";
   if (held || teachingNeed(lesson) || !offer?.live || offer.role !== "tutor" || offer.live.uncertain || offer.live.streamID !== reply.live.streamID ||
       offer.live.promptVersion !== reply.live.promptVersion ||
-      offer.version <= lesson.current.prompt.version || !/^(?:yes(?: please| let's| next goal| please continue| move on| go ahead| let's move on)?|sure(?: please| let's move on| go ahead)?|yeah|yep|sounds good|go ahead|let's do it|ja|ja bitte|ja gerne|gerne|klar|lass uns weitermachen)$/u.test(phrase)) return false;
-  const spoken = normalize(offer.text).replace(/[.!?。！？]+$/u, "").split(/[.!?。！？]\s+/u).at(-1) ?? "";
+      offer.version <= lesson.current.prompt.version || !/^(?:yes(?: please| let's| next goal| please continue| move on| go ahead| let's move on)?|sure(?: please| let's move on| go ahead)?|yeah|yep|sounds good|go ahead|let's do it|ja|ja bitte|ja gerne|gerne|klar|lass uns weitermachen)$/u.test(phrase)) return null;
+  const spoken = normalize(offer.text).replace(/[.!?。！？]+$/u, "");
   const name = normalize(topic);
   const index = spoken.lastIndexOf(" " + name);
-  return index > 0 && /^(?:| next| now| weitermachen| übergehen| wechseln)$/u.test(spoken.slice(index + 1 + name.length)) &&
-    /^(?:(?:now|so|okay|ok|great|also) )?(?:(?:want to|do you want to|would you like to|ready to|are you ready to|shall we|should we|can we) (?:move on to|go on to|switch to|continue with|continue to|try another part of|explore|tackle|try|study|start|cover)|want another part of|(?:are you )?ready for(?: another part of)?|bist du bereit für|bereit für|(?:sollen wir|wollen wir|möchtest du) (?:jetzt )?(?:mit|zu))$/u.test(spoken.slice(0, index));
+  const invitation = spoken.slice(0, index).split(/[.!?。！？]\s+/u).at(-1) ?? "";
+  const accepted = index > 0 && /^(?:| next| now| weitermachen| übergehen| wechseln)$/u.test(spoken.slice(index + 1 + name.length)) &&
+    /^(?:(?:now|so|okay|ok|great|also) )?(?:(?:want to|do you want to|would you like to|ready to|are you ready to|shall we|should we|can we) (?:move on to|go on to|switch to|continue with|continue to|try another part of|explore|tackle|try|study|start|cover)|want another part of|(?:are you )?ready for(?: another part of)?|bist du bereit für|bereit für|(?:sollen wir|wollen wir|möchtest du) (?:jetzt )?(?:mit|zu))$/u.test(invitation);
+  return accepted ? "advance" : null;
 }
 
 export const reviseLiveSchema = mutationSchema.extend({ version: z.number().int().positive(), boardID: uuid });
 
 export async function reviseLive(db: Database, userID: string, id: string, subjectID: string,
-  input: z.output<typeof reviseLiveSchema>) {
+  input: z.output<typeof reviseLiveSchema>, diagnostics: TutorDiagnostics) {
   return mutation(db, userID, input.operationID, { resource: "reviseTutorLive", subjectID, id, input }, async tx => {
     await ownedSubject(tx, userID, subjectID, true);
     const row = requireValue((await tx.select().from(tutorSessions).where(sessionKey(userID, id)).for("update"))[0]);
@@ -344,6 +344,12 @@ export async function reviseLive(db: Database, userID: string, id: string, subje
     await tx.insert(tutorTurns).values({ userId: userID, subjectId: subjectID, sessionId: id, version, action: "restore",
       objectiveId: row.objectiveId, objectiveVersion: row.objectiveVersion, boardId: input.boardID,
       payload: { messages: [], retiredVoice: last.version } });
+    if (row.diagnosticCaptureId && tracesLesson(lesson.settings.voiceVersion)) {
+      await diagnostics.record(tx, row, version, input.boardID, [{
+        kind: "decision", text: "Withdrawn for transcript correction · revision " + last.version,
+        trace: { retiredVersion: last.version, objectiveID: row.objectiveId, objectiveVersion: row.objectiveVersion },
+      }]);
+    }
     return { sessionID: id, version };
   });
 }
@@ -352,38 +358,24 @@ export async function liveProgress(tx: Transaction | Database, row: Row, lesson:
   earlier: string[] = [], allowRetry = false) {
   if (!lesson.lastLiveVersion && !earlier.length) return null;
   const answer = lastAnswer(lesson);
-  const { pending, unresolved, issues, retry } = await reviewIssues(tx, row, earlier);
-  const [latest] = answer ? await tx.select({ status: reviews.status, version: reviews.version,
-    prompt: sql<number>`(${reviews.input}->>'promptVersion')::int`,
-    questionID: sql<string>`${reviews.input}->>'questionID'`,
-    attention: sql<string | null>`${reviews.result}->>'attention'` })
-    .from(reviews).where(and(bySession(row.userId, row.id), eq(reviews.version, answer.version), liveProbeActive)).limit(1) : [];
-  // An old contribution still belongs in history. Its guidance expires on
-  // the next learner contribution or a change to the actual task.
-  const active = activeQuestion(lesson);
-  const relevant = !row.finished && !lesson.current.wrapped && !lesson.spokenBoundary && !lesson.current.draft.trim() &&
-    latest?.status === "complete" && latest.prompt === spokenTaskVersion(lesson) &&
-    lesson.history.at(-1)?.version === latest.version && latest.questionID === String(active.version) &&
-    !active.uncertain && !active.reserved && !teachingNeed(lesson);
-  // Keep the older response key as an alias. Earlier stored guidance may
-  // contain routine labels and is used only by the legacy practice reader.
-  const attention = relevant ? latest.attention : null;
-  return { pending, unresolved, issues, retry: allowRetry && row.finished ? retry : null,
-    lastVersion: latest?.version ?? null, guidance: attention, attention,
+  // The phone needs the transcript correction target immediately. Review
+  // publication, failures and retries are visible only after Finish.
+  const review = row.finished ? await reviewIssues(tx, row, earlier) : null;
+  return { pending: review?.pending ?? 0, unresolved: review?.unresolved ?? 0, issues: review?.issues ?? [],
+    retry: allowRetry ? review?.retry ?? null : null, lastVersion: null, guidance: null, attention: null,
     correctableVersion: !row.finished ? answer?.version ?? null : null };
 }
 
-// Only an exact match on a live, assigned construction can open an
-// opportunity without words. The worker independently reviews what it
-// demonstrates. Never grade an exploratory drag or invent learner speech.
+// A matched line is a local fact about the displayed construction. It
+// supports the next teaching step without inferring the learner's reasoning.
 export async function captureSharedGraph(tx: Transaction, vault: CredentialVault, diagnostics: TutorDiagnostics,
   row: Row, lesson: TutorLesson, turn: TutorTurn) {
-  const { current, objective, settings, selection } = lesson;
+  const { current, objective, settings } = lesson;
   const shared = turn.sharedGraph;
   if (!shared || current.board.kind !== "graph" || !current.lineCheck || current.checkedConstruction ||
       current.work.strokes.length || current.draft || current.wrapped || current.instructionActive === false ||
       lesson.detour || lesson.suspended || lesson.suggestion || lesson.spokenBoundary || "pendingGoal" in lesson ||
-      settings.sourceIDs.length || selection.funding !== "chatgpt" || !selection.connectionID ||
+      settings.sourceIDs.length ||
       current.board.id !== turn.boardID || !matchesLine(current.lineCheck, current.work.points)) return;
   const promptVersion = spokenTaskVersion(lesson);
   // Restoring an existing board gives the presentation a new version.
@@ -398,44 +390,34 @@ export async function captureSharedGraph(tx: Transaction, vault: CredentialVault
   if (active.reserved) return;
   const targetCriterionIDs = current.targetCriterionIDs ?? [];
   const version = row.version + 1;
-  const history = lesson.history.filter(m => !m.live ? m.version === promptVersion :
-    m.live.promptVersion === promptVersion && m.live.streamID === shared.streamID &&
-      !m.live.withdrawn && !m.live.visual && !m.live.blocked)
-    .slice(-18).map(({ role, text, version }) => ({ role, text, version }));
-  const snapshot: LiveAssessmentInput = {
-    objective, history, board: current.board, work: current.work, question: current.board.instructions,
-    answer: "", sharedConstruction: true, targetCriterionIDs, assignedCriterionIDs: targetCriterionIDs,
-    assistedCriterionIDs: current.assistedCriterionIDs, directHelp: current.assistedCriterionIDs.filter(id =>
-      !current.support?.[id]?.length || current.support[id]!.some(kind => kind !== "clue")),
-    boardEvidenceCriterionIDs: current.boardEvidenceCriterionIDs ?? [],
-    constructionCriterionIDs: current.constructionCriterionIDs ?? [], caseKind: current.caseKind,
-    ...(current.lastShared && { lastShared: current.lastShared }),
-  };
-  if (!shouldAssessLiveAnswer(snapshot)) return;
+  if (![...(current.boardEvidenceCriterionIDs ?? []), ...(current.constructionCriterionIDs ?? [])]
+    .some(id => targetCriterionIDs.includes(id))) return;
   const identity = { userId: row.userId, subjectId: row.subjectId, sessionId: row.id, version };
   const turnId = randomUUID(), questionID = String(active.version);
   await tx.insert(tutorTurns).values({ ...identity, id: turnId, action: "live", objectiveId: objective.id,
     objectiveVersion: objective.version, boardId: current.board.id, payload: jsonObject({
       work: current.work, messages: [], inputAction: "board", promptVersion, streamID: shared.streamID,
-      questionID, episodeID: current.episodeID,
+      questionID, episodeID: current.episodeID, contextVersions: active.contextVersions,
+      assistedCriterionIDs: current.assistedCriterionIDs, supportByCriterion: current.support ?? {},
       sample: taskSample(current.board, current.board.instructions, true),
     }) });
-  await tx.insert(reviews).values({ ...identity, turnId, status: "queued", input: jsonObject({
-    ...snapshot, episodeID: current.episodeID, questionID, promptVersion, streamID: shared.streamID,
-    supportByCriterion: current.support ?? {}, contextVersions: active.contextVersions, evidenceVersions: [],
-  }) });
-  current.checkedConstruction = { version, streamID: shared.streamID, promptVersion };
-  await tx.execute(sql`select pg_notify('knowledge_tutor_review', '')`);
+  current.checkedConstruction = { version, streamID: shared.streamID, promptVersion,
+    contextVersions: active.contextVersions, ...(current.lastShared && { prior: current.lastShared }) };
   current.lastShared = boardSnapshot(current.board, current.work, version);
   lesson.lastLiveVersion = version;
   await diagnostics.record(tx, row, version, current.board.id, [
-    { kind: "decision", text: "Shared graph matched the assigned construction · assessment pending" },
+    { kind: "decision", text: "Shared graph matched the assigned construction locally." },
+    ...(tracesLesson(lesson.settings.voiceVersion) && row.diagnosticCaptureId ? [{
+      kind: "learning" as const, text: "Shared construction submitted", streamID: shared.streamID,
+      trace: jsonObject({ turnID: turnId, objectiveID: objective.id, objectiveVersion: objective.version,
+        episodeID: current.episodeID, questionID, promptVersion, origin: "board", assigned: targetCriterionIDs,
+        assistedBefore: current.assistedCriterionIDs, supportBefore: current.support ?? {} }),
+    }] : []),
   ]);
 }
 
-// Check unfinished work on the current exercise synchronously. A review
-// can offer the quiet check after an early goodbye, never veto a switch.
-async function checkpoint(tx: Transaction, row: Row, lesson: TutorLesson, message: Message, before: Message[]) {
+// Only an unfinished board step or a verified grouping can hold the task.
+function checkpoint(lesson: TutorLesson, message: Message, before: Message[]) {
   const live = message.live, task = spokenTaskVersion(lesson);
   if (!live || !lesson.guide || live.promptVersion !== task || message.role !== "tutor" ||
       live.visual || live.uncertain || live.withdrawn || live.blocked || live.requestedVisual ||
@@ -462,26 +444,10 @@ async function checkpoint(tx: Transaction, row: Row, lesson: TutorLesson, messag
   if (active.groupCheck && !active.groupCheck.whole && answer.live.presentedGroups &&
       active.work.activity && hash(active.work.activity) === answer.live.presentedGroups &&
       matchGroups(active.board.ui, active.work.activity, active.groupCheck)) return hold("reason");
-  if (answer.live.uncertain || !hasSpokenClose(message.text) || isReservedQuestion(lesson, message.text)) return;
-  const targets = active.targetCriterionIDs ?? [];
-  if (!targets.length) return;
-  const [published] = await tx.select({ result: reviews.result }).from(reviews)
-    .where(and(bySession(row.userId, row.id), eq(reviews.subjectId, row.subjectId),
-      eq(reviews.version, answer.version), eq(reviews.status, "complete"), liveProbeActive,
-      sql`${reviews.input}->>'streamID' = ${live.streamID} and ${reviews.input}->>'promptVersion' = ${String(task)}
-        and ${reviews.input}->>'episodeID' = ${active.episodeID} and ${reviews.input}#>>'{board,id}' = ${active.board.id}`))
-    .limit(1);
-  const finding = published?.result;
-  if (!finding) return;
-  // Supported success can finish a task. Keep the assistance in the
-  // record without creating a compulsory repeat on the speech path.
-  if (finding.attention && typeof finding.probeCriterionID === "string" && targets.includes(finding.probeCriterionID)) {
-    return hold("verify");
-  }
 }
 
-// This command has no dependency on a valid AI output. Insert the exact
-// contribution, its task snapshot and the optional work item atomically.
+// Save the contribution and its context in one commit. No automatic
+// assessment is started by speech, typing into Live or sharing work.
 export async function captureLive(db: Database, vault: CredentialVault, diagnostics: TutorDiagnostics,
   userID: string, id: string, subjectID: string, input: LiveEvent) {
   return mutation(db, userID, input.operationID, { resource: "tutorLiveEvent", subjectID, id, input }, async tx => {
@@ -500,7 +466,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     const [persisted] = await tx.select({ version: tutorTurns.version,
       work: sql<TutorLesson["current"]["work"] | null>`${tutorTurns.payload}->'work'`,
       boardID: tutorTurns.boardId,
-      graphInk: sql<LiveAssessmentInput["graphInk"] | null>`${tutorTurns.payload}->'graphInk'`,
+      graphInk: sql<ReturnType<typeof graphInk> | null>`${tutorTurns.payload}->'graphInk'`,
       questionID: sql<string | null>`${tutorTurns.payload}->>'questionID'`,
     }).from(tutorTurns)
       .where(and(eq(tutorTurns.userId, userID), eq(tutorTurns.sessionId, id), eq(tutorTurns.action, "live"),
@@ -525,7 +491,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
             !request.withdrawn && !request.blocked) request.visualOutcome = receipt.outcome;
       }
     }
-    let illustration: LiveAssessmentInput["illustration"];
+    let illustration: VisibleSheet | undefined;
     let visualExpired = false;
     if (sameTask && role === "student" && !input.visual && input.illustration) {
       try {
@@ -553,26 +519,32 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     const changedMeaning = existing?.live?.continued && (!first || input.origin !== "speech" ||
       input.liveAssistance || existing.live.startMs !== startMs || !continuesExplanation(first, input.text));
     const replaces = existing ?? (correction !== null ? last : joined?.prefix);
-    const previous = replaces && replaces.role === "student" ? (await tx.select({ input: reviews.input, status: reviews.status })
-      .from(reviews).where(and(bySession(userID, id), eq(reviews.version, replaces.version))).limit(1))[0] : null;
-    // A withdrawn judgment stays withdrawn across *every* subsequent
-    // transcript revision, including revisions that created no review row.
+    const previous = replaces?.role === "student" ? await previousSpeech(tx, row, replaces.version) : undefined;
     const retired = replaces?.live?.withdrawn === true || previous?.status === "withdrawn" || previous?.status === "replaced";
-    const original = previous?.input as unknown as (LiveAssessmentInput & {
-      questionID: string; promptVersion: number; contextVersions?: number[]; evidenceVersions?: number[]; answerVersions?: number[];
-      supportByCriterion?: TutorLesson["current"]["support"];
-    }) | undefined;
+    const original = previous?.input;
     if (replaces?.role === "student") await withdrawLiveReview(tx, userID, id, replaces.version, "replaced");
     if (joined && existing) await withdrawLiveReview(tx, userID, id, joined.prefix.version, "replaced");
     if (existing) {
       // Revisions can arrive after the next speaker started. Do not retain
       // a judgment tied to a superseded question, disclosure, or learner
       // interruption whose timing was needed to identify the exchange.
-      await tx.update(reviews).set({ status: "unresolved", result: { failure: "contextChanged" }, leaseId: null,
+      const invalidatedReviews = await tx.update(reviews).set({ status: "unresolved", result: { failure: "contextChanged" }, leaseId: null,
         leaseExpiresAt: null, updatedAt: new Date() }).where(and(bySession(userID, id),
         sql`(${reviews.input}->>'questionID' = ${String(existing.version)}
           or (${reviews.input}->'contextVersions') @> ${JSON.stringify([existing.version])}::jsonb)`,
-        inArray(reviews.status, ["queued", "running", "complete", "unresolved"])));
+        inArray(reviews.status, ["queued", "running", "complete", "unresolved"]))).returning({
+          version: reviews.version, prior: sql<TutorLesson["current"]["lastShared"] | null>`${reviews.input}->'lastShared'`,
+        });
+      const checked = current.checkedConstruction;
+      const construction = checked?.contextVersions?.includes(existing.version) ? checked :
+        invalidatedReviews.find(r => r.version === checked?.version);
+      if (construction) {
+        delete current.checkedConstruction;
+        if (current.lastShared?.version === construction.version) {
+          if (construction.prior) current.lastShared = construction.prior;
+          else delete current.lastShared;
+        }
+      }
     }
     const start = joined?.prefix ?? replaces;
     const before = start ? lesson.history.slice(0, lesson.history.indexOf(start)) : lesson.history;
@@ -586,7 +558,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     // contribution can show supported work, never unaided repair.
     const displayedCheck = role === "student" && sameTask && !existing && !joined && correction === null &&
       !input.visual && !input.uncertain && input.displayedCheckVersion === row.version &&
-      asked?.version === row.version && asked.live?.streamID === streamID && asked.live.endMs <= startMs &&
+      asked?.version === row.version && asked.live?.streamID === streamID && (input.origin === "typed" || asked.live.endMs <= startMs) &&
       asked.live.checkpoint?.kind === "verify" && hash(work) === hash(current.work)
       ? liveRepair(lesson, row.version, false)?.learnerCheck : undefined;
     const checkVersion = displayedCheck ? row.version : existing?.live?.displayedCheckVersion;
@@ -594,10 +566,10 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     const question = joined ? active.question : original?.question ?? displayedCheck ?? active.question;
     const contextVersions = joined ? active.contextVersions : original?.contextVersions ?? active.contextVersions;
     const stale = !sameTask || !!existing && existing.version <= task ||
-      !!original && (original.board.id !== current.board.id || original.promptVersion !== task);
+      !!original && (original.boardID !== current.board.id || original.promptVersion !== task);
     // An overlap affects that exchange only. Never copy uncertainty from
     // one tutor utterance to the next independent question.
-    const invalidated = previous?.status === "unresolved" && original &&
+    const invalidated = original &&
       (original.questionID !== String(active.version) ||
        original.contextVersions?.some(id => !lesson.history.some(m => m.version === id)));
     // Decide the destination before excluding a cross-task answer. A clean
@@ -608,7 +580,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       !visualExpired && !changedMeaning && !continued && (!existing || lesson.history.at(-1) === existing)
       ? interruptMove(lesson, text, !!input.requestGraph, !!input.requestPrevious) : undefined;
     const crossing = between && !interruption;
-    const recoverable = role === "student" && !continued && input.origin === "speech" && sameTask && !stale && !between &&
+    const recoverable = role === "student" && !continued && input.origin === "speech" && !stale && !between &&
       !retired && !invalidated && !input.visual && !input.liveAssistance && !original?.correction &&
       !original?.timingUncertain && correction === null &&
       !input.illustration && !lesson.detour && !lesson.suspended && !lesson.suggestion &&
@@ -617,7 +589,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     // A longer caption of that same answer must still pass the original
     // interruption checks. Losing one of its anchors closes the opportunity.
     const resumed = recoverable && !input.uncertain &&
-      (!original || original.recovery?.kind === "resumed" && original.questionID === String(active.version)) &&
+      (!original || original.resumedAfterOverlap && original.questionID === String(active.version)) &&
       (!existing || existing.live?.startMs === startMs)
       ? resumedAnswer(lesson, before, active, streamID, startMs, work.strokes.length > 0, text) : null;
     const prefix = recoverable && !active.uncertain && !work.strokes.length ? beforeOverlap(input) : null;
@@ -636,13 +608,12 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       ? input.acknowledgments?.filter(a => a.startMs > startMs && a.endMs <= endMs &&
         a.endMs >= a.startMs && a.endMs - a.startMs <= 1000 && !/[?？؟]/u.test(a.text)) : undefined;
     const endedWithConnection = role === "student" && input.origin === "speech" && input.endedWithConnection;
-    // Uncertain *assessment context* does not invalidate a separate
-    // explicit request to display something. No uncertain utterance can
-    // change the task, earn credit, or authorize camera/board sharing.
-    const request = interruption !== "clarify" && sameTask && !input.visual && !stale && !crossing && !retired && !invalidated &&
+    // An uncertain exchange cannot authorize a task change or sharing.
+    // A separate explicit display request can still be clear.
+    const request = interruption !== "clarify" && !input.visual && !stale && !crossing && !retired && !invalidated &&
       !visualExpired && !changedMeaning && correction === null && !lesson.spokenBoundary &&
       (input.requestGraph || input.requestPrevious) && !(role === "tutor" && hasSpokenClose(text));
-    const visualOnly = !!(request && role === "student" && uncertain && input.origin !== "handoff" &&
+    const visualOnly = !!(request && role === "student" && uncertain &&
       !input.uncertain && !continued && !sessionIntent(text) && text.length <= 420 &&
       /\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) &&
       !/\b(?:never|cancel|don['’]?t|do not|forget|instead|ignore|stop|nicht)\b/iu.test(text));
@@ -653,7 +624,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     // interruption makes the *spoken* question unsafe to grade. Require a
     // clear request to look at this exact work, not an edit or a timeout.
     const presented = role === "student" && current.board.kind === "activity" && !!current.board.ui && !!answerWork.activity && !!input.work &&
-      sameTask && !stale && !crossing && !continued && !input.uncertain && !input.visual && !input.illustration &&
+      !stale && !crossing && !continued && !input.uncertain && !input.visual && !input.illustration &&
       !input.requestGraph && !input.requestPrevious && !retired && !invalidated && !changedMeaning && !endedWithConnection &&
       !current.wrapped && current.instructionActive !== false && !current.draft.trim() && !answerWork.strokes.length &&
       !lesson.spokenBoundary && !lesson.suspended && !lesson.detour && !lesson.suggestion && !("pendingGoal" in lesson) &&
@@ -674,7 +645,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
         existing.live.visibleStep?.boardID === illustration.board.id && existing.live.visibleStep.index === step.index)
       ? { boardID: illustration.board.id, index: step.index, count: step.count } : undefined;
     const entry = visibleStep && illustration && presentsEntry(text, illustration) &&
-      (!existing || original?.recovery?.kind === "entry" && original.illustration && hash(original.illustration) === hash(illustration))
+      (!existing || original?.entry && original.illustration && hash(original.illustration) === hash(illustration))
       ? illustration.work.activity!.fields[0]!.trim() : undefined;
     // Keep an already running visual bound to its first complete request
     // through punctuation and an explanation of why a display helps.
@@ -708,7 +679,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       ...(retired ? { withdrawn: true } : {}) };
     const message: Message = { role, text, action: "live", version, citations: [], supplemental: false, live };
     if (sameTask && role === "tutor" && (!existing || lesson.history.at(-1) === existing)) {
-      await checkpoint(tx, row, lesson, message, before);
+      checkpoint(lesson, message, before);
     }
     const messages = joined ? [...before, message] : existing
       ? lesson.history.map(m => m.version === existing.version ? message : m)
@@ -717,7 +688,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     const next: TutorLesson = { ...lesson, current: { ...current }, lastLiveVersion: version,
       history: boundedHistory(messages, task) };
     if (role === "student" && sameTask && !replaces && input.work) next.current.work = input.work;
-    if (sameTask) trackSpokenBoundary(next, message);
+    if (sameTask) trackSpokenBoundary(next, message, existing);
     // expectedVersion fences another device's edits. A newer local draft
     // stays in the composer and is saved separately after this receipt.
     if (role === "student" && sameTask && input.origin === "typed" && !existing) {
@@ -751,164 +722,78 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       boundary.anchorVersion !== undefined && active.version >= boundary.anchorVersion && active.version === Number(questionID) &&
       heard && !heard.uncertain && !heard.visual && !heard.blocked && heard.endMs <= startMs &&
       !visualExpired && !unfinishedSpeech(text) && !endedWithConnection && !work.strokes.length && !input.confirmationOverlap &&
-      !continued && !joined && !active.joined && !interruptedTail(input, before) && !correctionToSpeech(text) &&
+      !continued && !active.joined && !interruptedTail(input, before) && !correctionToSpeech(text) &&
       heldQuestion(lesson, question);
     // Keep what was actually available before the answer. A later hint,
     // the repair and a subsequent board must never become part of it.
-    const heldContext = held ? prior.slice(-18).map(({ role, text, version }) => ({ role, text, version })) : [];
+    const heldContext = held ? prior.slice(-18).map(m => m.version) : [];
     const displayed = illustration ?? (current.board.kind !== "prompt" ? { board: current.board, work: answerWork } : undefined);
-    await tx.insert(tutorTurns).values({ id: turnId, userId: userID, subjectId: subjectID, sessionId: id,
-      version, action: "live", objectiveId: objective.id, objectiveVersion: objective.version, boardId: current.board.id,
-      payload: jsonObject({ messages: [message], streamID, phraseID, revision, inputAction: input.origin === "speech" ? "voice" : "ask",
-        replaces: replaces?.version ?? null, episodeID: current.episodeID, questionID, promptVersion: input.promptVersion,
-        ...(input.liveAssistance && { liveAssistance: true }),
-        ...(held && { heldTransition: { id: boundary.transitionID, anchor: boundary.anchorVersion, question: held,
-          history: heldContext, versions: [...new Set([active.version, ...contextVersions, ...heldContext.map(m => m.version)])],
-          ...(displayed && { illustration: displayed }) } }),
-        work: student && !stale ? answerWork : null,
-        ...(student && sharedInk && !illustration && !original?.illustration && { graphInk: sharedInk }),
-        sample: entry && illustration ? { ...taskSample(illustration.board, illustration.board.instructions, true),
-          work: illustration.work, entry } : student && !stale ?
-          taskSample(current.board, presented ? current.board.instructions : question, presented) : null }) });
-    const assistance = supportBefore(lesson, { action: "voice", message: entry ?? prefix?.answer ?? text, draft: "", work,
-      boardID: current.board.id, liveAssistance: input.liveAssistance, operationID: input.operationID, expectedVersion: row.version });
-    for (const id of next.current.assistedCriterionIDs) if (!assistance.includes(id)) assistance.push(id);
+    // A revision is the same utterance, even if notes have since been
+    // opened or dismissed. A spoken correction can follow additional help.
+    const revising = existing && original;
+    const liveAssistance = existing && previous ? previous.liveAssistance : input.liveAssistance || !!previous?.liveAssistance;
+    // Include the sheet visible on this turn, but only the preceding speech.
+    const support = availableSupport({ ...lesson, current: next.current }, { action: "voice",
+      message: entry ?? prefix?.answer ?? text, draft: "", work, boardID: current.board.id, liveAssistance,
+      operationID: input.operationID, expectedVersion: row.version });
+    const assistance = revising ? [...original.assistedCriterionIDs] :
+      [...new Set([...support.ids, ...(original?.assistedCriterionIDs ?? [])])];
+    const supportByCriterion = revising ? original.supportByCriterion ?? {} : support.support;
+    if (!revising && original?.supportByCriterion) {
+      for (const [id, kinds] of Object.entries(original.supportByCriterion)) {
+        supportByCriterion[id] = [...new Set([...kinds, ...(supportByCriterion[id] ?? [])])];
+      }
+    }
     // Keep an interrupted hint attached to the target it concerned. A
     // fresh, clear answer can show supported reasoning after that hint.
-    if (checkVersion || resumed?.hint || input.liveAssistance && lesson.settings.mode === "topic") {
+    if (!revising && (checkVersion || resumed?.hint || liveAssistance && lesson.settings.mode === "topic")) {
       const targets = current.targetCriterionIDs?.length ? current.targetCriterionIDs : objective.criteria.map(c => c.id);
       for (const id of targets) if (!assistance.includes(id)) assistance.push(id);
     }
     const fragment = correction === null && !continued &&
       (incompleteRequest(text) || unfinishedClaim(text) && !prefix || interruptedTail(input, before));
     const unfinished = endedWithConnection && !correction && unfinishedSpeech(text);
-    // Board targets describe what the prepared exercise can demonstrate.
-    // An introductory question may have none. A substantive conversational
-    // answer still has the active objective and its cited criteria.
-    const conversation = !("pendingGoal" in lesson) && lesson.settings.mode === "topic" && !lesson.detour && input.origin !== "handoff" &&
-      !input.visual && !!question.trim() && objective.criteria.some(c => c.evidence.length > 0);
-    const focus = student ? teachingNeed(lesson) : undefined;
-    const supportOnly = student && (interruption || !presented && !entry && helpRequest(text) || conversationRepair(text) || input.requestGraph || input.requestPrevious ||
-      focus?.kind === "target" || visualTail(text) && focus);
-    const eligible = student && !supportOnly && !visualExpired && !fragment && !unfinished && !crossing && !stale && !retired && !lesson.suspended && !lesson.suggestion &&
-      (current.targetCriterionIDs?.length !== 0 || conversation) &&
-      !("pendingGoal" in lesson) && !current.wrapped && !input.visual && (correction === null || !!(correction && original));
-    let queued = false, alreadyChecked = false;
-    if (eligible) {
-      const history = (joined ? undefined : original?.history) ?? prior.slice(-18)
-        .filter(m => !active.joined?.versions.includes(m.version) && (m.role !== "student" || !backchannel(m.text)))
-        .map(({ role, text, version }) => ({ role, text: active.joined && version === active.version ? question : text, version }));
-      const checked = current.checkedConstruction;
-      const built = checked?.streamID === streamID && checked.promptVersion === task &&
-        current.lineCheck && matchesLine(current.lineCheck, answerWork.points) ? checked.version : undefined;
-      const window = !checkVersion && correction === null && !original?.correction && !uncertain && !resumed && !continued && !input.liveAssistance &&
-        !illustration && !original?.illustration && !answerWork.strokes.length && !lesson.detour
-        ? evidenceWindow(before, input, task, built) : { answers: [], context: [] };
-      const evidenceVersions = original ? window.answers.filter(v => original.evidenceVersions?.includes(v)) : window.answers;
-      const update = original && correction ? { text: correction, assistedCriterionIDs: assistance,
-        interveningTutor: lesson.history.slice(before.length + 1).filter(m => m.role === "tutor")
-          .map(m => m.text).slice(-3) } : original?.correction && existing
-        ? { ...original.correction, text: correctionToSpeech(input.text) ?? input.text } : null;
-      // Natural follow-ups can touch any verified part of this objective.
-      // Formal checks still use only their explicitly declared targets.
-      // Assess a deliberately offered arrangement against the displayed
-      // assignment. No word from an ambiguous exchange is a witness here.
-      // A corrected attempt after guidance remains supported practice.
-      if (entry && visibleStep) {
-        const [seen] = await tx.select({ version: reviews.version }).from(reviews)
-          .where(and(bySession(userID, id), eq(reviews.subjectId, subjectID), inArray(reviews.status, ["queued", "running", "complete"]),
-            sql`${reviews.input}->>'promptVersion' = ${String(task)} and ${reviews.input}->>'streamID' = ${streamID}
-              and ${reviews.input}#>>'{recovery,kind}' = 'entry'
-              and ${reviews.input}#>>'{illustration,board,id}' = ${visibleStep.boardID}
-              and ${reviews.input}#>>'{illustration,board,progression,index}' = ${String(visibleStep.index)}
-              and btrim(${reviews.input}#>>'{illustration,work,activity,fields,0}') = ${entry}`)).limit(1);
-        alreadyChecked = !!seen;
-      }
-      if (proof) {
-        const earlier = original?.lastShared ?? current.lastShared;
-        if (earlier?.activity?.groups.some(g => g.length > 0) && !matchGroups(current.board.ui, earlier.activity, proof) &&
-            prior.some(m => m.role === "tutor" && m.live && m.version > earlier.version &&
-              m.text !== current.board.instructions && !backchannel(m.text) &&
-              m.text.trim().split(/\s+/u).length >= 4 && !/[?？؟]\s*$/u.test(m.text)) &&
-            !assistance.includes(proof.criterionID)) assistance.push(proof.criterionID);
-        // A second "Is that right?" is a fresh conversational turn, not
-        // another demonstration of the same criterion on this exercise.
-        // A revised or withdrawn journal entry never blocks a replacement.
-        if (prior.some(m => m.live?.presentedGroups)) {
-          const [seen] = await tx.select({ version: reviews.version }).from(reviews)
-            .where(and(bySession(userID, id), inArray(reviews.status, ["queued", "running", "complete"]),
-              sql`${reviews.input}->>'promptVersion' = ${String(task)}
-                and ${reviews.input}#>>'{board,id}' = ${current.board.id}
-                and ${reviews.input}#>>'{groupCheck,criterionID}' = ${proof.criterionID}`)).limit(1);
-          alreadyChecked = !!seen;
-        }
-      }
-      // On an open-ended activity keep the learner's own explanation
-      // if they followed it with a request to check their work.
-      const boardOnly = presented && (proof || uncertain ||
-        !/\b(?:because|therefore|so that|this means|which means|the reason|weil|deshalb)\b/iu.test(text));
-      const grouped = proof && objective.criteria.find(c => c.id === proof.criterionID);
-      const groupPractice = grouped && proof.whole && !lesson.settings.sourceIDs.length &&
-        preparedQuestion(objective, grouped, lesson.material, [...(lesson.earlierTasks ?? []), current.board.instructions],
-          false, lesson.guide?.currentTopic ?? lesson.guide?.startTopic);
-      const snapshot: LiveAssessmentInput = boardOnly ? {
-        objective, history: [], question: current.board.instructions, answer: "", sharedConstruction: true,
-        ...(groupPractice && { groupPractice }), lessonLanguage: reviewLanguage(lesson),
-        ...(proof && { groupCheck: proof }), assignedCriterionIDs: current.targetCriterionIDs,
-        targetCriterionIDs: current.targetCriterionIDs ?? [], assistedCriterionIDs: assistance, directHelp: assistance,
-        boardEvidenceCriterionIDs: current.boardEvidenceCriterionIDs ?? [], constructionCriterionIDs: current.constructionCriterionIDs ?? [],
-        board: current.board, work: answerWork, lastShared: original?.lastShared ?? current.lastShared, caseKind: "practice",
-      } : {
-        lessonLanguage: original?.lessonLanguage ?? reviewLanguage({ objective, history: prior, question,
-          answer: update?.text ?? text }),
-        objective, question: entry && illustration ? illustration.board.instructions : question, history,
-        openingExplanation: original ? original.openingExplanation : openingExplanation(lesson),
-        earlierIdeas: original ? original.earlierIdeas : lesson.guide?.earlierIdeas,
-        ...(original ? original.illustration && { illustration: original.illustration } : illustration && { illustration }),
-        ...(presented && !current.groupCheck && { presentedActivity: true }),
-        directHelp: original?.directHelp ?? assistance.filter(id => checkVersion || resumed?.hint || input.liveAssistance || entry ||
-          input.origin === "typed" ||
-          !next.current.support?.[id]?.length || next.current.support[id]!.some(kind => kind !== "clue")),
-        answer: update && original ? original.answer : correction ?? prefix?.answer ?? text,
-        ...(sharedInk && { graphInk: sharedInk }),
-        ...(entry ? { recovery: { kind: "entry" as const } }
-          : prefix ? { recovery: { kind: "prefix" as const, remainder: prefix.remainder } }
-          : resumed ? { recovery: { kind: "resumed" as const } }
-          : input.confirmationOverlap && !uncertain && !continued && !update && input.origin === "speech"
-            ? { recovery: { kind: "confirmation" as const } }
-          : continued ? { recovery: { kind: "continuation" as const } } : {}),
-        ...(update ? { correction: update } : {}),
-        assistedCriterionIDs: original?.assistedCriterionIDs ?? assistance,
-        assignedCriterionIDs: original?.assignedCriterionIDs ?? current.targetCriterionIDs,
-        targetCriterionIDs: objective.criteria.map(c => c.id),
-        constructionCriterionIDs: current.constructionCriterionIDs ?? [],
-        boardEvidenceCriterionIDs: current.boardEvidenceCriterionIDs ?? [], board: current.board, work: answerWork,
-        lastShared: original?.lastShared ?? current.lastShared, caseKind: current.caseKind, timingUncertain: uncertain && !prefix,
-      };
-      queued = !alreadyChecked && lesson.selection.funding === "chatgpt" && !!lesson.selection.connectionID && shouldAssessLiveAnswer(snapshot);
-      if (queued) {
-        const recoveryContext = resumed ? before.slice(before.findLastIndex(m => m.version === active.version) + 1)
-          .map(m => m.version) : [];
-        const intervening = update && correction ? lesson.history.slice(before.length + 1)
-          .filter(m => m.role === "tutor" && m.live).slice(-3).map(m => m.version) : [];
-        const sameAnswer = boardOnly || checkVersion || joined ? [] :
-          original?.answerVersions ?? answerVersions(before, streamID, task);
-        await tx.insert(reviews).values({ turnId, userId: userID, subjectId: subjectID, sessionId: id,
-          version, status: "queued", input: jsonObject({ ...snapshot, episodeID: current.episodeID,
-            answerVersions: sameAnswer,
-            questionID: boardOnly ? String(task) : questionID, streamID, evidenceVersions: boardOnly ? [] : evidenceVersions,
-            ...(!boardOnly && lesson.guide?.discussedSteps?.length && !snapshot.recovery && !input.liveAssistance && !lesson.detour &&
-              !lesson.suspended && !input.visual && !update &&
-              !current.work.strokes.length && { checkConnections: true }),
-            contextVersions: boardOnly ? [] : [...new Set([...contextVersions, ...intervening, ...recoveryContext, ...window.context])],
-            promptVersion: task, supportByCriterion: original?.supportByCriterion ?? next.current.support ?? {} }) });
-        await tx.execute(sql`select pg_notify('knowledge_tutor_review', '')`);
-      }
-      if (!snapshot.illustration && (current.board.kind !== "activity" || presented) &&
-          (alreadyChecked || queued && (!replaces || boardOnly))) {
-        next.current.lastShared = boardSnapshot(current.board, answerWork, version);
-      }
+    const recoveryContext = resumed ? before.slice(before.findLastIndex(m => m.version === active.version) + 1)
+      .map(m => m.version) : [];
+    const intervening = correction ? lesson.history.slice(before.length + 1)
+      .filter(m => m.role === "tutor" && m.live).slice(-3).map(m => m.version) : [];
+    const shown = original ? original.illustration : illustration;
+    const offered = student && sameTask && !stale && !retired && !invalidated && !input.visual && !visualExpired &&
+      !crossing && !input.illustration && !shown && input.work && !current.draft.trim() &&
+      (input.sharedBoardID === current.board.id || presented || !uncertain && offersWork(text));
+    if (offered && !replaces && !continued) {
+      next.current.lastShared = boardSnapshot(current.board, answerWork, version);
     }
+
+    // Preserve the actual task and support, including on an incomplete or
+    // uncertain contribution. Never replace the original words with a
+    // reconstructed answer or transfer those words to a different display.
+    const speech: SpeechContext | undefined = student && !stale ? {
+      question, contextVersions: [...new Set([...contextVersions, ...intervening, ...recoveryContext])],
+      answerVersions: checkVersion || joined || crossing ? [] :
+        original?.answerVersions ?? answerVersions(before, streamID, task),
+      assistedCriterionIDs: assistance, supportByCriterion, timingUncertain: uncertain,
+      ...(shown && { illustration: shown }),
+      ...(entry && { entry: true }), ...((correction || original?.correction) && { correction: true }),
+      ...(prefix && { clearPrefix: prefix.answer }), ...(resumed && { resumedAfterOverlap: true }),
+      ...(checkVersion && { displayedCheckVersion: checkVersion }),
+    } : undefined;
+    await tx.insert(tutorTurns).values({ id: turnId, userId: userID, subjectId: subjectID, sessionId: id,
+      version, action: "live", objectiveId: objective.id, objectiveVersion: objective.version, boardId: current.board.id,
+      payload: jsonObject({ messages: [message], streamID, phraseID, revision, inputAction: input.origin === "speech" ? "voice" : "ask",
+        replaces: replaces?.version ?? null, episodeID: current.episodeID, questionID, promptVersion: input.promptVersion,
+        ...(speech && { speech }),
+        ...(liveAssistance && { liveAssistance: true }),
+        ...(held && { heldTransition: { id: boundary.transitionID, anchor: boundary.anchorVersion, question: held,
+          versions: [...new Set([active.version, ...contextVersions, ...heldContext])],
+          ...(displayed && { illustration: displayed }) } }),
+        work: student && !stale ? answerWork : null,
+        ...(offered && { workOffered: true }),
+        ...(input.origin === "handoff" && { handoff: true }),
+        ...(student && sharedInk && !illustration && !original?.illustration && { graphInk: sharedInk }),
+        sample: entry && illustration ? { ...taskSample(illustration.board, illustration.board.instructions, true),
+          work: illustration.work, entry } : student && !stale ?
+          taskSample(current.board, presented ? current.board.instructions : question, presented) : null }) });
     await tx.update(tutorSessions).set({ version, state: jsonObject(next), updatedAt: new Date() }).where(sessionKey(userID, id));
     const transfer = !student && !stale && guidedTurn(next, version)?.spoken;
     const ready = request && input.requestGraph && !input.requestPrevious && !input.illustration &&
@@ -916,34 +801,40 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       lesson.selection.funding === "chatgpt" && lesson.selection.connectionID
       ? prepareIllustration(vault, row, next, { ...input, expectedVersion: version, curveControls: true }) : undefined;
     await diagnostics.record(tx, row, version, current.board.id, [
+      ...(tracesLesson(lesson.settings.voiceVersion) && row.diagnosticCaptureId && !("pendingGoal" in lesson) ? [{
+        kind: "learning" as const, text: student ? "Learner contribution saved" : "Tutor contribution",
+        streamID, startMs, endMs,
+        trace: jsonObject({ turnID: turnId, objectiveID: objective.id, objectiveVersion: objective.version,
+          episodeID: current.episodeID, promptVersion: live.promptVersion, questionID, phraseID, revision,
+          replaces: replaces?.version ?? null, role, origin: input.origin, uncertain, queued: false,
+          assigned: current.targetCriterionIDs ?? [], assistedBefore: student ? assistance : current.assistedCriterionIDs,
+          supportBefore: speech?.supportByCriterion ?? current.support ?? {}, words: message.text,
+          ...(student ? { question } : { wording: spokenMatch(lesson, message.text) }) }),
+      }] : []),
       { kind: "decision", text: (student ? "Learner" : "Tutor") + " contribution saved" +
           (interruption ? " · withdrew uncommitted move" + (interruption === "clarify" ? ", ambiguous display" : "") : "") +
           (acknowledgments?.length ? " · preserved brief learner acknowledgment within Tutor speech" : "") +
           (student && active.joined && !uncertain ? " · recovered split question across acknowledgment" : "") +
           (changedMeaning ? " · continuation changed meaning" : continued ? " · joined explanation across reconnect" : "") +
-          (replaces ? " · corrected" : "") + (queued && presented
-            ? (proof ? " · checking presented groups locally" : " · assessing presented activity") +
-              (uncertain ? " · speech excluded" : "") :
-            alreadyChecked ? (entry ? " · field already checked on this step" : " · presented groups already checked on this exercise") :
-            queued && entry ? " · assessing submitted field on visible step" :
-            queued && prefix ? " · assessing complete sentences before overlap" :
-            queued && resumed ? " · assessing clear answer after interruption" :
-            queued && input.confirmationOverlap ? " · assessing reasoning before a brief confirmation" :
-            queued ? " · assessment pending for question " + questionID :
-            supportOnly ? " · request for support, staying on this task" :
-            visualExpired ? " · expired visual, unassessed" :
+          (replaces ? " · corrected" : "") +
+          (proof ? " · matched the displayed groups locally" :
+            entry ? " · saved the submitted field" :
+            prefix ? " · preserved a clear prefix before overlap" :
+            resumed ? " · clear answer after interruption" :
+            visualExpired ? " · display could not be verified" :
             held ? " · held for verified transition" :
-            crossing ? " · next task not confirmed, unassessed" :
+            crossing ? " · next task not confirmed" :
             unfinished ? " · unfinished at disconnect, saved for continuation" :
-            fragment ? " · unfinished request or trailing words, no separate assessment" :
-            transfer ? (transfer.unanswered ? " · verified follow-up after an unanswered task, no credit" :
+            fragment ? " · unfinished request or trailing words" :
+            transfer ? (transfer.unanswered ? " · verified follow-up after an unanswered task" :
               " · verified follow-up heard, awaiting handoff") :
             next.spokenBoundary?.streamID === streamID && next.spokenBoundary.promptVersion === task
-              ? " · pending topic change, assessment on hold" :
+              ? " · pending topic change" :
             cleanTail ? " · clear final sentence after overlap" :
-            uncertain && input.uncertain ? " · overlapping or ambiguous audio, unassessed" :
-            uncertain && active.uncertain ? " · earlier question uncertain, unassessed" :
-            uncertain ? " · timing or task context uncertain, unassessed" : "") +
+            uncertain && input.uncertain ? " · overlapping or ambiguous audio" :
+            uncertain && active.uncertain ? " · earlier question uncertain" :
+            uncertain ? " · timing or task context uncertain" :
+            student ? " · linked to question " + questionID : "") +
           (message.live?.checkpoint ? " · held move for " + message.live.checkpoint.kind +
             " after answer " + message.live.checkpoint.answer : "") +
           (ready ? " · included prepared visual" : "") +

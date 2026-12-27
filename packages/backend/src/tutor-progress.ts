@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, lte, sql, type SQL } from "drizzle-orm";
 import type { JSONObject, LearningObjective } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
-import { tutorLiveReviews, tutorSessions, tutorTurns } from "./schema.js";
+import { practiceSessions, tutorLiveReviews, tutorSessions, tutorTurns } from "./schema.js";
 import { hash, ownedSubject } from "./core.js";
 import { rehearsalPrompt } from "./tutor-live-support.js";
 import { applicationQuestions, freshQuestion } from "./tutor-application.js";
@@ -26,7 +26,7 @@ export type Attempt = Omit<Observation, "result"> & {
   part?: Pick<PartialEvidence, "covered" | "open">;
   originalApplication?: boolean;
   thinking?: Thinking;
-  origin: "submission" | "conversation";
+  origin: "submission" | "conversation" | "practice";
   nextStep?: string;
   hasSample?: boolean;
   sessionID: string; version: number; objectiveID: string; objectiveVersion: string;
@@ -35,6 +35,7 @@ export type Attempt = Omit<Observation, "result"> & {
 };
 type HistoryScope = {
   subjectID: string; sourceIDs: string[]; objective?: LearningObjective; sessionID?: string;
+  voiceReviews?: "recap" | "previousActivity";
   mapGoals?: LearningObjective[];
   // An ordered, already verified chain. A later application can cite an
   // earlier step, but only from within this lesson.
@@ -125,8 +126,12 @@ type ApplicationRow = {
   part: Pick<PartialEvidence, "covered" | "open" | "next"> | null;
 };
 
+// Preserve the map's historical record. Older comparison turns carry
+// this marker, including recovered answers and shared constructions.
+const previousActivity = sql`not (${tutorTurns.payload} ? 'voiceReview')`;
+
 async function applicationRows(db: Database | Transaction, userID: string, subjectID: string,
-  scope: { sessionID?: string; version?: number; goals?: LearningObjective[]; origins?: string[] }) {
+  scope: { sessionID?: string; version?: number; goals?: LearningObjective[]; origins?: string[]; previousOnly?: boolean }) {
   if (scope.goals && !scope.goals.length) return [];
   const proofs = scope.goals?.map(hash);
   const rows = await db.execute<ApplicationRow>(sql`
@@ -154,6 +159,7 @@ async function applicationRows(db: Database | Transaction, userID: string, subje
         and origin.state#>'{guide,discussedSteps}' ? target.id::text
       where ${tutorLiveReviews.userId} = ${userID} and ${tutorLiveReviews.subjectId} = ${subjectID}
         and ${tutorLiveReviews.result} ? 'applications' and item#>>'{recognition,kind}' in ('understood', 'developing')
+        ${scope.previousOnly ? sql`and ${previousActivity}` : sql``}
         ${scope.sessionID ? sql`and ${tutorTurns.sessionId} = ${scope.sessionID}` : sql``}
         ${scope.origins ? sql`and ${inArray(tutorTurns.sessionId, scope.origins)}` : sql``}
         ${scope.version ? sql`and ${tutorTurns.version} = ${scope.version}` : sql``}
@@ -269,18 +275,21 @@ export async function liveNote(db: Database | Transaction, userID: string, sessi
 // Keep raw answers, drawings and teaching transcripts out of cross-session
 // lookups. A challenge is a new event, leaving the original record intact.
 export async function attempts(db: Database | Transaction, userID: string, scope: HistoryScope): Promise<Attempt[]> {
-  // Ordinary notes must still be in the active lesson. For Live the joined
-  // review is authoritative, so a stale snapshot cannot resurrect a note.
-  // A session's formal assessment view excludes both kinds of conversation.
+  // Only a finished lesson's recap reads background voice assessments.
+  // Exclude them before ranking or limiting teaching history, so even a
+  // late publication cannot displace a formal check or typed observation.
+  const previousOnly = scope.voiceReviews === "previousActivity" && !!scope.mapGoals;
+  const withReviews = previousOnly || scope.voiceReviews === "recap" && !!(scope.sessionID || scope.linked);
+  const formalOnly = scope.sessionID && !withReviews;
   const activeNote = sql`${tutorTurns.action} <> 'live' AND jsonb_typeof(${tutorTurns.payload}->'recognition') = 'object'
     AND (${tutorSessions.state}->'recognitions') @> jsonb_build_array(jsonb_build_object('version', ${tutorTurns.version}))`;
   const { linked } = scope;
   const countsOnly = !!linked && !linked.goals;
-  const recognition = sql`(case when ${validRecognition} then ${liveRecognition}
+  const recognition = sql`(case ${withReviews ? sql`when ${validRecognition} then ${liveRecognition}` : sql``}
     when ${activeNote} then ${tutorTurns.payload}->'recognition' end)`;
-  const note = scope.sessionID ? sql<null>`null` : sql<Omit<Recognition, "evidence" | "earlierQuote"> | null>`
+  const note = formalOnly ? sql<null>`null` : sql<Omit<Recognition, "evidence" | "earlierQuote"> | null>`
     ${linked ? redacted(recognition, "summary", countsOnly) : sql`${recognition} - 'evidence' - 'earlierQuote'`}`;
-  const partials = scope.sessionID ? sql<null>`null` :
+  const partials = !withReviews ? sql<null>`null` :
     sql<(Omit<PartialEvidence, "evidence"> & { episodeID: string })[] | null>`(
       select jsonb_agg((part - 'evidence') || jsonb_build_object('episodeID', ${tutorLiveReviews.input}->>'episodeID'))
       from jsonb_array_elements(${liveParts}) fragments(part))`;
@@ -294,7 +303,7 @@ export async function attempts(db: Database | Transaction, userID: string, scope
       rtrim(trim(regexp_replace(coalesce(${board}->>'instructions', ''), '[[:space:]]+', ' ', 'g')), '.?。？ '),
       ${board}->'items', ${board}->'points', ${board}->'edges', ${board}->'columns', ${board}->'rows'
     )::text, 'UTF8')), 'hex') end`;
-  const observations = scope.sessionID ? sql<JSONObject[]>`${tutorTurns.observations}` : sql<JSONObject[]>`(
+  const observations = formalOnly ? sql<JSONObject[]>`${tutorTurns.observations}` : sql<JSONObject[]>`(
     select coalesce(jsonb_agg(${linked ? redacted(sql`entry`, "reason", countsOnly) : sql`entry - 'evidence'`}), '[]'::jsonb)
     from jsonb_array_elements(${tutorTurns.observations}) as claims(entry)
   )`;
@@ -310,7 +319,8 @@ export async function attempts(db: Database | Transaction, userID: string, scope
     ordinal: ordinal.as("ordinal"), partials: partials.as("partials"),
   }).from(tutorTurns).innerJoin(tutorSessions, and(eq(tutorSessions.id, tutorTurns.sessionId),
     eq(tutorSessions.subjectId, tutorTurns.subjectId), eq(tutorSessions.userId, tutorTurns.userId)));
-  const query = (scope.sessionID ? base : base.leftJoin(tutorLiveReviews, and(completedReview,
+  const query = (!withReviews ? base : base.leftJoin(tutorLiveReviews, and(completedReview,
+    previousOnly ? previousActivity : undefined,
     sql`(${validRecognition} or ${liveParts} <> '[]'::jsonb)`)))
     .where(and(eq(tutorTurns.userId, userID), eq(tutorTurns.subjectId, scope.subjectID),
       scope.sessionID ? eq(tutorTurns.sessionId, scope.sessionID) : undefined,
@@ -321,8 +331,9 @@ export async function attempts(db: Database | Transaction, userID: string, scope
       matchingGoals ? sql`(${tutorTurns.objectiveId}, ${tutorTurns.objectiveVersion}) in (
         select id, version from jsonb_to_recordset(${JSON.stringify(matchingGoals)}::jsonb) as goals(id text, version text))` : undefined,
       scope.sourceIDs.length ? sql`${tutorSessions.state}->'settings'->'sourceIDs' = ${JSON.stringify(scope.sourceIDs)}::jsonb` : undefined,
-      scope.sessionID ? sql`${tutorTurns.observations} <> '[]'::jsonb` :
-        sql`(${tutorTurns.observations} <> '[]'::jsonb OR ${tutorLiveReviews.turnId} is not null OR (${activeNote}))`));
+      formalOnly ? sql`${tutorTurns.observations} <> '[]'::jsonb` :
+        sql`(${tutorTurns.observations} <> '[]'::jsonb OR (${activeNote})
+          ${withReviews ? sql`OR ${tutorLiveReviews.turnId} is not null` : sql``})`));
   // Map activity needs a fair window for every current objective. A burst
   // of work in one chapter should not erase evidence in another chapter.
   const ranked = query.as("ranked");
@@ -376,10 +387,10 @@ export async function attempts(db: Database | Transaction, userID: string, scope
   // All revisions of a task keep the earliest recorded snapshot in this
   // episode. Identical tasks across sessions also share the same identity.
   for (const item of result) item.opportunityID = occasions.get(item.sessionID + "/" + item.episodeID) ?? "unknown";
-  if (!scope.sessionID && !scope.sourceIDs.length) {
+  if (withReviews && !scope.sessionID && !scope.sourceIDs.length) {
     const goals = scope.objective ? [scope.objective] : scope.mapGoals ?? linked?.goals;
     const links = await applicationRows(db, userID, scope.subjectID, {
-      ...(goals && { goals }), ...(linked && { origins: [...linked.earlier, linked.current] }) });
+      previousOnly, ...(goals && { goals }), ...(linked && { origins: [...linked.earlier, linked.current] }) });
     for (const link of links) {
       const { recognition: note, sessionID, version, objectiveID, objectiveVersion, targetSessionID } = link;
       const criterionID = note.criterionIDs[0];
@@ -393,6 +404,19 @@ export async function attempts(db: Database | Transaction, userID: string, scope
     }
     if (links.length) result.sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.version - a.version);
   }
+  // Practice is its own opportunity. Never insert it into a lesson's turn
+  // history or count it a second time on return from a handoff.
+  if (!scope.sessionID && !linked) {
+    const p = practiceSessions;
+    const goals = scope.objective ? [scope.objective] : scope.mapGoals;
+    const saved = await db.select({ evidence: p.evidence }).from(p).where(and(
+      eq(p.userId, userID), eq(p.subjectId, scope.subjectID), sql`${p.evidence} <> '[]'::jsonb`,
+      goals ? inArray(p.proof, goals.map(hash)) : undefined,
+      scope.sourceIDs.length ? sql`${p.state}->'sourceIDs' = ${JSON.stringify(scope.sourceIDs)}::jsonb` : undefined,
+    )).orderBy(desc(p.createdAt)).limit(goals?.length === 1 ? 128 : 500);
+    for (const row of saved) result.push(...row.evidence as unknown as Attempt[]);
+    if (saved.length) result.sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.version - a.version);
+  }
   return result;
 }
 
@@ -401,8 +425,7 @@ export function teachingEvidence(history: Attempt[], objectives: LearningObjecti
   const eligible = history.filter(a => candidates.get(a.objectiveID) === a.objectiveVersion && a.result !== "unclear");
   const occasions = Map.groupBy(eligible, a => a.objectiveID + "/" + a.opportunityID + "/" + a.criterionID);
   return [...occasions.values()].slice(0, 12).flatMap(items => currentFinding(items) ?? [])
-    .map(({ evidence: _evidence, sessionID: _session, appliedToSessionID: _earlier, episodeID: _episode, version: _version, objectiveVersion: _objective,
-    opportunityID: _opportunity, observedAt: _observedAt, ...value }) => value);
+    .map(({ objectiveID, criterionID, result, assisted, caseKind }) => ({ objectiveID, criterionID, result, assisted, caseKind }));
 }
 
 // Personal activity is an optional read model, separate from the shared
@@ -412,12 +435,19 @@ export async function tutorMapActivity(tx: Transaction, userID: string, subjectI
   const keys = [tutorSessions.objectiveId, tutorSessions.objectiveVersion];
   const latest = await tx.selectDistinctOn(keys, {
     objectiveID: tutorSessions.objectiveId, objectiveVersion: tutorSessions.objectiveVersion,
-    sessionID: tutorSessions.id, finished: tutorSessions.finished,
+    sessionID: tutorSessions.id, finished: tutorSessions.finished, updatedAt: tutorSessions.updatedAt,
     sessionCount: sql<number>`(count(*) over (partition by ${tutorSessions.objectiveId}, ${tutorSessions.objectiveVersion}))::int`,
   }).from(tutorSessions).where(and(eq(tutorSessions.userId, userID), eq(tutorSessions.subjectId, subjectID),
     sql`not (${tutorSessions.state} ? 'pendingGoal')`))
     .orderBy(...keys, desc(tutorSessions.updatedAt), desc(tutorSessions.id));
-  if (!latest.length) return { subjectID, revisionID: subject.revisionId, goals: [] };
+  const p = practiceSessions;
+  const independent = await tx.selectDistinctOn([p.objectiveId, p.objectiveVersion, p.proof], {
+    objectiveID: p.objectiveId, objectiveVersion: p.objectiveVersion, proof: p.proof, sessionID: p.id,
+    finished: sql<boolean>`${p.status} not in ('working','pending')`, updatedAt: p.updatedAt,
+    sessionCount: sql<number>`(count(*) over (partition by ${p.objectiveId}, ${p.objectiveVersion}, ${p.proof}))::int`,
+  }).from(p).where(and(eq(p.userId, userID), eq(p.subjectId, subjectID), eq(p.meaningful, true),
+    sql`${p.status} <> 'skipped'`)).orderBy(p.objectiveId, p.objectiveVersion, p.proof, desc(p.updatedAt), desc(p.id));
+  if (!latest.length && !independent.length) return { subjectID, revisionID: subject.revisionId, goals: [] };
   const current = new Map<string, LearningObjective>();
   for (const { row } of await objectiveCatalog(tx, userID, subjectID, "list")) {
     if (!row) continue;
@@ -426,7 +456,16 @@ export async function tutorMapActivity(tx: Transaction, userID: string, subjectI
     }
   }
   // Keep the map compact and link to work without exposing its contents.
-  const active = latest.flatMap(item => {
+  const recent = new Map(latest.map(item => [goalKey(item.objectiveID, item.objectiveVersion), { ...item, tool: "tutor" }]));
+  for (const { proof, ...item } of independent) {
+    const key = goalKey(item.objectiveID, item.objectiveVersion);
+    const goal = current.get(key);
+    if (!goal || hash(goal) !== proof) continue;
+    const previous = recent.get(key);
+    const newest = previous && previous.updatedAt >= item.updatedAt ? previous : { ...item, tool: "practice" };
+    recent.set(key, { ...newest, sessionCount: item.sessionCount + (previous?.sessionCount ?? 0) });
+  }
+  const active = [...recent.values()].flatMap(({ updatedAt: _updated, ...item }) => {
     const goal = current.get(goalKey(item.objectiveID, item.objectiveVersion));
     return goal ? [{ item, goal }] : [];
   });
@@ -440,7 +479,7 @@ export async function tutorMapActivity(tx: Transaction, userID: string, subjectI
       const current = history.find(a => a.criterionID === criterionID && a.sessionID === chosen.sessionID && a.version === chosen.version);
       const earlier = history.find(a => a.criterionID === criterionID && a.result === "met" && !a.assisted &&
         a.hasSample && current?.hasSample && a.observedAt < current.observedAt && a.opportunityID !== current.opportunityID);
-      const priorIndependent = earlier ? { sessionID: earlier.sessionID, version: earlier.version } : null;
+      const priorIndependent = earlier ? { sessionID: earlier.sessionID, version: earlier.version, origin: earlier.origin } : null;
       return [{ ...chosen, criterionID, independentCases: independent, transfer, retention, revisit, priorIndependent,
         discussedIndependently, discussedWithHelp, discussedTransfer, discussedRetention }];
     });
@@ -450,7 +489,8 @@ export async function tutorMapActivity(tx: Transaction, userID: string, subjectI
   const goals = [];
   for (let i = 0; i < active.length; i += 24) {
     const batch = active.slice(i, i + 24);
-    const recent = byObjective(await attempts(tx, userID, { subjectID, sourceIDs: [], mapGoals: batch.map(e => e.goal) }));
+    const recent = byObjective(await attempts(tx, userID, { subjectID, sourceIDs: [],
+      mapGoals: batch.map(e => e.goal), voiceReviews: "previousActivity" }));
     for (const entry of batch) goals.push(summarize(entry, recent.get(goalKey(entry.goal.id, entry.goal.version)) ?? []));
   }
   return { subjectID, revisionID: subject.revisionId, goals };
@@ -500,7 +540,7 @@ export function gapsFor(history: Attempt[], objectives: LearningObjective[], pre
     const target = language ?? reviewLanguage({ objective });
     const examples = [...episodes.values()].filter(item => item.hasSample).slice(0, 3)
       .map(item => localizedAssessment(item, objective, target))
-      .map(({ sessionID, version, reason }) => ({ sessionID, version, reason }));
+      .map(({ sessionID, version, reason, origin }) => ({ sessionID, version, reason, origin }));
     const reason = examples[0]?.reason ?? criterion.meaning;
     return [{ objectiveID, criterionID, title: objective.title, skill: criterion.meaning, reason, episodes: episodes.size,
       // Preserve a learner's existing "Later" choice when the same original

@@ -15,9 +15,55 @@ export function closingLine(language?: string | null) {
   return language && Object.hasOwn(close, language) ? close[language as ReviewLanguage] : close.en;
 }
 
+const invitation = {
+  en: "Anything you'd like to clear up before we finish?",
+  de: "Möchtest du noch etwas klären, bevor wir aufhören?",
+  fr: "Tu veux qu’on éclaircisse quelque chose avant de terminer ?",
+  es: "¿Hay algo que quieras aclarar antes de terminar?",
+  it: "C’è qualcosa che vorresti chiarire prima di finire?",
+  pt: "Há algo que você gostaria de esclarecer antes de terminarmos?",
+} satisfies Record<ReviewLanguage, string>;
+
+export function closingInvitation(language?: string | null) {
+  return language && Object.hasOwn(invitation, language) ? invitation[language as ReviewLanguage] : invitation.en;
+}
+
 const normalize = (text: string) => text.normalize("NFC").toLowerCase().replace(/[’‘]/gu, "'")
   .replace(/\s+/gu, " ").trim().replace(/[.!。！]+$/u, "");
 const signals = new Set(Object.values(close).map(normalize));
+
+const words = (s: string) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const invitations = Object.values(invitation).map(words);
+
+// A caption may lack punctuation or join an invitation to the goodbye.
+// A request for questions gives the learner the floor in either case.
+export function invitesQuestions(text: string) {
+  const spoken = " " + words(text) + " ";
+  return invitations.some(line => spoken.includes(" " + line + " ")) ||
+    / (?:any (?:last |other |more |final )?questions|anything (?:else )?(?:you(?: d| would)?(?: like| want) to )?(?:ask|clarify|go over|clear up)) before we (?:finish|stop|end|wrap up) /u.test(spoken) ||
+    / (?:do you have |are there |have you got )any (?:last |other |more |final )?questions /u.test(spoken) ||
+    /(?:^|[.!?]\s*)any (?:last |other |more |final )?questions(?:[?？؟.!]|\s*$)/iu.test(text.trim()) ||
+    /^ any (?:last |other |more |final )?questions we (?:ll|will) stop here /u.test(spoken);
+}
+
+// Only relevant immediately after an invitation and a separate, verified
+// goodbye. Unknown wording leaves the learner free to ask or tap Finish.
+// A bare "yes", for example, can mean they still have a question.
+export function declinedInvitation(text: string) {
+  if (text.length > 200 || /[?？؟“”"«»]/u.test(text)) return false;
+  const answer = words(text).replace(/^(?:(?:well|uh|um|oh|ok|okay|yeah|yes|right|all right|alright|actually) )+/u, "");
+  const thanks = /(?:^| )(?:thanks(?: a lot)?|thank you(?: very much)?|danke|merci|gracias|grazie|obrigad[oa])$/u;
+  const rest = answer.replace(thanks, "");
+  if (!rest) return thanks.test(answer);
+  if (/^(?:i have )?no (?:more |further |other )?questions$/u.test(rest)) return true;
+  if (/^(?:we can|let s) (?:finish|stop|wrap up)(?: here| now)?$/u.test(rest)) return true;
+  // Match a complete decline. A leading “no” or “thanks” can just as
+  // easily introduce a last question, especially without punctuation.
+  const final = rest.replace(/^(?:(?:no|nah|nope|thanks|thank you) )?(?:i think )?/u, "");
+  if (/^that (?:(?:s|is|was) (?:about )?(?:it|all)|covers it)$/u.test(final)) return true;
+  if (/^(?:(?:i (?:m|am)|we (?:re|are)) )?(?:all )?(?:good|fine|clear|set|done)$/u.test(final)) return true;
+  return /^(?:no|nah|nope|not really|nothing(?: else)?|got it|great|(?:nein |non |não )?(?:nein|keine fragen|alles (?:gut|klar)|non|não))$/u.test(final);
+}
 
 function finalClause(text: string) {
   const last = text.trim().split(/(?<=[.!。！])\s+|\n+|[—–]\s*/u).at(-1) ?? "";

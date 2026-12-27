@@ -9,6 +9,8 @@ import type { DraftState } from "./imports.js";
 // different batch IDs, validation results and wait times within the same job.
 type Request = {
   requestID?: string;
+  servedModel?: string;
+  servedEffort?: string;
   duplicate?: boolean;
   inputBytes?: number;
   inputTokens?: number;
@@ -152,6 +154,17 @@ export function recordObjectiveReview(reasons: ObjectiveRejection[], unresolved:
   log(current.run, "objective_review", { batchIndex: current.batchIndex, batchAttempt: current.batchAttempt, counts, unresolved });
 }
 
+// Count work on accepted proposals before publication and deduplication.
+// The final count of distinct decisions comes from the published editions.
+export function recordResourceReview(counts: {
+  criteriaConsidered: number; casesProposed: number; casesReviewed: number; casesPromoted: number;
+  casesPrepared: number; criteriaWithPractice: number; laterCriteriaWithPractice: number;
+}) {
+  const run = context.getStore()?.run;
+  if (!run) return;
+  for (const [field, count] of Object.entries(counts)) add(run, field, count);
+}
+
 export function recordImportReuse(kind: string, count = 1, index?: number) {
   const current = context.getStore();
   if (!current?.run || !count) return;
@@ -255,6 +268,14 @@ export async function withImportRequest<T>(kind: string, signal: AbortSignal, ba
 export function recordImportRequest(id: string) {
   const request = context.getStore()?.request;
   if (request) request.requestID = id;
+}
+export function recordServedSettings(completed: JSONObject) {
+  const request = context.getStore()?.request;
+  if (!request) return;
+  const model = completed.model, reasoning = completed.reasoning;
+  if (typeof model === "string" && /^[a-z0-9._-]{1,120}$/i.test(model)) request.servedModel = model;
+  if (reasoning && typeof reasoning === "object" && !Array.isArray(reasoning)
+      && typeof reasoning.effort === "string" && /^[a-z]{1,12}$/.test(reasoning.effort)) request.servedEffort = reasoning.effort;
 }
 export function recordImportPayload(encoded: string) {
   const current = context.getStore();

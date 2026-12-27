@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { TutorActivityUI } from "@knowledge/contracts";
 import { DomainError } from "./core.js";
+import { describeDraft, draftSchema, validateDraft, validateWorkspace, workspaceSchema } from "./practice-workspace.js";
 
 // Model-authored data, never a program. Only the learner can supply state.
 // Check the small bounds here even for already prepared curriculum content.
@@ -23,6 +24,7 @@ export const activityInstructions = [
 
 const pieceID = z.number().int().min(0).max(23);
 export const activityState = z.strictObject({
+  answers: draftSchema.optional(),
   groups: z.array(z.array(pieceID).max(24)).max(8),
   links: z.array(z.strictObject({ from: pieceID, to: pieceID })).max(32),
   fields: z.array(z.string().max(120).refine(s => s.isWellFormed() && !s.includes("\0"))).max(4),
@@ -36,6 +38,16 @@ const labelsOK = (labels: string[], limit = 40) => labels.every(s =>
 
 export function validateActivity(ui: TutorActivityUI) {
   const { pieces, groups, layout, links, fields } = ui;
+  if (ui.workspace) {
+    try {
+      if (pieces.length || groups.length || fields.length || layout !== "list" || links !== "none") throw new Error();
+      validateWorkspace(workspaceSchema.parse(ui.workspace));
+      return;
+    } catch (error) {
+      throw new DomainError("INVALID_TUTOR_BOARD", error instanceof DomainError ? error.message :
+        "Use only the requested workspace controls.");
+    }
+  }
   const count = pieces.reduce((n, p) => n + p.count, 0);
   if (!activityUI.safeParse(ui).success || count > 24 || pieces.some(p => p.count < 1) ||
       !labelsOK(pieces.map(p => p.label), layout === "cluster" ? 8 : 40) ||
@@ -53,7 +65,8 @@ export function validateActivity(ui: TutorActivityUI) {
 }
 
 export function emptyActivity(ui: TutorActivityUI): State {
-  return { groups: ui.groups.map(() => []), links: [], fields: ui.fields.map(() => "") };
+  return { groups: ui.groups.map(() => []), links: [], fields: ui.fields.map(() => ""),
+    ...(ui.workspace && { answers: ui.workspace.fields.map(() => []) }) };
 }
 const inventory = (ui: TutorActivityUI) => ui.pieces.flatMap(p => Array<string>(p.count).fill(p.label));
 const supportsGroupCheck = (ui: TutorActivityUI) => ui.layout === "cluster" && !ui.fields.length && !!ui.groups.length;
@@ -68,6 +81,7 @@ function groupCounts(ui: TutorActivityUI, members: string[]) {
 // Describe the scope of the task without passing the private solution to
 // the tutor. Older grouping boards and some current ones allow annotations.
 export function activityRequirements(ui: TutorActivityUI, checksGrouping = false): string {
+  if (ui.workspace) return "Check the actual answers against the visible task and data. A choice, excerpt or value alone cannot demonstrate the reasoning behind it. Accept supported alternatives.";
   if (!ui.groups.length) return "Check only the requested field responses.";
   if (checksGrouping && supportsGroupCheck(ui)) {
     return "Check group counts and composition only. Slot, copy, order, position and links are immaterial.";
@@ -127,6 +141,12 @@ export function validateActivityState(ui: TutorActivityUI | null | undefined, st
   if (!ui && !state) return;
   const invalid = () => new DomainError("INVALID_TUTOR_WORK", "Return only the pieces, links and field values allowed on this activity.");
   if (!ui || !state || state.groups.length !== ui.groups.length || state.fields.length !== ui.fields.length) throw invalid();
+  if (ui.workspace) {
+    if (!state.answers || state.links.length) throw invalid();
+    try { validateDraft(ui.workspace, state.answers, true); } catch { throw invalid(); }
+    return;
+  }
+  if (state.answers) throw invalid();
   const total = inventory(ui).length;
   const location = new Map<number, number>();
   for (const [i, group] of state.groups.entries()) {
@@ -154,6 +174,19 @@ export function validateActivityState(ui: TutorActivityUI | null | undefined, st
 // Derive the description on the server. Never trust a client-supplied
 // interpretation, count, completion flag or evidence quote.
 export function activityReadings(ui: TutorActivityUI, state: State, before = emptyActivity(ui)) {
+  if (ui.workspace && state.answers) {
+    const workspace = ui.workspace, answers = state.answers;
+    const readings = describeDraft(workspace, answers);
+    const fields = readings.map(({ label, answer }, i) => {
+      const field = workspace.fields[i]!;
+      const unit = "unit" in field && field.unit ? " " + field.unit : "";
+      return label + ": " + (answer?.trim() ? answer.trim() + unit : "unanswered");
+    });
+    const changes = fields.filter((_, i) => readings[i]!.answer?.trim() &&
+      JSON.stringify(answers[i]) !== JSON.stringify(before.answers?.[i]));
+    return { kind: "activity" as const, groups: [] as string[], fields, unplaced: [] as string[], changes,
+      changed: readings.some(r => !!r.answer?.trim()) };
+  }
   const pieces = inventory(ui);
   const member = (id: number) => {
     const label = pieces[id]!;

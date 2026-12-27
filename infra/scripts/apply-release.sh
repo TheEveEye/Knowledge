@@ -32,14 +32,16 @@ if [[ "$mode" == deploy ]]; then
   fi
   if [[ -n "$previous" ]]; then
     mkdir -p "$KNOWLEDGE_REMOTE_DIR/backups"
-    if [[ -f "$previous/infra/scripts/backup-entrypoint.sh" ]]; then
+    if [[ -f "$previous/infra/scripts/backup-entrypoint.sh" ]] || docker volume inspect knowledge_source_files >/dev/null 2>&1; then
       backup="$KNOWLEDGE_REMOTE_DIR/backups/$(date -u +%Y%m%dT%H%M%SZ)-before-migration.tar.gz"
-      knowledge_compose "$previous" run --rm --no-deps -T backup > "$backup.partial"
+      knowledge_compose "$release_dir" run --rm --no-deps -T backup > "$backup.partial"
+      tar -tzf "$backup.partial" | grep -Fx database.dump >/dev/null
       mv "$backup.partial" "$backup"
     else
       backup="$KNOWLEDGE_REMOTE_DIR/backups/$(date -u +%Y%m%dT%H%M%SZ)-before-migration.dump"
-      knowledge_compose "$previous" exec -T db pg_dump -U knowledge_owner -d knowledge -Fc > "$backup"
-      knowledge_compose "$previous" exec -T db pg_restore --list < "$backup" > /dev/null
+      knowledge_compose "$previous" exec -T db pg_dump -U knowledge_owner -d knowledge -Fc --exclude-table-data=knowledge.tutor_diagnostic_batches '--exclude-table-data=knowledge.tutor_recording*' > "$backup.partial"
+      knowledge_compose "$previous" exec -T db pg_restore --list < "$backup.partial" > /dev/null
+      mv "$backup.partial" "$backup"
     fi
   fi
   docker build --pull --build-arg "APP_REVISION=$(sed -n 's/^APP_REVISION=//p' "$release_dir/.env.release")" \

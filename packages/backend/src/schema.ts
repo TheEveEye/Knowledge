@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import type { AISelection, EntityChange, JSONObject, LibraryEntity } from "@knowledge/contracts";
+import type { AISelection, EntityChange, JSONObject, LearningObjective, LibraryEntity, PhotoPage, SourceReading, StudyResource } from "@knowledge/contracts";
 import { knowledgeSchema as k, user } from "./auth-schema.js";
 export * from "./auth-schema.js";
 
@@ -13,14 +13,16 @@ export const subjects = k.table("subjects", {
 export const sources = k.table("sources", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), title: text("title").notNull(), kind: text("kind").notNull(),
   storageKey: text("storage_key").notNull().unique(), digest: text("digest").notNull(), byteCount: integer("byte_count").notNull(),
+  photos: jsonb("photos").$type<PhotoPage[]>(),
   status: text("status").default("uploaded").notNull(), error: text("error"), archived: boolean("archived").default(false).notNull(), createdAt: date("created_at"),
 }, t => [unique("sources_owner_subject_id").on(t.userId, t.subjectId, t.id),
   foreignKey({ columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"), index("sources_subject").on(t.userId, t.subjectId),
-  check("source_size", sql`${t.byteCount} BETWEEN 0 AND 26214400`), check("source_kind", sql`${t.kind} IN ('pdf','text','markdown')`),
+  check("source_size", sql`${t.byteCount} BETWEEN 0 AND 26214400`), check("source_kind", sql`${t.kind} IN ('pdf','text','markdown','images')`),
   check("source_status", sql`${t.status} IN ('uploaded','ready','failed')`)]);
 export const passages = k.table("source_passages", {
   userId: owner(), subjectId: uuid("subject_id").notNull(), sourceId: uuid("source_id").notNull(), id: text("id").notNull(),
   ordinal: integer("ordinal").notNull(), page: integer("page"), section: text("section"), text: text("text").notNull(),
+  reading: jsonb("reading").$type<SourceReading>(),
 }, t => [primaryKey({ columns: [t.userId, t.sourceId, t.id] }),
   foreignKey({ columns: [t.userId, t.subjectId, t.sourceId], foreignColumns: [sources.userId, sources.subjectId, sources.id] }).onDelete("cascade"), index("passages_order").on(t.userId, t.sourceId, t.ordinal)]);
 export const entities = k.table("library_entities", {
@@ -86,6 +88,34 @@ export const objectiveGroups = k.table("objective_groups", {
 }, t => [primaryKey({ columns: [t.userId, t.subjectId, t.conceptId] }),
   foreignKey({ name: "objective_group_concept", columns: [t.userId, t.subjectId, t.conceptId], foreignColumns: [entities.userId, entities.subjectId, entities.id] }).onDelete("cascade"),
   check("objective_group_status", sql`${t.status} IN ('ready','needsReview','stale','empty')`)]);
+// Append-only material editions. Changing an activity never rewrites a
+// learner record. The original source revision and exact proof remain bound.
+export const studyResources = k.table("study_resources", {
+  userId: owner(), subjectId: uuid("subject_id").notNull(), conceptId: uuid("concept_id").notNull(),
+  revisionId: uuid("revision_id").notNull(), id: text("id").notNull(), version: text("version").notNull(),
+  proof: text("proof").notNull(), resource: jsonb("resource").$type<StudyResource>().notNull(),
+  requirement: jsonb("requirement").$type<LearningObjective>(),
+  solutions: jsonb("solutions").$type<JSONObject>().notNull(), createdAt: date("created_at"),
+}, t => [primaryKey({ name: "study_resource_version", columns: [t.userId, t.subjectId, t.id, t.version] }),
+  foreignKey({ name: "study_resource_concept", columns: [t.userId, t.subjectId, t.conceptId], foreignColumns: [entities.userId, entities.subjectId, entities.id] }).onDelete("cascade"),
+  foreignKey({ name: "study_resource_revision", columns: [t.userId, t.subjectId, t.revisionId], foreignColumns: [revisions.userId, revisions.subjectId, revisions.id] }).onDelete("cascade"),
+  index("study_resource_lookup").on(t.userId, t.subjectId, t.conceptId, t.proof)]);
+// Store the private marking key separately. Only the public workspace is
+// returned to devices. Evidence is a compact projection for Tutor queries.
+export const practiceSessions = k.table("practice_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  conceptId: uuid("concept_id").notNull(), objectiveId: text("objective_id").notNull(),
+  objectiveVersion: text("objective_version").notNull(), proof: text("proof").notNull(),
+  title: text("title").notNull(), taskKey: text("task_key").notNull(),
+  version: integer("version").default(1).notNull(), status: text("status").notNull(),
+  meaningful: boolean("meaningful").default(false).notNull(),
+  state: jsonb("state").$type<JSONObject>().notNull(), solution: jsonb("solution").$type<JSONObject>().notNull(),
+  evidence: jsonb("evidence").$type<JSONObject[]>().default([]).notNull(),
+  createdAt: date("created_at"), updatedAt: date("updated_at"),
+}, t => [foreignKey({ name: "practice_session_subject", columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"),
+  unique("practice_distinct_task").on(t.userId, t.subjectId, t.proof, t.taskKey),
+  index("practice_recent").on(t.userId, t.status, t.updatedAt),
+  index("practice_goal").on(t.userId, t.subjectId, t.objectiveId, t.objectiveVersion, t.updatedAt)]);
 // Objectives are regenerated inside objective groups. Keep historical Tutor
 // evidence tied to the exact version the learner saw, even after a refresh.
 export const tutorSessions = k.table("tutor_sessions", {
@@ -132,6 +162,43 @@ export const tutorDiagnosticBatches = k.table("tutor_diagnostic_batches", {
   index("tutor_diagnostic_owner").on(t.userId, t.subjectId, t.sessionId, t.createdAt),
   index("tutor_diagnostic_expiry").on(t.expiresAt),
 ]);
+// Separate opt-in, independent of both diagnostics and learner evidence. One
+// root follows an explicitly linked series of goals, including voice restarts.
+export const tutorRecordings = k.table("tutor_recordings", {
+  id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  sessionId: uuid("session_id").notNull(), latestId: uuid("latest_id").notNull(),
+  status: text("status").default("collecting").notNull(), issue: text("issue"),
+  revision: integer("revision").default(1).notNull(),
+  leaseId: uuid("lease_id"), leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  frozen: text("frozen"), runs: jsonb("runs").$type<string[]>().default([]).notNull(),
+  createdAt: date("created_at"), updatedAt: date("updated_at"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, t => [
+  unique("tutor_recording_root").on(t.userId, t.subjectId, t.sessionId),
+  foreignKey({ name: "tutor_recording_root_session", columns: [t.userId, t.subjectId, t.sessionId],
+    foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  foreignKey({ name: "tutor_recording_current_session", columns: [t.userId, t.subjectId, t.latestId],
+    foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  index("tutor_recording_expiry").on(t.expiresAt),
+  index("tutor_recording_work").on(t.status, t.updatedAt),
+  check("tutor_recording_status", sql`${t.status} IN ('collecting','queued','preparing','assessing','complete','failed','incomplete','oversize')`),
+]);
+export const tutorRecordingCalls = k.table("tutor_recording_calls", {
+  recordingId: uuid("recording_id").notNull().references(() => tutorRecordings.id, { onDelete: "cascade" }),
+  streamId: uuid("stream_id").notNull(), ordinal: integer("ordinal").notNull(),
+  issue: text("issue"), markers: text("markers"),
+  chunks: integer("chunks").default(0).notNull(), inputBytes: integer("input_bytes").default(0).notNull(),
+  outputBytes: integer("output_bytes").default(0).notNull(), durationMs: integer("duration_ms").default(0).notNull(),
+  createdAt: date("created_at"), updatedAt: date("updated_at"), endedAt: timestamp("ended_at", { withTimezone: true }),
+}, t => [primaryKey({ columns: [t.recordingId, t.streamId] }),
+  unique("tutor_recording_call_order").on(t.recordingId, t.ordinal)]);
+export const tutorRecordingParts = k.table("tutor_recording_parts", {
+  recordingId: uuid("recording_id").notNull(), streamId: uuid("stream_id").notNull(),
+  part: integer("part").notNull(), startMs: integer("start_ms").notNull(), endMs: integer("end_ms").notNull(),
+  sealed: text("sealed").notNull(),
+}, t => [primaryKey({ columns: [t.recordingId, t.streamId, t.part] }),
+  foreignKey({ name: "tutor_recording_call", columns: [t.recordingId, t.streamId],
+    foreignColumns: [tutorRecordingCalls.recordingId, tutorRecordingCalls.streamId] }).onDelete("cascade")]);
 export const pendingDecisions = k.table("pending_library_decisions", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), importId: uuid("import_id"),
   version: integer("version").default(1).notNull(), state: jsonb("state").$type<JSONObject>().notNull(),

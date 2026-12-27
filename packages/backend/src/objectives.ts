@@ -14,13 +14,16 @@ import { tutorSelection } from "./tutor-model.js";
 
 const groupScope = (userId: string, subjectID: string) => and(eq(objectiveGroups.userId, userId), eq(objectiveGroups.subjectId, subjectID));
 const ordinaryPreparation = sql`${jobs.input}->>'purpose' IS NULL`;
+// Pin the design when queuing work, including retries on another worker.
+// Earlier jobs have no design field and retain the original schema.
+const grouped = (process.env.KNOWLEDGE_OBJECTIVE_DESIGN ?? "criteria") === "criteria";
 const anchor = (r: LibraryEntity) => stringValue(r.kind === "connection" ? r.fields.fromConceptID : r.fields.conceptID);
 
 function changedPremise({ before, after }: EntityChange) {
   if (!before || !after || before.isRetired !== after.isRetired || before.redirectID !== after.redirectID) return true;
   const fields = before.kind === "concept" ? ["name", "aliases", "explanation", "reviewNote"]
     : ["kind", "statement", "qualifications", "explanation", "conceptID", "fromConceptID", "toConceptID",
-      "supportingFactIDs", "isInferred", "inferenceReview", "reviewNote"];
+      "supportingFactIDs", "curriculumConceptIDs", "isInferred", "inferenceReview", "reviewNote"];
   if (fields.some(k => canonical(before.fields[k] ?? null) !== canonical(after.fields[k] ?? null))) return true;
   const now = new Set(jsonArray(after.fields.evidence).map(canonical));
   return jsonArray(before.fields.evidence).some(ref => !now.has(canonical(ref)));
@@ -81,6 +84,12 @@ export async function invalidateObjectives(tx: Transaction, userId: string, subj
     for (const r of records) {
       if (r.isRetired || (r.kind !== "fact" && r.kind !== "connection")) continue;
       const id = anchor(r);
+      for (const extra of jsonArray(r.fields.curriculumConceptIDs).map(stringValue)) {
+        if (changed.has(extra) || changedFacts.has(r.id)) {
+          if (!affected.has(extra)) affected.set(extra, new Set());
+          affected.get(extra)!.add(r.id);
+        } else if (touched.has(extra) || touchedFacts.has(r.id)) missing.add(extra);
+      }
       if (changed.has(id) || changed.has(r.id) || (r.kind === "connection" && (changed.has(stringValue(r.fields.toConceptID))
         || jsonArray(r.fields.supportingFactIDs).some(key => changedFacts.has(stringValue(key)))))) {
         if (!affected.has(id)) affected.set(id, new Set());
@@ -110,10 +119,12 @@ async function enqueue(tx: Transaction, userId: string, subjectId: string, revis
   // Only fold into work that has not been claimed, with the exact same
   // allowance, connection, model and reasoning selection.
   const [pending] = await tx.select().from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.subjectId, subjectId),
-    eq(jobs.kind, "prepareObjectives"), ordinaryPreparation, eq(jobs.status, "queued"), eq(jobs.attempts, 0), eq(jobs.selection, selection)))
+    eq(jobs.kind, "prepareObjectives"), ordinaryPreparation, eq(jobs.status, "queued"), eq(jobs.attempts, 0), eq(jobs.selection, selection),
+    grouped ? sql`${jobs.input}->>'design' = 'criteria'` : sql`${jobs.input}->>'design' IS NULL`))
     .limit(1).for("update", { skipLocked: true });
   const merged = { ...jsonObject(pending?.input.scope ?? {}), ...scope };
-  const input = { revisionID, scope: merged, topicID: topicID ?? pending?.input.topicID ?? null };
+  const input = { revisionID, scope: merged, topicID: topicID ?? pending?.input.topicID ?? null,
+    ...(grouped && { design: "criteria" }) };
   const progress = { ...pending?.progress, stage: "preparingObjectives", total: Object.keys(merged).length };
   const job = pending
     ? requireValue((await tx.update(jobs).set({ input, progress, version: pending.version + 1, updatedAt: new Date() })
@@ -200,7 +211,8 @@ export class ObjectiveService {
         eq(jobs.subjectId, subjectID), eq(jobs.kind, "prepareObjectives"), ordinaryPreparation,
         inArray(jobs.status, ["queued", "running", "paused", "blocked"]))).for("update");
       if (active.some(job => {
-        if (job.status === "queued" && job.attempts === 0 && canonical(job.selection) === canonical(effective)) return false;
+        if (job.status === "queued" && job.attempts === 0 && canonical(job.selection) === canonical(effective) &&
+            job.input.design === (grouped ? "criteria" : undefined)) return false;
         const jobScope = jsonObject(job.input.scope);
         return candidates.some(({ id, stamp }) => stamp && jobScope[id] === stamp);
       })) {

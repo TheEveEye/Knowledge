@@ -1,4 +1,5 @@
-import { closingLine, hasSpokenClose, signedOff } from "./tutor-closing.js";
+import { closingLine, declinedInvitation, hasSpokenClose, invitesQuestions, signedOff } from "./tutor-closing.js";
+import { uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { tutorCue } from "./tutor-conversation.js";
 import { complaintOnly, type DialogueProgress } from "./tutor-dialogue.js";
 import { localizedAssessment, reviewLanguage, type ReviewLanguage } from "./tutor-language.js";
@@ -27,6 +28,7 @@ export type SessionArc = {
   // Only for the receipt of the actual closing reply. Neither a timer
   // nor an assessment can promote an unspoken summary to a completed call.
   closeVersion?: number;
+  invitingQuestions?: true;
   closingCue?: string;
 };
 
@@ -258,6 +260,33 @@ function canLeavePractice(lesson: TutorLesson, checks: Attempt[]) {
     current.targetCriterionIDs?.includes(c.criterionID));
 }
 
+// Either side of the invitation can arrive over several caption writes.
+// An unanswered invitation and an answer to a learner's follow-up both
+// leave the floor with the learner. A later exchange can still finish.
+function finalExchange(lesson: TutorLesson) {
+  const { history } = lesson;
+  const last = history.at(-1);
+  if (!last?.live || last.role !== "tutor" || !uses022Teaching(lesson.settings.voiceVersion)) return;
+  const { streamID, promptVersion } = last.live;
+  const start = history.findLastIndex(m => m.live?.streamID !== streamID || m.live.promptVersion !== promptVersion);
+  const recent = history.slice(start + 1).filter(m => !m.live?.withdrawn);
+  const replies = recent.findLastIndex(m => m.role === "student");
+  if (invitesQuestions(recent.slice(replies + 1).map(m => m.text).join(" "))) return "inviting";
+  if (replies < 0 || !signedOff(last.text)) return;
+  const exchange = recent.slice(0, replies + 1);
+  const previous = exchange.findLastIndex(m => m.role === "tutor");
+  if (previous < 0) return;
+  const tutor = exchange.slice(0, previous + 1);
+  const invitation = tutor.slice(tutor.findLastIndex(m => m.role === "student") + 1);
+  if (!invitesQuestions(invitation.map(m => m.text).join(" "))) return;
+  const input = exchange.slice(previous + 1);
+  const reply = input.map(m => m.text).join(" ").trim();
+  if (sessionIntent(reply) === "finish") return;
+  if (input.some(m => m.live?.uncertain || m.live?.blocked || m.live?.requestedVisual) || !declinedInvitation(reply)) {
+    return "followup";
+  }
+}
+
 export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   version: number; finished: boolean; outdated: boolean; finalGoal: boolean;
   sessionID?: string; goals?: GoalRecap[] | undefined; pending?: number | undefined;
@@ -300,6 +329,9 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
     if (preview) ongoing.preview = preview;
   }
   const last = history.at(-1);
+  const exchange = finalExchange(lesson);
+  if (exchange === "inviting") return { ...ongoing, invitingQuestions: true };
+  if (exchange === "followup") return ongoing;
   const signedEnding = verifiedSpokenEnding(lesson);
   if (outdated || !last || last.version !== version || last.role !== "tutor" || (!reliable(last) && !signedEnding) ||
       last.copiedFrom !== undefined || current.draft.trim()) return ongoing;
@@ -309,13 +341,14 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   if (learner && ((!reliable(learner) && !resumed && !signedEnding) || learner.version > version)) return ongoing;
   const intent = learner && sessionIntent(learner.text);
   const askedToEnd = intent === "finish";
-  // An unsolicited sign-off cannot abandon the next prepared task. An
-  // explicit learner stop still wins, even while a transition is pending.
-  const leavePractice = signedEnding && canLeavePractice(lesson, evidence);
+  // In 0.2 an unstarted route is optional. Only a verified spoken sign-off
+  // may leave it unused. Pending actions, consent and user requests still win.
+  const teacher = usesLiveTeacher(lesson.settings.voiceVersion);
+  const leavePractice = signedEnding && (teacher || canLeavePractice(lesson, evidence));
   // A missed display receipt must not reopen an already concluded final
   // exercise. A new task, unresolved reasoning, or actual speech still wins.
   const atEnd = signedEnding && finalGoal && !reservedStep(lesson);
-  const need = teachingNeed(lesson, atEnd);
+  const need = teachingNeed(lesson, atEnd && !teacher);
   // An assessment question alone cannot reopen a genuinely completed
   // lesson. Leave the claim open in review. Mandatory work still wins.
   const waiting = atEnd && need?.kind === "verify" ? undefined : need;
@@ -336,6 +369,7 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
       (/[?？؟]/u.test(last.text) && !atEnd) || isSpokenTask(last.text)) return ongoing;
   if (!boardReply && !askedToEnd && !resumed && !current.wrapped && (!learner || complaintOnly(learner.text) ||
       tutorCue(learner.text, null, false, false))) return ongoing;
+  if (teacher && !askedToEnd) return signedEnding ? { ...closing, closeVersion: version } : ongoing;
   if (hasSpokenClose(last.text)) return { ...closing, closeVersion: version };
   // A supported application can justify a conclusion without establishing independence.
   const targets = current.targetCriterionIDs ?? lesson.objective.criteria.map(c => c.id);

@@ -13,6 +13,7 @@ import { teachingNeed } from "./tutor-live-focus.js";
 import { activityRequirements } from "./tutor-activity.js";
 import { reactionTable } from "./tutor-reaction.js";
 import type { LivePlan } from "./tutor-live-brief.js";
+import type { BriefTrace } from "./tutor-diagnostic-trace.js";
 
 // The per-exercise teaching context paired with the C21 voice instructions.
 // This replaces the comparison plan. Later board types still require a
@@ -83,7 +84,7 @@ export function openingReference(lesson: TutorLesson) {
 }
 
 export function livePlan(lesson: TutorLesson, proficiency?: Proficiency | null, difficulties?: Difficulties,
-  offer?: Offer, opening = false, coaching?: Progress, phase?: SessionArc["phase"]): LivePlan {
+  offer?: Offer, opening = false, coaching?: Progress, phase?: SessionArc["phase"], trace?: BriefTrace): LivePlan {
   if (lesson.settings.sourceIDs.length) return { focus: "", transition: null };
   // Problem mode's temporary objective has no relationship to the question
   // the student is about to bring. Never send that goal or its answers.
@@ -92,13 +93,15 @@ export function livePlan(lesson: TutorLesson, proficiency?: Proficiency | null, 
   const { objective, current, settings, detour, suggestion } = lesson;
   const progress = proficiency?.objectiveID === objective.id && proficiency.objectiveVersion === objective.version
     ? proficiency : null;
-  const focus = current.targetCriterionIDs ?? objective.criteria.map(c => c.id);
+  const focus = current.targetCriterionIDs?.length ? current.targetCriterionIDs : objective.criteria.map(c => c.id);
   const rank = (id: string) => (focus.includes(id) ? 0 : 2) + (id === progress?.nextCriterionID ? 0 : 1);
   const criteria = [...objective.criteria].sort((a, b) => rank(a.id) - rank(b.id));
   const parts: string[] = [];
   let remaining = opening ? 2_500 : lesson.guide ? 2_200 : 1_900;
-  function add(line: string) {
+  if (trace) trace.limit = remaining;
+  function add(line: string, field = "guidance") {
     const bytes = Buffer.byteLength(line) + 1;
+    if (trace && bytes > remaining) trace.skipped.push({ field, line, bytes, remaining });
     if (bytes > remaining) return false;
     remaining -= bytes;
     parts.push(line);
@@ -125,7 +128,7 @@ export function livePlan(lesson: TutorLesson, proficiency?: Proficiency | null, 
   }
   else if (planned) add("Stay on this activity. No transition or automatic close while work is pending.");
   else if (connection?.asked) add(connectionAsked);
-  else if (connection) add("Final idea. Listen for every part of the reasoning. An application of one part may still leave a link open. A single connecting case can finish the lesson.");
+  else if (connection) add("Final idea. Leave the key link for them to make in a case before summarizing it. Count a link they already made.");
   else if (!offer) add("Final idea. Let them use any new help. If already shown or a connecting case was tried, connect their reasoning to the purpose and conclude without another question.");
   const outcome = sessionOutcome(lesson);
   if (lesson.guide?.outline) add("Lesson part " + lesson.guide.steps + " of " + (lesson.guide.steps + lesson.guide.outline.length));
@@ -162,30 +165,36 @@ export function livePlan(lesson: TutorLesson, proficiency?: Proficiency | null, 
   for (const { label, excerpts, key } of groups) {
     for (const excerpt of excerpts) {
       const source = represented.get(excerpt);
-      if (source && add(label + "same excerpt as " + source)) break;
-      if (!add(label + excerpt)) continue;
+      if (source && add(label + "same excerpt as " + source, key + " shared citation")) break;
+      if (!add(label + excerpt, key + " excerpt")) continue;
       represented.set(excerpt, key);
       seen.add(excerpt);
       break;
     }
   }
   const target = criteria[0];
+  if (trace) {
+    trace.target = target?.id ?? null;
+    trace.hasExcerpt = seen.size > 0;
+    trace.connection = !!connection;
+  }
   // Give the actual decision priority over later topic names. A first
   // exercise can cover several abilities in the same explanation.
   if (!current.wrapped && !suggestion && seen.size) {
     for (const { key, meaning, excerpts, supported } of groups) {
       if (!excerpts.some(excerpt => seen.has(excerpt))) continue;
-      add(key + (supported ? " check in a changed case " : " listen for ") + quote(meaning));
+      add(key + (supported ? " check in a changed case " : " listen for ") + quote(meaning), key + " criterion");
     }
     if (objective.criteria.length > 1) add("Accept several ideas in one answer. A partial answer calls for a question about just the missing link.");
   }
   const material = !detour && !suggestion && !current.wrapped && target && focus.includes(target.id) &&
     lesson.material?.criterionIndices.some(index => objective.criteria[index]?.id === target.id)
     ? lesson.material : undefined;
+  if (trace) trace.matched = !!material;
   if (material && seen.size) {
-    if (material.explanation) add("If needed, another explanation " + quote(material.explanation));
-    if (material.misconception) add("Possible confusion, never assume " + quote(material.misconception));
-    if (material.connection) add("Possible link " + quote(material.connection));
+    if (material.explanation) add("If needed, another explanation " + quote(material.explanation), "explanation");
+    if (material.misconception) add("Possible confusion, never assume " + quote(material.misconception), "misconception");
+    if (material.connection) add("Possible link " + quote(material.connection), "connection");
   }
   for (const idea of lesson.guide?.earlierIdeas ?? []) {
     add("Earlier idea for comparison only " + quote(idea.topic) + " · " + quote(idea.focus));
@@ -194,32 +203,55 @@ export function livePlan(lesson: TutorLesson, proficiency?: Proficiency | null, 
     const direction = liveAdjustment(lesson, lesson.lastLiveVersion, coaching, offer, phase);
     if (direction) add(direction);
   }
-  if (!connection && target && seen.size && !suggestion && !current.wrapped && phase !== "closing" && phase !== "consolidation") {
+  let practice: string | undefined;
+  if (target && seen.size && !suggestion && !current.wrapped && phase !== "closing" && phase !== "consolidation" && phase !== "complete") {
     const skill = progress?.criteria.find(c => c.criterionID === target.id);
     const recent = [...(lesson.guide?.earlierPrompts ?? []), ...(lesson.earlierTasks ?? []),
       ...lesson.history.filter(m => m.role === "tutor").map(m => m.text)];
-    const ladder = practiceLadder(objective, target, current.prompt.text, recent, material);
+    const verbal = lesson.guide && current.board.kind === "prompt" && !current.board.progression &&
+      !current.work.strokes.length && !lesson.suspended && !activeBoundary(lesson) && !connection?.asked;
+    const ladder = practiceLadder(objective, target, current.prompt.text, recent, material, trace);
     const evaluate = settings.scope !== "required" && settings.practice !== "consolidate";
-    if (skill?.next === "extend" && evaluate) add("Already applied. Prefer a judgment over basic recall.");
-    else if (skill?.next === "transfer" || skill?.next === "independent") add("Try an independent case before giving clues.");
+    if (verbal) {
+      // Available with the current task, even if the spoken answer overlaps
+      // feedback. The reserved next objective stays on its own channel.
+      const checked = ladder.checkedApplication ?? (evaluate ? ladder.checkedEvaluation : undefined);
+      if (trace) trace.practice = "current decision";
+      practice = "After help, explicit doubt or repeated guesses, affirm what holds and leave the open part for them to decide in a changed case. Ignore speech fluency. " +
+        "Vary their example first. Invite an everyday example if easy and impersonal, otherwise give a hypothetical. " +
+        (connection && !connection.volunteered ? "Let them link it to a relevant earlier idea from " + JSON.stringify(connection.earlier.map(i => i.topic)) + ". " : "") +
+        "Skip if demonstrated or stopping. Optional fallback if relevant " +
+        (checked ? quote(checked) : ladder.apply);
+    }
+    if (trace) trace.evaluate = evaluate;
+    if (!connection) {
+      if (skill?.next === "extend" && evaluate) add("Already applied. Prefer a judgment over basic recall.");
+      else if (skill?.next === "transfer" || skill?.next === "independent") add("Try an independent case before giving clues.");
+    }
     const narrowReview = next && criteria.length === 1 && skill &&
       (skill.next === "transfer" || skill.next === "extend" || skill.next === "retention" ||
         (skill.next === "independent" && (skill.supported || skill.discussedWithHelp)));
-    if (narrowReview) {
+    if (connection) {
+      // A prepared case remains an option even on the last goal.
+      if (trace) trace.practice = "connecting case";
+    } else if (narrowReview) {
+      if (trace) trace.practice = "return visit";
       add("This is a return visit. Accept sufficient independent reasoning quickly. Clarify only a specific gap.");
-    } else if (!coaching?.repeated && !coaching?.suggestNext) {
-      add("Optional application idea " + quote(ladder.apply));
-      if (evaluate) add("Optional harder decision " + quote(ladder.evaluate));
+    } else if (!practice && !coaching?.repeated && !coaching?.suggestNext) {
+      if (trace) trace.practice = "considered";
+      add("Optional application idea " + quote(ladder.apply), "application");
+      if (evaluate) add("Optional harder decision " + quote(ladder.evaluate), "evaluation");
     }
   }
   if (!lesson.guide && offer && !suggestion && settings.mode === "topic") add("Only after independent use, next goal " + quote(offer.question));
   for (const { excerpts, key } of groups) {
     for (const excerpt of excerpts) {
-      if (!seen.has(excerpt) && add(key + " course " + excerpt)) seen.add(excerpt);
+      if (!seen.has(excerpt) && add(key + " course " + excerpt, key + " excerpt")) seen.add(excerpt);
     }
   }
-  if (opening) add("Purpose " + quote(objective.teachingIntent));
+  if (opening) add("Purpose " + quote(objective.teachingIntent), "purpose");
   if (!seen.size) add("No course excerpts available here.");
   return { focus: parts.join("\n"), transition,
-    ...(connection && !connection.asked && { synthesis: connectionCheck + "\nRelated topics " + JSON.stringify({ current: connection.current, earlier: connection.earlier, asked: connection.asked }) }) };
+    ...(practice && { practice, afterHelp: criteria.some(c => focus.includes(c.id) && current.assistedCriterionIDs.includes(c.id)) }),
+    ...(!practice && connection && !connection.asked && { synthesis: connectionCheck + "\nRelated topics " + JSON.stringify({ current: connection.current, earlier: connection.earlier, asked: connection.asked }) }) };
 }

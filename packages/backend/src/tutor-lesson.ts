@@ -12,7 +12,9 @@ import type { Thinking } from "./tutor-reasoning.js";
 import type { TutorReply } from "./tutor-teaching.js";
 import type { GuidedTopic } from "./tutor-topic-guide.js";
 import type { TutorMaterial } from "./tutor-material.js";
+import type { LessonResources } from "./tutor-resources.js";
 import { tutorSelection } from "./tutor-model.js";
+import { liveTeacherVersions } from "./tutor-version.js";
 
 const text = (size: number) => z.string().max(size).refine(s => s.isWellFormed() && !s.includes("\0"));
 const key = z.string().regex(/^[a-f0-9]{64}$/);
@@ -30,15 +32,18 @@ export const tutorStartSchema = focus.extend({
   question: text(3000).transform(s => s.trim()), gapCriterionID: key.nullable(),
   askByVoice: z.literal(true).optional(),
   // Frozen at launch. Live reconnects and guided handoffs inherit it.
-  voiceVersion: z.enum(["c21", "baseline", "experimental", "c30"]).optional(),
+  voiceVersion: z.enum([...liveTeacherVersions, "c21", "baseline", "experimental", "c30"]).optional(),
   guidedTopic: z.literal(true).optional(),
   curveControls: z.literal(true).optional(),
   activityControls: z.literal(true).optional(),
+  workspaceControls: z.literal(true).optional(),
   continueFrom: uuid.optional(),
   diagnostics: z.boolean().optional(),
+  audioReview: z.literal(true).optional(),
   sketch: boardWorkSchema.shape.strokes.min(1).optional(),
   graph: problemGraphSchema.optional(),
-}).refine(value => (!value.askByVoice || (value.mode === "problem" && !value.question && !value.sourceIDs.length))
+}).refine(value => (!value.audioReview || !value.sourceIDs.length)
+  && (!value.askByVoice || (value.mode === "problem" && !value.question && !value.sourceIDs.length))
   && (!value.guidedTopic || (value.mode === "topic" && !value.continueFrom && !value.question && !value.gapCriterionID))
   && (!(value.sketch || value.graph) || value.mode === "problem") && (!value.continueFrom || (value.mode === "topic" && Boolean(value.objectiveID)))
   && (value.mode === "gaps" ? Boolean(value.objectiveID && value.gapCriterionID) : !value.gapCriterionID));
@@ -63,7 +68,7 @@ export const tutorTurnSchema = mutationSchema.extend({
   .refine(t => (t.action === "later") === Boolean(t.deferGap));
 export type TutorStart = z.output<typeof tutorStartSchema>;
 export type TutorTurn = z.output<typeof tutorTurnSchema>;
-export type TutorSettings = Omit<TutorStart, "operationID" | "selection" | "objectiveID" | "sketch" | "graph" | "diagnostics" | "askByVoice">;
+export type TutorSettings = Omit<TutorStart, "operationID" | "selection" | "objectiveID" | "sketch" | "graph" | "diagnostics" | "audioReview" | "askByVoice">;
 type Prompt = { version: number; text: string; citations: Evidence[]; supplemental: boolean };
 type Support = "notes" | "hint" | "explanation" | "practice" | "step" | "comparison" | "slope" | "clue";
 type SupportByCriterion = Record<string, Support[]>;
@@ -80,7 +85,7 @@ type Visual = {
   constructionCriterionIDs?: string[];
   lineCheck?: TutorReply["lineCheck"];
   groupCheck?: TutorReply["groupCheck"];
-  checkedConstruction?: { version: number; streamID: string; promptVersion: number };
+  checkedConstruction?: { version: number; streamID: string; promptVersion: number; contextVersions?: number[]; prior?: BoardSnapshot };
   boardCases?: TutorReply[];
   instructionActive?: boolean;
   lastSubmission: { fingerprint: string; version: number } | null;
@@ -144,6 +149,9 @@ export type TutorLesson = {
   // Reviewed teaching aids are a snapshot for this lesson, never part of
   // the evidence or identity of the objective itself.
   material?: TutorMaterial;
+  // A launch-time cue for an unfamiliar prerequisite, never a learner rating.
+  introducePrerequisite?: true;
+  resources?: LessonResources;
   suspended: Activity | null; detour: string | null; suggestion: TutorReply["suggestion"]; declined: string[];
   detourOrigin?: DetourOrigin;
   recognitions?: Recognition[];
@@ -208,7 +216,7 @@ function withSupport(previous: SupportByCriterion = {}, ids: string[], kind: Sup
 function givens(board: TutorBoard) {
   const { kind, items, points, edges, columns, rows, plot, ui } = board;
   return hash([kind, items, points.map(p => [p.x, p.y]), edges, columns, rows, plot?.curves ?? [],
-    ui ? [ui.pieces, ui.groups, ui.links, ui.fields] : null]);
+    ui?.workspace ?? (ui ? [ui.pieces, ui.groups, ui.links, ui.fields] : null)]);
 }
 
 function exerciseKey(board: TutorBoard, question: string) {
@@ -344,6 +352,18 @@ export function nextPreparedCase(lesson: TutorLesson) {
   return { ...reply, board: reply.board, boardCases: remaining };
 }
 
+// Restore the question that was actually on screen. The new presentation
+// fences late speech from the abandoned transition. Preserve the same
+// exercise, work, episode and all support already provided.
+export function reaffirmQuestion(lesson: TutorLesson, version: number) {
+  const additions = messages("restore", version, "", lesson.current.prompt);
+  const next = { ...lesson, history: [...lesson.history, ...additions].slice(-40) };
+  delete next.spokenBoundary;
+  delete next.voiceRecovery;
+  delete next.correctionRecovery;
+  return { next, additions };
+}
+
 /** Install only an already verified question. Its presentation is a new
  * board revision, never an answer or a change to the learner's score. */
 export function advancePreparedBoard(lesson: TutorLesson, version: number) {
@@ -393,7 +413,7 @@ export function problemOpening(objective: LearningObjective, sketch: boolean, gr
 
 export function newLesson(input: TutorStart, objective: LearningObjective, reply: TutorReply): TutorLesson {
   if (!reply.board) throw new DomainError("INVALID_TUTOR_BOARD", "Tutor couldn't prepare an activity. Try again.", 502);
-  const { selection, operationID: _operation, objectiveID, askByVoice, sketch, graph: _graph, diagnostics: _diagnostics, ...settings } = input;
+  const { selection, operationID: _operation, objectiveID, askByVoice, sketch, graph: _graph, diagnostics: _diagnostics, audioReview: _review, ...settings } = input;
   if (!settings.sourceIDs.length) settings.voiceVersion ??= "c21";
   else delete settings.voiceVersion;
   const current = activity(reply.board, reply, 1, sketch);
@@ -478,7 +498,7 @@ export function retainVisualHelp(lesson: TutorLesson, ids: readonly string[]) {
   }
 }
 
-function availableSupport(lesson: TutorLesson, turn: TutorTurn) {
+export function availableSupport(lesson: TutorLesson, turn: TutorTurn) {
   const inherited = inheritedHelp(lesson.current), revealed = revealedNotes(lesson, turn);
   const notes = withSupport({ ...inherited, ...lesson.current.support }, revealed, "notes");
   const speech = spokenClues(lesson, turn.expectedVersion, turn.message);

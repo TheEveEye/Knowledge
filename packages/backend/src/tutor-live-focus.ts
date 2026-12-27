@@ -6,6 +6,7 @@ import { resumeRequest, sessionIntent } from "./tutor-session-intent.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { hash } from "./core.js";
 import { matchGroups } from "./tutor-activity.js";
+import { usesLiveTeacher } from "./tutor-version.js";
 
 type Need = "form" | "reason" | "condition" | "teach" | "clarify" | "apply" | "visual" | "target" | "arrangement" | "verify" | "step";
 type Focus = { kind: Need; version: number; question: string; followedUp: boolean };
@@ -17,6 +18,7 @@ export function helpRequest(text: string): "teach" | "clarify" | undefined {
   const cue = tutorCue(text, null, false, false);
   if (cue === "help" || cue === "clarify") return cue === "help" ? "teach" : "clarify";
   const s = words(text);
+  if (/^(?:(?:well|so|okay|um|uh|please|actually) )*(?:(?:can|could|would) (?:we|you|i) |let's |i (?:want|need) to )?(?:please )?(?:learn|teach|explain|start|go over)(?: \w+){0,5} from (?:scratch|the beginning|the basics)(?: please)?$/u.test(s)) return "teach";
   if (/\b(?:we|i) (?:haven't|have not|hadn't|had not|never|have never|didn't|did not) (?:really |even |ever |yet )*(?:worked on|covered|learned|learnt|done|studied|seen|gone over|been taught|talked about|heard of) (?:that|this|it|these|those)(?: one| topic| term| concept)?(?: before| yet| in class| at all| so far)*$/u.test(s) ||
       /\b(?:i'm (?:completely |really )?unfamiliar with (?:that|this|it)|das haben wir (?:noch )?nicht (?:gemacht|gelernt|behandelt))$/u.test(s)) return "teach";
 }
@@ -145,7 +147,9 @@ export function teachingNeed(lesson: TutorLesson, ignoreDisplay = false): Focus 
     if (!acknowledgment.test(words(text)) && !visualTail(text) && !questionEnd.test(text)) {
       checkingGivens = false;
     }
-    const kind = helpRequest(text) ?? missingForm(question, text);
+    // Live judges the substance of the answer in 0.2. Preserve actual
+    // requests and workspace obligations across interruptions.
+    const kind = helpRequest(text) ?? (usesLiveTeacher(lesson.settings.voiceVersion) ? undefined : missingForm(question, text));
     if (kind) {
       need = { kind, question, version, followedUp: false };
       continue;

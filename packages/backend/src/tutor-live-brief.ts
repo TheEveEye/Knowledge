@@ -55,6 +55,25 @@ export function liveCoverage(lesson: TutorLesson, checks: Attempt[], attention?:
   // A published assessment can point out one material omission, never
   // launch a quiz. Don't steer a reply to a question already superseded.
   let text = attention || "";
+  if (settings.voiceVersion === "c21") {
+    // A check can finish between two fragments of the same answer.
+    // Never carry it across a new spoken question, even on the same board.
+    if (!lesson.guide || current.board.kind !== "prompt" || activeBoundary(lesson)) return null;
+    const sameAnswer = evidence.filter(e => e.version > active.version && !e.appliedToSessionID);
+    const latest = [...Map.groupBy(sameAnswer, e => e.criterionID).values()].map(group => group[0]!);
+    const open = latest.find(e => e.result === "developing" && e.part) ??
+      latest.find(e => e.result === "understood" && e.assisted);
+    const skill = objective.criteria.find(c => c.id === open?.criterionID);
+    if (!open || !skill || skill.meaning.length > 450 || open.originalApplication) return null;
+    // Use the assessor's bounded facets. Only independently checked material
+    // can supply a verbatim exercise, never free-form assessment prose.
+    const previous = history.filter(m => m.role === "tutor").map(m => m.text);
+    const next = preparedQuestion(objective, skill, lesson.material, previous, false);
+    const gap = open.part ? "Already supplied: " + open.part.covered + ". Still open: " + open.part.open + "." :
+      "This step involved help.";
+    text = gap + " If still open after their whole answer, let them try it independently. Private criterion " +
+      quote(skill.meaning) + (next ? " Optional case " + quote(next) : "");
+  }
   if (!text) {
     for (const skill of objective.criteria) {
       if (current.targetCriterionIDs?.length && !current.targetCriterionIDs.includes(skill.id)) continue;
@@ -109,12 +128,13 @@ export function openingReference(lesson: TutorLesson) {
   return lesson.material?.outcome ? "Purpose " + quote(lesson.material.outcome) : "Begin with the first task.";
 }
 
-export type LivePlan = { focus: string; transition: string | null; synthesis?: string; application?: string };
+export type LivePlan = { focus: string; transition: string | null; synthesis?: string; application?: string;
+  practice?: string; afterHelp?: boolean; record?: string };
 
 // Older clients need the whole plan at once. New clients hold the next
 // question locally while the learner is still thinking.
 export function liveBrief(plan: LivePlan): string {
-  return [plan.focus, plan.transition ?? plan.synthesis ?? plan.application].filter(Boolean).join("\n");
+  return [plan.focus, plan.transition ?? plan.synthesis ?? plan.application ?? plan.practice].filter(Boolean).join("\n");
 }
 
 // The question and current work travel independently of this private focus.
