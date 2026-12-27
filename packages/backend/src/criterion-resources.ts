@@ -19,24 +19,23 @@ Revisit unresolved claims. Use contextKeys for incidental or already covered exa
 labels, isolated anecdotes or doubtful premises into required knowledge. When only examples are
 supported, stay within them. Use a passage board only for words you can copy from a statement.
 
-Identify a tempting shortcut. Design an application that defeats it even after the opening and
-worked example. Leave the method and conclusion to the learner. A judgment can be an application.
-If another decision is supported, use alternative for a second ordinary application of the SAME
-skill. Assume the first solution has been explained. Change which fact matters and how the
-evidence is presented. Ask for an inference from different givens or test a rival explanation
-against new evidence. Keep each question self-contained. New names, numbers or wording alone
-are insufficient. A result can stay the same if it needs new reasoning. Never hint that the
-answer should change. Use evaluation for an optional deeper judgment. Leave alternative null
-when neither is useful.
-Supply all needed givens and assumptions in a short spoken setup. Ask ONE direct question ending
-in ? that elicits the deciding reasoning without naming the rule or appending "and why".
-Use words for inequalities.
-Together fit 210 characters. A hypothetical can add givens without adding a course requirement.
-Omit only for simple recognition, insufficient support, safety or coverage in a sibling case.
+Reserve a direct task with complete facts for openingActivity. Teach the method on a separate
+small worked example. Assume the learner has seen both solutions. For each transferable skill:
+In application, present a plausible claim or attempt. Ask what the evidence supports.
+The claim may be right or wrong. Keep the verdict open. A tempting shortcut should fail.
+In alternative, assume they got help with application too. Test the SAME skill from a new
+direction. Recover a missing input, construct a counterexample or give new evidence and ask
+how it changes a specific judgment. Supply the evidence instead of asking the learner to
+name it. Use role application at the same level, evaluation only for stretch.
+Vary the situations and how facts are presented across the whole goal. Neither a renamed
+example nor a new calculation with the same steps is fresh. Use null if no fair alternative.
+Omit practice for recognition, insufficient support, safety or coverage in a sibling case.
+Give every needed fact in the setup. Hypotheticals can add givens, never course requirements.
+Ask ONE spoken question ending in ? that needs these particular facts. No label choices,
+unseen references, appended requests or hints. Aim for 150 characters total (max 210).
 
-Let a prepared learner show the key idea immediately. In study, teach a novice using a distinct worked example with complete
-givens and meaningful steps where useful. Allow other sound methods. Leave the independent decision
-open even after seeing the example. Explain each skill for someone stuck on that part (220 characters).
+Let a prepared learner show the key idea immediately. Use complete givens and explain each step
+for a novice. Allow other sound methods. Explain each skill for someone stuck on it (220 characters).
 Show how one concrete detail leads to a decision. Define an unfamiliar term before using it.
 Where useful, distinguish easily confused ideas (160), connect to prior knowledge (150) or describe
 insufficient evidence (160). Every sentence in a distinction must be true when read alone.
@@ -57,7 +56,8 @@ Independently solve each practice question using the skill and the stated givens
 missing condition yourself. State the conclusion and give a concise justification including requested
 steps. In change, compare the application with the opening and example, and the alternative
 with the first application. Explain which difference changes the decision or requires new
-reasoning. Identify the shortcut defeated. Reject if a previous rationale still works by substitution.
+reasoning. Identify the shortcut defeated. Reject if the same solution works by substitution.
+Reject if the wording signals the answer or a restatement of the question would suffice.
 Reject unsafe, unsupported, off-target, underspecified or leading tasks. An interpretation can
 admit several defensible readings. Check what evidence would justify each. Never force one reading.
 Check the heading, purpose, other questions and aids for giveaways in either direction. Solve

@@ -246,10 +246,12 @@ function planSchema(input: ObjectiveInput, grouped: boolean) {
   const skill = criteria.omit({ evidenceKeys: true }).extend({
     materialKeys: z.array(z.enum([...input.unitKeys.values()])).min(1).max(5), practice: practicePlan, guide: criterionGuide,
   });
-  const revised = goal.omit({ teaching: true }).extend({
+  // Give the author the actual opening and worked example to contrast
+  // with each application before asking for the skill's practice cases.
+  const revised = goal.omit({ teaching: true, criteria: true }).extend({
     outcome: teachingText(120),
-    criteria: z.array(skill).min(1).max(5),
     study: proposed.shape.study.unwrap().omit({ change: true, insufficient: true }).nullable(),
+    criteria: z.array(skill).min(1).max(5),
   });
   return list.extend({ objectives: z.array(revised).max(4), contextKeys });
 }
