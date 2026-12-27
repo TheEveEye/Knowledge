@@ -34,6 +34,25 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         }
     }
 
+    struct VoiceRecap: Decodable, Sendable {
+        struct Exchange: Decodable, Sendable {
+            let questionVersion: Int
+            let replyVersion: Int
+        }
+        let exchanges: [Exchange]
+        let reflection: String?
+
+        func excerpts(in history: [Message]) -> [(question: String, reply: String)] {
+            exchanges.suffix(2).compactMap { pair in
+                guard let index = history.firstIndex(where: { $0.version == pair.replyVersion && $0.role == "student" }),
+                      index > 0, history[index].isLive else { return nil }
+                let question = history[index - 1]
+                guard question.isLive, question.role == "tutor", question.version == pair.questionVersion else { return nil }
+                return (question.text, history[index].text)
+            }
+        }
+    }
+
     struct LiveProgress: Decodable, Sendable {
         struct Issue: Decodable, Sendable {
             let sessionID: UUID
@@ -331,6 +350,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveAdjustment: String?
     let liveRepair: LiveRepair?
     let nextPractice: NextPractice?
+    let voiceRecap: VoiceRecap?
     let applications: [Application]?
     let partialObservations: [PartialObservation]?
     let instructionActive: Bool?
@@ -498,6 +518,9 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     }
 
     var practiceSuggestion: String? {
+        // An unassessed voice lesson can carry a private marking criterion
+        // as a routing fallback. Never put that in the follow-up chooser.
+        if finished, voiceRecap != nil { return nil }
         if finished, let next = sessionArc?.next, !next.isEmpty { return next }
         if let nextPractice { return nextPractice.suggestion }
         if let note = reviewNotes.open.first { return note.nextStep }

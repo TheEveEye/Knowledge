@@ -242,9 +242,6 @@ private struct TutorLessonView: View {
                 if lesson.finished {
                     List {
                         status
-                        if lesson.audioReview != nil {
-                            Button("Audio review", systemImage: "waveform") { panel = .audioReview }
-                        }
                         review
                         if !reviewingEarlierGoal { recommendation }
                     }
@@ -843,7 +840,12 @@ private struct TutorLessonView: View {
     }
 
     @ViewBuilder private var review: some View {
-        TutorProgressContent(model: model, reviewingEarlierGoal: reviewingEarlierGoal)
+        TutorProgressContent(model: model, reviewingEarlierGoal: reviewingEarlierGoal,
+                             voiceReview: TutorSessionRecap(
+                                summary: lesson.audioReview, recap: lesson.voiceRecap, history: lesson.history,
+                                referenceOnly: reviewingEarlierGoal || lesson.outdated, suspended: showingPanel,
+                                fetch: { try await TutorAudioReview.fetch($0, path: model.audioReviewPath, client: library.client) },
+                                removed: model.removedAudioReview, open: { panel = .audioReview }))
         Section {
             Button { panel = .conversation } label: {
                 Label { Text("Conversation").foregroundStyle(Color.primary) } icon: { Image(systemName: "text.bubble") }

@@ -194,7 +194,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
     }
 
     let available: Bool
-    let retainsAudio: Bool?
+    private(set) var retainsAudio: Bool?
     let id: UUID?
     let status: String?
     let revision: Int?
@@ -208,6 +208,22 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
     // Older reviews predate the retention flag and still have playable streams.
     var allowsPlayback: Bool { retainsAudio != false }
     var canReplay: Bool { allowsPlayback && (status == "complete" || status == "failed") }
+
+    // A previous run can still be inspected during a retry. Only preview
+    // observations that belong to this completed revision in the recap.
+    var currentObservations: [Observation] {
+        guard available, status == "complete", issue == nil, let revision,
+              let run = runs?.first(where: { $0.revision == revision }), run.issue == nil else { return [] }
+        return run.observations ?? []
+    }
+
+    @MainActor static func fetch(_ summary: TutorAudioReviewSummary, path: String, client: CloudClient) async throws -> Self {
+        var result = try await client.decoded(Self.self, path: path)
+        try Task.checkCancellation()
+        guard !result.available || result.id == summary.id else { throw KnowledgeAccountError.invalidResponse }
+        if summary.retainsAudio == false { result.retainsAudio = false }
+        return result
+    }
 
     var title: String {
         switch status {

@@ -216,7 +216,7 @@ export function backchannel(answer: string) {
     /^(?:(?:well|yes|yeah|right|okay|exactly) )*(?:that(?:'s| is) (?:exactly )?what i (?:meant|said)|that makes sense|i see|got it|i get it|i understand|thank you|genau das meinte ich|alles klar)$/u.test(phrase);
 }
 
-function nonAnswer(answer: string, question = "") {
+export function nonAnswer(answer: string, question = "") {
   const words = normalize(answer);
   if (!/[\p{L}\p{N}]/u.test(words) || backchannel(answer) || fragment(answer) || sessionIntent(answer) || sessionFeedback(words) || conversationRepair(answer) ||
       tutorCue(answer, null, false, false) || requestedSkill(answer) || complaintOnly(answer) ||

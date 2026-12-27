@@ -475,7 +475,8 @@ struct TutorStartView: View {
     @ViewBuilder private func sheetContent(_ page: Sheet) -> some View {
         switch page {
         case .options:
-            TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics, audioReview: $launch.audioReview) {
+            TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics, audioReview: $launch.audioReview,
+                              temporaryAudioReview: catalog?.temporaryAudioReview == true) {
                 if draft.mode == .topic, let catalog, !catalog.objectives.isEmpty { launchGoal(catalog) }
             } preparation: {
                 if let error = launch.catalogError {

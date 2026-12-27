@@ -119,6 +119,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
     let pendingConceptIDs: [UUID]
     let missingSources: Bool?
     let voiceVersions: [String]?
+    let temporaryAudioReview: Bool?
     let sessions: [Session]
     let gaps: [Gap]
     // Omitted by servers that predate cross-session evidence.

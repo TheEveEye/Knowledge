@@ -21,6 +21,7 @@ import { advanceLesson, advancePreparedBoard, reaffirmQuestion, beforeLastVoice,
   type TutorStart, type TutorTurn, type tutorCatalogSchema } from "./tutor-lesson.js";
 import { attempts, gapsFor, goalSummaries, lessonProgress, liveApplications, liveFragments, liveNote, liveNotes, objectiveState, planGoals, teachingEvidence, tutorMapActivity } from "./tutor-progress.js";
 import { reviewPractice } from "./tutor-practice.js";
+import { voiceRecap } from "./tutor-voice-recap.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
 import { practiceExample, topicOpening } from "./tutor-opening.js";
@@ -472,10 +473,24 @@ export class TutorService {
       if (trace && plan && revisionID) this.diagnostics.observe(row, {
         revisionID, lesson, decisions: trace, phase: arc.phase, plan,
       });
+      const transcript = boundedHistory(row.finished ? reviewHistory(history) : history, current.prompt.version);
+      // This is a read of the saved conversation, separate from observations,
+      // the teaching brief, assessment and future practice selection.
+      const spoken = row.finished && !outdated && !awaitingProblem && lesson.lastLiveVersion &&
+        !arc.summary && !contributions.length && !recognitions.length && !applications.length && !progressReceipt?.pending
+        ? await voiceRecap(tx, userID, row.subjectId, id, lesson, transcript,
+          practice?.sessionID === id ? practice.criterionID : undefined) : undefined;
+      // The unassessed fallback can be the marking rubric itself. Preserve
+      // the routing IDs without suggesting that text as the next exercise.
+      if (spoken && practice?.sessionID === id &&
+          objective.criteria.some(c => c.id === practice.criterionID && c.meaning === practice.suggestion)) {
+        practice.suggestion = null;
+        delete arc.next;
+      }
       return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated, settings, objective,
+        ...(spoken && { voiceRecap: spoken }),
         sessionArc: arc, guidedTopic: guided ? { title: guided.title, steps: guided.steps, earlier: guided.earlier } : null,
-        history: boundedHistory(row.finished ? reviewHistory(history) : history, current.prompt.version)
-          .map(({ copiedFrom: _origin, live, ...message }) =>
+        history: transcript.map(({ copiedFrom: _origin, live, ...message }) =>
           live ? { ...message, phraseID: live.phraseID, phraseRevision: live.revision,
             ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) } : message),
         liveProgress: progressReceipt, naturalVoice, liveGoal: confirmedClose ? null : liveGoal,
