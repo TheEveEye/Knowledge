@@ -34,25 +34,44 @@ function armLabel(marks: Mark[], p: Point, foot: Point, normal: Point, side: num
   // label would cover the original drawing.
 }
 
-// An unresolved reference must not turn into a newly invented diagram.
-function requestedMark({ role, text }: TutorLesson["history"][number]) {
+type Cue = Pick<TutorLesson["history"][number], "role" | "text">;
+
+// Match the entire request. A tutor assigning work to a learner and a
+// learner announcing their own next step both leave the pencil with them.
+function requestedMark({ role, text }: Cue) {
+  if (text.length > 240) return;
   const cue = text.normalize("NFC").toLowerCase().replace(/’/gu, "'").replace(/[\s,]+/gu, " ").trim()
     .replace(/[.!?]+$/u, "").replace(/ please$/u, "")
-    .replace(/^(?:(?:(?:can|could|will|would) you|can we|please|now|just) )+/u, "");
-  const action = role === "tutor" ? cue.replace(/^(?:i'll|i will|let me|let's) /u, "") : cue;
-  if (!/\b(?:lines? of action|perpendicular distances?|(?:moment|lever) arms?|(?:circle|highlight)\b.*\bpivots?)\b/u.test(action)) return;
-  if (/^(?:circle|highlight) (?:the |this |that )?pivot$/u.test(action)) return "circle";
+    .replace(/^(?:(?:okay|ok|yes|sure|now|please|just) )+/u, "")
+    .replace(/ (?:on|in) (?:this|the|that) (?:drawing|sketch|diagram|figure)$/u, "");
+  const directive = role === "tutor"
+    ? /^(?:i'll|i will|let me|let's) (.+)$/u.exec(cue)?.[1]
+    : cue.replace(/^(?:(?:can|could|will|would) you|can we|i (?:want|need) you to) /u, "");
+  if (!directive) return;
+  const action = directive.replace(/^(?:(?:please|just|also) )+/u, "")
+    .replace(/^show(?: me| us| you)? where (.+) is$/u, "show $1");
+  if (/^(?:circle|highlight|mark|show(?: me| us| you)?) (?:the |this |that )?pivot$/u.test(action)) return "circle";
   const request = /^(?:draw|mark|show|add|sketch)(?: me| us| you)? (?:a |the |this |that )?(.+)$/u.exec(action)?.[1];
-  if (request && /^(?:force's line of action|line of action(?: (?:of|for) (?:the |that |this )?force)?)$/u.test(request)) return "action";
-  if (request && /^(?:perpendicular distance|(?:moment|lever) arm)(?: from (?:the |this |that )?pivot)?(?: to the line of action)?$/u.test(request)) return "arm";
-  unavailable();
+  if (!request) return;
+  if (/^(?:force's line of action|line of action(?: (?:of|for) (?:the |that |this )?force)?)$/u.test(request)) return "action";
+  if (/^perpendicular from (?:the |this |that )?pivot to (?:the |this |that )?(?:force|line of action)$/u.test(request)) return "perpendicular";
+  if (/^(?:perpendicular distance|(?:moment|lever) arm)(?: from (?:the |this |that )?pivot)?(?: to the line of action)?$/u.test(request)) return "arm";
+}
+
+export function isSketchEditRequest(message: Cue): boolean {
+  return requestedMark(message) !== undefined;
 }
 
 // Work exclusively from the sealed public layer or the exact figure that
 // the current exercise supplies. Never use pen strokes as geometric input.
 export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][number], parent?: StepSheet): StepSheet | undefined {
   const edit = requestedMark(message);
-  if (!edit) return;
+  if (!edit) {
+    // A denied, quoted or ambiguous reference cannot fall through to a
+    // generated replacement for the existing sketch.
+    if (/\b(?:lines? of action|perpendicular (?:distances?|from)|(?:moment|lever) arms?|(?:circle|highlight|mark)\b.*\bpivots?)\b/iu.test(message.text)) unavailable();
+    return;
+  }
   const board = parent ? parent.board : notebookPage(lesson).figure;
   if (!board?.sketch || parent?.restoredAt || parent?.work.strokes.length) unavailable();
   const marks = [...board.sketch.marks];
@@ -95,7 +114,7 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
       add("dashed", offset(end, u, sign * 12), offset(end, u, sign * reach));
     }
     description = "Dashes show the force’s line of action.";
-    if (edit === "arm") {
+    if (edit === "arm" || edit === "perpendicular") {
       const p = pivot();
       // Orthogonal projection onto the infinite line, not just the shaft.
       // A tiny arm or an intersection at the arrowhead cannot be read.
