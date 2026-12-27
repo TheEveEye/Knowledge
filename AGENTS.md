@@ -14,6 +14,7 @@
 
 - All Knowledge agents have standing permission to merge their own completed, verified work into `main` through a pull request. Use separate branches and worktrees for concurrent tasks. The owner handles fixes and merging without waiting for the orchestrator.
 - Check the final diff against the current target, resolve dependencies, and repeat affected checks if the code changes. Record the verification and any remaining limitations in the PR. Merge only the verified revision and confirm it reached `main`.
+- Use the authenticated GitHub account’s no-reply address for commits and merge commits. Set the merge author explicitly with `gh pr merge --author-email <no-reply-address> --match-head-commit <verified-sha>` or an equivalent tool.
 - Honor explicit pauses and keep unfinished experiments in draft. Obtain the user's approval for meaningful UI changes, product or architecture decisions, and real-world testing. Deployments and the restricted actions under Verification require separate authorization.
 
 ## Voice Tutor trial reviews
