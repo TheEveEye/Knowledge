@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { LearningObjective } from "@knowledge/contracts";
 import { differentApplication, oneQuestion } from "./tutor-conversation.js";
 import { asksForSuppliedAnswer } from "./tutor-dialogue.js";
+import { isSpokenTask } from "./tutor-spoken-task.js";
 
 // These are optional teaching choices, never assessment requirements, evidence,
 // diagnoses or a script. All of them address the same verified criterion.
@@ -114,13 +115,32 @@ export function recommendsCare(text: string, context: string, goal?: ActivityGoa
 // Spoken practice has no attachment. A prompt may describe its own figure
 // or table, but it cannot ask the learner to consult a different document.
 function missingPracticeSource(text: string) {
-  const request = /\b(?:according to|(?:where|what|how|why|which) (?:does|did|would)) (?:the|this|that|our|your) (\p{L}*chart|\p{L}*sheet|diagram|figure|graph|map|table|document|source|book|handout|image)\b/iu.exec(text);
-  return !!request && !text.slice(0, request.index).toLowerCase().includes(request[1]!.toLowerCase());
+  const request = /\b(?:according to|based on|from|use|look at|refer to|(?:where|what|how|why|which) (?:does|did|would)) (?:the|this|that|our|your) (\p{L}*chart|\p{L}*sheet|diagram|figure|graph|map|table|document|source|book|handout|image)\b/iu.exec(text);
+  if (!request || text.slice(0, request.index).toLowerCase().includes(request[1]!.toLowerCase())) return false;
+  // The equation can supply the graph directly in the question.
+  return request[1]!.toLowerCase() !== "graph" || !/^ of [^?]*=/iu.test(text.slice(request.index + request[0].length));
 }
 
 // Classify a dropped suggestion without saving or logging unapproved text.
 export function practiceIssue(text: string) {
-  return teachingIssue(text, 210, true) ?? (missingPracticeSource(text) ? "reference" : null);
+  return teachingIssue(text, 210, true) ?? (missingPracticeSource(text) ? "reference" : !isSpokenTask(text) ? "format" : null);
+}
+
+// A short answer can also be a necessary given. For example, the
+// requested height can equal the input. Reject explicit answer labels
+// without treating every occurrence of the same digit as a solution.
+export function practiceAnswerHidden(key: string, topic: string, ...visible: string[]) {
+  if (!solutionHidden(key, topic, topic, ...visible)) return false;
+  const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/−/gu, "-");
+  const answer = normalize(key.split("\n", 1)[0]!.trim()).replace(/[.。]$/u, "");
+  return ![topic, ...visible].some(text => {
+    const line = normalize(text);
+    for (const match of line.matchAll(/\b(?:answer|result|solution)\s*(?:is\b|[:=])\s*/gu)) {
+      const rest = line.slice(match.index + match[0].length);
+      if (rest.startsWith(answer) && !/^(?:[\p{L}\p{N}]|[.,]\d)/u.test(rest.slice(answer.length))) return true;
+    }
+    return false;
+  });
 }
 
 function teachingIssue(text: string, limit: number, question: boolean) {

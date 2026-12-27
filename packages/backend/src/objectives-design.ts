@@ -12,7 +12,7 @@ import { repeatsReasoning } from "./tutor-dialogue.js";
 import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
-import { materialInstructions, materialReviewInstructions, needsReference, readTutorMaterial, recommendsCare, reviewedTeaching,
+import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
 export { requiresTreatmentEvaluation } from "./tutor-material.js";
 
@@ -605,6 +605,8 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   // A sibling guide is visible on the same study page. Check the complete
   // set of accepted aids, including the compact projection, for an answer.
   const visibleAids = grouped ? [study?.explanation ?? "", study?.alternatives ?? "", ...workedSteps,
+    ...goal.openingActivity?.labels ?? [], ...goal.openingActivity?.graph?.plot.annotations.map(a => a.text) ?? [],
+    ...goal.openingActivity?.cases?.flatMap(c => [c.prompt, ...c.graph.plot.annotations.map(a => a.text)]) ?? [],
     ...choices.flatMap(({ note, insufficient }) => [note.outcome, note.explanation, note.connection,
       note.misconception, insufficient])] : [];
   const counts = grouped && "guideChecks" in check ? practiceCounts(proposal.criteria, check.guideChecks)
@@ -618,10 +620,15 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     const indices = choice.note.criterionIndices;
     casesReviewed++;
     const alternate = { prompt, kind: "prompt" as const, criterionIndices: indices, labels: [], points: [] };
+    const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
     const prior = [...workedSteps.slice(0, 1), ...tasks.map(t => t.prompt)];
     const usable = usableActivity(alternate, criteria, visibleTopic, goal);
-    const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior));
-    const disclosed = grouped && !solutionHidden(answer, visibleTopic, prompt, goal.title, goal.openingActivity?.prompt ?? "", ...visibleAids);
+    const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
+      key !== answer && tasks.some(t => objectiveText(t.answer) === objectiveText(key)));
+    // Both questions can be on the same study page. Check for solutions
+    // in both directions, giving priority to the earlier approved task.
+    const disclosed = grouped && (!practiceAnswerHidden(answer, visibleTopic, prompt, goal.title, ...prior, ...visibleAids) ||
+      tasks.some(t => !practiceAnswerHidden(t.answer, "", prompt)));
     if (!usable || repeated || disclosed) {
       if (!usable) casesUnusable++;
       else if (repeated) casesRepeated++;
@@ -637,7 +644,6 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
     }
     // Disclosure checks use the short conclusion. Keep the requested work
     // with the answer in the private key, even for an explanation question.
-    const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
     tasks.push({ role: first ? "opening" : role, prompt, indices, representations: ["prompt"], answer: key,
       ...(probe ? { probe: { conclusion: answer, change: probe.change, shortcut: probe.shortcut } } : {}),
       ...(!first && role === "application" && classic?.change ? { change: classic.change } : {}) });
