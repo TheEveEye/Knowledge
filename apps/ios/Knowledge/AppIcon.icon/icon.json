@@ -2,12 +2,25 @@
   "features" : [
     "refractivity"
   ],
-  "fill" : {
-    "linear-gradient" : [
-      "extended-srgb:0.00000,0.76471,0.81569,1.00000",
-      "extended-srgb:0.00000,0.78431,0.70196,1.00000"
-    ]
-  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "extended-srgb:0.00000,0.76471,0.81569,1.00000",
+          "extended-srgb:0.00000,0.78431,0.70196,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "extended-srgb:0.07059,0.20000,0.22353,1.00000",
+          "extended-srgb:0.01569,0.06275,0.06667,1.00000"
+        ]
+      }
+    }
+  ],
   "groups" : [
     {
       "hidden" : false,
@@ -22,8 +35,8 @@
               "appearance" : "dark",
               "value" : {
                 "linear-gradient" : [
-                  "extended-srgb:0.00000,0.76471,0.81569,1.00000",
-                  "extended-srgb:0.00000,0.78431,0.70196,1.00000"
+                  "extended-srgb:0.25882,0.88235,0.91373,1.00000",
+                  "extended-srgb:0.00000,0.80392,0.70588,1.00000"
                 ]
               }
             }
@@ -32,7 +45,7 @@
           "image-name" : "01-Recall-Star.svg",
           "name" : "Recall Star",
           "position" : {
-            "scale" : 1,
+            "scale" : 0.9365853658536586,
             "translation-in-points" : [
               0,
               0
@@ -48,8 +61,8 @@
               "appearance" : "dark",
               "value" : {
                 "linear-gradient" : [
-                  "extended-srgb:0.00000,0.76471,0.81569,1.00000",
-                  "extended-srgb:0.00000,0.78431,0.70196,1.00000"
+                  "extended-srgb:0.25882,0.88235,0.91373,1.00000",
+                  "extended-srgb:0.00000,0.80392,0.70588,1.00000"
                 ]
               }
             }
@@ -71,23 +84,34 @@
         "enabled" : true,
         "strength" : 0.5
       },
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
+      "shadow-specializations" : [
+        {
+          "value" : {
+            "kind" : "neutral",
+            "opacity" : 0.5
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "kind" : "neutral",
+            "opacity" : 0.4
+          }
+        }
+      ],
       "specular" : true,
       "translucency-specializations" : [
         {
           "value" : {
             "enabled" : true,
-            "value" : 0.5
+            "value" : 0.45
           }
         },
         {
           "appearance" : "dark",
           "value" : {
             "enabled" : true,
-            "value" : 0.3
+            "value" : 0.2
           }
         }
       ]
