@@ -119,7 +119,8 @@ function bind(result: z.output<typeof draft>, parent: Sheet): Sheet {
     ...parent.work, strokes: [], cells: [...parent.work.cells, ...next.rows.slice(parent.work.cells.length)],
   };
   validateWork(next, work);
-  return { board: next, work, ...(!board && parent.suppliedCriterionIDs && { suppliedCriterionIDs: parent.suppliedCriterionIDs }) };
+  return { board: next, work, ...(!board && parent.restoredAt && { restoredAt: parent.restoredAt }),
+    ...(!board && parent.suppliedCriterionIDs && { suppliedCriterionIDs: parent.suppliedCriterionIDs }) };
 }
 
 // Keep unambiguous edits on the same mathematical data. Never ask a model
@@ -228,10 +229,13 @@ function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][
     original ? recent?.text : undefined, !current.lineCheck || !!current.checkedConstruction);
   if (!board) return;
   if (parent.board.track && parent.board.track.kind === board.track?.kind &&
+      parent.board.track.index === board.track.index && parent.board.track.count === board.track.count &&
       JSON.stringify(parent.board.plot?.curves.map(c => [c.family, c.coefficients, c.tangentAt])) ===
         JSON.stringify(board.plot?.curves.map(c => [c.family, c.coefficients, c.tangentAt])) &&
       parent.board.track.start === board.track.start && parent.board.track.step === board.track.step) {
-    return { board: { ...parent.board, id: randomUUID() }, work: parent.work };
+    return { board: { ...parent.board, id: randomUUID() }, work: parent.work,
+      ...(parent.restoredAt && { restoredAt: parent.restoredAt }),
+      ...(parent.suppliedCriterionIDs && { suppliedCriterionIDs: parent.suppliedCriterionIDs }) };
   }
   return { board, work: initialWork(board) };
 }

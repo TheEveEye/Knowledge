@@ -143,7 +143,7 @@ export function stepPurpose(message: TutorLesson["history"][number]) {
     return "demonstration";
   }
   if (/\b(?:walk(?:through| me through)|step[- ]by[- ]step|intermediate|each (?:line|step)|next (?:line|step)|derivation|workings?|worked steps?|schritt für schritt|rechenweg)\b/iu.test(text)) return "walkthrough";
-  return /\b(?:formulas?|formulae|equations?|expressions?|difference quotient|reference|formeln?|gleichungen?)\b/iu.test(text)
+  return /\b(?:formulas?|formulae|equations?|expressions?|difference quotient|reference|formeln?|gleichung(?:en)?)\b/iu.test(text)
     ? "reference" : "walkthrough";
 }
 
@@ -152,7 +152,7 @@ export function wantsSteps(text: string) {
       !/\b(?:derivation|step[- ]by[- ]step|intermediate steps?)\b/iu.test(text)) return false;
   if (/\b(?:plot|graph|draw|chart|sketch|table|sort|diagram|canvas|pieces|builder|highlight|reorder)\b/iu.test(text) &&
       !/\b(?:formulas?|equations?|expressions?) (?:on (?:the |my )?screen|in writing)\b/iu.test(text)) return false;
-  return /\b(?:formula(?:s|e)?|equations?|expressions?|derivations?|algebra|calculations?|expansions?|workings?|substitutions?|numerators?|denominators?|fractions?|quotients?|intermediate steps?|step[- ]by[- ]step|worked (?:example|steps?|solution)|each (?:line|step)|formeln?|gleichungen?|rechenweg)\b/iu.test(text);
+  return /\b(?:formula(?:s|e)?|equations?|expressions?|derivations?|algebra|calculations?|expansions?|workings?|substitutions?|numerators?|denominators?|fractions?|quotients?|intermediate steps?|step[- ]by[- ]step|worked (?:example|steps?|solution)|each (?:line|step)|formeln?|gleichung(?:en)?|rechenweg)\b/iu.test(text);
 }
 
 function preparedPlan(board: TutorBoard) {
@@ -246,7 +246,7 @@ export function nextStep(lesson: TutorLesson, message: TutorLesson["history"][nu
         live.uncertain || live.requestedVisual || live.endMs > message.live.startMs + (live.confirmationOverlap ? 300 : 0) ||
         sessionIntent(answer.text) ||
         helpRequest(answer.text) || conversationRepair(answer.text) ||
-        /^(?:yes|sure|okay|ok|yeah|thanks|got it|i see|i understand|ja|genau|right|wait|one second)[,.!\s]*$/iu.test(answer.text)) throw reject();
+        /^(?:(?:please|bitte)[, ]+)*(?:yes|sure|okay|ok|yeah|thanks|thank you|got it|i see|i understand|ja|genau|right|wait|hold on|one second|one moment|warte|danke)(?:[, ]+(?:please|bitte|thanks))?[,.!\s]*$/iu.test(answer.text)) throw reject();
   }
   const next = stage(board.title, board.kind, board.items, remaining, work.selected);
   if (parent.suppliedCriterionIDs) next.suppliedCriterionIDs = parent.suppliedCriterionIDs;
