@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { LearningObjective } from "@knowledge/contracts";
 import { hash, stringValue } from "./core.js";
 import type { Database, Transaction } from "./database.js";
@@ -30,11 +30,12 @@ export function recentExercises(db: Database | Transaction, userID: string, subj
     eq(tutorTurns.objectiveId, goal.id), eq(tutorTurns.objectiveVersion, goal.version));
   // Keep a separate small window of actual openings. A long discussion
   // or an old review saved against a fragment can hide the first task.
+  const start = and(sameGoal, eq(tutorTurns.action, "start"),
+    sql`${tutorTurns.payload}#>>'{settings,mode}' = 'topic'`,
+    sql`${tutorTurns.payload}#>>'{board,instructions}' is not null`,
+    restricted ? undefined : sql`${tutorTurns.payload}#>'{settings,sourceIDs}' = '[]'::jsonb`);
   const starts = db.select({ prompt: sql<string>`${tutorTurns.payload}->'board'->>'instructions'` })
-    .from(tutorTurns).where(and(sameGoal, eq(tutorTurns.action, "start"),
-      sql`${tutorTurns.payload}#>>'{settings,mode}' = 'topic'`,
-      sql`${tutorTurns.payload}#>>'{board,instructions}' is not null`,
-      restricted ? undefined : sql`${tutorTurns.payload}#>'{settings,sourceIDs}' = '[]'::jsonb`))
+    .from(tutorTurns).where(start)
     .orderBy(desc(tutorTurns.createdAt)).limit(restricted ? 1 : 4);
   // A follow-up late in a conversation can be the next session's
   // opening. A recorded task sample establishes exposure independently
@@ -48,7 +49,54 @@ export function recentExercises(db: Database | Transaction, userID: string, subj
       sql`${tutorSessions.state}#>'{settings,sourceIDs}' = '[]'::jsonb`,
       sql`${tutorTurns.payload}#>>'{sample,prompt}' is not null`))
     .orderBy(desc(tutorTurns.createdAt)).limit(12);
-  return { starts, recent };
+  // A question can reach the learner without an answer or a task sample.
+  // Check the same short window as openings and return only matches from
+  // each lesson's approved applications. No dialogue leaves the query.
+  function delivered(proof: string) {
+    const visits = db.select({ id: tutorSessions.id, state: tutorSessions.state }).from(tutorTurns)
+      .innerJoin(tutorSessions, and(eq(tutorSessions.id, tutorTurns.sessionId),
+        eq(tutorSessions.userId, userID), eq(tutorSessions.subjectId, subjectID),
+        eq(tutorSessions.objectiveId, goal.id), eq(tutorSessions.objectiveVersion, goal.version)))
+      .where(start).orderBy(desc(tutorTurns.createdAt)).limit(4);
+    const board = db.select({ id: tutorTurns.id }).from(tutorTurns).where(and(sameGoal,
+      sql`${tutorTurns.sessionId} = s.id and ${tutorTurns.action} in ('ask','next')`,
+      sql`${tutorTurns.payload}->>'move' = 'moveOn'`,
+      sql`${tutorTurns.payload}->'nextTargets' = jsonb_build_array(e->>'criterionID')`,
+      sql`${tutorTurns.payload}#>>'{nextBoard,kind}' = 'prompt'`,
+      sql`${tutorTurns.payload}#>>'{nextBoard,instructions}' = e->>'prompt'`));
+    return sql<string[][]>`array(
+      select distinct array[e->>'criterionID', e->>'prompt']
+      from ${visits} s
+      cross join lateral jsonb_array_elements(s.state#>'{resources,examples}') e
+      where s.state#>>'{resources,proof}' = ${proof} and s.state#>>'{resources,mode}' = 'study'
+        and s.state#>>'{settings,voiceVersion}' = ${tutor022}
+        and s.state#>'{settings,sourceIDs}' = '[]'::jsonb and e->>'role' = 'application'
+        and (exists ${board} or ${spokenApplication(sql`s.state->'history'`, sql`e->>'prompt'`)})
+    )`;
+  }
+  return { starts, recent, delivered };
+}
+
+// The bounded lesson history has the corrected captions. An old journal
+// entry can still contain words that were withdrawn. Require the whole
+// task at the start of a clear turn or across two adjacent captions.
+function spokenApplication(history: SQL, prompt: SQL) {
+  const clear = (m: SQL) => sql`${m} @> '{"role":"tutor","action":"live","live":{"uncertain":false}}'
+    and not (${m}->'live' ?| array['withdrawn','blocked','visual','requestedVisual','endedWithConnection','continued','releasedTransitionID'])
+    and ${m}#>'{live,promptVersion}' > '0'::jsonb
+    and ${m}#>'{live,endMs}' > ${m}#>'{live,startMs}'`;
+  return sql`exists (
+    select 1 from jsonb_array_elements(${history}) with ordinality as h(line, n)
+    cross join lateral (select ${history}->(n::int-2) as prior) p
+    where ${clear(sql`line`)} and (
+      line->>'text' = ${prompt} or starts_with(line->>'text', (${prompt}) || ' ')
+      or (n > 1 and ${clear(sql`prior`)}
+        and prior#>'{live,streamID}' = line#>'{live,streamID}'
+        and prior#>'{live,promptVersion}' = line#>'{live,promptVersion}'
+        and (line#>>'{live,startMs}')::bigint - (prior#>>'{live,endMs}')::bigint between 0 and 2999
+        and (prior->>'text') || ' ' || (line->>'text') = ${prompt})
+    )
+  )`;
 }
 
 // Load once, inside the checked launch transaction. Keep only the public
@@ -59,10 +107,12 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
   const { settings, objective: goal, material, guide } = lesson;
   if (!mode || settings.sourceIDs.length || settings.mode === "problem" || "pendingGoal" in lesson) return;
   const proof = hash(goal);
-  const { starts, recent } = recentExercises(tx, userID, subjectID, goal, false);
+  const { starts, recent, delivered } = recentExercises(tx, userID, subjectID, goal, false);
   const [context] = await tx.select({
     topic: sql<string>`${entities.record}->'fields'->>'name'`,
     starts: sql<string[]>`array(${starts})`, recent: sql<string[][]>`array(${recent})`,
+    delivered: mode === "study" && settings.mode === "topic" && settings.voiceVersion === tutor022
+      ? delivered(proof) : sql<null>`null`,
     resource: studyResources.resource, solutions: studyResources.solutions,
   }).from(entities).leftJoin(studyResources, and(eq(studyResources.userId, userID),
     eq(studyResources.subjectId, subjectID), eq(studyResources.conceptId, goal.conceptID),
@@ -73,6 +123,7 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
   if (!context) return;
   const { topic, resource: study, solutions } = context;
   const previous = [...context.starts, ...context.recent.flat().filter(Boolean).reverse()];
+  const seen = (skill: string, text: string) => context.delivered?.some(([id, prompt]) => id === skill && prompt === text);
   const pin: LessonResources = { mode, proof, examples: [], aids: [] };
   lesson.resources = pin;
   if (study) {
@@ -95,7 +146,7 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
     for (const role of ["application", "evaluation"] as const) {
       const prompt = role === "application" ? reviewed.application : reviewed.review;
       if (!prompt || prompt === goal.openingActivity?.prompt || pin.examples.some(t => t.prompt === prompt) ||
-          !freshQuestion(previous, prompt)) continue;
+          (role === "application" && seen(criterionID, prompt)) || !freshQuestion(previous, prompt)) continue;
       // Older compact notes and explicit activity refreshes can stand on
       // their own. When a matching edition exists, apply the same check in
       // both arms. A compact copy must not bypass a rejected study case.
@@ -128,4 +179,7 @@ export async function pinResources(tx: Transaction, userID: string, subjectID: s
     const index = goal.criteria.findIndex(c => c.id === task.criterionIDs[0]);
     include(readTutorMaterial({ ...empty, criterionIndices: [index], [task.role]: task.prompt }, goal), "study");
   }
+  const { current } = lesson;
+  return current.targetCriterionIDs?.length === 1 && current.prompt.supplemental && current.board.instructions === material?.application &&
+    seen(current.targetCriterionIDs[0]!, current.board.instructions);
 }
