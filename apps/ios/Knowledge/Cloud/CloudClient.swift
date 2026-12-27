@@ -5,6 +5,8 @@ import Foundation
     let userID: UUID
     let origin: String
     private let session: URLSession
+    private let libraryEventSession: URLSession
+    private static let libraryEventTimeout: TimeInterval = 30
     private var closed = false
 
     init(account: KnowledgeAccountStore, userID: UUID, origin: String) {
@@ -12,10 +14,19 @@ import Foundation
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false; configuration.httpCookieStorage = nil; configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // A healthy notification subscription can outlive the 15-minute
+        // resource limit for uploads and interactive commands. URLSession
+        // copies its configuration, so give only the library GET the default
+        // long resource lifetime. Bound inactivity separately below.
+        libraryEventSession = URLSession(configuration: configuration, delegate: KnowledgeRedirectPolicy(), delegateQueue: nil)
         configuration.timeoutIntervalForRequest = 60; configuration.timeoutIntervalForResource = 900
         session = URLSession(configuration: configuration, delegate: KnowledgeRedirectPolicy(), delegateQueue: nil)
     }
-    func close() { closed = true; session.invalidateAndCancel() }
+    func close() {
+        closed = true
+        libraryEventSession.invalidateAndCancel()
+        session.invalidateAndCancel()
+    }
     private func request(_ path: String, method: String, body: CloudJSON?, bytes: Data? = nil) throws -> URLRequest {
         let credentials = try account.cloudCredentials()
         guard !closed, credentials.user.id == userID, credentials.origin == origin,
@@ -91,7 +102,12 @@ import Foundation
     private func streamEvents(_ path: String, method: String, body: CloudJSON?,
                               receive: @MainActor (String, CloudJSON) async throws -> Void) async throws {
         var request = try request(path, method: method, body: body); request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: request)
+        let isLibraryStream = method == "GET" && path == "/api/v1/events"
+        if isLibraryStream { request.timeoutInterval = Self.libraryEventTimeout }
+        let transport = isLibraryStream ? libraryEventSession : session
+        let (bytes, response) = try await transport.bytes(for: request)
+        defer { if isLibraryStream { bytes.task.cancel() } }
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var errorBody = Data()
             for try await byte in bytes {
@@ -119,11 +135,18 @@ import Foundation
             }
             return false
         }
+        var lastEvent = ContinuousClock.now
         for try await byte in bytes {
             try Task.checkCancellation(); guard !closed, account.user?.id == userID else { throw CancellationError() }
             chunk.append(byte)
             if byte == 10 || byte == 13 || chunk.count >= 4096 {
                 let events = try parser.append(chunk); chunk.removeAll(keepingCapacity: true)
+                // SSE comments keep the transport alive even if the server's
+                // authenticated poll stops delivering invalidations/heartbeats.
+                if isLibraryStream {
+                    if !events.isEmpty { lastEvent = .now }
+                    else if lastEvent.duration(to: .now) >= .seconds(Self.libraryEventTimeout) { throw URLError(.timedOut) }
+                }
                 if try await deliver(events) { return }
             }
         }
