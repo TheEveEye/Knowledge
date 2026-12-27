@@ -63,7 +63,7 @@ internal class KnowledgeModel(application: Application) : AndroidViewModel(appli
     }
 
     fun signIn(email: String, password: String) {
-        if (submitting || retrySeconds > 0) return
+        if (submitting || retrySeconds > 0 || session != null) return
         submitting = true
         loginError = null
         viewModelScope.launch {
@@ -105,6 +105,7 @@ internal class KnowledgeModel(application: Application) : AndroidViewModel(appli
     // read also revalidates the signed-in user before showing library content.
     fun load(id: UUID?, refresh: Boolean = false) {
         val current = session ?: return
+        if (submitting) return
         read?.cancel()
         loading = true
         // Retain the outgoing rows while the Back transition is on screen.
@@ -148,6 +149,7 @@ internal class KnowledgeModel(application: Application) : AndroidViewModel(appli
 
     fun stopReading() {
         read?.cancel()
+        loading = false
     }
 
     fun expand(ids: Set<UUID>) {
@@ -158,7 +160,8 @@ internal class KnowledgeModel(application: Application) : AndroidViewModel(appli
 
     fun signOut() {
         val current = session ?: return
-        read?.cancel()
+        if (submitting) return
+        stopReading()
         submitting = true
         viewModelScope.launch {
             forgetSession()

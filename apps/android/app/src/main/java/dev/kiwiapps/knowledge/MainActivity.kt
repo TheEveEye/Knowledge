@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.kiwiapps.knowledge
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -9,51 +12,43 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
+import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
+import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamicColorScheme
+import com.materialkolor.dynamiccolor.ColorSpec
 import java.util.UUID
+import kotlinx.serialization.Serializable
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val colors = if (isSystemInDarkTheme()) darkColorScheme(
-                primary = Color(0xFF00DCC8), onPrimary = Color.Black,
-                secondary = Color(0xFF00DCC8),
-                surface = Color.Black, surfaceContainer = Color(0xFF1C1C1E),
-                onSurface = Color(0xFFF4F4F6), onSurfaceVariant = Color(0xFFAEADB4),
-                outlineVariant = Color(0xFF39393D),
-            ) else lightColorScheme(
-                primary = Color(0xFF00C7B5), onPrimary = Color.Black,
-                secondary = Color(0xFF008F84),
-                surface = Color(0xFFF2F2F7), surfaceContainer = Color.White,
-                onSurface = Color(0xFF141417), onSurfaceVariant = Color(0xFF65656E),
-                outlineVariant = Color(0xFFE2E2E7),
-            )
-            val type = MaterialTheme.typography
-            MaterialTheme(colorScheme = colors, typography = type.copy(
-                headlineLarge = type.headlineLarge.copy(fontSize = 34.sp, lineHeight = 42.sp),
-                titleSmall = type.titleSmall.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                bodyLarge = type.bodyLarge.copy(fontSize = 17.sp),
-                bodyMedium = type.bodyMedium.copy(fontSize = 15.sp),
-            )) {
+            KnowledgeTheme {
                 val model: KnowledgeModel = viewModel()
                 Surface(Modifier.fillMaxSize()) {
                     when {
@@ -68,64 +63,135 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LibraryNavigation(model: KnowledgeModel) {
-    val nav = rememberNavController()
-    val current by nav.currentBackStackEntryAsState()
-    val subjectID = current?.arguments?.getString("subject")?.let(UUID::fromString)
-    val back: () -> Unit = { nav.navigateUp() }
+private fun KnowledgeTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val scheme = remember(dark) { dynamicColorScheme(
+        seedColor = Color(0xFF00C7B5), isDark = dark, isAmoled = false,
+        style = PaletteStyle.TonalSpot, contrastLevel = 0.0, specVersion = ColorSpec.SpecVersion.SPEC_2025,
+    ) }
+    val type = remember {
+        val flex = FontFamily(listOf(400, 500, 600, 700).map { weight ->
+            Font(R.font.google_sans_flex, FontWeight(weight),
+                variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+        })
+        Typography(fontFamily = flex)
+    }
+    MaterialExpressiveTheme(colorScheme = scheme, typography = type, content = content)
+}
 
-    // Subject and concept share one snapshot and a single foreground read.
-    if (current != null) {
-        var previous by remember { mutableStateOf<UUID?>(null) }
-        LifecycleStartEffect(subjectID) {
-            model.load(subjectID, refresh = previous == subjectID)
-            previous = subjectID
-            onStopOrDispose { model.stopReading() }
-        }
+@Serializable private data object Library : NavKey
+@Serializable private data class SubjectPage(val subject: String) : NavKey
+@Serializable private data class ConceptPage(val concept: String) : NavKey
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+private fun LibraryNavigation(model: KnowledgeModel) {
+    val stack = rememberNavBackStack(Library)
+    val window = currentWindowAdaptiveInfoV2()
+    val directive = calculatePaneScaffoldDirective(window)
+    val wide = directive.maxHorizontalPartitions > 1 && window.windowSizeClass.isHeightAtLeastBreakpoint(480)
+    val paneWidth = if (window.windowSizeClass.isWidthAtLeastBreakpoint(1200)) 412.dp else 360.dp
+    val current = stack.filterIsInstance<SubjectPage>().lastOrNull()
+    val first = model.subjects?.firstOrNull()?.id
+    val subjectID = current?.let { UUID.fromString(it.subject) } ?: first.takeIf { wide }
+    val reading = stack.last() as? ConceptPage
+    val conceptID = reading?.let { UUID.fromString(it.concept) }
+
+    // Subjects serve as detail in the library and as the list while reading.
+    val strategy = rememberListDetailSceneStrategy<NavKey>(
+        directive = directive.copy(maxHorizontalPartitions = if (wide) 2 else 1),
+        backNavigationBehavior = if (reading == null) BackNavigationBehavior.PopUntilScaffoldValueChange
+            else BackNavigationBehavior.PopLatest,
+    )
+    val listSize = ListDetailSceneStrategy.preferredPaneSize(width = paneWidth)
+    val subjectPane = if (reading == null) ListDetailSceneStrategy.detailPane()
+        else ListDetailSceneStrategy.listPane("reading") + listSize
+
+    // One foreground read for the whole stack, including both panes on a tablet.
+    var previous by remember { mutableStateOf<UUID?>(null) }
+    LifecycleStartEffect(subjectID) {
+        model.load(subjectID, refresh = previous == subjectID)
+        previous = subjectID
+        onStopOrDispose { model.stopReading() }
     }
-    val blocked = model.failure != null
-    NavHost(nav, startDestination = "library",
-        modifier = if (blocked) Modifier.clearAndSetSemantics {} else Modifier) {
-        composable("library") {
-            LibraryScreen(model) { nav.navigate("subject/$it") { launchSingleTop = true } }
-        }
-        composable("subject/{subject}") { entry ->
-            val id = UUID.fromString(entry.arguments!!.getString("subject"))
-            SubjectScreen(model, id, back) { nav.navigate("subject/$id/concept/$it") { launchSingleTop = true } }
-        }
-        composable("subject/{subject}/concept/{concept}") { entry ->
-            val id = UUID.fromString(entry.arguments!!.getString("concept"))
-            val concept = model.snapshot?.takeIf { it.id.toString() == entry.arguments?.getString("subject") }
-                ?.concepts?.find { it.id == id }
-            when {
-                model.loading && concept == null -> Waiting("Loading subject…")
-                concept == null -> Unavailable("Concept unavailable", back)
-                else -> ConceptScreen(concept, back)
+
+    val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun openSubject(id: UUID) {
+        if (reading != null) stack.removeAt(stack.lastIndex)
+        if (current?.subject == id.toString()) return
+        if (current != null) stack.removeAt(stack.lastIndex)
+        stack.add(SubjectPage(id.toString()))
+    }
+    fun openConcept(id: UUID, concept: UUID) {
+        if (conceptID == concept) return
+        openSubject(id)
+        stack.add(ConceptPage(concept.toString()))
+    }
+
+    val failure = model.failure
+    if (failure != null) {
+        // Remove the library and any open search popups until the session is verified.
+        BackHandler(enabled = current != null, onBack = back)
+        Reconnect(failure, model.loading, { model.load(subjectID, refresh = true) },
+            if (current == null) "Sign out" else "Back", if (current == null) model::signOut else back)
+        return
+    }
+    NavDisplay(
+        backStack = stack,
+        onBack = back,
+        sceneStrategies = listOf(strategy),
+        entryProvider = entryProvider {
+            entry<Library>(metadata = ListDetailSceneStrategy.listPane {
+                if (first != null) SubjectScreen(model, first, null, null) { openConcept(first, it) }
+            } + listSize) {
+                val subjects = model.subjects
+                if (subjects == null) Waiting("Loading library…")
+                else Subjects(subjects, subjectID.takeIf { wide }, model::signOut, ::openSubject)
             }
-        }
-    }
-    model.failure?.let { message ->
-        val focus = LocalFocusManager.current
-        LaunchedEffect(Unit) { focus.clearFocus() }
-        Surface(Modifier.fillMaxSize()) {
+            entry<SubjectPage>(metadata = subjectPane) { page ->
+                val id = UUID.fromString(page.subject)
+                val showBack = !wide || reading != null
+                SubjectScreen(model, id, back.takeIf { showBack }, conceptID.takeIf { wide }) {
+                    openConcept(id, it)
+                }
+            }
+            entry<ConceptPage>(metadata = ListDetailSceneStrategy.detailPane("reading")) { page ->
+                val data = model.snapshot?.takeIf { it.id == subjectID }
+                val concept = data?.concepts?.find { it.id.toString() == page.concept }
+                val up = back.takeUnless { wide }
+                when {
+                    model.subjects == null || data == null && model.loading -> Waiting("Loading subject…")
+                    concept == null -> Unavailable("Concept unavailable", up)
+                    else -> Reading(concept, up)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Reconnect(message: String, busy: Boolean, retry: () -> Unit, label: String, leave: () -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+                Modifier.widthIn(max = 468.dp).verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
             ) {
                 Text("Reconnect to Knowledge", style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center)
                 Text(message, Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center)
-                ActionButton("Try again", model.loading, onClick = { model.load(subjectID, refresh = true) })
-                if (subjectID == null) {
-                    TextButton(onClick = model::signOut, enabled = !model.loading) {
-                        Text("Sign out", color = MaterialTheme.colorScheme.onSurface)
-                    }
-                } else {
-                    TextButton(onClick = back, enabled = !model.loading) {
-                        Text("Back", color = MaterialTheme.colorScheme.onSurface)
-                    }
+                Button(
+                    enabled = !busy, onClick = retry, shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(
+                        disabledContainerColor = MaterialTheme.colorScheme.primary,
+                        disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    if (busy) ProgressLabel("Connecting…") else Text("Try again")
+                }
+                TextButton(onClick = leave, enabled = !busy) {
+                    Text(label, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
@@ -140,30 +206,12 @@ internal fun Waiting(label: String) {
 }
 
 @Composable
-internal fun ActionButton(
-    title: String, busy: Boolean, onClick: () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true,
-) {
-    val colors = MaterialTheme.colorScheme
-    Button(
-        enabled = enabled && !busy, onClick = onClick, modifier = modifier,
-        colors = if (busy) ButtonDefaults.buttonColors(
-            disabledContainerColor = colors.primary, disabledContentColor = colors.onPrimary,
-        ) else ButtonDefaults.buttonColors(),
-    ) {
-        ProvideTextStyle(MaterialTheme.typography.titleMedium) {
-            if (busy) ProgressLabel("Connecting…") else Text(title)
-        }
-    }
-}
-
-@Composable
 private fun ProgressLabel(label: String) {
     Row(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CircularProgressIndicator(Modifier.size(18.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+        LoadingIndicator(Modifier.size(24.dp), color = LocalContentColor.current)
         Text(label)
     }
 }

@@ -24,6 +24,7 @@ internal class SessionStore(context: Context) {
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
     private val alias = "knowledge.session.v1"
 
+    @Synchronized
     fun read(): Session? {
         if (!file.baseFile.exists()) return null
         val bytes = file.readFully()
@@ -34,6 +35,7 @@ internal class SessionStore(context: Context) {
         return Session(UUID.fromString(data.getString("id")), data.getString("token"))
     }
 
+    @Synchronized
     fun save(session: Session) {
         val key = store.getKey(alias, null) as? SecretKey ?: KeyGenerator
             .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -61,6 +63,7 @@ internal class SessionStore(context: Context) {
         }
     }
 
+    @Synchronized
     fun clear() {
         file.delete()
         store.deleteEntry(alias)

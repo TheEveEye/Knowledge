@@ -1,102 +1,97 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.kiwiapps.knowledge
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.drop
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Login(model: KnowledgeModel) {
-    var email by remember { mutableStateOf("") }
-    // Never put credentials into an Activity saved-state Bundle.
-    var password by remember { mutableStateOf("") }
+    val email = rememberTextFieldState()
+    // Never put passwords or visibility in the saved state bundle.
+    val password = remember { TextFieldState() }
+    val busy = model.submitting
+    val wait = model.retrySeconds
+    val errorMessage = model.loginError
+    var reveal by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val enabled = !model.submitting && model.retrySeconds == 0 &&
-        email.contains('@') && email.trim().toByteArray().size <= 254 && password.isNotEmpty()
+    val enabled = !busy && wait == 0 && '@' in email.text && email.text.length <= 254 && password.text.isNotEmpty()
     val submit = {
         if (enabled) {
             focus.clearFocus()
-            model.signIn(email, password)
+            reveal = false
+            model.signIn(email.text.toString(), password.text.toString())
         }
     }
-
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(
-            Modifier.weight(1f).widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(if (WindowInsets.isImeVisible) 24.dp else 144.dp))
-            Image(painterResource(R.drawable.knowledge_mark), null, Modifier.size(64.dp))
+    LaunchedEffect(email, password) {
+        snapshotFlow { email.text to password.text }.drop(1).collect { model.clearLoginError() }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 468.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.knowledge_mark),
+                null, Modifier.size(if (this@BoxWithConstraints.maxHeight < 480.dp) 48.dp else 64.dp))
             Text("Log in", Modifier.padding(top = 16.dp).semantics { heading() },
-                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Local development server", Modifier.padding(top = 8.dp, bottom = 32.dp),
+                style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("Local development server", Modifier.padding(top = 4.dp, bottom = 32.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column {
-                    TextField(
-                        value = email, onValueChange = { email = it; model.clearLoginError() },
-                        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
-                        placeholder = { Text("Email address") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email,
-                            autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-                        enabled = !model.submitting, colors = fieldColors(),
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    TextField(
-                        value = password, onValueChange = { password = it; model.clearLoginError() },
-                        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
-                        placeholder = { Text("Password") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                        enabled = !model.submitting, colors = fieldColors(),
-                    )
+            TextField(state = email, modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
+                label = { Text("Email address") }, leadingIcon = { Icon(painterResource(R.drawable.mail), null) },
+                enabled = !busy, lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email,
+                    autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                shape = TextFieldDefaults.roundedShape, colors = TextFieldDefaults.tonalColors())
+            Spacer(Modifier.height(12.dp))
+            SecureTextField(state = password, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+                label = { Text("Password") }, leadingIcon = { Icon(painterResource(R.drawable.lock), null) },
+                trailingIcon = {
+                    IconButton(enabled = !busy, onClick = { reveal = !reveal }, shapes = IconButtonDefaults.shapes()) {
+                        if (reveal) Icon(painterResource(R.drawable.visibility_off), "Hide password")
+                        else Icon(painterResource(R.drawable.visibility), "Show password")
+                    }
+                },
+                textObfuscationMode = if (reveal) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                onKeyboardAction = { submit() },
+                shape = TextFieldDefaults.roundedShape, colors = TextFieldDefaults.tonalColors())
+            if (errorMessage != null) Text(errorMessage,
+                Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = submit, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+                enabled = enabled, shapes = ButtonDefaults.shapesFor(56.dp),
+                colors = ButtonDefaults.buttonColors(
+                    disabledContainerColor = if (busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    disabledContentColor = if (busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant),
+                contentPadding = ButtonDefaults.contentPaddingFor(56.dp)) {
+                if (busy) {
+                    LoadingIndicator(modifier = Modifier.size(24.dp), color = LocalContentColor.current)
+                    Spacer(Modifier.width(8.dp))
                 }
+                Text(when { busy -> "Connecting…"; wait > 0 -> "Try again in ${wait}s"; else -> "Continue" },
+                    color = if (enabled || busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = ButtonDefaults.textStyleFor(56.dp))
             }
-            model.loginError?.let {
-                Text(it, Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(16.dp))
         }
-        ActionButton(
-            title = if (model.retrySeconds > 0) "Try again in ${model.retrySeconds}s" else "Continue",
-            busy = model.submitting, enabled = enabled, onClick = submit,
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(vertical = 16.dp).heightIn(min = 52.dp),
-        )
     }
 }
-
-@Composable
-internal fun fieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    unfocusedIndicatorColor = Color.Transparent,
-    disabledIndicatorColor = Color.Transparent,
-    focusedIndicatorColor = Color.Transparent,
-)
