@@ -49,13 +49,11 @@ struct ChatOverlay: View {
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: handleBackgroundTap)
-                    .accessibilityLabel("Dismiss keyboard")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHidden(!isFocused)
+                    .accessibilityHidden(true)
             }
         }
         .accessibilityAddTraits(isExpanded ? .isModal : [])
-        .accessibilityAction(.escape) { closeChat() }
+        .accessibilityAction(.escape) { handleBackgroundTap() }
         .onChange(of: isExpanded) {
             if !isExpanded { isFocused = false; session.endVoice() }
         }

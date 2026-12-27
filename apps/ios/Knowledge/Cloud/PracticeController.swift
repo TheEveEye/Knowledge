@@ -258,6 +258,7 @@ final class PracticeController {
                     current.draft = draft
                     current.status = .pending
                     session = current
+                    saveError = nil
                     try? FileManager.default.removeItem(at: file)
                     library.studyChanged()
                 }

@@ -674,7 +674,10 @@ private struct CloudEntryEditor: View {
                                 LabeledContent("Aliases", value: CloudEntryDraft.aliasText(latest))
                             }
                             Text(latest.text(draft.field))
-                            Button("Review latest version") { draft.review(latest, version: version) }
+                            Button("Review latest version", systemImage: "arrow.clockwise") {
+                                draft.review(latest, version: version)
+                            }
+                            .foregroundStyle(Color(uiColor: .label))
                         }
                     }
                 } else {

@@ -75,6 +75,7 @@ struct NewImportView: View {
                         }
                     } else {
                         TextField("Title (optional)", text: $titleInput.text, selection: $titleInput.selection)
+                            .accessibilityLabel("Title (optional)")
                             .focused($focusedField, equals: .title)
                         TextField("Notes to import", text: $notesInput.text, selection: $notesInput.selection, axis: .vertical)
                             .focused($focusedField, equals: .notes)

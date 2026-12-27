@@ -206,7 +206,7 @@ private struct PracticeTaskView: View {
             }
             if compactEditing {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if let error = model.saveError { syncButton(error) }
+                    if task.editable, let error = model.saveError { syncButton(error) }
                     Button("Dismiss keyboard", systemImage: "keyboard.chevron.compact.down") { editing = nil }
                 }
             } else {
@@ -236,10 +236,10 @@ private struct PracticeTaskView: View {
 
     private var actionBar: some View {
         VStack(spacing: 8) {
-            if let error = model.saveError, sheet == nil {
+            if task.editable, let error = model.saveError, sheet == nil {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout())
                 layout {
-                    if editing == nil { InlineErrorMessage(message: error).lineLimit(typeSize.isAccessibilitySize ? 2 : 4) }
+                    if editing == nil { InlineErrorMessage(message: model.error ?? error).lineLimit(typeSize.isAccessibilitySize ? 2 : 4) }
                     syncButton(error).layoutPriority(1)
                 }
             } else if let error = model.error, sheet == nil {

@@ -210,7 +210,6 @@ struct KnowledgeEmailSignInView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             primaryAction
-                .foregroundStyle(Color(uiColor: .darkText))
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .padding()
@@ -254,7 +253,7 @@ struct KnowledgeEmailSignInView: View {
                 } else { await account.signIn(email: draft.email, password: draft.password) }
             }
         case .recovery:
-            resendButton("Continue", email: draft.email, reset: true, disabled: !validEmail)
+            resendButton("Continue", email: draft.email, reset: true, disabled: !validEmail, prominent: true)
         case .verifyEmail(let requested):
             attemptButton("Continue", disabled: code.count != 6) {
                 await account.verifyEmail(email: requested, code: code)
@@ -270,6 +269,7 @@ struct KnowledgeEmailSignInView: View {
         @Bindable var draft = draft
         if isSignUp {
             TextField("Name", text: $draft.name)
+                .accessibilityLabel("Name")
                 .focused($focus, equals: .name)
                 .submitLabel(.next)
                 .onSubmit { focus = .email }
@@ -338,6 +338,7 @@ struct KnowledgeEmailSignInView: View {
     }
     private var codeField: some View {
         TextField("Verification code", text: $code)
+            .accessibilityLabel("Verification code")
             .textContentType(.oneTimeCode)
             .keyboardType(.numberPad)
             .focused($focus, equals: .code)
@@ -346,6 +347,7 @@ struct KnowledgeEmailSignInView: View {
     private func attemptButton(_ title: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextAttempt.timeIntervalSince(context.date))))
+            let unavailable = disabled || account.isSubmitting || delay > 0
             Button { Task { await action() } } label: {
                 let connecting = account.isSubmitting && !requestingCode
                 ZStack {
@@ -360,13 +362,15 @@ struct KnowledgeEmailSignInView: View {
                     .accessibilityHidden(!connecting)
                 }
                 .frame(maxWidth: .infinity)
+                .foregroundStyle(Color(uiColor: unavailable ? .label : .darkText))
             }
-            .disabled(disabled || account.isSubmitting || delay > 0)
+            .disabled(unavailable)
         }
     }
-    private func resendButton(_ title: String, email: String, reset: Bool, disabled: Bool = false) -> some View {
+    private func resendButton(_ title: String, email: String, reset: Bool, disabled: Bool = false, prominent: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextCodeRequest(for: email).timeIntervalSince(context.date))))
+            let unavailable = disabled || account.isSubmitting || delay > 0
             Button {
                 requestingCode = true
                 Task {
@@ -380,9 +384,10 @@ struct KnowledgeEmailSignInView: View {
                     isBusy: requestingCode,
                     busyTitle: "Connecting…"
                 )
-                    .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(Color(uiColor: prominent && !unavailable ? .darkText : .label))
             }
-            .disabled(disabled || account.isSubmitting || delay > 0)
+            .disabled(unavailable)
         }
     }
 }

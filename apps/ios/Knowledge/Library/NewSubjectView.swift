@@ -10,7 +10,12 @@ struct NewSubjectView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField("Subject name", text: $name).autocorrectionDisabled().focused($nameFocused) }
+                Section {
+                    TextField("Subject name", text: $name)
+                        .accessibilityLabel("Subject name")
+                        .autocorrectionDisabled()
+                        .focused($nameFocused)
+                }
                 if let error { InlineErrorMessage(message: error) }
             }
             .disabled(creating)

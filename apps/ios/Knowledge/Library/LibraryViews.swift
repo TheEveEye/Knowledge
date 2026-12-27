@@ -45,6 +45,7 @@ struct SubjectSettingsView: View {
             Form {
                 Section {
                     TextField("Subject name", text: $name)
+                        .accessibilityLabel("Subject name")
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .onSubmit(save)
@@ -57,12 +58,13 @@ struct SubjectSettingsView: View {
                         } else {
                             Text("This subject has changed since you last reviewed it.")
                         }
-                        Button("Review latest version") {
+                        Button("Review latest version", systemImage: "arrow.clockwise") {
                             if name == capturedName { name = current.name }
                             capturedName = current.name
                             expectedVersion = current.version
                             error = nil
                         }
+                        .foregroundStyle(Color(uiColor: .label))
                     }
                 }
                 if didResetProgress {

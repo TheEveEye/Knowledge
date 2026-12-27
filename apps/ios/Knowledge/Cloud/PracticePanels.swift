@@ -273,14 +273,27 @@ struct PracticeVariantView: View {
         Form {
             Section {
                 if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading) {
-                        Text("Format").font(.subheadline).foregroundStyle(.secondary)
-                        formatPicker.labelsHidden().labelStyle(.titleOnly)
+                    Menu {
+                        formatPicker.pickerStyle(.inline)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text("Format").font(.subheadline).foregroundStyle(Color(uiColor: .secondaryLabel))
+                            HStack {
+                                Text(format.title)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                            }
+                            .foregroundStyle(Color(uiColor: .label))
+                        }
                     }
+                    .accessibilityLabel("Format")
+                    .accessibilityValue(format.title)
                 } else { formatPicker }
-                TextField("What would you like to try?", text: $note, axis: .vertical)
+                TextField(typeSize.isAccessibilitySize ? "Request" : "What would you like to try?", text: $note, axis: .vertical)
                     .accessibilityLabel("Request")
-                    .lineLimit(typeSize.isAccessibilitySize ? 3...6 : 2...6)
+                    .lineLimit(typeSize.isAccessibilitySize ? 1...4 : 2...6)
                 if note.utf16.count > 1200 { Text("Shorten the request to 1,200 characters.").foregroundStyle(.secondary) }
                 switch issue {
                 case .options:
@@ -317,6 +330,7 @@ struct PracticeVariantView: View {
                 } else {
                     let automatic = issue == .options
                     PracticePrimary(automatic ? "Try without preferences" : "Create example",
+                                    compactTitle: automatic ? nil : "Create",
                                     icon: automatic ? StudyTool.tutor.icon : StudyTool.practice.icon,
                                     busy: busy ? preparation.status : nil, disabled: note.utf16.count > 1200) {
                         create(format: automatic ? .automatic : format, request: automatic ? "" : request)
