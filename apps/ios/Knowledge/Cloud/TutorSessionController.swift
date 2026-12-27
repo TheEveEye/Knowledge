@@ -129,15 +129,16 @@ final class TutorSessionController {
     @ObservationIgnored private var lastBrief: String?
     private(set) var illustration: TutorIllustration?
     private(set) var earlierIllustrations: [TutorIllustration] = []
-    // Keep only what was visible, as a local reference beside the editable
-    // exercise. Neither camera frames nor a Live capability survive the call.
-    private(set) var voiceReference: (board: TutorBoard, work: TutorBoardWork)?
+    // A previous drawing stays local. Only a new, explicit sketch edit
+    // can use its seal. It is never a new call's answer or shared media.
+    private(set) var voiceReference: TutorIllustration?
     private(set) var exerciseHidden = false
     private(set) var preparingIllustration = false
     @ObservationIgnored private var illustrationTask: Task<Void, Never>?
     @ObservationIgnored private var illustrationTimeout: Task<Void, Never>?
     private struct VisualRequest {
         let entry: TutorLiveJournal.Entry
+        let priorReference: TutorIllustration?
         // An installed sheet is provisional until its own layout reports visibility.
         var previous: (sheet: TutorIllustration?, earlier: [TutorIllustration], hidden: Bool)?
         var revealingPage: TutorInkPage?
@@ -1774,6 +1775,7 @@ extension TutorSessionController {
         preparingIllustration = false
         if outcome != .shown, let previous = request.previous,
            entry.sessionID == lesson.id, entry.boardID == lesson.board.id,
+           entry.notebookVersion == nil || entry.notebookVersion == lesson.notebookPage?.version,
            entry.promptVersion == lesson.current?.version {
             if let page = request.revealingPage, !page.sketchHidden { page.toggleDiagram() }
             notebookPresentation += 1
@@ -1781,6 +1783,7 @@ extension TutorSessionController {
             confirmedSurface = nil
             earlierIllustrations = previous.earlier
             illustration = previous.sheet
+            voiceReference = request.priorReference
             exerciseHidden = previous.hidden
         }
     }
@@ -1803,7 +1806,7 @@ extension TutorSessionController {
            (confirmedSurface == surfaceID || TutorNotebook.enabled && visibleNotebook != nil && visualRequest == nil),
            sheet.sessionID == lesson.id, sheet.boardID == lesson.board.id,
            sheet.promptVersion == lesson.current?.version, editable {
-            voiceReference = (sheet.board, sheet.work)
+            voiceReference = sheet
         }
         resetIllustrations()
     }
@@ -1882,7 +1885,7 @@ extension TutorSessionController {
         }
         lastVisualCue = (entry.phrase.id, entry.stamp, entry.phrase.role)
         if let prior = visualRequest { settleVisual(prior.entry, .cancelled) }
-        visualRequest = VisualRequest(entry: entry)
+        visualRequest = VisualRequest(entry: entry, priorReference: voiceReference)
         preparingIllustration = false
         voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil)
         if usesNotebook, let drawing = notebookFigure?.sketch {
@@ -1934,9 +1937,14 @@ extension TutorSessionController {
             } else { failIllustration(entry, reason: "Kept the learner's work in view.") }
         case .illustrate, .restore:
             let parent = illustration
+            // The journal shortcut knows the given figure, but it does
+            // not have the confirmed edits from an interrupted call.
+            let resumed = intent == .illustrate && usesNotebook && parent == nil &&
+                voiceReference?.board.sketch != nil && visibleSurface == surfaceID && confirmedSurface == surfaceID
+                ? voiceReference : nil
             let snapshot = work
             let client = library.client, resource = path
-            let included = ready != nil && parent == nil
+            let included = ready != nil && parent == nil && resumed == nil
             preparingIllustration = !included
             // The layout deadline starts only once a sheet is installed.
             // Bound the earlier provider wait separately, with no paid retry.
@@ -1950,7 +1958,7 @@ extension TutorSessionController {
             illustrationTask = Task { [weak self] in
                 do {
                     let result = try await TutorIllustration.request(client: client, path: resource, entry: entry,
-                                                                      version: version, parent: parent, ready: ready,
+                                                                      version: version, parent: parent, resumed: resumed, ready: ready,
                                                                       workspaces: workspaces)
                     guard let self, !Task.isCancelled, self.visualRequest?.entry.operationID == entry.operationID else { return }
                     guard self.respectsVisualRequest(entry), result.belongs(to: self.lesson, stream: self.voice.streamID),
@@ -2101,7 +2109,7 @@ extension TutorSessionController {
             diagnostics.record("cue", "Editable step \(stage.index) of \(stage.count) visible · \(board.id.prefix(8)).",
                                stream: voice.streamID)
         }
-        if sheet != nil { illustratedPrompt = lesson.current?.version }
+        if sheet != nil || (figure != nil && voiceReference != nil) { illustratedPrompt = lesson.current?.version }
         if let request = visualRequest, request.previous == nil { return }
         // The signed opening is already in Live's initial context. Do not
         // compete with the greeting by sending its contents again.

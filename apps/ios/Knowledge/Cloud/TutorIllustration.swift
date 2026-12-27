@@ -58,7 +58,8 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
     }
 
     @MainActor static func request(client: CloudClient, path: String, entry: TutorLiveJournal.Entry,
-                                   version: Int, parent: TutorIllustration?, ready: CloudJSON?, workspaces: Bool) async throws -> Self {
+                                   version: Int, parent: TutorIllustration?, resumed: TutorIllustration?,
+                                   ready: CloudJSON?, workspaces: Bool) async throws -> Self {
         let phrase = entry.phrase
         func validated(_ result: Self) throws -> Self {
             guard result.version == version, result.sessionID == entry.sessionID, result.streamID == phrase.streamID,
@@ -72,7 +73,7 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             return sheet
         }
         try Task.checkCancellation()
-        if let ready, parent == nil {
+        if let ready, parent == nil, resumed == nil {
             let result = try await unpack(ready)
             try Task.checkCancellation()
             return try validated(result)
@@ -97,6 +98,15 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             fields["advanceLine"] = .bool(true)
         }
         if let parent { fields["parent"] = await parent.sample(sharingInk: false).value() }
+        if let resumed, let page = entry.notebookVersion {
+            guard parent == nil, resumed.streamID != phrase.streamID, resumed.sessionID == entry.sessionID,
+                  resumed.boardID == entry.boardID, resumed.promptVersion == entry.promptVersion,
+                  resumed.board.sketch != nil else { throw KnowledgeAccountError.invalidResponse }
+            fields["resumeSketch"] = .object([
+                "streamID": .string(resumed.streamID.uuidString.lowercased()),
+                "reference": .string(resumed.reference), "pageVersion": .number(page)
+            ])
+        }
         try Task.checkCancellation()
         let data = try await client.data(path + "/illustrations", method: "POST", body: .object(fields))
         let result = try await CloudCoding.decode(Self.self, data: data)

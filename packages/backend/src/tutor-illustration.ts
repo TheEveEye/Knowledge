@@ -14,7 +14,7 @@ import { isReservedQuestion } from "./tutor-guided-handoff.js";
 import { at } from "./tutor-plot.js";
 import { oneSidedActivity, requestedGraph } from "./tutor-math-visual.js";
 import { leverSketch, sketchDraft, sketchInstructions, textArt } from "./tutor-sketch.js";
-import { editSketch } from "./tutor-sketch-edit.js";
+import { editSketch, isSketchEditRequest } from "./tutor-sketch-edit.js";
 import { relevantFigures, type sketchFigures } from "./tutor-sketch-figures.js";
 import { reactionFromText } from "./tutor-reaction.js";
 import { teachingNeed, visualTail } from "./tutor-live-focus.js";
@@ -33,6 +33,9 @@ export const illustrationRequest = mutationSchema.extend({
   boardID: uuid, streamID: uuid, promptVersion: z.number().int().positive(),
   receiptToken: z.string().min(20).max(2048), phraseID: uuid, revision: z.number().int().positive(),
   parent: displayedIllustration.optional(),
+  resumeSketch: z.strictObject({
+    streamID: uuid, reference: displayedIllustration.shape.reference, pageVersion: z.number().int().positive(),
+  }).optional(),
   curveControls: z.literal(true).optional(),
   activityControls: z.literal(true).optional(),
   workspaceControls: z.literal(true).optional(),
@@ -307,6 +310,25 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" | "Topic overview";
   }> {
   const message = illustrationAnchor(lesson, input);
+  // Only an explicit local construction may build on the sealed public
+  // drawing from an interrupted stream. Never rebind the old reference
+  // for answers, reuse the old work, or supply it to a generator.
+  const prior = input.resumeSketch;
+  if (prior && isSketchEditRequest(message)) {
+    if (!input.sketchControls || input.parent || input.advanceLine || prior.streamID === input.streamID ||
+        prior.pageVersion !== sketchPage(lesson) || !lesson.history.some(m =>
+          m.live?.streamID === prior.streamID && m.live.promptVersion === input.promptVersion &&
+          m.live.requestedVisual && !m.live.withdrawn && !m.live.blocked && m.version < input.expectedVersion)) {
+      throw new DomainError("TUTOR_VISUAL_CHANGED", "The earlier drawing is no longer available.", 409);
+    }
+    const saved = openSheet(ai.vault, row, lesson, prior.streamID, prior.reference);
+    if (saved.board.sketch && !saved.restoredAt && !saved.remaining && !saved.work.strokes.length) {
+      const sheet = editSketch(lesson, message, { board: saved.board, work: initialWork(saved.board),
+        ...(saved.suppliedCriterionIDs && { suppliedCriterionIDs: saved.suppliedCriterionIDs }) });
+      if (sheet) return { sheet, origin: "Local edit" };
+    }
+    throw new DomainError("TUTOR_VISUAL_CHANGED", "Only the previous notebook drawing can be annotated.", 409);
+  }
   const parent = input.parent
     ? openSheet(ai.vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
     : lesson.current;

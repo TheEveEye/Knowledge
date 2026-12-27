@@ -720,9 +720,9 @@ nonisolated enum TutorSpeechRouting {
         // to make it or checking work the learner has already drawn.
         if hasPaper {
             let ask = tutor ? lead :
-                #"^(?:(?:yes|sure|hey|okay|ok|well|so|please|now) )*(?:(?:can|could|would|will) you |i want you to |i need you to )?(?:just |also |please )*"#
-            let mark = #"(?:circle|highlight|show|draw|mark|add) (?:(?:me|you) )?(?:(?:a|the|this|that|its|force's) ){0,3}"#
-            if matches(spoken, ask + mark + #"(?:pivot|line of action|perpendicular distance|moment arm|lever arm)\b"#) {
+                #"^(?:(?:yes|sure|hey|okay|ok|well|so|please|now) )*(?:(?:can|could|would|will) you |can we |i want you to |i need you to )?(?:just |also |please )*"#
+            let mark = #"(?:circle|highlight|show|draw|mark|add) (?:(?:me|you|us) )?(?:where )?(?:(?:a|the|this|that|its|force's) ){0,3}"#
+            if matches(spoken, ask + mark + #"(?:pivot|line of action|perpendicular (?:distance|from (?:the |that |this )?pivot)|moment arm|lever arm)\b"#) {
                 return .illustrate
             }
         }

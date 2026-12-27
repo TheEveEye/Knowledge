@@ -684,7 +684,7 @@ private struct TutorLessonView: View {
                 }
             }
         }
-        if let error = voice.error, !lesson.finished {
+        if let error = voice.error ?? (model.notebookPaused ? "Voice paused." : nil), !lesson.finished {
             InlineErrorMessage(message: error).id("voiceError")
             if voice.audioInterrupted, !lesson.restricted, library.apiEnabled, model.editable {
                 Button("Resume voice", systemImage: "waveform") {

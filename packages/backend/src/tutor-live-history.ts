@@ -26,6 +26,7 @@ import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
 import { displayedIllustration, prepareIllustration, readIllustration } from "./tutor-illustration.js";
+import { isSketchEditRequest } from "./tutor-sketch-edit.js";
 import { conversationRepair, extendsVisualRequest, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { checkedVisualInk, graphInk, visualInk } from "./tutor-graph-ink.js";
 import { hasSpokenClose } from "./tutor-closing.js";
@@ -634,7 +635,8 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       (input.requestGraph || input.requestPrevious) && !(role === "tutor" && hasSpokenClose(text));
     const visualOnly = !!(request && role === "student" && uncertain &&
       !input.uncertain && !continued && !sessionIntent(text) && text.length <= 420 &&
-      /\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) &&
+      (/\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) ||
+       input.sketchControls && isSketchEditRequest({ role, text })) &&
       !/\b(?:never|cancel|don['’]?t|do not|forget|instead|ignore|stop|nicht)\b/iu.test(text));
     const captured = existing && !stale && role === "student" && persisted?.boardID === current.board.id &&
       existing.live?.promptVersion === task && persisted.work ? persisted : undefined;
