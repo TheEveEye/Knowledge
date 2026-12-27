@@ -34,6 +34,7 @@ export type AudioRun = {
   inputDigest?: string; issue?: string; observations?: Observation[]; withheld?: number;
   dispatched: boolean;
   inputTokens?: number; outputTokens?: number; estimatedUSD?: number;
+  audioTokens?: number; cachedTokens?: number; cacheWriteTokens?: number;
 };
 export type FrozenReview = {
   context: ReviewContext; digest: string; version: string; instructions: string;
@@ -115,6 +116,9 @@ export async function observeAudio(ai: AIService, user: string, frozen: FrozenRe
     request, frozen.schema, signal, true, undefined, undefined, beforeSend);
   run.inputTokens = receipt.inputTokens;
   run.outputTokens = receipt.outputTokens;
+  if (receipt.audioTokens !== undefined) run.audioTokens = receipt.audioTokens;
+  if (receipt.cachedTokens !== undefined) run.cachedTokens = receipt.cachedTokens;
+  if (receipt.cacheWriteTokens !== undefined) run.cacheWriteTokens = receipt.cacheWriteTokens;
   run.model = receipt.servedModel || frozen.selection.model;
   run.effort = receipt.servedEffort || frozen.selection.reasoning;
   // Standard short-context list estimate. Count the extra audio multiplier
