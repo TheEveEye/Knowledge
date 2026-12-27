@@ -349,10 +349,7 @@ struct RecallSessionContent: View {
 
     @ViewBuilder private func feedbackSections(_ episode: RecallEpisode) -> some View {
         let assessment = episode.feedbackAssessment
-        let credits = episode.disputed || episode.initialSourceRevealed ? [] :
-            (episode.initialAssessment?.additionalRecall ?? []).filter {
-                RecallAssessmentPolicy.verifiedVersions.contains($0.verificationPolicy ?? "") && $0.evidenceByCriterion != nil
-            }
+        let credits = episode.disputed || episode.initialSourceRevealed ? [] : episode.initialAssessment?.additionalRecall ?? []
         let showReference = assessment?.usesAnswerKey == true || assessment?.outcome == .correct || assessment?.feedback.isEmpty != false
         let hasBreakdown = episode.question.criteria.count > 1
         let hasComment = assessment?.usesAnswerKey == false && assessment?.feedback.isEmpty == false && assessment?.feedback != episode.question.expectedAnswer

@@ -128,18 +128,19 @@ import Foundation
     }
     static func question(_ value: CloudJSON, targetID: String, library: CloudLibraryStore, bank: [CloudJSON]? = nil) throws -> RecallQuestion {
         let rows = bank ?? library.recall.value("materials").array
-        let keys = Array(Set(value.value("criteria").array.map { $0.text("unitKey") })).sorted()
-        let units = try Dictionary(uniqueKeysWithValues: keys.map { ($0, try material($0, rows: rows, library: library)) })
-        let root = try units[targetID] ?? material(targetID, rows: rows, library: library)
-        let criteria = value.value("criteria").array.map { RecallCriterion(id: $0.text("id"), point: $0.text("point")) }
+        let rawCriteria = value.value("criteria").array
+        let groups = Dictionary(grouping: rawCriteria) { $0.text("unitKey") }
+        let units = try groups.sorted { $0.key < $1.key }.map { key, group in
+            (key: key, material: try material(key, rows: rows, library: library), criterionIDs: group.map { $0.text("id") })
+        }
+        let root = try units.first { $0.key == targetID }?.material ?? material(targetID, rows: rows, library: library)
+        let criteria = rawCriteria.map { RecallCriterion(id: $0.text("id"), point: $0.text("point")) }
         var question = RecallQuestion(prompt: value.text("prompt"), expectedAnswer: value.text("expectedAnswer"), criteria: criteria, material: root)
         question.designID = UUID(uuidString: value.text("id")); question.input = try input(value.value("input"))
-        question.supportingMaterials = keys.filter { $0 != targetID }.compactMap { units[$0] }
-        question.bindings = keys.compactMap { key in
-            guard let material = units[key] else { return nil }
-            return .init(materialID: key, label: material.statement,
-                criterionIDs: value.value("criteria").array.filter { $0.text("unitKey") == key }.map { $0.text("id") },
-                completeCoverage: value.value("verified").flag && value.value("verification").value("coverage").value(key).text("status") == "complete")
+        question.supportingEvidence = units.compactMap { $0.key == targetID ? nil : $0.material.evidence }
+        question.bindings = units.map { unit in
+            .init(materialID: unit.key, label: unit.material.statement, criterionIDs: unit.criterionIDs,
+                completeCoverage: value.value("verified").flag && value.value("verification").value("coverage").value(unit.key).text("status") == "complete")
         }
         question.precisionNotes = value.value("precisionNotes").array.map { .init(id: $0.text("id"), text: $0.text("text")) }
         return question
@@ -170,9 +171,9 @@ import Foundation
         result.ambiguousCriterionIDs = value.value("ambiguities").object.filter { !$0.value.array.isEmpty }.map(\.key)
         result.creditRetractions = value.value("creditRetractions").array.map { .init(criterionID: $0.text("criterionID"), reason: $0.text("reason")) }
         result.additionalRecall = value.value("additionalCredits").array.compactMap { credit in
-            guard let id = UUID(uuidString: credit.text("targetID")) else { return nil }
-            let evidence = credit.value("verification").value("decisions").object.mapValues { $0.value("evidenceQuotes").array.compactMap(\.string) }
-            return .init(targetID: id, label: credit.text("claim"), evidenceByCriterion: evidence, verificationPolicy: credit.value("verificationPolicy").string)
+            guard RecallAssessmentPolicy.verifiedVersions.contains(credit.text("verificationPolicy")),
+                  let id = UUID(uuidString: credit.text("targetID")) else { return nil }
+            return .init(id: id, label: credit.text("claim"))
         }
         return result
     }
