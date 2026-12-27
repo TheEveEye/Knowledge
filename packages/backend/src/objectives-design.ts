@@ -11,7 +11,7 @@ import { differentApplication } from "./tutor-conversation.js";
 import { repeatsReasoning } from "./tutor-dialogue.js";
 import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
-import { placement, placementInstructions, reachablePlacement } from "./objective-graphs.js";
+import { acceptPlacement, placement, placementInstructions } from "./objective-graphs.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
 import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, practiceIssue,
   readTutorMaterial, recommendsCare, reviewedTeaching,
@@ -293,7 +293,8 @@ function reviewedOpening(proposal: Plan["objectives"][number],
     usableActivity(candidate, criteria, topic, proposal) && checkedActivity(candidate, verdict, topic);
   if (!("placement" in review)) return ready(task, review) ? task : undefined;
   const base = { ...task, cases: [] };
-  if (!ready(base, { ...review, caseChecks: [] }) || !reachablePlacement(base, review.placement)) return;
+  const constructions = new Set<string>();
+  if (!ready(base, { ...review, caseChecks: [] }) || !acceptPlacement(base, review.placement, constructions)) return;
   if (task.cases.length !== review.caseChecks.length) return base;
   const prompts = new Set([objectiveText(task.prompt)]);
   const cases = task.cases.filter((item, index) => {
@@ -302,7 +303,7 @@ function reviewedOpening(proposal: Plan["objectives"][number],
     if (!verdict.aligned || prompts.has(prompt) || !task.graph) return false;
     const candidate: Opening = { kind: "graph", labels: [], points: item.points, graph: item.graph,
       prompt: item.prompt, criterionIndices: [item.criterionIndex] };
-    if (!ready(candidate, { ...verdict, caseChecks: [] }) || !reachablePlacement(candidate, verdict.placement)) return false;
+    if (!ready(candidate, { ...verdict, caseChecks: [] }) || !acceptPlacement(candidate, verdict.placement, constructions)) return false;
     prompts.add(prompt);
     return true;
   });
