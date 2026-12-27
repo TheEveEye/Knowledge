@@ -166,6 +166,10 @@ Explicit commands to disconnect, mute or stop sharing take effect when the app r
 
 The [plot planner](../packages/backend/src/tutor-math-visual.ts) derives a bounded domain from checked curve data or a complete supported definition. It prepares the current exercise and the next reserved exercise without a model request. The phone renders server-sampled geometry and sends the selected point on gesture completion. A secant has no line at a zero step. The server recomputes the allowed point before it uses the edit. A ready graph can travel with the original caption receipt. Other visual requests retain the same visibility and cancellation checks.
 
+### Optional post-lesson observation
+
+[Tutor audio review](Tutor-Audio-Review.md) uses a passive server connection to the opted-in Live session. It preserves separate microphone and Tutor tracks through reconnects. After the lesson closes, a worker supplies the audio, captions, task and course context to a single observer. Its observations stay separate from the live decisions, grades and progress records. Recording requires its own consent for each new lesson, even with diagnostics enabled.
+
 ### Diagnostics
 
 Startup events distinguish the local offer, the server reply, peer and data channel readiness, the audio unit, first packets in either direction, incoming energy and the first words. End events distinguish a provider closure, network or channel loss, an audio interruption and local suspension. The app checks whether a temporarily disconnected peer has recovered before ending the call. A new paid connection always needs a deliberate action.

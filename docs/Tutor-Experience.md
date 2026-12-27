@@ -228,7 +228,7 @@ The direction is native SwiftUI with standard Apple controls and system typograp
 | Motion | Drift left slowly at constant speed. Let the content reach the edges with a little space at the initial ends. Keep the same gap across the loop, support manual swipes and avoid rebounding at the seam. No vertical scrolling, refresh or visible play and pause controls in this row. |
 | Browsing and search | Use the subject's grouping while browsing and show matching results while searching. On focus, pause the row, animate it away and move search up with the keyboard. Align the clear control and avoid overlap. Reveal and scroll to a chosen recommendation so the student can see the selection. Make **Study this topic** unmistakably actionable. |
 | Starting | One bottom row with a large **Start with voice** button and a keyboard button beside it. Keep both out of sheets and list rows. Remove the backing panel. Loading feedback stays inline without changing the button's size. Keep preparation out of the usual path. |
-| During voice | Give the workspace the screen. Keep a single mute toggle and call controls within reach at the bottom. Show a useful current question or activity where appropriate. Remove the running speech transcript. Separate ending voice from finishing the lesson. |
+| During voice | Give the workspace the screen. Keep a single mute toggle and call controls within reach at the bottom. Show the current question or activity. The 23 December preference adds optional live captions for Tutor’s current reply above the work. Keep the full transcript in Conversation. Separate ending voice from finishing the lesson. |
 | During typing | Reuse the **Ask a subject question** composer, including the keyboard dismissal behavior. Keep the field, send action and call controls clear of each other and the keyboard. Keep secondary actions such as hint, explanation and new example out of the way. |
 
 ## Longer-term classroom experience
@@ -242,6 +242,8 @@ Teachers should be able to influence **what** students learn, **how** it is taug
 The proposed teacher view should distinguish common difficulties, students who later succeeded unaided, gaps still blocking progress and areas with too little evidence. Link conclusions to relevant work. Let the teacher correct an interpretation, plan a class discussion or assign follow-up. Make sharing clear to students, preserve private experimentation and leave consequential academic decisions with the teacher.
 
 ## What we still wanted to establish
+
+The [optional audio review](Tutor-Audio-Review.md) gives us a way to check how well an observation captures a specific act of reasoning, the help available at the time and what a tutor should ask next. The first sessions keep these observations separate from learner progress.
 
 - **Teaching quality.** Can a learner who needed help reason through a changed case independently and do it again later? Did Tutor correctly identify the obstacle, avoid unnecessary detours and stop helping at the right moment?
 - **Live reliability.** Can the tutor speak, listen, respond to edits and use deeper backend reasoning without losing the student's place? Measure time to a useful opening and reply, and inspect what happens after an interruption. Verify what reaches the learner separately from what the backend proposed.

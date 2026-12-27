@@ -22,7 +22,7 @@ The site root currently returns 404. A future web application will use `/`, whil
 
 ## Deploy a source release
 
-Run from this repository on the Mac:
+Use a clean checkout of the intended release on the Mac. The script archives the files on disk, including unstaged and untracked files under the server directories. Check `git status --short --untracked-files=all` and review the archive inputs in [deploy.sh](../infra/scripts/deploy.sh) before deploying.
 
 ```sh
 ./infra/scripts/deploy.sh knowledge-pi
@@ -65,6 +65,12 @@ Runtime credentials live under `/opt/knowledge/.secrets/`, whose directory permi
 The API additionally mounts `auth-secret` for Knowledge session signatures. API and worker mount `ai-encryption-key` for encrypted AI credentials. Never replace either key during routine releases. Its public authentication origin defaults to `https://knowledge.kiwiapps.dev`; trusted extra origins are explicitly configured with `AUTH_TRUSTED_ORIGINS`. The production Compose configuration trusts Cloudflare's client-IP header because API ports remain private behind the tunnel. See [user accounts](User-Accounts.md) for the endpoint contract and development settings. Never replace the authentication secret during routine deployment.
 
 Do not use `docker compose down --volumes` or prune named volumes. Compose definitions remain in Git and on disk; Portainer provides visibility into the externally managed stack.
+
+## Tutor audio review
+
+Migration `0017_tutor_recordings` adds three temporary tables. The API captures opted-in calls and prunes expired records. The worker processes complete lessons using the server OpenAI API allowance. Keep the existing credential vault key consistent between both services. The [review guide](Tutor-Audio-Review.md) describes the seven-day lifetime, input limits and paid replay.
+
+Exclude `knowledge.tutor_recording*` table data from all database archives, including pre-migration backups. Retain the schema. If rolling back the application, the database keeps its newer tables. Use an updated backup script with the exclusion in place.
 
 ## Cloud processing and funding
 
