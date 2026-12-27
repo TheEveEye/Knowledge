@@ -147,6 +147,7 @@ final class TutorSessionController {
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
     private var visibleSurface: String?
     private var confirmedSurface: String?
+    @ObservationIgnored private var visibilityLoss: Task<Void, Never>?
     // A disconnected call can leave the same paper mounted. A new
     // presentation needs fresh visibility callbacks, but the ink key
     // must not change when the transport restarts.
@@ -573,6 +574,7 @@ final class TutorSessionController {
     func setCovered(_ value: Bool) {
         if value { cancelClosing(); finishAfterStroke = nil }
         covered = value
+        reevaluateNotebookVisibility()
         updateBoardSharing()
         if !covered {
             confirmVisibleSurface()
@@ -1599,6 +1601,7 @@ extension TutorSessionController {
 
     func setSceneActive(_ active: Bool) {
         sceneActive = active
+        reevaluateNotebookVisibility()
         if !active { finishAfterStroke = nil; cancelClosing("scene inactive"); cancelPendingVisual() }
         else { confirmVisibleSurface() }
         updateBoardSharing()
@@ -1812,6 +1815,8 @@ extension TutorSessionController {
     }
 
     private func resetIllustrations() {
+        visibilityLoss?.cancel()
+        visibilityLoss = nil
         notebookEdit = UUID()
         notebookPresentation += 1
         if voice.sharing { voice.stopSharing(notify: voice.active && visible, userInitiated: false) }
@@ -2081,11 +2086,33 @@ extension TutorSessionController {
     func surfaceVisibility(_ id: String, visible onScreen: Bool) {
         guard id == surfaceID else { return }
         visibleSurface = onScreen ? id : nil
+        reevaluateNotebookVisibility()
         updateBoardSharing()
         if onScreen {
             voice.openingSurfaceVisible()
             if speech != nil || lastPresented != lesson.current?.version { displayed(version: lesson.version) }
             confirmVisibleSurface()
+        }
+    }
+
+    // A thumbnail in history, a sheet or a scrolled-away diagram is not
+    // the learner's current view. Withhold receipts immediately. Let a
+    // transient relayout settle before updating the speaker's context.
+    private func reevaluateNotebookVisibility() {
+        visibilityLoss?.cancel()
+        visibilityLoss = nil
+        guard usesNotebook, voice.active, confirmedSurface == surfaceID,
+              notebookFigure != nil || (illustration?.board ?? notebookLesson.board).kind == "graph",
+              visibleSurface != surfaceID || covered || !sceneActive else { return }
+        let surface = surfaceID, stream = voice.streamID
+        visibilityLoss = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard let self, surfaceID == surface, confirmedSurface == surface,
+                  usesNotebook, voice.active, voice.streamID == stream,
+                  visibleSurface != surface || covered || !sceneActive else { return }
+            confirmedSurface = nil
+            voice.sendGuidance("Silent. The current notebook drawing is out of view. Wait for a new display confirmation before referring to it as visible.",
+                               label: "Notebook drawing out of view.")
         }
     }
 
