@@ -14,6 +14,7 @@ import { isReservedQuestion } from "./tutor-guided-handoff.js";
 import { at } from "./tutor-plot.js";
 import { oneSidedActivity, requestedGraph } from "./tutor-math-visual.js";
 import { leverSketch, sketchDraft, sketchInstructions, textArt } from "./tutor-sketch.js";
+import { editSketch } from "./tutor-sketch-edit.js";
 import { relevantFigures, type sketchFigures } from "./tutor-sketch-figures.js";
 import { reactionFromText } from "./tutor-reaction.js";
 import { teachingNeed, visualTail } from "./tutor-live-focus.js";
@@ -141,7 +142,12 @@ function bind(result: z.output<typeof draft>, parent: Sheet): Sheet {
 // Keep unambiguous edits on the same mathematical data. Never ask a model
 // to transcribe coefficients, coordinates or an existing learner selection
 // just to move a pointer, display a computed value or translate a curve.
-function directEdit(text: string, parent: Sheet): Sheet | undefined {
+function directEdit(lesson: TutorLesson, message: TutorLesson["history"][number], input: IllustrationRequest, parent: Sheet): Sheet | undefined {
+  if (input.sketchControls) {
+    const sketch = editSketch(lesson, message, input.parent ? parent : undefined);
+    if (sketch) return sketch;
+  }
+  const { text } = message;
   const { board, work } = parent;
   const request = text.normalize("NFC").trim().toLowerCase().replace(/’/gu, "'")
     .replace(/[?!.,]+$/u, "").replace(/\s+/gu, " ")
@@ -286,9 +292,12 @@ export function prepareIllustration(vault: CredentialVault, row: Binding, lesson
   try {
     const message = illustrationAnchor(lesson, input);
     if (requestsOverview(lesson, message)) return;
+    const parent = input.parent
+      ? openSheet(vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
+      : lesson.current;
     const steps = input.stepControls && wantsSteps(message.text);
-    const sheet = directEdit(message.text, lesson.current) ??
-      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, lesson.current, input));
+    const sheet = directEdit(lesson, message, input, parent) ??
+      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, parent, input));
     if (sheet) return sealIllustration(vault, row, lesson, input.streamID, sheet);
   } catch { /* A missing preview leaves the original visual request available. */ }
 }
@@ -308,7 +317,7 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     return { sheet: nextStep(lesson, message, parent), origin: "Revealed step" };
   }
   const overview = requestsOverview(lesson, message);
-  const edit = !overview && directEdit(message.text, parent);
+  const edit = !overview && directEdit(lesson, message, input, parent);
   if (edit) return { sheet: edit, origin: "Local edit" };
   const steps = !overview && input.stepControls && wantsSteps(message.text);
   if (steps && !input.parent) {
