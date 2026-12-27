@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { LearningObjective } from "@knowledge/contracts";
+import { contradictoryRewrite } from "./objective-equations.js";
 import { guideFields, practiceAnswerHidden, practiceIssue, recommendsCare, requiresTreatmentEvaluation, teachingCheck, teachingText,
   type TutorMaterial } from "./tutor-material.js";
 
@@ -163,7 +164,7 @@ function solved(value: z.output<typeof decision> | null): Solution | null {
   const change = value.change.trim(), shortcut = value.shortcut.trim();
   if (change === shortcut || /[\r\n]/u.test(answer) || [answer, reasoning, change, shortcut].some(s =>
       s.length > 420 || !s.isWellFormed() || s.includes("\0") || !/[\p{L}\p{N}]/u.test(s))) return null;
-  if (contradictsKey(answer, reasoning)) return null;
+  if (contradictsKey(answer, reasoning) || contradictoryRewrite(reasoning)) return null;
   return { answer, probe: { reasoning, change, shortcut } };
 }
 
