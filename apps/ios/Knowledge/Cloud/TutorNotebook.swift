@@ -346,6 +346,10 @@ private struct TutorNotebookPaper: View {
                     .frame(width: diagram.frame.width, height: diagram.frame.height)
                     .dynamicTypeSize(.large)
                     .notebookDisplay(display)
+                    // Updated marks can occupy exactly the same bounds.
+                    // Remeasure only the drawing, leaving PencilKit and
+                    // the explicit whole-page share undisturbed.
+                    .id(diagram.sketch)
                     .position(x: diagram.frame.midX, y: diagram.frame.midY)
             }
         }

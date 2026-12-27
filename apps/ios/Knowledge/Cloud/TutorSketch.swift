@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The same 600 × 400 drawing sits underneath the learner's ink on the
 /// page and in the control-free frame sent to Live. Axes start at top left.
-nonisolated struct TutorSketch: Codable, Equatable, Sendable {
-    struct Point: Codable, Equatable, Sendable {
+nonisolated struct TutorSketch: Codable, Hashable, Sendable {
+    struct Point: Codable, Hashable, Sendable {
         let x, y: Double
         var position: CGPoint { CGPoint(x: x, y: y) }
         var inBounds: Bool { (0...600).contains(x) && (0...400).contains(y) }
@@ -11,7 +11,7 @@ nonisolated struct TutorSketch: Codable, Equatable, Sendable {
         func bearing(to p: Self) -> Double { atan2(p.y - y, p.x - x) }
     }
 
-    struct Mark: Codable, Equatable, Sendable {
+    struct Mark: Codable, Hashable, Sendable {
         enum Kind: String, Codable, Sendable {
             case line, bar, arrow, measure, angle, point, circle, dashed, text
         }
