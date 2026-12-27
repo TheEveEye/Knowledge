@@ -39,6 +39,10 @@ Try asking “Can you see this?” while writing. Live should identify a detail 
 
 The app can draw supported setups on the notebook page even when Live cannot request another illustration. Once the app confirms the diagram is on that page, Live can refer to a specific label and invite the learner to mark a step. Reading the ink requires the learner to share it separately. Live cannot draw freehand or edit the learner’s ink.
 
+During an iPad lesson, try a horizontal beam with one named force on each side of the pivot. Ask “Could you draw the line of action?” The app should ask which force while keeping the problem on screen. After you specify a side, Live can say “Let me draw the line of action for the left force” or name the right force. Only the matching arrow should gain a guide. In a single-force case, try “Show me the moment arm.” A confirmed construction can supply a clue. Circling a named point only redirects attention.
+
+These [local edits](../packages/backend/src/tutor-sketch-edit.ts) use the displayed geometry. A fresh setup, an unclear reference or a conflicting label can rule out an edit. Say what is missing and ask for the relevant detail. A construction assigned to the learner should stay theirs to draw. A circle around one label on a shared page can help locate the question. Check the current frame and ask what the learner means if needed.
+
 ### Tutor 0.2.2
 
 The [teaching passage](../packages/backend/src/tutor-live-teacher.ts) keeps 0.2.1’s conversational approach. After help, Live considers what the learner worked out without the clue. If they only paraphrased the explanation, their next opportunity should involve a situation where the answer could change. A spontaneous application counts. Live retains the decision to conclude. There is no timer, closing quiz or required number of topics.
