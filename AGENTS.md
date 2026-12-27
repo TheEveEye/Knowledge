@@ -10,6 +10,12 @@
 - Keep `.git` and these project-wide instructions at the repository root.
 - Add future applications, shared packages, and infrastructure in their own directories as they are implemented.
 
+## Pull requests
+
+- All Knowledge agents have standing permission to merge their own completed, verified work into `main` through a pull request. Use separate branches and worktrees for concurrent tasks. The owner handles fixes and merging without waiting for the orchestrator.
+- Check the final diff against the current target, resolve dependencies, and repeat affected checks if the code changes. Record the verification and any remaining limitations in the PR. Merge only the verified revision and confirm it reached `main`.
+- Honor explicit pauses and keep unfinished experiments in draft. Obtain the user's approval for meaningful UI changes, product or architecture decisions, and real-world testing. Deployments and the restricted actions under Verification require separate authorization.
+
 ## Voice Tutor trial reviews
 
 - Whenever reviewing voice Tutor diagnostics, update the existing local `Tutor-Voice-Review.xlsx` in `.data/outputs/` in the same task. Include each new trial since the last recorded call in chronological order, across all subjects. Locate the workbook in its existing output folder and keep it out of Git.
