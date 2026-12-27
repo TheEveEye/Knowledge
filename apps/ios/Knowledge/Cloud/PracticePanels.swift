@@ -261,6 +261,7 @@ struct PracticeVariantView: View {
     let prepare: (PracticeFormat, String) async throws -> Void
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var format = PracticeFormat.automatic
     @State private var note = ""
     @State private var issue: Issue?
@@ -271,13 +272,28 @@ struct PracticeVariantView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Format", selection: $format) {
-                    ForEach(PracticeFormat.allCases.filter { $0 != .function || library.supportsFunctionGraphs }) { option in
-                        Label(option.title, systemImage: option.icon).tag(option)
+                if typeSize.isAccessibilitySize {
+                    Menu {
+                        formatPicker.pickerStyle(.inline)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text("Format").font(.subheadline).foregroundStyle(Color(uiColor: .secondaryLabel))
+                            HStack {
+                                Text(format.title)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                            }
+                            .foregroundStyle(Color(uiColor: .label))
+                        }
                     }
-                }
-                TextField("What would you like to try?", text: $note, axis: .vertical)
-                    .lineLimit(2...6)
+                    .accessibilityLabel("Format")
+                    .accessibilityValue(format.title)
+                } else { formatPicker }
+                TextField(typeSize.isAccessibilitySize ? "Request" : "What would you like to try?", text: $note, axis: .vertical)
+                    .accessibilityLabel("Request")
+                    .lineLimit(typeSize.isAccessibilitySize ? 1...4 : 2...6)
                 if note.utf16.count > 1200 { Text("Shorten the request to 1,200 characters.").foregroundStyle(.secondary) }
                 switch issue {
                 case .options:
@@ -314,6 +330,7 @@ struct PracticeVariantView: View {
                 } else {
                     let automatic = issue == .options
                     PracticePrimary(automatic ? "Try without preferences" : "Create example",
+                                    compactTitle: automatic ? nil : "Create",
                                     icon: automatic ? StudyTool.tutor.icon : StudyTool.practice.icon,
                                     busy: busy ? preparation.status : nil, disabled: note.utf16.count > 1200) {
                         create(format: automatic ? .automatic : format, request: automatic ? "" : request)
@@ -324,6 +341,14 @@ struct PracticeVariantView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .interactiveDismissDisabled(busy)
+    }
+
+    private var formatPicker: some View {
+        Picker("Format", selection: $format) {
+            ForEach(PracticeFormat.allCases.filter { $0 != .function || library.supportsFunctionGraphs }) { option in
+                Label(option.title, systemImage: option.icon).tag(option)
+            }
+        }
     }
 
     private func create(format: PracticeFormat, request: String) {

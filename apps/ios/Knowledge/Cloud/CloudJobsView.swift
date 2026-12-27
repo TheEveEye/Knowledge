@@ -97,6 +97,7 @@ struct CloudJobRow: View {
         case "extract": "Preparing source"
         case "import" where job.value("isRecheck").flag: "Rechecking source"
         case "import" where cancelledImport: sourceTitle ?? "Import draft"
+        case "import": sourceTitle.map { "Importing · " + $0 } ?? "Importing"
         default: "Importing"
         }
     }
@@ -254,6 +255,7 @@ struct CloudJobRow: View {
         CloudActionButton(title, key: "job-\(job.text("id"))-\(action)", role: action == "cancel" ? .destructive : nil, systemImage: symbol) {
             try await library.controlJob(job.text("id"), action: action, expectedSelection: job.value("selection"), retryCancelledImport: cancelledImport)
         }
+        .accessibilityLabel(title + " " + self.title)
         // Preserve the iOS minimum hit area around the compact button artwork.
         .frame(minWidth: 44, minHeight: 44)
     }

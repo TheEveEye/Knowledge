@@ -14,6 +14,7 @@ struct ReconnectView: View {
         } actions: {
             Button(action: retry) {
                 ActionProgressLabel(title: "Try again", isBusy: isConnecting, busyTitle: "Connecting…")
+                    .foregroundStyle(Color(uiColor: isConnecting ? .label : .darkText))
             }
             .buttonStyle(.borderedProminent)
             .disabled(isConnecting)

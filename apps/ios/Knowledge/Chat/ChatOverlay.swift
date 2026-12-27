@@ -3,8 +3,7 @@ import SwiftUI
 struct ChatOverlay: View {
     let session: CloudChatSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
+    let conversationTitle: String
     @Binding var isExpanded: Bool
     let searchText: Binding<String>?
     @State private var message = ""
@@ -15,52 +14,46 @@ struct ChatOverlay: View {
 
     var body: some View {
         GeometryReader { _ in
-            ZStack(alignment: .bottom) {
-                if isExpanded {
-                    Button {
-                        handleBackgroundTap()
-                    } label: {
-                        Color.black.opacity(reduceTransparency ? 1 : (colorScheme == .dark ? 0.24 : 0.16))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // Keep the scrim full-screen as the keyboard appears or dismisses.
-                    // Only this layer ignores the keyboard; the composer still avoids it.
-                    .ignoresSafeArea(.all)
-                    .accessibilityLabel(isFocused ? "Dismiss keyboard" : "Close chat")
-                    .transition(.opacity)
+            VStack(spacing: 12) {
+                if isExpanded, !session.messages.isEmpty {
+                    ChatConversation(
+                        session: session,
+                        onBackgroundTap: handleBackgroundTap,
+                        onMessageTap: { isFocused = false }
+                    )
+                    .frame(maxHeight: .infinity)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                } else if isExpanded, let introduction = session.presentation.introduction {
+                    ChatWelcomeView(introduction: introduction)
+                        .frame(maxHeight: .infinity)
+                        .opacity(isFocused || hasMessage ? 0 : 1)
+                        .accessibilityHidden(isFocused || hasMessage)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isFocused || hasMessage)
+                        .onTapGesture(perform: handleBackgroundTap)
+                } else {
+                    Spacer(minLength: 0)
                 }
-
-                VStack(spacing: 12) {
-                    if isExpanded, !session.messages.isEmpty {
-                        ChatConversation(
-                            session: session,
-                            onBackgroundTap: handleBackgroundTap,
-                            onMessageTap: { isFocused = false }
-                        )
-                            .frame(maxHeight: .infinity)
-                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    } else if isExpanded, let introduction = session.presentation.introduction {
-                        ChatWelcomeView(introduction: introduction)
-                            .frame(maxHeight: .infinity)
-                            .opacity(isFocused || hasMessage ? 0 : 1)
-                            .accessibilityHidden(isFocused || hasMessage)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isFocused || hasMessage)
-                            .onTapGesture(perform: handleBackgroundTap)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                    composer.padding(.horizontal)
-                }
-                .padding(.vertical, 6)
+                composer.padding(.horizontal)
             }
+            .padding(.vertical, 6)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if isExpanded {
-                ChatToolbar(close: closeChat).transition(.opacity)
+                ChatToolbar(title: session.messages.isEmpty ? "New chat" : conversationTitle, close: closeChat)
+                    .transition(.opacity)
             }
         }
-        .accessibilityAction(.escape) { closeChat() }
+        .background {
+            if isExpanded {
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: handleBackgroundTap)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityAddTraits(isExpanded ? .isModal : [])
+        .accessibilityAction(.escape) { handleBackgroundTap() }
         .onChange(of: isExpanded) {
             if !isExpanded { isFocused = false; session.endVoice() }
         }
@@ -76,17 +69,19 @@ struct ChatOverlay: View {
             inputLabel: isExpanded ? session.presentation.inputLabel : "Find a concept or alias",
             mode: isExpanded ? .message : (searchText == nil ? .collapsed : .search)
         ) {
-            ChatComposerButton(
-                title: actionLabel,
-                symbol: actionSymbol,
-                busy: isExpanded && !hasMessage && session.voiceConnecting,
-                prominent: isExpanded && hasMessage && !session.isResponding,
-                action: performAction
-            )
-            .accessibilityHint(actionHint)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isSearchFocused)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: hasMessage)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.isResponding)
+            if !isExpanded || session.supportsVoice || hasMessage || session.isResponding {
+                ChatComposerButton(
+                    title: actionLabel,
+                    symbol: actionSymbol,
+                    busy: isExpanded && !hasMessage && session.voiceConnecting,
+                    prominent: isExpanded && hasMessage && !session.isResponding,
+                    action: performAction
+                )
+                .accessibilityHint(actionHint)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isSearchFocused)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: hasMessage)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.isResponding)
+            }
         }
     }
 
@@ -340,12 +335,13 @@ private struct ChatTypingIndicator: View {
 
 /// Compact chat chrome shared by subject and import conversations.
 private struct ChatToolbar: View {
+    let title: String
     let close: () -> Void
 
     var body: some View {
         HStack {
             Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
-            Text("New chat")
+            Text(title)
                 .font(.headline)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)

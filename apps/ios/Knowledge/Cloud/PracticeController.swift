@@ -52,7 +52,8 @@ final class PracticeController {
     private(set) var sessionID: UUID
     private let library: CloudLibraryStore
     @ObservationIgnored private var debounce: Task<Void, Never>?
-    @ObservationIgnored private var saving: Task<Void, Error>?
+    private var saving: Task<Void, Error>?
+    var syncingDraft: Bool { saving != nil }
 
     init(id: UUID, library: CloudLibraryStore) {
         sessionID = id
@@ -137,6 +138,7 @@ final class PracticeController {
     private func remember() {
         guard let session, session.id == sessionID, session.editable, conflict == nil else { return }
         if draft == session.draft && saving == nil {
+            saveError = nil
             try? FileManager.default.removeItem(at: file)
             return
         }
@@ -256,6 +258,7 @@ final class PracticeController {
                     current.draft = draft
                     current.status = .pending
                     session = current
+                    saveError = nil
                     try? FileManager.default.removeItem(at: file)
                     library.studyChanged()
                 }

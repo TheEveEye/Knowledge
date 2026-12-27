@@ -233,7 +233,13 @@ private struct ImportReviewContent: View {
         Group {
             Section {
                 Text(title).font(.headline)
-                Text("\(draft.concepts.count(where: \.selected)) concepts · \(draft.facts.count(where: \.selected)) facts · \(draft.connections.count(where: \.selected)) connections").font(.subheadline).foregroundStyle(.secondary)
+                let concepts = draft.concepts.count(where: \.selected)
+                let facts = draft.facts.count(where: \.selected)
+                let connections = draft.connections.count(where: \.selected)
+                Text([concepts == 1 ? "1 concept" : "\(concepts) concepts",
+                      facts == 1 ? "1 fact" : "\(facts) facts",
+                      connections == 1 ? "1 connection" : "\(connections) connections"].joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary)
                 if issues > 0 { ReviewFlag(text: issues == 1 ? "1 issue needs review." : "\(issues) issues need review.") }
                 CloudImportFundingLabel(selection: selection)
                 Button {
@@ -333,7 +339,7 @@ private struct ImportReviewContent: View {
             }
             if !editor.draft.connections.isEmpty {
                 Section("Connections") {
-                    DisclosureGroup("Review \(editor.draft.connections.count) connections") {
+                    DisclosureGroup(draft.connections.count == 1 ? "Review 1 connection" : "Review \(draft.connections.count) connections") {
                         if editor.draft.connections.contains(where: \.isInferred) { Button("Include suggested connections") { ReviewSelection.includeSuggested(draft: &editor.draft); editor.edited() } }
                         ForEach(draft.connections) { connection in connectionFields(connection, index) }
                     }

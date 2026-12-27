@@ -24,13 +24,9 @@ struct ImportChatJobKey: PreferenceKey {
 struct ImportChatHost: ViewModifier {
     @State private var isExpanded = false
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
-            .blur(radius: isExpanded && !reduceTransparency ? 4 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isExpanded)
             .allowsHitTesting(!isExpanded)
             .accessibilityHidden(isExpanded)
             .overlayPreferenceValue(ImportChatPlacementKey.self) { placement in

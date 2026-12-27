@@ -6,6 +6,7 @@ struct RecallAnswerInputView: View {
     let seed: String
     let update: (RecallResponse) -> Void
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var numberText = ""
 
     private func ordered(_ options: [RecallOption]) -> [RecallOption] {
@@ -66,7 +67,22 @@ struct RecallAnswerInputView: View {
         case .slider:
             if let minimum = input.minimum, let maximum = input.maximum, let step = input.step {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(response?.number.map { "\($0.formatted()) \(input.unit ?? "")" } ?? "Choose an estimate")
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    layout {
+                        Text(response?.number.map { "\($0.formatted()) \(input.unit ?? "")" } ?? "Choose an estimate")
+                        if response?.number == nil {
+                            if !typeSize.isAccessibilitySize { Spacer() }
+                            Button { update(.init(number: minimum)) } label: {
+                                Text("Use \(minimum.formatted())" + (input.unit.map { " " + $0 } ?? ""))
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color(uiColor: .label))
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .frame(minHeight: 44)
                     Slider(value: Binding(get: { response?.number ?? minimum },
                         set: { update(.init(number: $0)) }), in: minimum...maximum, step: step)
                         .accessibilityLabel("Estimate in \(input.unit ?? "units")")
@@ -88,16 +104,20 @@ struct RecallAnswerInputView: View {
         case .matching:
             let leftIDs = Set(input.matches.map(\.leftID)), rightIDs = Set(input.matches.map(\.rightID))
             ForEach(ordered(input.options.filter { leftIDs.contains($0.id) })) { left in
+                let selectedID = response?.pairs?.first { $0.leftID == left.id }?.rightID ?? ""
+                let used = Set((response?.pairs ?? []).filter { $0.leftID != left.id }.map(\.rightID))
+                let available = input.options.filter { rightIDs.contains($0.id) && (!used.contains($0.id) || $0.id == selectedID) }
                 VStack(alignment: .leading) {
                     Text(left.text)
-                    Picker("Match", selection: Binding(get: { response?.pairs?.first { $0.leftID == left.id }?.rightID ?? "" }, set: { selected in
+                    Picker("Match", selection: Binding(get: { selectedID }, set: { selected in
+                        guard !used.contains(selected) else { return }
                         var pairs = response?.pairs ?? []
                         pairs.removeAll { $0.leftID == left.id }
                         if !selected.isEmpty { pairs.append(.init(leftID: left.id, rightID: selected)) }
                         update(.init(pairs: pairs))
                     })) {
                         Text("Choose…").tag("")
-                        ForEach(ordered(input.options.filter { rightIDs.contains($0.id) })) { Text($0.text).tag($0.id) }
+                        ForEach(ordered(available)) { Text($0.text).tag($0.id) }
                     }.accessibilityLabel("Match for \(left.text)")
                 }.padding(.vertical, 4)
             }

@@ -92,7 +92,12 @@ struct KnowledgeEmailSignInView: View {
     @State private var draft = KnowledgeCredentialDraft()
     @State private var requestingCode = false
     @State private var code = ""
-    @FocusState private var codeFocused: Bool
+    private enum Field { case name, email, password, confirmation, code }
+    @FocusState private var focus: Field?
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
+
+    private var shortForm: Bool { height == .compact || (width == .compact && focus != nil) }
 
     private var isSignUp: Bool { account.flow == .signUp }
     private var validEmail: Bool { draft.email.contains("@") && draft.email.utf8.count <= 254 }
@@ -119,24 +124,28 @@ struct KnowledgeEmailSignInView: View {
 
     var body: some View {
         Form {
-            Section {
-                VStack(spacing: 16) {
-                    Image("KnowledgeMark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 64, height: 64)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if let introduction {
-                        Text(introduction).foregroundStyle(.secondary)
+            if !shortForm || introduction != nil {
+                Section {
+                    VStack(spacing: 16) {
+                        if !shortForm {
+                            Image("KnowledgeMark")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .accessibilityHidden(true)
+                            Text(title)
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        if let introduction {
+                            Text(introduction).foregroundStyle(.secondary)
+                        }
                     }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
                 }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             }
-            .listRowBackground(Color.clear)
 
             switch account.flow {
             case .signIn, .signUp:
@@ -147,6 +156,7 @@ struct KnowledgeEmailSignInView: View {
                         passwordGuidance
                     } else {
                         Button("Forgot password?") { account.selectFlow(.recovery) }
+                            .foregroundStyle(Color(uiColor: .label))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
@@ -166,12 +176,12 @@ struct KnowledgeEmailSignInView: View {
                 Section {
                     codeField
                     // AutoFill needs the account username alongside the new password.
-                    TextField("Email address", text: .constant(requested))
-                        .textContentType(.username)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .allowsHitTesting(false)
+                    LabeledContent("Email address") {
+                        TextField("Email address", text: .constant(requested))
+                            .textContentType(.username)
+                            .multilineTextAlignment(.trailing)
+                            .disabled(true)
+                    }
                     newPasswordField
                     confirmationField
                 } footer: {
@@ -198,14 +208,16 @@ struct KnowledgeEmailSignInView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             primaryAction
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .padding()
                 .frame(maxWidth: 440)
                 .frame(maxWidth: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
         }
+        .navigationTitle(shortForm ? title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if account.flow != .signIn && account.flow != .signUp {
@@ -222,9 +234,9 @@ struct KnowledgeEmailSignInView: View {
             let next = KnowledgeCredentialDraft(email: draft.email, name: draft.name)
             draft = next
             code = ""
-            if case .verifyEmail(let requested) = flow { next.email = requested; codeFocused = true }
-            else if case .resetPassword(let requested) = flow { next.email = requested; codeFocused = true }
-            else { codeFocused = false }
+            if case .verifyEmail(let requested) = flow { next.email = requested; focus = .code }
+            else if case .resetPassword(let requested) = flow { next.email = requested; focus = .code }
+            else { focus = nil }
         }
         .onDisappear {
             account.discardPendingPassword()
@@ -241,7 +253,7 @@ struct KnowledgeEmailSignInView: View {
                 } else { await account.signIn(email: draft.email, password: draft.password) }
             }
         case .recovery:
-            resendButton("Continue", email: draft.email, reset: true, disabled: !validEmail)
+            resendButton("Continue", email: draft.email, reset: true, disabled: !validEmail, prominent: true)
         case .verifyEmail(let requested):
             attemptButton("Continue", disabled: code.count != 6) {
                 await account.verifyEmail(email: requested, code: code)
@@ -257,15 +269,23 @@ struct KnowledgeEmailSignInView: View {
         @Bindable var draft = draft
         if isSignUp {
             TextField("Name", text: $draft.name)
+                .accessibilityLabel("Name")
+                .focused($focus, equals: .name)
+                .submitLabel(.next)
+                .onSubmit { focus = .email }
                 .textContentType(.name)
                 .onChange(of: draft.name) { _, value in draft.name = String(value.prefix(80)) }
         }
         emailField
+            .submitLabel(.next)
+            .onSubmit { focus = .password }
         if isSignUp {
             newPasswordField
             confirmationField
         } else {
             SecureField("Password", text: $draft.password)
+                .accessibilityLabel("Password")
+                .focused($focus, equals: .password)
                 .textContentType(.password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -289,6 +309,8 @@ struct KnowledgeEmailSignInView: View {
     private var emailField: some View {
         @Bindable var draft = draft
         return TextField("Email address", text: $draft.email)
+            .focused($focus, equals: .email)
+            .accessibilityLabel("Email address")
             .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -297,6 +319,10 @@ struct KnowledgeEmailSignInView: View {
     private var newPasswordField: some View {
         @Bindable var draft = draft
         return SecureField(isSignUp ? "Password" : "New password", text: $draft.password)
+            .focused($focus, equals: .password)
+            .submitLabel(.next)
+            .onSubmit { focus = .confirmation }
+            .accessibilityLabel(isSignUp ? "Password" : "New password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -304,20 +330,24 @@ struct KnowledgeEmailSignInView: View {
     private var confirmationField: some View {
         @Bindable var draft = draft
         return SecureField("Confirm password", text: $draft.confirmation)
+            .focused($focus, equals: .confirmation)
+            .accessibilityLabel("Confirm password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
     }
     private var codeField: some View {
         TextField("Verification code", text: $code)
+            .accessibilityLabel("Verification code")
             .textContentType(.oneTimeCode)
             .keyboardType(.numberPad)
-            .focused($codeFocused)
+            .focused($focus, equals: .code)
             .onChange(of: code) { _, value in code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6)) }
     }
     private func attemptButton(_ title: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextAttempt.timeIntervalSince(context.date))))
+            let unavailable = disabled || account.isSubmitting || delay > 0
             Button { Task { await action() } } label: {
                 let connecting = account.isSubmitting && !requestingCode
                 ZStack {
@@ -332,13 +362,15 @@ struct KnowledgeEmailSignInView: View {
                     .accessibilityHidden(!connecting)
                 }
                 .frame(maxWidth: .infinity)
+                .foregroundStyle(Color(uiColor: unavailable ? .label : .darkText))
             }
-            .disabled(disabled || account.isSubmitting || delay > 0)
+            .disabled(unavailable)
         }
     }
-    private func resendButton(_ title: String, email: String, reset: Bool, disabled: Bool = false) -> some View {
+    private func resendButton(_ title: String, email: String, reset: Bool, disabled: Bool = false, prominent: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let delay = max(0, Int(ceil(account.nextCodeRequest(for: email).timeIntervalSince(context.date))))
+            let unavailable = disabled || account.isSubmitting || delay > 0
             Button {
                 requestingCode = true
                 Task {
@@ -352,9 +384,10 @@ struct KnowledgeEmailSignInView: View {
                     isBusy: requestingCode,
                     busyTitle: "Connecting…"
                 )
-                    .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(Color(uiColor: prominent && !unavailable ? .darkText : .label))
             }
-            .disabled(disabled || account.isSubmitting || delay > 0)
+            .disabled(unavailable)
         }
     }
 }

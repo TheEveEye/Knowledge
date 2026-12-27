@@ -148,9 +148,13 @@ private struct TutorConversation: View {
                             .buttonStyle(.borderless)
                     }
                     if !message.citations.isEmpty {
-                        Button("View notes", systemImage: "text.quote") {
+                        Button {
                             if message.version == model.lesson.current?.version { model.revealSupport() }
                             evidence = EvidencePresentation(references: message.citations)
+                        } label: {
+                            Label("View notes", systemImage: "text.quote")
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .accessibilityHint(message.version == model.lesson.current?.version && model.editable

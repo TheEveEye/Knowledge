@@ -165,12 +165,12 @@ struct CloudDailyStudyView: View {
 
     private func heading(_ item: StudyActivity.Suggestion) -> String {
         if item.sessionID != nil { return item.tool == .practice ? "Continue practice" : "Continue " + item.tool.name }
-        return item.tool == .practice ? "Practice " + item.title : "Work on " + item.title
+        return item.title
     }
 
     private func detail(_ item: StudyActivity.Suggestion) -> String {
         let subject = library.subjects.first { $0.id == item.subjectID }?.name ?? ""
-        let extra = item.sessionID != nil ? item.title : item.tool == .practice ? "1 case" : "Tutor"
+        let extra = item.sessionID != nil ? item.title : item.tool.name
         return subject + " · " + extra
     }
 

@@ -16,6 +16,7 @@ struct NewImportView: View {
     @State private var selectedFiles: [URL] = []
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var showFiles = false
+    @State private var confirmingDiscard = false
     @State private var titleInput = ImportTextInput()
     @State private var notesInput = ImportTextInput()
     @State private var createdImportID: UUID?
@@ -25,6 +26,10 @@ struct NewImportView: View {
     @State private var prepareObjectives = true
     @State private var didLoadSelection = false
     @FocusState private var focusedField: InputField?
+    private var hasUnsavedInput: Bool {
+        createdImportID == nil && (!titleInput.text.isEmpty || !notesInput.text.isEmpty ||
+            !selectedFiles.isEmpty || !selectedPhotos.isEmpty)
+    }
     private var fileTypes: [UTType] {
         [.pdf, .plainText, .text] + (library.supportsPhotoImport ? [.jpeg, .png, .heic, .heif] : [])
     }
@@ -70,6 +75,7 @@ struct NewImportView: View {
                         }
                     } else {
                         TextField("Title (optional)", text: $titleInput.text, selection: $titleInput.selection)
+                            .accessibilityLabel("Title (optional)")
                             .focused($focusedField, equals: .title)
                         TextField("Notes to import", text: $notesInput.text, selection: $notesInput.selection, axis: .vertical)
                             .focused($focusedField, equals: .notes)
@@ -112,7 +118,15 @@ struct NewImportView: View {
             .navigationTitle("Import notes")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(isPreparing)
+                    Button("Cancel") {
+                        if hasUnsavedInput { confirmingDiscard = true }
+                        else { dismiss() }
+                    }
+                    .disabled(isPreparing)
+                    .alert("Discard this import?", isPresented: $confirmingDiscard) {
+                        Button("Discard", role: .destructive) { dismiss() }
+                        Button("Keep editing", role: .cancel) {}
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: prepare) {
@@ -146,7 +160,7 @@ struct NewImportView: View {
             }
         }
         .modifier(ImportChatHost())
-        .interactiveDismissDisabled(isPreparing)
+        .interactiveDismissDisabled(isPreparing || hasUnsavedInput)
         .onAppear {
             if !didLoadSelection {
                 cloudSelection = library.selection(for: "import")
