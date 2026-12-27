@@ -329,6 +329,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let partialObservations: [PartialObservation]?
     let instructionActive: Bool?
     let canShowStep: Bool?
+    let canTryExample: Bool?
     let acceptsConstruction: Bool?
     let sharedConstruction: Int?
     let checksGrouping: Bool?

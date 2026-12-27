@@ -184,6 +184,10 @@ private struct TutorLessonView: View {
         if !inCall, model.error != nil, model.offeredGoal?.automatic == true { return true }
         return lesson.detour != nil || (lesson.nextGoal?.automatic != true && (!inCall || lesson.liveGoal?.automatic != true))
     }
+    private var offerExample: Bool {
+        lesson.canTryExample == true && !inCall && !usingKeyboard && !hasBoard &&
+            model.draft.isEmpty && !model.unsaved && !model.saving
+    }
     private var showingPanel: Bool {
         panel != nil || source != nil || confirmReload || model.leaving != nil || practiceOptions || practiceSession != nil
     }
@@ -204,6 +208,17 @@ private struct TutorLessonView: View {
     private var visibleDialogue: [TutorSession.Message] {
         let messages = lesson.dialogue
         guard let last = messages.last, last.action == "showStep" || last.action == "restore" else { return messages }
+        // Switching straight back shouldn't put both questions (or two
+        // copies of the explanation) in front of the learner.
+        if last.action == "restore", lesson.board.kind == "prompt", lesson.canRestore,
+           let index = messages.lastIndex(where: { $0.action != "restore" || $0.role != "tutor" }),
+           messages[index].action == "next", messages[index].role == "tutor", index > 0,
+           !messages.contains(where: \.isLive) {
+            if messages[index].text == last.text { return Array(messages[...index]) }
+            if messages[index - 1].role == "tutor", messages[index - 1].text == last.text {
+                return Array(messages[..<index])
+            }
+        }
         let first = messages.lastIndex { $0.role != "tutor" || !["start", "restore", "showStep"].contains($0.action) }
             .map { messages.index(after: $0) } ?? messages.startIndex
         guard messages[first...].contains(where: { $0.action == "showStep" }) else { return messages }
@@ -254,16 +269,18 @@ private struct TutorLessonView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .disabled(!model.canAdvanceGoal)
-                            } else if showActivityChoices && lesson.wrapped == true && model.editable && !model.earlierFeedback
+                            } else if showActivityChoices && (lesson.wrapped == true || offerExample) && model.editable && !model.earlierFeedback
                                         && lesson.suggestion == nil && voice.media.source == nil {
                                 let next: TutorAction = lesson.detour == nil ? .next : .resume
+                                let title = next == .resume ? "Return to problem" : (offerExample ? "Try a new example" : "New example")
                                 Button { model.leave(next) } label: {
-                                    ActionProgressLabel(title: next == .next ? "New example" : "Return to problem",
+                                    ActionProgressLabel(title: title,
                                                         systemImage: next == .next ? "arrow.right" : "arrow.uturn.backward",
                                                         isBusy: model.action == next, busyTitle: "Opening…")
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color(uiColor: .label))
                                 }
                                 .buttonStyle(.bordered)
+                                .controlSize(.large)
                                 .disabled(!model.canAct || model.tooLong)
                             }
                             if !model.isClosing && model.action != .finish { recommendation }
@@ -610,11 +627,34 @@ private struct TutorLessonView: View {
             if step.id != bridge?.id { dialogueLine(step.feedback) }
         }
         let messages = visibleDialogue
-        ForEach(messages) { message in
+        // Put the clue away when the learner chooses a fresh question.
+        // Keep the discussion accessible and leave new feedback in view.
+        let start = exampleStart(in: messages)
+        if start > messages.startIndex {
+            DisclosureGroup {
+                VStack(spacing: 20) {
+                    ForEach(messages[..<start]) { dialogueLine($0) }
+                }
+            } label: {
+                Text("Earlier conversation")
+                    .foregroundStyle(Color(uiColor: .label))
+                    .frame(minHeight: 44)
+            }
+            .id(lesson.board.id)
+        }
+        ForEach(messages[start...]) { message in
             if message.role == "student" || message.id != messages.last?.id {
                 dialogueLine(message)
             }
         }
+    }
+
+    private func exampleStart(in messages: [TutorSession.Message]) -> Int {
+        guard lesson.canRestore, lesson.board.kind == "prompt", !messages.contains(where: \.isLive),
+              let index = messages.lastIndex(where: { $0.action == "next" || $0.action == "restore" }),
+              messages[index].action == "next", messages[index].role == "tutor",
+              messages[index].text == lesson.board.instructions else { return messages.startIndex }
+        return index
     }
 
     private func dialogueLine(_ message: TutorSession.Message) -> some View {
@@ -675,7 +715,7 @@ private struct TutorLessonView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityFocused($questionFocused)
                 if message.supplemental && !(["start", "restore"].contains(message.action) && lesson.settings.mode == "topic") {
-                    Label("Supplementary explanation", systemImage: "book")
+                    Label(message.action == "next" ? "Supplementary example" : "Supplementary explanation", systemImage: "book")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
