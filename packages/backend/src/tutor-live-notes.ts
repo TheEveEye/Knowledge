@@ -11,10 +11,17 @@ import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep }
 import { teachingNeed } from "./tutor-live-focus.js";
 import { requiresTreatmentEvaluation } from "./tutor-material.js";
 import { sessionOutcome } from "./tutor-session-arc.js";
-import { tutor022, uses022Teaching } from "./tutor-version.js";
+import { tutor022, tutor023, uses022Teaching } from "./tutor-version.js";
 
 type State = ReturnType<typeof objectiveState>;
 type Offer = { topic: string; question: string } | null;
+
+// A lexical match in earlier speech tells Live to check what it supplied.
+// It cannot settle how much of a later decision the learner made alone.
+function supportNote(lesson: TutorLesson, kinds: string[] | undefined) {
+  return lesson.settings.voiceVersion === tutor023 && kinds?.length === 1 && kinds[0] === "clue"
+    ? { possiblePriorCue: true } : { helpGiven: true };
+}
 
 // An observation describes only the cited opportunity. Keep a later partial
 // alongside an earlier success. No assessor-generated dialogue enters Live.
@@ -30,7 +37,7 @@ function observations(lesson: TutorLesson, checks: Attempt[], sessionID: string)
     if (!latest && !current.assistedCriterionIDs.includes(c.id)) return [];
     return [{
       skill: i + 1,
-      ...(current.assistedCriterionIDs.includes(c.id) && { helpGiven: true }),
+      ...(current.assistedCriterionIDs.includes(c.id) && supportNote(lesson, current.support?.[c.id])),
       ...(success && { shown: success.assisted ? "with help" : "unaided", at: success.version,
         ...(success.originalApplication && { ownApplication: true }) }),
       ...(latest && latest !== success && { laterObservation: latest.part ?? latest.result, atTurn: latest.version }),
@@ -102,7 +109,7 @@ function activeRecordSpace(lesson: TutorLesson, grounded: Set<number>, remaining
     if (!text) return;
     const skill = objective.criteria.findIndex(c => c.id === id) + 1;
     if (!grounded.has(skill)) return;
-    let bytes = Buffer.byteLength(resourceRecord([{ skill, helpGiven: true }], skill, role, text));
+    let bytes = Buffer.byteLength(resourceRecord([{ skill, ...supportNote(lesson, ["clue"]) }], skill, role, text));
     if (study && bytes > remaining) bytes = Buffer.byteLength(resourceRecord([], skill, role, text));
     if (bytes <= remaining) space = Math.max(space, bytes);
   }
