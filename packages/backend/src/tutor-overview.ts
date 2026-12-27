@@ -111,20 +111,39 @@ export function overviewMembers(notes: Note[], request: string) {
 
 export const overviewInstructions = [
   "Make a concise comparison reference in the conversation language. Use the requested set, in its natural order. Include every member when asked for all. When requiredNoteIndices is provided, cite each of those indices exactly once and no others. If the supplied notes cannot support it or the set will not fit, return table=null.",
-  "For each row cite the zero-based note index supporting the distinction. Use a short name, one deciding difference, and a distinct concrete example of that difference. Examples can be new illustrations consistent with the notes. Avoid diagnosing people or claiming an example proves a general ability.",
-  "Use the title for the set and the caption for a useful qualification. Name the three columns. Write plain text for a narrow screen. No solution to the current exercise, new task, grade, instructions, links or markup.",
+  "Use three short localized headings for the member name, deciding difference and Example. For each row cite the zero-based note index supporting the distinction. Keep relevant qualifications such as approximate ages or ranges with the name or distinction, preserving units and uncertainty.",
+  "Every row needs its own concrete example, even for a simple overview or list. Write two short complete sentences with punctuation. In situation, set up a specific case. In observation, show what someone does, says or observes that reveals this distinction. A label, definition, age or list of traits is insufficient. For instance, for evaporation use 'A wet towel hangs in the sun.' and 'The damp patch slowly shrinks.'",
+  "Use fresh illustrations consistent with the notes. Change the circumstances and deciding details from the learner's current exercise. Never supply its answer. Avoid diagnosing people or claiming an example proves a general ability.",
+  "Use the title for the set and the caption for a useful qualification. Write plain text for a narrow screen. No new task, grade, instructions, links or markup.",
   "Return helpedIndices for targets where this reference would supply a clue, using the given target indices.",
 ].join("\n");
 
 const cell = (max: number) => z.string().trim().min(1).max(max)
   .refine(text => text.isWellFormed() && !/[\p{Cc}<>]|https?:\/\/|\\(?:input|include|href|def|require|newcommand)\b/iu.test(text));
 
+const words = new Intl.Segmenter("und", { granularity: "word" });
+const sentence = (max: number) => cell(max).refine(text =>
+  /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(text) && /\p{L}/u.test(text) && !/[?？؟]/u.test(text),
+  "Write a short complete sentence describing the case or what happens in it.");
+
+// Exclude bare lists and pairs of short labels, even if punctuated.
+// Count words within a clause, including in languages without spaces.
+function clauseLength(text: string) {
+  return Math.max(...text.split(/[,;•、，；]/u).map(clause =>
+    [...words.segment(clause)].filter(part => part.isWordLike).length));
+}
+
+const comparable = (text: string) => text.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").replace(/\p{Sentence_Terminal}+$/u, "");
+
 export function overviewDraft(notes: Note[], members?: number[]) {
   return z.strictObject({
     table: z.strictObject({
-      title: cell(60), caption: cell(120), columns: z.array(cell(28)).length(3),
+      title: cell(60), caption: cell(120),
+      columns: z.strictObject({ name: cell(28), distinction: cell(28),
+        example: cell(28).describe("Translate 'Example' into the conversation language.") }),
       rows: z.array(z.strictObject({ note: z.number().int().min(0).max(notes.length - 1),
-        name: cell(52), distinction: cell(88), example: cell(115) })).min(2).max(6),
+        name: cell(52), distinction: cell(88),
+        example: z.strictObject({ situation: sentence(52), observation: sentence(62) }) })).min(2).max(6),
     }).nullable(),
     helpedIndices: z.array(z.number().int().min(0)).max(12),
   }).transform(({ table, helpedIndices }) => {
@@ -132,14 +151,24 @@ export function overviewDraft(notes: Note[], members?: number[]) {
     if (members && (table.rows.length !== members.length || !members.every(i => table.rows.some(row => row.note === i)))) {
       throw new DomainError("INVALID_TUTOR_BOARD", "Include exactly one row for each of the required note indices.");
     }
-    const rows = table.rows.map(row => [row.name, row.distinction, row.example]);
+    // Keep the phone's three-column reference. Combine both required
+    // sentences into one example within the existing 115-character limit.
+    const rows = table.rows.map(({ name, distinction, example: { situation, observation } }) => {
+      const setup = clauseLength(situation), outcome = clauseLength(observation);
+      if (setup < 2 || outcome < 2 || setup + outcome < 5 ||
+          new Set([name, distinction, situation, observation].map(comparable)).size !== 4) {
+        throw new DomainError("INVALID_TUTOR_BOARD", "Give a specific case and an observable result in full sentences. Avoid lists, labels and repeated definitions.");
+      }
+      return [name, distinction, situation + " " + observation];
+    });
     for (const column of [0, 1, 2]) {
-      if (new Set(rows.map(row => row[column]!.toLowerCase())).size !== rows.length) {
+      if (new Set(rows.map(row => comparable(row[column]!))).size !== rows.length) {
         throw new DomainError("INVALID_TUTOR_BOARD", "Give each idea a distinct name, contrast and example.");
       }
     }
+    const { name, distinction, example } = table.columns;
     const board = boardOutput(false, true, "table").parse({
-      kind: "table", title: table.title, instructions: table.caption, columns: table.columns, rows,
+      kind: "table", title: table.title, instructions: table.caption, columns: [name, distinction, example], rows,
     });
     return { board, helpedIndices };
   });
