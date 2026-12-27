@@ -56,12 +56,12 @@ struct TutorBoardGraph: View {
         indices.contains { board.motion($0) != .fixed }
     }
 
-    // Both the on-screen graph and the video frame resolve their metrics
-    // inside the same fixed-size coordinate space, even with larger text.
+    // Copying a mounted graph carries its scaled margins into the paper.
+    // Rebuild it so ink, ticks and drag targets use the same local metrics
+    // as the full-page rendering, regardless of the app's text size.
     var notebookPlot: Self {
-        var graph = self
-        graph.plotOnly = true
-        return graph
+        Self(board: board, axes: axes, positions: positions, strokes: strokes,
+             editable: editable, drawing: drawing, send: send, plotOnly: true)
     }
 
     var body: some View {
