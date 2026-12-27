@@ -81,10 +81,14 @@ struct ImportProgressView: View {
                     if !isRunning { Text(model).font(.caption).foregroundStyle(.secondary) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Import details", systemImage: "info.circle") { showDetails = true }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityHint("Shows the model and processing activity")
+                Button { showDetails = true } label: {
+                    Label("Import details", systemImage: "info.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityHint("Shows the model and processing activity")
             }
             if isRunning, error == nil, !progress.isRepairing { stageProgress }
         }

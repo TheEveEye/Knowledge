@@ -8,7 +8,7 @@ struct CloudHistoryView: View {
     @State private var error: String?
     var body: some View {
         List {
-            if let error { InlineErrorMessage(message: error) }
+            if let error { InlineLoadFailure(message: error, retry: load) }
             if let revisions {
                 if revisions.isEmpty, error == nil { ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Saved imports and changes to this subject appear here.")) }
                 ForEach(revisions, id: \.cloudID) { revision in
@@ -19,7 +19,17 @@ struct CloudHistoryView: View {
             } else if error == nil { ActionProgressLabel(title: "Loading history…", isBusy: true) }
         }.navigationTitle("History")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task(id: library.invalidationID(for: subjectID)) { do { revisions = try await library.client.pages(CloudJSON.self, path: "/api/v1/subjects/\(subjectID.uuidString.lowercased())/history").filter { $0.text("origin") != "baseline" }.sorted { $0.text("createdAt") > $1.text("createdAt") }; error = nil } catch is CancellationError { } catch { self.error = error.localizedDescription } }
+            .task(id: library.invalidationID(for: subjectID)) { await load() }
+            .refreshable { await load() }
+    }
+
+    private func load() async {
+        do {
+            let rows = try await library.client.pages(CloudJSON.self, path: "/api/v1/subjects/\(subjectID.uuidString.lowercased())/history")
+            try Task.checkCancellation()
+            revisions = rows.filter { $0.text("origin") != "baseline" }.sorted { $0.text("createdAt") > $1.text("createdAt") }
+            error = nil
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
 }
 struct CloudRevisionView: View {
@@ -31,7 +41,7 @@ struct CloudRevisionView: View {
     @State private var choices: [String: CloudJSON] = [:]
     private var reviewVersion: CloudJSON { revision.value("undoDecision").value("subjectVersion") }
     private var needsNewReview: Bool { !conflicts.isEmpty && reviewVersion.int != library.activeSubject?.version }
-    @State private var error: String?
+    @State private var loadError: String?
     @State private var evidence: EvidencePresentation?
     @State private var pendingUndo: [String: CloudJSON]?
     private var undoJob: CloudJSON { revision.value("undoJob") }
@@ -40,9 +50,11 @@ struct CloudRevisionView: View {
     private var isUndone: Bool { revision.value("isUndone").flag }
     var body: some View {
         List {
+            if let loadError { InlineLoadFailure(message: loadError, retry: load) }
             Section {
                 if let date = CloudDates.date(revision.text("createdAt")) { Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary) }
-                Text(revision.text("summary"))
+                if revision != .null { Text(revision.text("summary")) }
+                else if loadError == nil { ActionProgressLabel(title: "Loading history…", isBusy: true) }
                 if isUndone { Label("Import undone", systemImage: "checkmark.circle") }
                 else if undoPending {
                     Button {
@@ -64,6 +76,7 @@ struct CloudRevisionView: View {
                     .disabled(library.busyActions.contains(undoKey) || (!needsNewReview && conflicts.contains { choices[$0.cloudID] == nil }))
                 }
             }
+            .disabled(loadError != nil)
             ForEach(["concept", "fact", "connection", "topic", "placement"], id: \.self) { kind in
                 let changes = revision.value("changes").array.filter { ($0.value("after") == .null ? $0.value("before") : $0.value("after")).text("kind") == kind }
                 if !changes.isEmpty {
@@ -89,7 +102,7 @@ struct CloudRevisionView: View {
                     conflictSection(conflict)
                 }
             }
-            if let error { InlineErrorMessage(message: error) }
+            if let error = undoJob.value("error").string { InlineErrorMessage(message: error) }
         }.navigationTitle(revision.text("title"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
@@ -97,14 +110,21 @@ struct CloudRevisionView: View {
                 get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }
             ), titleVisibility: .visible, presenting: pendingUndo) { fields in
                 Button("Undo import", role: .destructive) { library.perform(undoKey) {
-                    guard library.activeSubjectID == subjectID else { return }
+                    guard library.activeSubjectID == subjectID, loadError == nil else { return }
                     _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/history/\(revisionID)/undo", fields: fields)
                     try await refreshRevision()
                 } }
             } message: { _ in
                 Text(needsNewReview ? "The subject changed. This discards earlier choices and undoes the import if no conflicts remain." : "Later edits and information used by later notes will be kept.")
             }
-            .task(id: library.invalidationID(for: subjectID)) { do { try await refreshRevision() } catch is CancellationError { } catch { self.error = error.localizedDescription } }
+            .task(id: library.invalidationID(for: subjectID)) { await load() }
+            .refreshable { await load() }
+    }
+
+    private func load() async {
+        do { try await refreshRevision() }
+        catch is CancellationError {}
+        catch { loadError = error.localizedDescription }
     }
     private func refreshRevision() async throws {
         let latest = try await library.client.json("/api/v1/subjects/\(subjectID.uuidString.lowercased())/history/\(revisionID)")
@@ -113,7 +133,7 @@ struct CloudRevisionView: View {
         let nextConflicts = decision.value("conflicts").array
         if nextConflicts != conflicts || reviewVersion != decision.value("subjectVersion") { choices = [:] }
         revision = latest
-        error = latest.value("undoJob").value("error").string
+        loadError = nil
     }
 
     private func conflictSection(_ conflict: CloudJSON) -> some View {

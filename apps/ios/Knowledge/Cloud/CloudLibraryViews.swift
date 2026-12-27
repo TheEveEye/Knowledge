@@ -118,7 +118,6 @@ struct CloudLibraryView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     var body: some View {
@@ -191,8 +190,6 @@ struct CloudLibraryView: View {
                 }
             }.id(selection)
         }
-        .blur(radius: chatExpanded && !reduceTransparency ? 4 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: chatExpanded)
         .allowsHitTesting(!chatExpanded)
         .accessibilityHidden(chatExpanded)
         .overlayPreferenceValue(SubjectChatBoundsKey.self) { placement in
@@ -206,7 +203,8 @@ struct CloudLibraryView: View {
                     let departure = layoutDirection == .rightToLeft ? geometry.size.width - column.maxX : column.minX
                     let departureProgress = horizontalSizeClass == .compact ? min(1, max(0, departure) / max(1, column.width * 0.25)) : 0
                     let visibility = 1 - departureProgress
-                    CloudSubjectChatOverlay(subjectID: subject.id, isExpanded: $chatExpanded, search: $search)
+                    CloudSubjectChatOverlay(subjectID: subject.id, isExpanded: $chatExpanded,
+                                            search: library.conceptIndex.rows.isEmpty && search.isEmpty ? nil : $search)
                         .id(subject.id)
                         .opacity(visibility)
                         .blur(radius: reduceMotion ? 0 : 6 * (1 - visibility))
@@ -258,6 +256,7 @@ struct CloudSubjectView: View {
     @State private var history = false
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
+    @ScaledMetric(relativeTo: .body) private var searchHeight: CGFloat = 44
     private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subjectID.uuidString.lowercased() }
     var body: some View {
         // Keep the detail stack in place if the first snapshot arrives mid-push.
@@ -272,9 +271,9 @@ struct CloudSubjectView: View {
             .overlay {
                 if !isLoaded { ProgressView("Loading subject…") }
             }
-            .contentMargins(.bottom, 68, for: .scrollContent)
+            .contentMargins(.bottom, max(56, searchHeight) + 12, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .ignoresSafeArea(.keyboard, edges: search.isEmpty ? .bottom : [])
             .navigationTitle(subjectName)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -340,7 +339,7 @@ struct CloudSubjectView: View {
             }
         }
         let drafts = library.drafts.filter { $0.text("status") != "saved" }
-        if !drafts.isEmpty {
+        if !drafts.isEmpty && query.isEmpty {
             Section("Draft imports") {
                 ForEach(drafts, id: \.cloudID) { draft in
                     NavigationLink(value: ImportDestination(id: draft.text("id"))) {
@@ -378,7 +377,7 @@ struct CloudSubjectView: View {
                 Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
             }
         }
-        if !library.sources.isEmpty {
+        if query.isEmpty && !library.sources.isEmpty {
             Section("Sources") {
                 ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { source in
                     NavigationLink(value: SubjectDetail.source(source.text("id"))) { Label(source.text("title"), systemImage: "doc.text") }
@@ -518,27 +517,10 @@ struct CloudEntryView: View {
     let entity: CloudEntity
     @Environment(CloudLibraryStore.self) private var library
     @State private var study = CloudStudyLoader()
-    @State private var editing = false
-    @State private var text = ""
-    @State private var name = ""
-    @State private var aliases = ""
-    @State private var editingVersion = 0
-    @State private var baseline: CloudEntity?
+    @State private var edit: CloudEntryDraft?
     @State private var evidence: EvidencePresentation?
     private var saved: CloudEntity { library.entries.first { $0.id == entity.id } ?? entity }
     private var field: String { saved.kind == "fact" ? "statement" : "explanation" }
-
-    private func aliasText(_ entry: CloudEntity) -> String {
-        (entry.fields["aliases"]?.array ?? []).compactMap(\.string).joined(separator: "\n")
-    }
-
-    private func review(_ entry: CloudEntity, version: Int) {
-        if !editing || text == baseline?.text(field) { text = entry.text(field) }
-        if !editing || name == baseline?.text("name") { name = entry.text("name") }
-        if !editing || aliases == baseline.map(aliasText) { aliases = aliasText(entry) }
-        baseline = entry
-        editingVersion = version
-    }
     var body: some View {
         let studyRequest = study.request(for: saved, in: library)
         List {
@@ -611,51 +593,126 @@ struct CloudEntryView: View {
         .task { await library.refreshForNavigation() }
         .toolbar {
             Button("Edit") {
-                guard let version = library.displayedSubjectVersion else { return }
-                review(saved, version: version)
-                editing = true
+                guard let version = library.displayedSubjectVersion,
+                      library.loadedSubjectID == entity.subjectID,
+                      let entry = library.entries.first(where: { $0.id == entity.id }) else { return }
+                edit = CloudEntryDraft(entry: entry, version: version)
             }
         }
-        .sheet(isPresented: $editing) {
-            NavigationStack {
-                Form {
-                    if let version = library.displayedSubjectVersion, editingVersion != version {
-                        let latest = saved
+        .sheet(item: $edit) { draft in
+            CloudEntryEditor(draft: draft).cloudConnectionGate()
+        }
+    }
+}
+
+private struct CloudEntryDraft: Identifiable {
+    private(set) var entry: CloudEntity
+    private(set) var version: Int
+    var name: String
+    var aliases: String
+    var text: String
+    var id: UUID { entry.id }
+    var field: String { entry.kind == "fact" ? "statement" : "explanation" }
+
+    init(entry: CloudEntity, version: Int) {
+        self.entry = entry
+        self.version = version
+        name = entry.text("name")
+        aliases = Self.aliasText(entry)
+        text = entry.text(entry.kind == "fact" ? "statement" : "explanation")
+    }
+
+    static func aliasText(_ entry: CloudEntity) -> String {
+        (entry.fields["aliases"]?.array ?? []).compactMap(\.string).joined(separator: "\n")
+    }
+
+    var changes: [String: CloudJSON] {
+        var result: [String: CloudJSON] = [:]
+        if text != entry.text(field) { result[field] = .string(text) }
+        if entry.kind == "concept" {
+            if name != entry.text("name") { result["name"] = .string(name) }
+            if aliases != Self.aliasText(entry) {
+                result["aliases"] = .array(aliases.split(separator: "\n").map { .string(String($0).trimmed) }.filter { $0 != .string("") })
+            }
+        }
+        return result
+    }
+
+    mutating func review(_ latest: CloudEntity, version: Int) {
+        if text == entry.text(field) { text = latest.text(field) }
+        if name == entry.text("name") { name = latest.text("name") }
+        if aliases == Self.aliasText(entry) { aliases = Self.aliasText(latest) }
+        entry = latest
+        self.version = version
+    }
+}
+
+private struct CloudEntryEditor: View {
+    @State var draft: CloudEntryDraft
+    @Environment(CloudLibraryStore.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDiscard = false
+
+    private var latest: CloudEntity? {
+        guard library.loadedSubjectID == draft.entry.subjectID else { return nil }
+        return library.entries.first { $0.id == draft.id }
+    }
+    private var saving: Bool { library.busyActions.contains("editEntry") }
+    private var canSave: Bool {
+        latest != nil && library.displayedSubjectVersion == draft.version && !draft.changes.isEmpty
+            && (draft.entry.kind != "concept" || !draft.name.trimmed.isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let latest, let version = library.displayedSubjectVersion {
+                    if draft.version != version {
                         Section("Current saved wording") {
                             if latest.kind == "concept" {
                                 LabeledContent("Name", value: latest.text("name"))
-                                LabeledContent("Aliases", value: aliasText(latest))
+                                LabeledContent("Aliases", value: CloudEntryDraft.aliasText(latest))
                             }
-                            Text(latest.text(field))
-                            Button("Review latest version") { review(latest, version: version) }
+                            Text(latest.text(draft.field))
+                            Button("Review latest version") { draft.review(latest, version: version) }
                         }
                     }
-                    if saved.kind == "concept" { TextField("Name", text: $name); Section("Aliases") { TextEditor(text: $aliases).frame(minHeight: 80) } }
-                    TextEditor(text: $text).frame(minHeight: 180)
-                }.navigationTitle("Edit \(saved.kind)")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            CloudActionButton("Save", key: "editEntry", toolbarProgress: true) {
-                                guard let baseline, baseline.subjectID == library.loadedSubjectID, editingVersion == library.displayedSubjectVersion else { return }
-                                var changes: [String: CloudJSON] = [:]
-                                if text != baseline.text(field) { changes[field] = .string(text) }
-                                if baseline.kind == "concept" {
-                                    if name != baseline.text("name") { changes["name"] = .string(name) }
-                                    if aliases != aliasText(baseline) {
-                                        changes["aliases"] = .array(aliases.split(separator: "\n").map { .string(String($0).trimmingCharacters(in: .whitespaces)) }.filter { $0 != .string("") })
-                                    }
-                                }
-                                if !changes.isEmpty {
-                                    _ = try await library.mutate("/api/v1/subjects/\(baseline.subjectID.uuidString.lowercased())/entries/\(baseline.id.uuidString.lowercased())", method: "PATCH", fields: ["expectedVersion": .number(editingVersion), "fields": .object(changes)])
-                                }
-                                editing = false
-                            }
-                            .disabled(editingVersion != library.displayedSubjectVersion)
-                        }
+                } else {
+                    InlineErrorMessage(message: "This entry is no longer available.")
+                }
+                if draft.entry.kind == "concept" {
+                    Section("Name") { TextField("Name", text: $draft.name).accessibilityLabel("Name") }
+                    Section("Aliases") { TextEditor(text: $draft.aliases).frame(minHeight: 80).accessibilityLabel("Aliases") }
+                }
+                Section(draft.field.capitalized) {
+                    TextEditor(text: $draft.text).frame(minHeight: 180).accessibilityLabel(draft.field.capitalized)
+                }
+            }
+            .disabled(saving)
+            .navigationTitle("Edit \(draft.entry.kind)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if draft.changes.isEmpty { dismiss() } else { confirmDiscard = true }
                     }
-            }.cloudConnectionGate()
+                    .disabled(saving)
+                    .alert("Discard changes?", isPresented: $confirmDiscard) {
+                        Button("Discard changes", role: .destructive) { dismiss() }
+                        Button("Keep editing", role: .cancel) {}
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    CloudActionButton("Save", key: "editEntry", toolbarProgress: true) {
+                        guard canSave else { return }
+                        _ = try await library.mutate("/api/v1/subjects/\(draft.entry.subjectID.uuidString.lowercased())/entries/\(draft.id.uuidString.lowercased())",
+                                                     method: "PATCH", fields: ["expectedVersion": .number(draft.version), "fields": .object(draft.changes)])
+                        dismiss()
+                    }
+                    .disabled(!canSave)
+                }
+            }
         }
+        .interactiveDismissDisabled(saving || !draft.changes.isEmpty)
     }
 }
 struct CloudActionButton: View {

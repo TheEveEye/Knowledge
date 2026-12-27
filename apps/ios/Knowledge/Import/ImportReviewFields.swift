@@ -13,7 +13,9 @@ struct ConceptReviewFields: View {
         Toggle("Include concept", isOn: .init(get: { value.selected }, set: onSelect))
             .accessibilityLabel("Include concept: " + value.name)
         TextField("Concept name", text: $value.name)
+            .accessibilityLabel("Concept name")
         TextField("Explanation", text: $value.explanation, axis: .vertical)
+            .accessibilityLabel("Explanation")
         ForEach(aliases.indices, id: \.self) { index in
             TextField("Alias", text: Binding(
                 get: { aliases.indices.contains(index) ? aliases[index] : "" },
@@ -22,6 +24,7 @@ struct ConceptReviewFields: View {
                     aliases[index] = text
                     value.aliases = editedAliases
                 }))
+                .accessibilityLabel("Alias \(index + 1)")
         }
         Button("Add alias", systemImage: "plus") { aliases.append("") }
             .buttonStyle(.borderless)
@@ -60,12 +63,14 @@ struct FactReviewFields: View {
             Toggle("Include fact", isOn: .init(get: { value.selected }, set: onSelect))
                 .accessibilityLabel("Include fact: " + value.statement)
             TextField("Statement", text: $value.statement, axis: .vertical)
+                .accessibilityLabel("Statement")
             Picker("Type", selection: $value.kind) {
                 ForEach(FactKind.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
             }
             .pickerStyle(.menu)
             .buttonStyle(.borderless)
             TextField("Qualifications or conditions", text: $value.qualifications, axis: .vertical)
+                .accessibilityLabel("Qualifications or conditions")
             if let reason = value.reviewReason { ReviewFlag(text: reason) }
             OriginalContentDisclosure(
                 isEdited: value.isUserEdited,
@@ -97,6 +102,7 @@ struct ConnectionReviewFields: View {
             .pickerStyle(.menu)
             .buttonStyle(.borderless)
             TextField("Connection explanation", text: $value.explanation, axis: .vertical)
+                .accessibilityLabel("Connection explanation")
             if let reason = value.reviewReason { ReviewFlag(text: reason) }
             OriginalContentDisclosure(
                 isEdited: value.isUserEdited,

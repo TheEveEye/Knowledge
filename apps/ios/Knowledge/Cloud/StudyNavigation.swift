@@ -210,7 +210,7 @@ private struct StudySessions: View {
                 ForEach(sessions) { session in
                     let name = library.subjects.first(where: { $0.id == session.subjectID })?.name
                     let date = CloudDates.date(session.updatedAt).map { updated in
-                        session.tool == .practice && Calendar.current.isDateInToday(updated)
+                        Calendar.current.isDateInToday(updated)
                             ? updated.formatted(date: .omitted, time: .shortened)
                             : updated.formatted(.dateTime.month(.abbreviated).day())
                     }

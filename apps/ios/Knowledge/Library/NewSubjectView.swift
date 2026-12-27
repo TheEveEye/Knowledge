@@ -6,10 +6,11 @@ struct NewSubjectView: View {
     @State private var name = ""
     @State private var error: String?
     @State private var creating = false
+    @FocusState private var nameFocused: Bool
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField("Subject name", text: $name).autocorrectionDisabled() }
+                Section { TextField("Subject name", text: $name).autocorrectionDisabled().focused($nameFocused) }
                 if let error { InlineErrorMessage(message: error) }
             }
             .disabled(creating)
@@ -20,7 +21,9 @@ struct NewSubjectView: View {
                     Button(action: create) { ActionProgressLabel(title: "Create", isBusy: creating, style: .toolbar) }.accessibilityLabel("Create subject").disabled(creating || name.trimmed.isEmpty)
                 }
             }
-        }.interactiveDismissDisabled(creating)
+        }
+        .onChange(of: library.ready) { _, ready in if !ready { nameFocused = false } }
+        .interactiveDismissDisabled(creating)
     }
     private func create() {
         guard !creating else { return }

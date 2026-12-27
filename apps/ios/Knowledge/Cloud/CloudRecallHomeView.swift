@@ -4,7 +4,7 @@ struct CloudRecallView: View {
     let subjectID: UUID
     var topicID: UUID? = nil
     @Environment(CloudLibraryStore.self) private var library
-    @State private var sessions: [CloudJSON] = []
+    @State private var sessions: [CloudJSON]?
     @State private var dashboard = CloudJSON.null
     @State private var sessionID: String?
     @State private var voiceSessionID: String?
@@ -14,7 +14,7 @@ struct CloudRecallView: View {
     @State private var account = false
     @State private var sessionToFinish: CloudJSON?
     private enum Destination: Hashable { case history, preparation, sourceIssues, troubleshooting }
-    private var active: CloudJSON? { sessions.first { !$0.value("finished").flag && $0.value("state").value("topicID").string == topicID?.uuidString.lowercased() } }
+    private var active: CloudJSON? { sessions?.first { !$0.value("finished").flag && $0.value("state").value("topicID").string == topicID?.uuidString.lowercased() } }
     private var overview: RecallOverview {
         let value = dashboard.value("overview")
         var result = RecallOverview()
@@ -41,7 +41,11 @@ struct CloudRecallView: View {
         List {
             RecallOverviewCards(overview: overview) { category = $0 }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
             Section {
-                if let active {
+                if let error {
+                    InlineLoadFailure(message: error, retry: load)
+                } else if sessions == nil {
+                    ActionProgressLabel(title: "Checking for a session…", isBusy: true)
+                } else if let active {
                     Button("Resume session", systemImage: "play.fill") {
                         if active.value("state").text("mode") == "voice" { voiceSessionID = active.text("id") }
                         else { sessionID = active.text("id") }
@@ -59,6 +63,7 @@ struct CloudRecallView: View {
             }.tint(.primary)
             Section {
                 NavigationLink(value: Destination.history) { Label("Session history", systemImage: "clock.arrow.circlepath") }
+                    .disabled(sessions == nil)
                 Button { questions = true } label: {
                     HStack {
                         Label("Questions and sources", systemImage: "list.bullet.rectangle")
@@ -78,7 +83,6 @@ struct CloudRecallView: View {
                 }
             }.tint(.primary)
             if overview.prepared == 0 { preparation(detailed: false) }
-            if let error { Section { InlineErrorMessage(message: error) } }
         }
         .navigationTitle("Recall")
         .navigationSubtitle(scopeName)
@@ -93,7 +97,7 @@ struct CloudRecallView: View {
         }
         .navigationDestination(for: Destination.self) { destination in
             switch destination {
-            case .history: CloudRecallHistoryView(sessions: sessions.filter {
+            case .history: CloudRecallHistoryView(sessions: (sessions ?? []).filter {
                 topicID == nil || $0.value("state").value("topicID").string == topicID?.uuidString.lowercased()
             }).navigationTitle("Session history").navigationSubtitle(scopeName)
             case .preparation: List { preparation(detailed: true) }.navigationTitle("Question preparation")
@@ -112,11 +116,21 @@ struct CloudRecallView: View {
                 try await refresh()
             }
         })
-        .task(id: library.invalidationID(for: subjectID)) { do { try await refresh() } catch is CancellationError { } catch { self.error = error.localizedDescription } }
-        .refreshable { do { try await library.refresh(); try await refresh() } catch { self.error = error.localizedDescription } }
+        .task(id: library.invalidationID(for: subjectID)) { await load() }
+        .refreshable {
+            do { try await library.refresh(); await load() }
+            catch is CancellationError {}
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func load() async {
+        do { try await refresh() }
+        catch is CancellationError {}
+        catch { self.error = error.localizedDescription }
     }
     @ViewBuilder private func preparation(detailed: Bool) -> some View {
-        Section("Question preparation") {
+        Section {
             if overview.materialBlocked > 0 {
                 NavigationLink(value: Destination.sourceIssues) {
                     LabeledContent {
@@ -129,13 +143,22 @@ struct CloudRecallView: View {
             if let preparationJob { CloudJobRow(job: preparationJob) }
             else {
                 if detailed {
-                    if overview.materialPending > 0 { Text("\(overview.materialPending) saved learning targets waiting for questions").foregroundStyle(.secondary) }
-                    if overview.contextMaterials + overview.duplicateMaterials > 0 { Text("\(overview.contextMaterials) context-only items · \(overview.duplicateMaterials) equivalent connections").font(.footnote).foregroundStyle(.secondary) }
+                    if overview.materialPending > 0 {
+                        Text(overview.materialPending == 1 ? "1 saved learning target waiting for questions" : "\(overview.materialPending) saved learning targets waiting for questions")
+                            .foregroundStyle(.secondary)
+                    }
+                    if overview.contextMaterials + overview.duplicateMaterials > 0 {
+                        let context = overview.contextMaterials == 1 ? "1 context-only item" : "\(overview.contextMaterials) context-only items"
+                        let connections = overview.duplicateMaterials == 1 ? "1 equivalent connection" : "\(overview.duplicateMaterials) equivalent connections"
+                        Text(context + " · " + connections).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 CloudActionButton(needsQuestionBankUpdate ? "Update question bank" : overview.prepared == 0 ? "Prepare Recall" : "Prepare remaining material", key: "recall-prepare-" + subjectID.uuidString, systemImage: "sparkles") {
                     _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/prepare", fields: ["selection": library.selection(for: "preparation").json])
                 }
             }
+        } header: {
+            if !detailed { Text("Question preparation") }
         }
     }
     private func start(voice: Bool) async throws {

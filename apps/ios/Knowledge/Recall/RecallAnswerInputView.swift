@@ -66,7 +66,14 @@ struct RecallAnswerInputView: View {
         case .slider:
             if let minimum = input.minimum, let maximum = input.maximum, let step = input.step {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(response?.number.map { "\($0.formatted()) \(input.unit ?? "")" } ?? "Choose an estimate")
+                    HStack {
+                        Text(response?.number.map { "\($0.formatted()) \(input.unit ?? "")" } ?? "Choose an estimate")
+                        if response?.number == nil {
+                            Spacer()
+                            Button("Use \(minimum.formatted()) \(input.unit ?? "")") { update(.init(number: minimum)) }
+                                .buttonStyle(.borderless)
+                        }
+                    }
                     Slider(value: Binding(get: { response?.number ?? minimum },
                         set: { update(.init(number: $0)) }), in: minimum...maximum, step: step)
                         .accessibilityLabel("Estimate in \(input.unit ?? "units")")
@@ -97,7 +104,10 @@ struct RecallAnswerInputView: View {
                         update(.init(pairs: pairs))
                     })) {
                         Text("Choose…").tag("")
-                        ForEach(ordered(input.options.filter { rightIDs.contains($0.id) })) { Text($0.text).tag($0.id) }
+                        ForEach(ordered(input.options.filter { rightIDs.contains($0.id) })) { option in
+                            Text(option.text).tag(option.id)
+                                .disabled(response?.pairs?.contains { $0.leftID != left.id && $0.rightID == option.id } == true)
+                        }
                     }.accessibilityLabel("Match for \(left.text)")
                 }.padding(.vertical, 4)
             }

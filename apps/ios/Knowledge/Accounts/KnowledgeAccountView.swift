@@ -93,6 +93,8 @@ struct KnowledgeEmailSignInView: View {
     @State private var requestingCode = false
     @State private var code = ""
     @FocusState private var codeFocused: Bool
+    @FocusState private var passwordFocused: Bool
+    @State private var shortForm = false
 
     private var isSignUp: Bool { account.flow == .signUp }
     private var validEmail: Bool { draft.email.contains("@") && draft.email.utf8.count <= 254 }
@@ -119,24 +121,28 @@ struct KnowledgeEmailSignInView: View {
 
     var body: some View {
         Form {
-            Section {
-                VStack(spacing: 16) {
-                    Image("KnowledgeMark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 64, height: 64)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if let introduction {
-                        Text(introduction).foregroundStyle(.secondary)
+            if !shortForm || introduction != nil {
+                Section {
+                    VStack(spacing: 16) {
+                        if !shortForm {
+                            Image("KnowledgeMark")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .accessibilityHidden(true)
+                            Text(title)
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        if let introduction {
+                            Text(introduction).foregroundStyle(.secondary)
+                        }
                     }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
                 }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             }
-            .listRowBackground(Color.clear)
 
             switch account.flow {
             case .signIn, .signUp:
@@ -147,6 +153,7 @@ struct KnowledgeEmailSignInView: View {
                         passwordGuidance
                     } else {
                         Button("Forgot password?") { account.selectFlow(.recovery) }
+                            .foregroundStyle(Color(uiColor: .label))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
@@ -166,12 +173,12 @@ struct KnowledgeEmailSignInView: View {
                 Section {
                     codeField
                     // AutoFill needs the account username alongside the new password.
-                    TextField("Email address", text: .constant(requested))
-                        .textContentType(.username)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .allowsHitTesting(false)
+                    LabeledContent("Email address") {
+                        TextField("Email address", text: .constant(requested))
+                            .textContentType(.username)
+                            .multilineTextAlignment(.trailing)
+                            .disabled(true)
+                    }
                     newPasswordField
                     confirmationField
                 } footer: {
@@ -198,14 +205,20 @@ struct KnowledgeEmailSignInView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
+        .onGeometryChange(for: Bool.self) { geometry in
+            geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom < 380
+        } action: { shortForm = $0 }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             primaryAction
+                .foregroundStyle(Color(uiColor: .darkText))
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .padding()
                 .frame(maxWidth: 440)
                 .frame(maxWidth: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
         }
+        .navigationTitle(shortForm ? title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if account.flow != .signIn && account.flow != .signUp {
@@ -261,11 +274,16 @@ struct KnowledgeEmailSignInView: View {
                 .onChange(of: draft.name) { _, value in draft.name = String(value.prefix(80)) }
         }
         emailField
+            .submitLabel(.next)
+            .onSubmit { passwordFocused = true }
         if isSignUp {
             newPasswordField
+                .focused($passwordFocused)
             confirmationField
         } else {
             SecureField("Password", text: $draft.password)
+                .accessibilityLabel("Password")
+                .focused($passwordFocused)
                 .textContentType(.password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -289,6 +307,7 @@ struct KnowledgeEmailSignInView: View {
     private var emailField: some View {
         @Bindable var draft = draft
         return TextField("Email address", text: $draft.email)
+            .accessibilityLabel("Email address")
             .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -297,6 +316,7 @@ struct KnowledgeEmailSignInView: View {
     private var newPasswordField: some View {
         @Bindable var draft = draft
         return SecureField(isSignUp ? "Password" : "New password", text: $draft.password)
+            .accessibilityLabel(isSignUp ? "Password" : "New password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -304,6 +324,7 @@ struct KnowledgeEmailSignInView: View {
     private var confirmationField: some View {
         @Bindable var draft = draft
         return SecureField("Confirm password", text: $draft.confirmation)
+            .accessibilityLabel("Confirm password")
             .textContentType(.newPassword)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

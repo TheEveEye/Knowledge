@@ -191,6 +191,10 @@ struct RecallSessionContent: View {
                         }
                         TextField(item == .assessment ? "What should the tutor reconsider?" : "What's wrong with this question?", text: $reason, axis: .vertical)
                             .lineLimit(3...8)
+                            .accessibilityLabel("Reason")
+                        if reason.trimmed.unicodeScalars.count > 2000 {
+                            InlineErrorMessage(message: "Shorten the reason to 2,000 characters.")
+                        }
                     } footer: {
                         Text(item == .assessment ? "Initial answer rechecks independent recall. Whole conversation includes follow-ups, but only evidence from your first answer counts toward independent recall. Earlier dispute reasons are kept for the selected scope." : "This question will be excluded from practice until you restore it. No failure is recorded.")
                     }
@@ -209,7 +213,7 @@ struct RecallSessionContent: View {
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
         .onDisappear {
             if !isHistory { controller.interrupt(message: "Assessment paused. Your answer was kept; retry when you resume.") }
@@ -486,13 +490,14 @@ struct RecallSessionContent: View {
                     BarMark(x: .value("Questions", segment.count), y: .value("Session", "Results"), stacking: .standard)
                         .foregroundStyle(by: .value("Outcome", segment.title))
                         .accessibilityLabel(segment.title)
-                        .accessibilityValue("\(segment.count) questions")
+                        .accessibilityValue(segment.count == 1 ? "1 question" : "\(segment.count) questions")
                 }
             }
             .chartForegroundStyleScale(domain: visible.map(\.title), range: visible.map(\.color))
             .chartXAxis(.hidden)
             .chartYAxis(.hidden)
             .chartLegend(position: .bottom, alignment: .leading)
+            .chartLegend(typeSize.isAccessibilitySize ? .hidden : .visible)
             .chartPlotStyle { plot in plot.frame(height: 24).clipShape(Capsule()) }
             .padding(.vertical, 8)
         }

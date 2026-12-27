@@ -95,8 +95,10 @@ private struct PracticeTaskView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var editing: Int?
+    @Environment(\.verticalSizeClass) private var height
     @State private var expanded = false
     @State private var tutorExpanded = false
+    private var compactEditing: Bool { editing != nil && height == .compact }
 
     private var draft: Binding<PracticeDraft> {
         Binding(get: {
@@ -167,12 +169,6 @@ private struct PracticeTaskView: View {
                             .disabled(model.busy || model.conflict != nil)
                     }
                 }
-                if let text = model.saveError {
-                    Section {
-                        InlineErrorMessage(message: text)
-                        Button("Sync draft") { model.saveIfNeeded() }
-                    }
-                }
             }
             .scrollDismissesKeyboard(.interactively)
             // Keep the focused row clear of the action bar when the keyboard
@@ -208,41 +204,69 @@ private struct PracticeTaskView: View {
                         .disabled(model.busy || model.conflict != nil)
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                if model.action == .plan || model.action == .unplan { PracticeProgress("Saving…") }
-                else { menu }
+            if compactEditing {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let error = model.saveError { syncButton(error) }
+                    Button("Dismiss keyboard", systemImage: "keyboard.chevron.compact.down") { editing = nil }
+                }
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    if model.action == .plan || model.action == .unplan { PracticeProgress("Saving…") }
+                    else { menu }
+                }
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let error = model.error, sheet == nil {
-                    InlineErrorMessage(message: error)
-                        .lineLimit(4)
+            if !compactEditing { actionBar }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+    }
+
+    private func syncButton(_ error: String) -> some View {
+        Button { model.saveIfNeeded() } label: {
+            ActionProgressLabel(title: model.syncingDraft ? "Syncing draft…" : "Sync draft",
+                                systemImage: "exclamationmark.icloud", isBusy: model.syncingDraft)
+                .foregroundStyle(Color(uiColor: .label))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityHint(error)
+        .disabled(model.syncingDraft || model.busy || model.conflict != nil)
+    }
+
+    private var actionBar: some View {
+        VStack(spacing: 8) {
+            if let error = model.saveError, sheet == nil {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout())
+                layout {
+                    if editing == nil { InlineErrorMessage(message: error).lineLimit(typeSize.isAccessibilitySize ? 2 : 4) }
+                    syncButton(error).layoutPriority(1)
                 }
-                PracticeActionRow(expanded: $tutorExpanded,
-                                  showsTutor: tutorSheet != nil && (editing == nil || typeSize < .xxLarge)) {
-                    editing = nil
-                    sheet = tutorSheet
-                } primary: {
-                    HStack(spacing: 10) {
-                        actions
-                        if editing != nil {
-                            Button("Dismiss keyboard", systemImage: "keyboard.chevron.compact.down") { editing = nil }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.glass)
-                                .controlSize(.large)
-                                .foregroundStyle(Color(uiColor: .label))
-                                .fixedSize()
-                        }
+            } else if let error = model.error, sheet == nil {
+                InlineErrorMessage(message: error).lineLimit(4)
+            }
+            PracticeActionRow(expanded: $tutorExpanded,
+                              showsTutor: tutorSheet != nil && (editing == nil || typeSize < .xxLarge)) {
+                editing = nil
+                sheet = tutorSheet
+            } primary: {
+                HStack(spacing: 10) {
+                    actions
+                    if editing != nil {
+                        Button("Dismiss keyboard", systemImage: "keyboard.chevron.compact.down") { editing = nil }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                            .foregroundStyle(Color(uiColor: .label))
+                            .fixedSize()
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .frame(maxWidth: 650)
-            .disabled(model.busy || model.conflict != nil)
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 650)
+        .disabled(model.busy || model.conflict != nil)
     }
 
     private var topic: String {

@@ -88,6 +88,7 @@ struct PracticeInputs: View {
     var onBoard = false
     var tracking: (Bool) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.verticalSizeClass) private var height
 
     private var groups: [PracticeWorkspace.ModelGroup] {
         workspace.fields.indices.compactMap { i in
@@ -250,7 +251,7 @@ struct PracticeInputs: View {
                 let result = String(decoding: text.utf16.prefix(4000), as: UTF16.self)
                 draft[i] = result.isEmpty ? [] : [result]
             }), axis: .vertical)
-            .lineLimit(size.isAccessibilitySize ? 3...4 : 3...9)
+            .lineLimit(height == .compact && editing == i ? 1...2 : (size.isAccessibilitySize ? 3...4 : 3...9))
             .focused($editing, equals: i)
             .accessibilityLabel(field.label)
             .padding(.vertical, 5)

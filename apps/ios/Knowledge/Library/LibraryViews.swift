@@ -16,7 +16,6 @@ struct SubjectChatBoundsKey: PreferenceKey {
 
 struct SubjectSettingsView: View {
     private let subjectID: UUID
-    private let originalName: String
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -31,12 +30,15 @@ struct SubjectSettingsView: View {
 
     init(subjectID: UUID, name: String) {
         self.subjectID = subjectID
-        originalName = name
         _name = State(initialValue: name)
         _capturedName = State(initialValue: name)
     }
 
-    private var canSave: Bool { !name.trimmed.isEmpty && name.trimmed != capturedName }
+    private var current: CloudSubject? { library.subjects.first { $0.id == subjectID } }
+    private var reviewed: Bool {
+        didCaptureVersion && current?.version == expectedVersion && current?.name == capturedName
+    }
+    private var canSave: Bool { reviewed && !name.trimmed.isEmpty && name.trimmed != capturedName }
 
     var body: some View {
         NavigationStack {
@@ -48,11 +50,19 @@ struct SubjectSettingsView: View {
                         .onSubmit(save)
                 } header: { Text("Subject name") }
                 if let error { Section { InlineErrorMessage(message: error) } }
-                if let current = library.subjects.first(where: { $0.id == subjectID }),
-                   current.name != capturedName || (didCaptureVersion && current.version != expectedVersion) {
+                if let current, didCaptureVersion && !reviewed {
                     Section {
-                        LabeledContent("Current saved name", value: current.name)
-                        Button("Review latest version") { capturedName = current.name; expectedVersion = current.version; error = nil }
+                        if current.name != capturedName {
+                            LabeledContent("Current saved name", value: current.name)
+                        } else {
+                            Text("This subject has changed since you last reviewed it.")
+                        }
+                        Button("Review latest version") {
+                            if name == capturedName { name = current.name }
+                            capturedName = current.name
+                            expectedVersion = current.version
+                            error = nil
+                        }
                     }
                 }
                 if didResetProgress {
@@ -76,6 +86,7 @@ struct SubjectSettingsView: View {
                         )
                     }
                 }
+                .disabled(!reviewed)
             }
             .disabled(updating != nil)
             .navigationTitle("Subject settings")
@@ -87,8 +98,12 @@ struct SubjectSettingsView: View {
                 }
             }
         }
-        .onAppear { if !didCaptureVersion { expectedVersion = library.subjects.first { $0.id == subjectID }?.version ?? 0; didCaptureVersion = true } }
-        .interactiveDismissDisabled(name != originalName || updating != nil)
+        .onAppear {
+            guard !didCaptureVersion, let current else { return }
+            expectedVersion = current.version
+            didCaptureVersion = true
+        }
+        .interactiveDismissDisabled(name != capturedName || updating != nil)
         .alert("Reset learning progress?", isPresented: $showResetConfirmation) {
             Button("Reset learning progress", role: .destructive, action: resetLearningProgress)
             Button("Cancel", role: .cancel) { }
@@ -99,7 +114,7 @@ struct SubjectSettingsView: View {
             Button("Delete subject", role: .destructive, action: delete)
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This permanently deletes “\(originalName)” and all its knowledge, source files, and draft imports. This can’t be undone.")
+            Text("This permanently deletes “\(capturedName)” and all its knowledge, source files, and draft imports. This can’t be undone.")
         }
     }
 
@@ -113,7 +128,8 @@ struct SubjectSettingsView: View {
     }
 
     private func resetLearningProgress() {
-        let version = library.subjects.first { $0.id == subjectID }?.version ?? expectedVersion
+        guard reviewed else { return }
+        let version = expectedVersion
         cloudCommand("reset") {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())/recall/reset", fields: ["expectedVersion": .number(version)])
             didResetProgress = true
@@ -122,7 +138,8 @@ struct SubjectSettingsView: View {
     }
 
     private func delete() {
-        let version = library.subjects.first { $0.id == subjectID }?.version ?? expectedVersion
+        guard reviewed else { return }
+        let version = expectedVersion
         cloudCommand("delete") {
             _ = try await library.mutate("/api/v1/subjects/\(subjectID.uuidString.lowercased())", method: "DELETE", fields: ["expectedVersion": .number(version)])
             library.select(nil); library.scheduleRefresh(); dismiss()
