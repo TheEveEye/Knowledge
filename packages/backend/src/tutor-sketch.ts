@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DomainError } from "./core.js";
 import type { TutorBoard } from "./tutor-board.js";
+import { beamLoads, quantities, unit, type Beam } from "./tutor-beam.js";
 
 // The renderer draws these marks on a fixed 600 × 400 page, origin at the
 // top left. No markup, executable paths, screen coordinates or learner ink.
@@ -107,6 +108,48 @@ function throughPivot(id: string, direction: Direction, weight: boolean, force?:
   ]);
 }
 
+// Only the span between the known application points is shown. Both
+// distances share a scale. Known forces share a separate scale. If an
+// arrow would be unreadable, omit the figure instead of distorting it.
+function drawBeam({ left, right }: Beam, id: string) {
+  const known = !!left.force && !!right.force;
+  const sameDirection = left.direction === right.direction;
+  const y = known && sameDirection ? 200 - 52 * left.direction : 200;
+  const start = { x: 84, y }, end = { x: 516, y };
+  const pivot = { x: start.x + (end.x - start.x) * left.metres / (left.metres + right.metres), y };
+  const maxLength = sameDirection ? 186 : 134;
+  const peak = Math.max(Number(left.force ?? 0), Number(right.force ?? 0));
+  const arrowLength = (force?: string) => known ? maxLength * Number(force) / peak : 92;
+  const longer = left.metres >= right.metres ? left : right;
+  const centered = sameDirection && (Math.min(pivot.x - start.x, end.x - pivot.x) >= 116 ||
+    Math.min(arrowLength(left.force), arrowLength(right.force)) >= 46);
+  const label = { x: pivot.x + (centered ? 0 : longer === left ? -62 : 62), y: y + 42 * longer.direction };
+  const marks = [mark("bar", start, end), mark("point", pivot, pivot, "Pivot", label)];
+  const items = [{ label: "Beam", detail: "The pivot is between the marked points on a horizontal beam." }];
+  for (const load of [left, right]) {
+    const p = load === left ? start : end;
+    const { direction, distance, force } = load;
+    const span = Math.abs(p.x - pivot.x);
+    const arrow = arrowLength(force);
+    if (span < 16 + 14 * distance.length || arrow < 32) return;
+    const rail = y - 62 * direction;
+    const a = { x: p.x, y: rail }, b = { x: pivot.x, y: rail };
+    marks.push(mark("dashed", { x: p.x, y: y - 10 * direction }, a));
+    if (!sameDirection || load === left) marks.push(mark("dashed", { x: pivot.x, y: y - 10 * direction }, b));
+    marks.push(mark("measure", a, b, distance, { x: (a.x + b.x) / 2, y: rail - 30 * direction }));
+    marks.push(mark("arrow", p, { x: p.x, y: y + arrow * direction }, (force ?? "?") + " N",
+      { x: p.x, y: y + (arrow + 32) * direction }), mark("point", p));
+    items.push({ label: load === left ? "Left" : "Right", detail: (force ? force + " N" : "An unknown force") +
+      " acts " + (direction > 0 ? "down" : "up") + " at " + distance + " to the " + load.side + " of the pivot." });
+  }
+  if (!known) {
+    const note = "Arrows show direction only";
+    marks.push(mark("text", { x: 300, y: 370 }, undefined, note));
+    items.push({ label: "Arrows", detail: note + "." });
+  }
+  return diagram(id, "Forces on a beam", marks, items);
+}
+
 type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; side: "left" | "right" | undefined };
 
 // Measure along the position vector, never along the entire bar or an
@@ -192,9 +235,13 @@ function caseText(text: string) {
     .replace(/(?<=[\d ])(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:(?:centi|milli)?met(?:er|re)s?|[cm]?m)\b/gu, "torque");
 }
 
-function competingCases(text: string) {
-  return /\b(?:what if|were|instead|rather than|suppose now|another|additional|(?:other|opposite) (?:side|end)|both|each|either|neither|second|extra|different|compare|before and after)\b/u.test(text) ||
-    /\b(?:chang(?:e[sd]?|ing)|mov(?:e[sd]?|ing)|shift(?:s|ed|ing)?|revers(?:e[sd]?|ing)|tilt(?:s|ed|ing)?|doubl(?:e[sd]?|ing)|halv(?:e[sd]?|ing)|swap|replace|switch|add(?:s|ed|ing)?|remove[sd]?)\b/u.test(text) ||
+function changedCase(text: string) {
+  return /\b(?:what if|were|instead|rather than|suppose now|different|before and after)\b/u.test(text) ||
+    /\b(?:chang(?:e[sd]?|ing)|mov(?:e[sd]?|ing)|shift(?:s|ed|ing)?|revers(?:e[sd]?|ing)|tilt(?:s|ed|ing)?|doubl(?:e[sd]?|ing)|halv(?:e[sd]?|ing)|swap|replace|switch|add(?:s|ed|ing)?|remove[sd]?)\b/u.test(text);
+}
+
+function multipleLoads(text: string) {
+  return /\b(?:another|additional|(?:other|opposite) (?:side|end)|both|each|either|neither|second|extra|compare)\b/u.test(text) ||
     /\b(?:weights|forces|loads|masses|2 pivots|couple|counterweight|springs?|tension|friction|net torque|plus)\b/u.test(text) ||
     /\b(?:pull(?:s|ed|ing)|push(?:es|ed|ing)|a pair of|own weight|weight of the (?:bar|rod|beam)|as well|also (?:has|acts|exerts|carries|hangs|weighs)|(?:other|opposing|further) (?:load|force|weight|mass))\b/u.test(text) ||
     (text.match(/\b(?:(?:a|an|1) (?:\d+(?:\.\d+)?\s*(?:n|newtons?) )?|\d+(?:\.\d+)?\s*(?:n|newtons?) )(?:[a-z]+ )?(?:weight|force|load|mass)\b/gu)?.length ?? 0) > 1;
@@ -223,11 +270,7 @@ function actionDirection(givens: string, weight: boolean) {
   return direction;
 }
 
-const quantities = (text: string) => [...text.matchAll(/(?<![\p{L}\d.,+-])(\d+(?:\.\d+)?)\s*(newtons?|n|(?:centi|milli)?met(?:er|re)s?|[cm]?m|degrees?|°)(?![\p{L}\d/])/gu)];
-
 function sameMeasure(a: RegExpMatchArray, b: RegExpMatchArray) {
-  const unit = (s: string) => s.startsWith("n") ? "N" : s.startsWith("c") ? "cm" :
-    s.startsWith("milli") || s === "mm" ? "mm" : s.startsWith("m") ? "m" : "°";
   return Number(a[1]) === Number(b[1]) && unit(a[2]!) === unit(b[2]!);
 }
 
@@ -240,23 +283,34 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   const followup = caseText(question);
   if (followup !== task && freshCase.test(question.toLowerCase())) return;
   const givens = task.split(/\b(?:what|which|how|where|who|why|does|would|could|should|will|is it|determine|find|calculate|explain|claims?|says?|guesses?|suggests?)\b|(?:^|[.?!;,] )(?:is|are|has|did|can|do) /u, 1)[0]!;
-  const ask = task.slice(givens.length) + " " + (task.includes(followup) ? "" : followup.replace(givens, ""));
-  if (/\b(?:if|suppose|now (?:vertical|horizontal|up|down)|upwards?|up or down|down or up)\b|[+−-]\s*\d/u.test(ask) ||
+  const prompt = task.slice(givens.length).trim();
+  const ask = prompt + " " + (task.includes(followup) ? "" : followup.replace(givens, ""));
+  if (/\b(?:if|suppose|now (?:vertical|horizontal|up|down)|up or down|down or up)\b|[+−-]\s*\d/u.test(ask) ||
       /\b(?:(?:which|what) (?:way|direction) (?:is|does)|direction of) (?:the |this )?(?:force|weight|gravity)\b/u.test(ask) ||
       onPivot(ask)) return;
   const context = givens + " " + ask;
-  if (competingCases(context)) return;
+  if (changedCase(context)) return;
   const weight = /\b(?:weight|weighs?|gravity)\b/u.test(givens);
   if (!/\b(?:pivot|fulcrum|hinge)\b/u.test(givens) ||
-      /\b(?:not|never|unless|except|or|almost|nearly|may|might|possibly|probably|unknown|isn['’]t|doesn['’]t)\b/u.test(givens) ||
+      /\b(?:not|never|unless|except|or|almost|nearly|may|might|possibly|probably|isn['’]t|doesn['’]t)\b/u.test(givens) ||
       /\b(?:minus|hundred|thousand|half|quarter|negative \d)|\d\s*(?:[,+/⁄×*^x÷]|point|to|and|\s)\s*\d|[−-]\s*\d/u.test(task) ||
       /\d\s*(?:[km]n|kg|kilograms?|lb|pounds?|grams?)\b/u.test(context)) return;
-  const measures = quantities(givens);
+  // An exercise can place the second load in its own question ("What
+  // weight at ...?"). A later guard-only caption cannot add that load.
+  const asksLoad = /^(?:what|which) (?:(?:downward|upward) )?(?:weight|force)\b/u.test(prompt) &&
+    quantities(prompt).some(m => m[2]!.includes("m"));
+  const setup = asksLoad ? givens + ". " + prompt : givens;
+  const measures = quantities(setup);
   if (quantities(ask).some(m => !measures.some(n => sameMeasure(m, n)))) return;
   if (measures.some(m => m[1]!.length > 8)) return;
   const weights = measures.filter(m => m[2]!.startsWith("n"));
   const lengths = measures.filter(m => m[2]!.includes("m"));
   const angles = measures.filter(m => /^(?:°|degree)/u.test(m[2]!));
+  if (lengths.length === 2 && !angles.length) {
+    const pair = beamLoads(setup, ask);
+    return pair && drawBeam(pair, id);
+  }
+  if (asksLoad || multipleLoads(context) || /\bunknown\b/u.test(givens) || /\bupwards?\b/u.test(ask)) return;
   if (weights.length > 1 || lengths.length > 1 || angles.length > 1 || weights.some(m => !Number(m[1]))) return;
   const through = onPivot(givens);
   if (through && lengths.length && /\bnow\b/u.test(givens)) return;
@@ -267,7 +321,7 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   }
   if (weights.length !== 1 || lengths.length !== 1 || !(weight || /\bdown(?:wards?)?\b/u.test(givens)) ||
       /\b(?:up(?:wards?)?|diagonal(?:ly)?|oblique|sideways|down(?:wards?)? and (?:to the )?(?:left|right)|moments? arm|lever arm|perpendicular distance|midpoint|cent(?:er|re) of mass)\b/u.test(givens)) return;
-  const force = weights[0]![1]!, distance = lengths[0]![1]!, unit = lengths[0]![2]!;
+  const force = weights[0]![1]!, distance = lengths[0]![1]!, metres = unit(lengths[0]![2]!);
   const relation = givens.slice(lengths[0]!.index + lengths[0]![0].length).trimStart();
   if (!(Number(force) > 0) || !(Number(distance) > 0) ||
       !/^(?:(?:away |out |right |left |horizontally )?from|above|below|(?:to )?the (?:left|right) of) (?:the |a |its )?(?:pivot|hinge|fulcrum)\b/u.test(relation)) return;
@@ -293,6 +347,5 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   const directions = ask.replace(/\b(?:is|are|was|were) (?:that |this |they |it )?right(?=[?!.]|$)/gu, "correct");
   if (ambiguous && (/\b(?:sign|signed|positive|negative|(?:anti|counter ?)?clockwise|cw|ccw|sense|rotation|rotates?|spins?|turns?|(?:which|what) (?:way|side)|direction|into the page|out of the page|(?:towards?|away from) (?:you|us))\b/u.test(context) ||
       /\b(?:left|right|above|below)\b/u.test(directions))) return;
-  const metres = unit.startsWith("c") ? "cm" : unit === "mm" || unit.startsWith("milli") ? "mm" : "m";
   return drawLever({ force: force + " N", weight, distance: distance + " " + metres, degrees, side, labelled: !!angle }, id);
 }
