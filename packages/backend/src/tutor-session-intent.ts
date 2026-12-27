@@ -41,6 +41,11 @@ export function resumeRequest(text: string) {
 // offer board work, and "next" can refer to an exercise or a detour.
 export function sessionIntent(text: string): SessionIntent | null {
   if (!text || text.length > 200) return null;
+  // Permission is explicit only as a statement about the whole lesson.
+  // Keep the question mark here, before normalizing spoken commands.
+  if (text.length <= 160 && !/[\r\n\v\f\u0085\u2028\u2029]/u.test(text) &&
+      /^(?:(?:okay|ok|thanks|thank you|please),? )*you can (?:close|end|finish) (?:the|this|our) (?:session|lesson)(?: now)?(?:,? (?:please|thanks|thank you))?[.!。！]?$/u
+        .test(text.toLowerCase().replace(/\s+/gu, " ").trim())) return "finish";
   const phrase = words(text)
     .replace(/^(?:(?:well|so|wait|uh|um|oh|hey|right|okay|ok|alright|actually|please|thanks|thank you|also|bitte) )+/u, "")
     .replace(/(?: (?:please|thanks|thank you|then|bitte|danke|por favor|s'il te plaît|per favore))+$/u, "")

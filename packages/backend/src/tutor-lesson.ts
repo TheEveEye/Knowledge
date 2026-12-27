@@ -141,6 +141,9 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     // interrupt a reply or undo a question the learner already heard.
     checkpoint?: { answer: number; kind: "reason" | "apply" | "verify" | "step" };
     uncertain: boolean; promptVersion?: number; withdrawn?: boolean;
+    // A clear learner utterance can answer a control question even if
+    // the academic task is uncertain. Never use this to unlock evidence.
+    clearSpeech?: true;
     cleanTail?: string; cleanTailAfterMs?: number; visual?: boolean; blocked?: boolean; heldForTransition?: boolean;
     endedWithConnection?: boolean; continued?: { version: number; streamID: string; prefixLength: number };
     acknowledgments?: { text: string; startMs: number; endMs: number }[] } };

@@ -608,6 +608,13 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       ? input.acknowledgments?.filter(a => a.startMs > startMs && a.endMs <= endMs &&
         a.endMs >= a.startMs && a.endMs - a.startMs <= 1000 && !/[?？؟]/u.test(a.text)) : undefined;
     const endedWithConnection = role === "student" && input.origin === "speech" && input.endedWithConnection;
+    // Keep task attribution separate from the learner's own audio. Only
+    // a fresh, complete utterance can answer a control question this way.
+    // Preserve uncertain and blocked for every assessment and handoff.
+    const clearSpeech = uncertain && role === "student" && input.origin === "speech" && (crossing || active.uncertain) &&
+      !stale && !retired && !invalidated && !visualExpired && !changedMeaning && !continued && !endedWithConnection &&
+      !input.visual && !input.uncertain && !input.clearPrefix && !input.confirmationOverlap && !original?.timingUncertain &&
+      correction === null && endMs > startMs && asked?.live?.streamID === streamID && asked.live.endMs <= startMs;
     // An uncertain exchange cannot authorize a task change or sharing.
     // A separate explicit display request can still be clear.
     const request = interruption !== "clarify" && !input.visual && !stale && !crossing && !retired && !invalidated &&
@@ -656,6 +663,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       !existing.live.blocked && text.startsWith(existing.text) &&
       extendsVisualRequest(text.slice(base?.length ?? existing.text.length));
     const live = { phraseID, streamID, revision, startMs, endMs, uncertain, promptVersion: sameTask ? input.promptVersion : 0,
+      ...(clearSpeech && { clearSpeech: true as const }),
       ...(checkVersion && { displayedCheckVersion: checkVersion }),
       ...(visibleStep && { visibleStep }),
       ...(interruption === "clarify" && { visualOutcome: "cancelled" as const }),

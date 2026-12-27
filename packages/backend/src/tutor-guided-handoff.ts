@@ -50,6 +50,20 @@ export function activeBoundary(lesson: TutorLesson) {
   const pending = lesson.spokenBoundary;
   if (!pending || pending.promptVersion !== spokenTaskVersion(lesson)) return;
   if (pending.transitionID && pending.transitionID !== transitionID(lesson)) return;
+  // A stored proposal may predate the distinction between an ambiguous
+  // question and an actual move. Recheck only an intact, unconfirmed
+  // anchor. Missing captions can never disprove a previous handoff.
+  if (!pending.delivery && uses022Teaching(lesson.settings.voiceVersion) && pending.phraseIDs.length) {
+    const start = lesson.history.findIndex(m => m.live?.streamID === pending.streamID &&
+      m.live.phraseID === pending.phraseIDs[0]);
+    if (start >= 0) {
+      const parts = lesson.history.slice(start, start + pending.phraseIDs.length);
+      if (parts.length === pending.phraseIDs.length && parts.every((m, i) => m.role === "tutor" &&
+          m.live?.streamID === pending.streamID && m.live.promptVersion === pending.promptVersion &&
+          m.live.phraseID === pending.phraseIDs[i] && !m.live.blocked && !m.live.withdrawn && !m.live.visual) &&
+          reservationMatch(lesson, parts.map(m => m.text).join(" ")) === "overlap") return;
+    }
+  }
   return pending;
 }
 
@@ -112,11 +126,19 @@ function taskStart(speech: string, target: ReturnType<typeof words>) {
   return suffixStart(speech, words(speech), target, 2);
 }
 
+// Common wording in orientation questions cannot identify a subject.
+// Ignore it only when weighing a loose match, never in delivery checks.
+const questionFrame = new Set((
+  "how what why when where who which would could can do did does you your we i it this that these those " +
+  "is are was were in of for to from about and or with on by as at own words main key idea point example " +
+  "explain describe tell me say put give think"
+).split(" "));
+
 // Detection has no authority to advance. A paraphrase, altered quantity,
 // interrupted bridge or a promise to show a board can only suspend credit.
 // Compare ordered word pairs so ordinary shared subject vocabulary alone
 // cannot retire the current question.
-function possibleTransition(lesson: TutorLesson, next: Step, speech: string) {
+function possibleTransition(lesson: TutorLesson, next: Step, speech: string): boolean | "overlap" {
   const tail = speech.trim().slice(-1600);
   const normalized = (s: string) => words(s).map(t => t.value);
   const spoken = normalized(tail);
@@ -148,10 +170,17 @@ function possibleTransition(lesson: TutorLesson, next: Step, speech: string) {
   }
   if (distinctive.size < 4) return false;
   const heard = pairs(spoken);
-  let matched = 0;
-  for (const pair of distinctive) if (heard.has(pair)) matched++;
-  return matched >= Math.max(4, Math.ceil(distinctive.size * 0.62)) &&
-    (/[?？؟]/u.test(tail) || matched >= Math.ceil(distinctive.size * 0.8));
+  const matched = [...distinctive].filter(pair => heard.has(pair));
+  if (matched.length < Math.max(4, Math.ceil(distinctive.size * 0.62)) ||
+      !/[?？؟]/u.test(tail) && matched.length < Math.ceil(distinctive.size * 0.8)) return false;
+  // An optional route can share a question frame with an ordinary
+  // follow-up, even after the route has been released. Protect that reply
+  // without opening a lasting move. Keep altered givens and boards held.
+  if (uses022Teaching(lesson.settings.voiceVersion) && next.opening.board?.kind === "prompt" &&
+      !target.some(isMathWord) && matched.every(pair => pair.split(" ").every(word => questionFrame.has(word)))) {
+    return "overlap";
+  }
+  return true;
 }
 
 function directPresentation(text: string, lesson: TutorLesson) {
@@ -179,6 +208,10 @@ export function restatesCurrentTask(lesson: TutorLesson, message: Message) {
  * cannot switch (e.g. unsaved work). Do not grade its answer on the old
  * goal. Only deliveredGuidedQuestion can authorize a spoken transition. */
 export function isReservedQuestion(lesson: TutorLesson, question: string) {
+  return !!reservationMatch(lesson, question);
+}
+
+function reservationMatch(lesson: TutorLesson, question: string) {
   const step = reservedStep(lesson);
   const planned = step?.guidedPrompt;
   if (!lesson.guide || !planned || planned.length > 1000) return false;
@@ -408,7 +441,7 @@ function announcementPhrases(lesson: TutorLesson, message: Message, stream: stri
         part.live.blocked || part.live.withdrawn) break;
     text = text ? part.text + " " + text : part.text;
     phraseIDs.unshift(part.live.phraseID);
-    if (isReservedQuestion(lesson, text)) return phraseIDs;
+    if (reservationMatch(lesson, text) === true) return phraseIDs;
     if (text.length > 2000) break;
   }
 }
@@ -514,7 +547,7 @@ export function liveRepair(lesson: TutorLesson, version: number, canAdvance: boo
     m.live.promptVersion === task);
   if (learner && (stopsTransition(learner.text) || learner.live?.visual || learner.live?.withdrawn ||
       learner.live?.blocked && !learner.live.heldForTransition)) return null;
-  const premature = need && last.role === "tutor" && isReservedQuestion(lesson, speech);
+  const premature = need && last.role === "tutor" && reservationMatch(lesson, speech) === true;
   if (!introduced && !unfinished && !cue && !premature && !(boundary && last.role === "student" && live.heldForTransition)) return null;
   if (last.role === "tutor" && (live.uncertain || live.blocked || permission.test(speech) ||
       reference.test(speech) || mention.test(speech) || (learner?.live && learner.live.endMs > parts[0]!.live!.startMs))) return null;

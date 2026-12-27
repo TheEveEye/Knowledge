@@ -264,6 +264,10 @@ nonisolated enum TutorSpeechRouting {
     /// call and asking to wrap up a thought keep their separate meanings.
     static func explicitFinish(_ text: String) -> Bool {
         guard text.utf16.count <= 160, !text.contains(where: \.isNewline) else { return false }
+        // A permission question still needs an answer. Match the entire
+        // statement before stripping punctuation for direct commands.
+        let statement = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if matches(statement, #"^(?:(?:okay|ok|thanks|thank you|please),? )*you can (?:close|end|finish) (?:the|this|our) (?:session|lesson)(?: now)?(?:,? (?:please|thanks|thank you))?[.!。！]?$"#) { return true }
         let value = phrase(text).trimmingCharacters(in: CharacterSet(charactersIn: ".!。！"))
         let request = #"(?:(?:okay|ok|thanks|thank you|please) )*(?:(?:(?:can|could) (?:you|we)|would you|let'?s) (?:please )?)?"#
         let target = #"(?:(?:the|this|our) )?(?:(?:tutoring|tutor|study) )?(?:session|lesson)"#

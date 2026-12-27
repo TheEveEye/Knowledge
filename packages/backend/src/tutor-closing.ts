@@ -34,6 +34,20 @@ const signals = new Set(Object.values(close).map(normalize));
 
 const words = (s: string) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const invitations = Object.values(invitation).map(words);
+const quotation = /[“”"«»]|(?<!\p{L})['‘’]|['‘’](?!\p{L})/u;
+
+// A task hold requires stronger evidence than a general offer of help.
+// Match the scripted question (possibly following a recap) and the
+// separate, complete farewell in the same language.
+export function exactClosingPair(question: string, farewell: string) {
+  const last = question.trim().split(/(?<=[.!。！])\s+/u).at(-1) ?? "";
+  return signedOff(farewell) && Object.entries(invitation).some(([language, line]) =>
+    normalize(last) === normalize(line) && normalize(farewell) === normalize(closingLine(language)));
+}
+
+export function quotedInvitation(question: string) {
+  return quotation.test(question.trim().split(/(?<=[.!。！])\s+/u).at(-1) ?? "");
+}
 
 // A caption may lack punctuation or join an invitation to the goodbye.
 // A request for questions gives the learner the floor in either case.
@@ -50,7 +64,10 @@ export function invitesQuestions(text: string) {
 // goodbye. Unknown wording leaves the learner free to ask or tap Finish.
 // A bare "yes", for example, can mean they still have a question.
 export function declinedInvitation(text: string) {
-  if (text.length > 200 || /[?？؟“”"«»]/u.test(text)) return false;
+  if (text.length > 200 || /[?？؟]/u.test(text) || quotation.test(text)) return false;
+  // A compliment can accompany a decline. Require both in full, so praise
+  // alone or a trailing "but..." still leaves the floor with the learner.
+  if (/^(?:no|nah|nope)[,.!]?\s+(?:(?:good|great|nice) (?:job|work)|well done)(?:[,.!]?\s+(?:thanks|thank you))?[.!]?$/iu.test(text.trim())) return true;
   const answer = words(text).replace(/^(?:(?:well|uh|um|oh|ok|okay|yeah|yes|right|all right|alright|actually) )+/u, "");
   const thanks = /(?:^| )(?:thanks(?: a lot)?|thank you(?: very much)?|danke|merci|gracias|grazie|obrigad[oa])$/u;
   const rest = answer.replace(thanks, "");

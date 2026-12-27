@@ -1,4 +1,5 @@
-import { closingLine, declinedInvitation, hasSpokenClose, invitesQuestions, signedOff } from "./tutor-closing.js";
+import { closingLine, declinedInvitation, exactClosingPair, hasSpokenClose, invitesQuestions,
+  quotedInvitation, signedOff } from "./tutor-closing.js";
 import { uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { tutorCue } from "./tutor-conversation.js";
 import { complaintOnly, type DialogueProgress } from "./tutor-dialogue.js";
@@ -217,7 +218,7 @@ function concludedAfterQuestion(text: string) {
 // Closure is a property of the delivered tutor speech. An earlier question
 // may be unsafe to assess even when the sign-off itself is unambiguous.
 // Never relax assessment timing or infer a control from an uncertain reply.
-function verifiedSpokenEnding(lesson: TutorLesson) {
+function verifiedSpokenEnding(lesson: TutorLesson, clearDecline: boolean) {
   const { history, current } = lesson;
   const last = history.at(-1), learner = history.findLast(m => m.role === "student");
   const live = last?.live, input = learner?.live;
@@ -225,10 +226,10 @@ function verifiedSpokenEnding(lesson: TutorLesson) {
       (/[?？؟]/u.test(last.text) && !concludedAfterQuestion(live.uncertain ? live.cleanTail ?? "" : last.text)) ||
       last.role !== "tutor" || live.blocked || live.visual || live.withdrawn ||
       live.promptVersion !== spokenTaskVersion(lesson) || live.endMs <= live.startMs ||
-      current.draft.trim() || lesson.spokenBoundary ||
+      current.draft.trim() || (lesson.spokenBoundary && !clearDecline) ||
       lesson.suspended || lesson.detour || lesson.suggestion || "pendingGoal" in lesson) return false;
   if (!constructionTurn(lesson, live.streamID, last.version) &&
-      (!input || !learner || input.withdrawn || input.visual || input.blocked ||
+      (!input || !learner || input.withdrawn || input.visual || (input.blocked && !clearDecline) ||
         input.streamID !== live.streamID || input.promptVersion !== live.promptVersion ||
         input.uncertain && sessionIntent(learner.text))) return false;
   // When the tutor turn itself overlaps speech, require a separately timed
@@ -278,13 +279,32 @@ function finalExchange(lesson: TutorLesson) {
   if (previous < 0) return;
   const tutor = exchange.slice(0, previous + 1);
   const invitation = tutor.slice(tutor.findLastIndex(m => m.role === "student") + 1);
-  if (!invitesQuestions(invitation.map(m => m.text).join(" "))) return;
+  const question = invitation.map(m => m.text).join(" ");
+  if (!invitesQuestions(question)) return;
   const input = exchange.slice(previous + 1);
   const reply = input.map(m => m.text).join(" ").trim();
   if (sessionIntent(reply) === "finish") return;
-  if (input.some(m => m.live?.uncertain || m.live?.blocked || m.live?.requestedVisual) || !declinedInvitation(reply)) {
-    return "followup";
-  }
+  if (!declinedInvitation(reply) || quotedInvitation(question) || input.some(m => m.live?.requestedVisual) ||
+      !invitation.every(reliable) || invitation.at(-1)!.live!.endMs > input[0]!.live!.startMs) return "followup";
+  const boundary = lesson.spokenBoundary;
+  if (!boundary && input.every(reliable)) return;
+  // An unconfirmed proposal can obscure which exercise an answer belongs
+  // to. It cannot grant credit or supply consent. Require independent
+  // proof of clear speech and an uninterrupted final exchange.
+  const first = invitation[0]!;
+  if (boundary && (boundary.delivery || boundary.streamID !== streamID || boundary.promptVersion !== promptVersion ||
+      boundary.anchorVersion === undefined || boundary.anchorVersion >= first.version ||
+      boundary.anchorEndMs === undefined || boundary.anchorEndMs > first.live!.startMs)) return "followup";
+  if (replies !== recent.length - 2 || !exactClosingPair(question, last.text)) return "followup";
+  const turns = history.slice(history.indexOf(first));
+  if (turns.some((m, i) => {
+    const live = m.live!;
+    if (m.copiedFrom !== undefined || live.withdrawn || live.visual || live.requestedVisual ||
+        live.endedWithConnection || live.continued || live.endMs <= live.startMs ||
+        i > 0 && turns[i - 1]!.live!.endMs > live.startMs) return true;
+    return !reliable(m) && !(m.role === "student" && live.clearSpeech && (!live.blocked || live.heldForTransition));
+  })) return "followup";
+  return "declined";
 }
 
 export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
@@ -332,7 +352,7 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   const exchange = finalExchange(lesson);
   if (exchange === "inviting") return { ...ongoing, invitingQuestions: true };
   if (exchange === "followup") return ongoing;
-  const signedEnding = verifiedSpokenEnding(lesson);
+  const signedEnding = verifiedSpokenEnding(lesson, exchange === "declined");
   if (outdated || !last || last.version !== version || last.role !== "tutor" || (!reliable(last) && !signedEnding) ||
       last.copiedFrom !== undefined || current.draft.trim()) return ongoing;
   const boardReply = signedEnding && last.live && constructionTurn(lesson, last.live.streamID, version);
@@ -353,7 +373,7 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   // lesson. Leave the claim open in review. Mandatory work still wins.
   const waiting = atEnd && need?.kind === "verify" ? undefined : need;
   if (!askedToEnd && (waiting || !leavePractice && ((!finalGoal && (!!lesson.guide || !signedEnding)) ||
-      reservedStep(lesson)) || lesson.spokenBoundary ||
+      reservedStep(lesson)) || (lesson.spokenBoundary && exchange !== "declined") ||
       lesson.suspended || lesson.detour || lesson.suggestion ||
       "pendingGoal" in lesson || (intent === "continue" && !resumed) || intent === "status")) return ongoing;
   const closing: SessionArc = { phase: "closing", outcome, ...(summary && { summary }) };

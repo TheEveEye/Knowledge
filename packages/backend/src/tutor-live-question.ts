@@ -26,6 +26,40 @@ export function continuesSpokenTask(text: string) {
     /^(?:(?:and|so|but|now|then|okay|please)[, ]+)*(?:why|how (?:do|did|can) you|explain|justify|warum|wieso|begründe)\b|\b(?:this|that|these|those|it|them|your (?:answer|work|reasoning|choice)|the same|each|das|diese[rsn]?)\b/iu.test(question);
 }
 
+// Check the complete wording even when it arrived in several packets.
+// Never borrow words from a completed question or another presentation.
+function reservedCaptions(lesson: TutorLesson, history: readonly Message[], index: number) {
+  const live = history[index]!.live!;
+  const original = history[index]!.text;
+  if (isReservedQuestion(lesson, original)) return true;
+  let text = original;
+  for (let i = index - 1; i >= 0 && text.length < 2000; i--) {
+    const m = history[i]!;
+    if (m.role !== "tutor" || m.live?.streamID !== live.streamID || m.live.promptVersion !== live.promptVersion ||
+        m.live.blocked || m.live.withdrawn || m.live.visual || m.live.currentQuestionAt !== undefined ||
+        /[?？؟]\s*$/u.test(m.text) || restatesCurrentTask(lesson, m)) break;
+    text = m.text + " " + text;
+    if (/[.!。！]\s*$/u.test(m.text)) break;
+  }
+  return text !== original && isReservedQuestion(lesson, text);
+}
+
+// A dependent "why?" cannot settle which exercise the learner answered.
+// Follow references in conversational order, stopping at an independent
+// question. A caption correction can therefore change this decision.
+function followsReservedQuestion(lesson: TutorLesson, history: readonly Message[], index: number) {
+  const live = history[index]!.live!;
+  for (let i = index - 1; i >= 0; i--) {
+    const m = history[i]!;
+    if (m.live?.streamID !== live.streamID || m.live.promptVersion !== live.promptVersion) break;
+    if (m.role !== "tutor" || m.live.withdrawn || !asksLearner(lesson, m.text)) continue;
+    if (m.live.currentQuestionAt !== undefined || restatesCurrentTask(lesson, m)) break;
+    if (reservedCaptions(lesson, history, i)) return true;
+    if (!continuesSpokenTask(m.text)) break;
+  }
+  return false;
+}
+
 // A late packet (or an older phone) can split one question into two
 // transcript entries. Recover only a mid-sentence join around a brief,
 // fully enclosed acknowledgment. A genuine answer, command, correction,
@@ -132,9 +166,13 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     // must not earn credit against the old objective.
     if (uses022Teaching(lesson.settings.voiceVersion) && invitesQuestions(m.text)) continue;
     const current = m.live.currentQuestionAt;
-    reserved = current === undefined && !restatesCurrentTask(lesson, m) && (isReservedQuestion(lesson, m.text) || !!recovered && isReservedQuestion(lesson, recovered) ||
+    const optional = uses022Teaching(lesson.settings.voiceVersion);
+    reserved = current === undefined && !restatesCurrentTask(lesson, m) && (
+      (optional ? reservedCaptions(lesson, history, i) : isReservedQuestion(lesson, m.text)) ||
+      !!recovered && isReservedQuestion(lesson, recovered) ||
       !!combined && isReservedQuestion(lesson, combined.question) ||
-      !!lead && (isReservedQuestion(lesson, lead.text) || isReservedQuestion(lesson, lead.text + " " + m.text)));
+      !optional && !!lead && (isReservedQuestion(lesson, lead.text) || isReservedQuestion(lesson, lead.text + " " + m.text)) ||
+      optional && asksLearner(lesson, m.text) && continuesSpokenTask(m.text) && followsReservedQuestion(lesson, history, i));
     if (!reserved && !combined && !asksLearner(lesson, m.text) && !m.text.trim().endsWith(board.trim())) continue;
     question = current !== undefined ? m.text.slice(current) : combined?.question ?? recovered ?? m.text;
     // Ending an announcement frees the workspace. It does not by itself
