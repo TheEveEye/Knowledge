@@ -96,12 +96,23 @@ function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number,
 // Only the skill on the page. Keep alternatives server-side in case
 // the explanation itself works through the first prepared application.
 export function textHelp(lesson: TutorLesson, message = "") {
+  return textChoices(lesson, "help", message);
+}
+
+function textChoices(lesson: TutorLesson, purpose: "help" | "example", message = "") {
   const { settings, objective, current, resources } = lesson;
   if (!uses022Teaching(settings.voiceVersion) || resources?.mode !== "study" || lesson.lastLiveVersion || lesson.spokenBoundary ||
       settings.mode !== "topic" || settings.sourceIDs.length || current.wrapped || lesson.detour || lesson.suspended ||
       lesson.suggestion || current.board.kind !== "prompt" || current.board.progression || current.supportingGraph || current.work.strokes.length ||
-      current.targetCriterionIDs?.length !== 1 || hash(objective) !== resources.proof) return;
-  const id = current.targetCriterionIDs[0]!;
+      hash(objective) !== resources.proof) return;
+  // A general introduction has no assessment target. On an explicit request
+  // for practice, a single-skill lesson can still offer its checked example.
+  const targets = current.targetCriterionIDs;
+  const intro = purpose === "example" && targets?.length === 0 && objective.criteria.length === 1 &&
+    !objective.openingActivity && !settings.question && !settings.continueFrom && current.prompt.version === 1 &&
+    lesson.history.length === 1 && lesson.history[0]?.action === "start";
+  const id = intro ? objective.criteria[0]!.id : targets?.length === 1 ? targets[0] : undefined;
+  if (!id) return;
   const index = objective.criteria.findIndex(c => c.id === id && c.evidence.length);
   if (index < 0 || lesson.declined.includes(id)) return;
   const previous = earlierQuestions(lesson);
@@ -126,7 +137,7 @@ export function requestsExample(cue: TutorCue, message: string) {
 
 export function textExample(lesson: TutorLesson) {
   const { objective, history, settings } = lesson;
-  const help = textHelp(lesson);
+  const help = textChoices(lesson, "example");
   if (!help) return;
   const focus = objective.criteria[help.material.criterionIndices[0]!]!;
   const stretch = settings.practice === "stretch" && settings.scope !== "required";
