@@ -23,7 +23,8 @@ import { attempts, gapsFor, goalSummaries, lessonProgress, liveApplications, liv
 import { reviewPractice } from "./tutor-practice.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
-import { topicOpening } from "./tutor-opening.js";
+import { practiceExample, topicOpening } from "./tutor-opening.js";
+import { exampleAfterHelp, requestsExample, textExample, textHelp } from "./tutor-resource-selection.js";
 import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
 import * as c21 from "./tutor-live-c21-brief.js";
@@ -46,7 +47,7 @@ import { linkHeldAnswers } from "./tutor-transition-review.js";
 import { selectionSchema } from "./structured.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
-import { controlText, demonstratedCriterionIDs, sessionArc, sessionOutcome, settledCriterionIDs, teachingPhase } from "./tutor-session-arc.js";
+import { controlText, demonstratedCriterionIDs, finalExchange, sessionArc, sessionOutcome, settledCriterionIDs, teachingPhase } from "./tutor-session-arc.js";
 import { teachingNeed } from "./tutor-live-focus.js";
 import { graphInk } from "./tutor-graph-ink.js";
 import { resumeRequest, sessionIntent } from "./tutor-session-intent.js";
@@ -456,8 +457,8 @@ export class TutorService {
       const opening = row.version === 1 && !lesson.liveRoot;
       const trace = naturalVoice && tracesLesson(settings.voiceVersion) && !awaitingProblem && diagnosticStatus(row).enabled ? new BriefTrace() : undefined;
       const plan = !naturalVoice ? null : teacher
-        ? lessonNotes(lesson, id, contributions, proficiency, closing ? null : liveGoal, guided?.recap, trace,
-          closing || row.finished || outdated || !!stopping)
+        ? lessonNotes(lesson, id, contributions, proficiency, liveGoal, guided?.recap, trace,
+          closing || !!arc.invitingQuestions || row.finished || outdated || !!stopping)
         : restored
         ? c21.livePlan(lesson, proficiency, focusedHistory ? difficultyGuidance(focusedHistory, objective) : [],
           liveGoal, opening, progress, arc.phase, trace)
@@ -478,7 +479,7 @@ export class TutorService {
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
           lesson.selection.funding === "chatgpt" && Boolean(lesson.selection.connectionID),
         reuseOpeningPlan: naturalVoice && !awaitingProblem && row.version === 1 && !lesson.liveRoot && !!plan,
-        liveFocus: liveAvailable && !closing ? teachingNeed(lesson)?.kind ?? null : null,
+        liveFocus: liveAvailable && !closing ? teachingNeed(lesson)?.kind ?? (arc.invitingQuestions ? "questions" : null) : null,
         ...(liveAvailable && !closing && current.groupCheck && current.instructionActive !== false && {
           checksGrouping: true,
           presentedGrouping: lastStudent?.live?.presentedGroups && lastStudent.version === row.version &&
@@ -510,6 +511,7 @@ export class TutorService {
         nextGoal,
         wrapped: Boolean(current.wrapped), instructionActive: current.instructionActive !== false,
         canShowStep: !row.finished && !outdated && !closing && canShowStep(lesson),
+        ...(!row.finished && !outdated && !closing && exampleAfterHelp(lesson) && { canTryExample: true }),
         acceptsConstruction: Boolean(current.lineCheck && !current.checkedConstruction && current.instructionActive !== false && !row.finished),
         sharedConstruction: current.checkedConstruction?.version ?? null,
         checkedPoints, constructionQuestion: checkedLine?.followUp ?? null,
@@ -1028,6 +1030,10 @@ export class TutorService {
         cue === "decline" ? "stay" : cue === "return" ? "return" : turn.action;
       const version = row.version + 1;
       const heard = liveContext(lesson, turn.action === "voice" ? turn.message : "");
+      const example = !turn.draft && !turn.work.strokes.length && !turn.liveAssistance &&
+        (action === "next" && !turn.message ? exampleAfterHelp(lesson)
+          : action === "ask" && requestsExample(cue, turn.message) &&
+            (!current.draft || current.draft.trim() === turn.message) && textExample(lesson));
       const binding = () => "tutor-voice:" + hash([userID, id, row.version, incoming.boardID, incoming.work, incoming.message,
         incoming.draft, incoming.liveAssistance, action]);
       let reply: TutorReply | null = null;
@@ -1088,6 +1094,9 @@ export class TutorService {
           !lesson.suggestion && settings.mode === "topic" && !settings.sourceIDs.length) {
         replySource = "prepared board case";
         reply = nextPreparedCase(lesson);
+      } else if (example) {
+        replySource = "prepared practice example";
+        reply = practiceExample(objective, example);
       } else if (action === "check" && !turn.message && !turn.draft && !turn.work.strokes.length &&
           current.board.kind === "graph" && current.lineCheck?.followUp && current.instructionActive !== false &&
           current.constructionCriterionIDs?.length && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
@@ -1146,6 +1155,8 @@ export class TutorService {
         const recap = guided && lesson.liveRoot && (!successor || lesson.history.length <= 3) &&
           (action === "ask" || action === "answer" || action === "check")
           ? await this.db.transaction(tx => guidedSessionSummary(tx, row, lesson, true), readOnly) : null;
+        const choices = (action === "explain" || action === "ask") && !turn.work.strokes.length
+          ? textHelp(lesson, turn.message) : undefined;
         const context: TutorContext = {
           ...strategy(settings, [objective]), action, message: turn.message, board: current.board, work: turn.work,
           checksGrouping: !!current.groupCheck,
@@ -1163,6 +1174,7 @@ export class TutorService {
           settledCriterionIDs: settledCriterionIDs(lesson, own),
           ...(intent === "continue" ? { sessionIntent: intent } : {}),
           material: settings.sourceIDs.length || lesson.suspended || lesson.detour ? undefined : lesson.material,
+          textChoices: choices,
           guidance: progress?.direction,
           wrapped: current.wrapped === true,
           ...(current.lastShared ? { lastShared: current.lastShared } : {}),
@@ -1337,7 +1349,9 @@ export class TutorService {
       const state = objectiveState(evidence, objective);
       if (usesLiveTeacher(settings.voiceVersion)) {
         const earlier = lesson.liveRoot && lesson.guide ? await guidedSessionSummary(tx, row, lesson, true) : null;
-        return { row, lesson, plan: lessonNotes(lesson, id, evidence, state, offer, earlier?.recap, trace?.decisions, !!stopping) };
+        const ending = finalExchange(lesson);
+        return { row, lesson, plan: lessonNotes(lesson, id, evidence, state, offer, earlier?.recap, trace?.decisions,
+          !!stopping || ending === "inviting" || ending === "declined") };
       }
       const progress = dialogueProgress(lesson, state, id, settings.voiceVersion === "c21" ? "c21" : undefined);
       const phase = teachingPhase(lesson, evidence.filter(item => item.sessionID === id), !offer && !turn, progress);

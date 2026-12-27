@@ -84,6 +84,35 @@ export function openingNotes(lesson: TutorLesson) {
   return purpose ? "Lesson purpose " + JSON.stringify(purpose) + "\nStarting exercise " + outcome : "Purpose " + outcome;
 }
 
+function resourceRecord(items: unknown[], skill: number, role: string, text: string) {
+  const field = role === "application" || role === "evaluation" ? "optionalCase" :
+    role === "misconception" ? "possibleContrast" : role;
+  return JSON.stringify({ observations: items, availableResource: { skill, [field]: text } });
+}
+
+// Keep room for one active choice before spending on related skills.
+// The phone can replace the record but not the original quotations. Use
+// the pinned pool, not today's selection, to keep those quotations stable.
+function activeRecordSpace(lesson: TutorLesson, grounded: Set<number>, remaining: number) {
+  const { current, settings, resources, objective } = lesson;
+  if (!resources || settings.voiceVersion !== tutor022 || current.board.kind !== "prompt" || current.board.progression) return 0;
+  const study = resources.mode === "study" && settings.mode === "topic";
+  let space = 0;
+  function consider(id: string, role: string, text: string) {
+    if (!text) return;
+    const skill = objective.criteria.findIndex(c => c.id === id) + 1;
+    if (!grounded.has(skill)) return;
+    let bytes = Buffer.byteLength(resourceRecord([{ skill, helpGiven: true }], skill, role, text));
+    if (study && bytes > remaining) bytes = Buffer.byteLength(resourceRecord([], skill, role, text));
+    if (bytes <= remaining) space = Math.max(space, bytes);
+  }
+  for (const aid of resources.aids) {
+    for (const role of ["explanation", "connection", "misconception"] as const) consider(aid.criterionID, role, aid[role]);
+  }
+  for (const e of resources.examples) consider(e.criterionID, e.role, e.prompt);
+  return space;
+}
+
 // One bounded reference for entry, handoff and reconnect. A quoted line is
 // either intact or omitted. Subsequent reviews replace only the record.
 export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Attempt[], state: State | null,
@@ -125,8 +154,13 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
     (resources ? 0 : Number(b.c.id === state?.nextCriterionID) - Number(a.c.id === state?.nextCriterionID)));
   const sources = new Map<string, number>();
   const grounded = new Set<number>();
+  let reserved: number | undefined;
   for (const { c, index, active, prior } of skills) {
     if (resources) {
+      if (!active && reserved === undefined) {
+        reserved = activeRecordSpace(lesson, grounded, remaining);
+        remaining -= reserved;
+      }
       // Include the complete set atomically. One sentence can qualify
       // another, and a reference may reuse only the identical set.
       const quotes = [...new Set(c.evidence.map(e => e.quote))];
@@ -148,20 +182,28 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
       break;
     }
   }
+  remaining += reserved ?? 0;
   if (!grounded.size) add("Source", "No supporting passage available here");
   const items = observations(lesson, checks, sessionID);
   let record = JSON.stringify(items);
   const observationBytes = Buffer.byteLength(record);
+  const study = resources?.mode === "study" && settings.voiceVersion === tutor022 && settings.mode === "topic";
+  // The initial focus can stay on the phone for the whole task. Reserve
+  // the same room even when there were no related excerpts or the first
+  // record did not need a case yet.
+  const recordBudget = remaining;
+  const recordSpace = study ? reserved ?? activeRecordSpace(lesson, grounded, recordBudget) : 0;
+  const fits = (skill: number, role: string, text: string) =>
+    Buffer.byteLength(resourceRecord(items, skill, role, text)) <= recordBudget;
+  if (resources && settings.voiceVersion === tutor022) remaining = Math.max(0, remaining - observationBytes);
   const choice = resources && chooseResource(lesson, resources, sessionID, checks, grounded,
-    state?.nextCriterionID ?? null, closing);
+    state?.nextCriterionID ?? null, closing, study ? fits : undefined);
   if (resources && choice) {
     const { target, option, reason } = choice;
     const skill = skills.find(s => s.c.id === target)?.index;
     let bytes = 0;
     if (skill && option) {
-      const field = option.role === "application" || option.role === "evaluation" ? "optionalCase" :
-        option.role === "misconception" ? "possibleContrast" : option.role;
-      const updated = JSON.stringify({ observations: items, availableResource: { skill, [field]: option.text } });
+      const updated = resourceRecord(items, skill, option.role, option.text);
       const cost = Buffer.byteLength(updated) - observationBytes;
       if (cost <= remaining) {
         remaining -= cost;
@@ -177,6 +219,7 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
         role: option?.role ?? null, origin: option?.origin ?? null, taskVersion: option?.version ?? null,
         text: option?.text ?? "", bytes };
     }
+    remaining = Math.min(remaining, recordBudget - recordSpace);
     for (const { index, prior } of skills) {
       if (prior && prior.sessionID !== sessionID && grounded.has(index))
         add("Previous visit for skill " + index, { result: prior.result, assisted: prior.assisted });
@@ -224,13 +267,11 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
     if (bytes <= remaining) {
       lines[0] = line;
       if (choice?.canPractice && guide?.livePurpose?.version === "topic-v1" && !requiresTreatmentEvaluation(objective)) {
-        // The resource cost already includes the record wrapper. Leave
-        // room for the observations too before adding this optional line.
-        remaining = Math.max(0, remaining - bytes - observationBytes);
+        remaining -= bytes;
         add("Optional follow-up", "If another case helps, prefer a similar setup where one changed fact warrants " +
           "a different conclusion or method. Give all needed facts. Let them spot what matters and decide.");
       }
     } else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
   }
-  return { focus: lines.join("\n"), transition: reservation(lesson, offer), record };
+  return { focus: lines.join("\n"), transition: closing ? null : reservation(lesson, offer), record };
 }

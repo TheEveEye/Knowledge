@@ -478,7 +478,7 @@ const taskBoundary = /[?？؟]|^(?:how (?:can|could|would|do|does|did)|what (?:i
 
 // A later acknowledgment must not resurrect a move the learner refused
 // or corrected, even if the original announcement remains in history.
-function stopsTransition(text: string) {
+export function stopsTransition(text: string) {
   const value = text.trim().replace(/[’‘]/gu, "'");
   return sessionIntent(value) === "finish" || correctionToSpeech(value) !== null || pause.test(value) || stay.test(value) ||
     /^(?:(?:please|actually|sorry)[, ]+)*(?:no|nope|no,? (?:thanks|thank you)|no more|not now|don't|cancel that|nein)(?:[, ]+please)?[.!?。！？]*$/iu.test(value);

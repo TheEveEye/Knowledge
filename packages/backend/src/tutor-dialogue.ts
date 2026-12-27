@@ -220,6 +220,13 @@ export function questionFacts(text: string) {
     [...context, ...task.keys].filter(word => !taskFiller.has(word));
 }
 
+// Tutor can work through the setup without saying the prepared question.
+// Compare the complete givens so that a change in conditions is still usable.
+export function repeatsSetup(prompt: string, previous: readonly string[]) {
+  const setup = taskShape(prompt)?.setup;
+  return !!setup && previous.some(line => (" " + plain(line)).includes(" " + setup));
+}
+
 // A learner may introduce their own scenario. A later suggestion can
 // repeat it even when none of the tutor's questions mentioned it. Keep
 // ordinary terms from the goal out of this check for copied examples.

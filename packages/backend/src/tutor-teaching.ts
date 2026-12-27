@@ -13,10 +13,12 @@ import { checkNewTask, checkRepeatedQuestion, checkTeachingQuestion, conversatio
   withLearnerHandoff, type CourseMove, type TutorCue } from "./tutor-conversation.js";
 import { applicationQuestions, freshQuestion, practiceLadder, preparedQuestion } from "./tutor-application.js";
 import { hasSpokenClose, closingLine } from "./tutor-closing.js";
-import { asksForSuppliedAnswer, dialoguePlan, newReasoningTask, repeatsGivenAnswer, repeatsReasoning } from "./tutor-dialogue.js";
+import { asksForSuppliedAnswer, dialoguePlan, newReasoningTask, questionFacts, repeatsGivenAnswer, repeatsReasoning, repeatsSetup } from "./tutor-dialogue.js";
 import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import { localizedAssessment, localizedRecognition, reviewLanguage, reviewLanguageInstruction } from "./tutor-language.js";
 import { isSpokenTask } from "./tutor-live-question.js";
+import { helpRequest } from "./tutor-live-focus.js";
+import { requestsExample, type textHelp } from "./tutor-resource-selection.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
 import { practicePriority, type objectiveState } from "./tutor-progress.js";
@@ -58,6 +60,7 @@ export type TutorContext = {
     earlierExample?: { topic: string; detail: string; assisted?: boolean };
   };
   material?: TutorMaterial | undefined;
+  textChoices?: ReturnType<typeof textHelp>;
   phase?: string;
   finalGoal?: boolean;
   demonstratedCriterionIDs?: string[];
@@ -530,7 +533,10 @@ function candidate(goal: LearningObjective, index: number, context: TutorContext
         { possibleDifficulty: { observation: c.difficulty.reason, alternative: c.difficulty.alternative } }),
     };
   }) };
-  return { goal, refs, input, view, material };
+  // Keep the original material for the saved next step. Only the
+  // in-session suggestion draws on the remaining pinned choices.
+  const teaching = context.textChoices ? readTutorMaterial(context.textChoices.material, goal) : material;
+  return { goal, refs, input, view, material, teaching };
 }
 type Candidate = ReturnType<typeof candidate>;
 
@@ -692,7 +698,7 @@ function nextDecision(context: TutorContext, candidate: Candidate, plan: ReturnT
   if (context.finalGoal && context.lessonThread?.connection && !context.cue && plan.signal === "regular") return null;
   const current = context.currentPrompt || context.board?.instructions || "";
   const recent = [...(context.earlierTasks ?? []).slice(-4), ...recentTasks(context)];
-  const ladder = practiceLadder(candidate.goal, candidate.goal.criteria[skill.index]!, current, recent, candidate.material);
+  const ladder = practiceLadder(candidate.goal, candidate.goal.criteria[skill.index]!, current, recent, candidate.teaching);
   const level = plan.level === "evaluate" ? "evaluate" : "apply";
   return { criterionIndex: skill.index, level, idea: ladder[level] };
 }
@@ -860,7 +866,7 @@ function avoidRepeatedTask(context: TutorContext, candidate: Candidate, draft: D
       !target.passages.length || requiresTreatmentEvaluation(candidate.goal) || draft.helpedIndices.length ||
       (shown && !shown.criterionIndices.includes(target.index)) ||
       (draft.move === "step" && (context.action === "voice" || context.livePrompt))) return draft;
-  const question = preparedQuestion(candidate.goal, candidate.goal.criteria[target.index]!, candidate.material,
+  const question = preparedQuestion(candidate.goal, candidate.goal.criteria[target.index]!, candidate.teaching,
     [...(context.earlierTasks ?? []), ...recent], context.scope !== "required" && context.practice !== "consolidate");
   if (!question || reviewLanguage({ objective: candidate.goal, answer: question }) !== language) return draft;
   const text = shown ? shown.summary + " " + question : question;
@@ -886,11 +892,15 @@ function replaceRecall(context: TutorContext, candidate: Candidate, draft: Draft
   const index = targets[0]!;
   const criterion = lookup(candidate.goal.criteria, index, "criterion");
   const idea = nextDecision(context, candidate, planExchange(context));
-  const cases = idea?.criterionIndex === index ? applicationQuestions(candidate.goal, criterion, candidate.material) : null;
-  const question = idea?.idea;
-  if (!question || !cases || (question !== cases.application && question !== cases.review) ||
-      explanation.length + question.length >= 360 || asksForSuppliedAnswer(explanation + " " + question) ||
-      reviewLanguage({ objective: candidate.goal, answer: question }) !== language) {
+  const cases = idea?.criterionIndex === index ? applicationQuestions(candidate.goal, criterion, candidate.teaching) : null;
+  const options = cases && idea?.idea === cases.application ? context.textChoices?.applications ?? [cases.application]
+    : cases && idea?.idea === cases.review ? [cases.review] : [];
+  // An isolated verdict question has no new givens of its own.
+  const question = options.find(prompt => (!context.textChoices || questionFacts(prompt).length > 1) &&
+    !repeatsSetup(prompt, [explanation]) &&
+    explanation.length + prompt.length < 360 && !asksForSuppliedAnswer(explanation + " " + prompt) &&
+    reviewLanguage({ objective: candidate.goal, answer: prompt }) === language);
+  if (!question) {
     invalid("Keep the explanation. Ask for one concrete decision about this case which the learner cannot answer by copying it.");
   }
   return { ...draft, text: explanation + " " + question, caseKind: "practice",
@@ -1010,6 +1020,13 @@ function bindBoard(context: TutorContext, draft: Draft) {
     invalid("Keep the student's existing sketch on a canvas board.");
   }
   if (fresh && context.board) checkNewTask(context.board, draft.board);
+  // The board can still show the opening while either speaker has
+  // worked through the spare case. Require the exact prepared task
+  // as well as its setup so a changed condition stays usable.
+  if (fresh && draft.board.kind === "prompt" && context.textChoices?.excluded.includes(draft.text) &&
+      requestsExample(context.cue ?? null, context.message) && repeatsSetup(draft.text, context.history.map(m => m.text))) {
+    invalid("That example has already come up. Give a new case with different givens for the same skill.");
+  }
   if (context.action === "start" && context.followUp) checkNewTask(context.followUp.board, draft.board);
   return { ...draft.board, id: randomUUID(), pointer: draft.pointer };
 }
@@ -1359,10 +1376,11 @@ export async function teach(ai: AIService, userID: string, requestedSelection: A
     } }),
   };
   const candidateGoal = candidates[0]!;
-  const material = candidateGoal.material;
+  const material = candidateGoal.teaching;
   const supportedExplanation = material?.explanation && material.criterionIndices.some(i => candidateGoal.input.criteria[i]?.currentTarget)
     ? material.explanation : null;
-  const explanation = (context.cue === "help" || context.action === "explain") && supportedExplanation;
+  const explanation = (context.cue === "help" || context.action === "explain" ||
+    context.textChoices && helpRequest(context.message) === "teach") && supportedExplanation;
   const idea = !explanation && !remaining.length && !context.guidance && !thread?.connection &&
     (!context.cue || context.cue === "stretch") && ["ask", "answer", "voice", "check"].includes(context.action) &&
     (context.cue === "stretch" || submitted.hasAnswerText && (plan.level !== "understand" ||

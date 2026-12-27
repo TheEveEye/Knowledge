@@ -222,6 +222,13 @@ function opening(choice: Opportunity, goal: LearningObjective, assessable = true
   };
 }
 
+// The learner chose a new case. Keep the assisted exercise available
+// through Switch board without marking it understood.
+export function practiceExample(goal: LearningObjective, { focus, prompt }: { focus: ObjectiveCriterion; prompt: string }): TutorReply {
+  const task = verbal(prompt, goal, focus);
+  return { ...opening({ task, focus, supplemental: true }, goal), move: "moveOn" };
+}
+
 // Older exercises and local alternatives must pass the same interaction
 // checks as newly prepared boards. A rejected one leaves the goal usable.
 function firstValid(choices: Opportunity[], goal: LearningObjective, accept: (prompt: string) => boolean, trace?: OpeningTrace) {
