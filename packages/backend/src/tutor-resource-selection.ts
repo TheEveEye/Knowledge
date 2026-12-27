@@ -114,7 +114,8 @@ export function textHelp(lesson: TutorLesson, message = "") {
     application: applications[0] ?? "",
     evaluation: examples.find(e => e.role === "evaluation")?.prompt ?? "",
   };
-  return { material, applications };
+  const excluded = resources.examples.filter(e => e.criterionID === id && !examples.includes(e)).map(e => e.prompt);
+  return { material, applications, excluded };
 }
 
 // Narrow an already recognized whole navigation request. A skip, a

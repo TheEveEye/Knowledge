@@ -18,7 +18,7 @@ import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import { localizedAssessment, localizedRecognition, reviewLanguage, reviewLanguageInstruction } from "./tutor-language.js";
 import { isSpokenTask } from "./tutor-live-question.js";
 import { helpRequest } from "./tutor-live-focus.js";
-import type { textHelp } from "./tutor-resource-selection.js";
+import { requestsExample, type textHelp } from "./tutor-resource-selection.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
 import { practicePriority, type objectiveState } from "./tutor-progress.js";
@@ -1020,6 +1020,13 @@ function bindBoard(context: TutorContext, draft: Draft) {
     invalid("Keep the student's existing sketch on a canvas board.");
   }
   if (fresh && context.board) checkNewTask(context.board, draft.board);
+  // The board can still show the opening while either speaker has
+  // worked through the spare case. Require the exact prepared task
+  // as well as its setup so a changed condition stays usable.
+  if (fresh && draft.board.kind === "prompt" && context.textChoices?.excluded.includes(draft.text) &&
+      requestsExample(context.cue ?? null, context.message) && repeatsSetup(draft.text, context.history.map(m => m.text))) {
+    invalid("That example has already come up. Give a new case with different givens for the same skill.");
+  }
   if (context.action === "start" && context.followUp) checkNewTask(context.followUp.board, draft.board);
   return { ...draft.board, id: randomUUID(), pointer: draft.pointer };
 }
