@@ -319,7 +319,7 @@ Voice is the intended primary interaction, with a complete text path and direct 
 | Workspace image or live view | Handwriting, gestures, marks and spatial references such as “this line here.” |
 | Structured interactions | Exact coordinates, selected text, reordered items, changes to values and the state submitted by the learner. |
 
-Offer to share just the relevant workspace. Let the student start and stop visual sharing. Distinguish exploration from a deliberate answer. If the student moves a point and asks “Why does this change the slope?”, Tutor should know which point moved, its old and new coordinates, and which version of the graph is visible. Tutor can request a highlight, the app draws it, and the student can move the point again. The [early live feasibility review](archive/Tutor-Live-Feasibility.md) describes how to keep speech, the interactive graph and backend reasoning in sync.
+Offer to share just the relevant workspace. Let the student start and stop visual sharing. Distinguish exploration from a deliberate answer. If the student moves a point and asks “Why does this change the slope?”, Tutor should know which point moved, its old and new coordinates, and which version of the graph is visible. Tutor can request a highlight, the app draws it, and the student can move the point again.
 
 | Subject | What the student might do | What the evidence can establish |
 |---|---|---|
@@ -338,14 +338,6 @@ The longer-term teaching workflow begins with a teacher creating a subject, addi
 - **What counts as success** includes the reasoning and evidence a student must produce independently. A teacher might require a derivation using the quotient rule even if the student knows the final identity.
 
 Students can follow different paths to the same objective. A teacher should be able to see which difficulties remain, which students later succeeded unaided, where evidence is insufficient and what may merit a class discussion. Let teachers inspect relevant supporting work, correct an interpretation and assign follow-up. Make sharing explicit to students and keep private exploration separate. Consequential academic decisions stay with the teacher.
-
-## Design sequence and remaining work
-
-1. **Prepare the smallest useful scope.** The [19 December import redesign](archive/Import-Performance-and-Learning-Objectives.md) made objective generation an incremental background step after Save. Tutor uses the [objective contract](../packages/contracts/src/index.ts) and its [source verification](../packages/backend/src/objectives-design.ts). The [preparation command](../packages/backend/src/objectives.ts) now accepts explicit concept IDs and validates membership in the given topic. Older subject-wide requests retain their original scope. One primary objective can already span multiple concepts.
-2. **Make one session resumable.** Add a Tutor session and append-only turn records keyed to the learner, subject, objective version and criteria. Reuse account ownership, operation IDs, version checks, captured AI settings and the existing handling of interrupted answers. Keep Tutor evidence independent of Recall scheduling. Check source freshness before recording progress and preserve prior observations on the version they assessed.
-3. **Choose the next teaching move.** Before asking a question, define what it can reveal and which answers would distinguish the leading explanations. Ask the model for evidence tied to the student's attempt, an alternative interpretation and a proposed next action. The server verifies criterion ownership, quoted text or action references, prior disclosures and the allowed actions. When the evidence is weak, ask one discriminating follow-up or teach on request. After a substantive hint, use a different task to check independence.
-4. **Give speech and a shared board the same meaning.** Keep spoken answers and structural board actions together. Let the student interrupt and correct the last transcript. For graphs, capture point moves and the submitted configuration. For text, capture selected items and the explanation. A learner can share a view of the board with Live. The teaching model needs a description of handwritten reasoning. Treat exploration separately from a submitted answer.
-5. **Choose the next session from evidence.** Prefer the student's current goal, revisit unresolved obstacles in context and offer a delayed transfer case. Allow students to inspect and challenge the reason for a recommendation. Later, teachers can assign the same objectives, supply intent and inspect evidence of class-wide difficulties without needing to read every conversation.
 
 ## What to learn from the pilot
 

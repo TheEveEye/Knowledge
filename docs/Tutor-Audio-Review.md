@@ -35,23 +35,7 @@ The report shows observations in prose. Open one to read the cited moments, the 
 
 The observer requests explicit prompt caching with no cache breakpoints. This setting applies only to `tutor_audio_observation`. The encrypted run keeps any reported audio, cache-read and cache-write token counts. A missing count means the provider omitted it. The displayed estimate still uses the short-context calculation and can differ from the billed amount.
 
-## First five sessions
-
-These five sessions are a proposed learner pilot. The [26 December baseline](#baseline-verification-on-26-december-2026) used a synthetic student.
-
-Start with **session 1 only**. In **Calculus → Study → Tutor → Topic**, select **Derivative at a point** as the starting concept. The lesson title may show the broader topic. Ask Tutor to let you explain first and then give you another example. Aim for 3–6 minutes. Finish and check that the review opens and that you can hear each speaker separately. If either track is missing or the review fails, pause here.
-
-These are prepared concepts in **Calculus** and **AP Psychology**. Use a new recorded lesson for each row. Speak naturally and let any mistakes or changes of mind arise on their own. The ordinary Tutor still processes the lesson normally.
-
-| Session | What to try | What to check in the report |
-| --- | --- | --- |
-| 1. Calculus → Derivative at a point | Explain what f(2) = 5 and f′(2) = −3 each tell you. Ask for a different example and interpret it aloud before getting feedback. | Does the report capture what you explained and what you could apply to the new case? |
-| 2. Calculus → Tangent lines | Ask for a point and a derivative. Construct the tangent line aloud and explain each step. Use the shared graph if available. | Does the report distinguish what Tutor or the graph gave you from what you calculated or revised? |
-| 3. AP Psychology → Working memory | Explain working memory in your own words. Ask for an unfamiliar everyday situation and explain how new information and remembered knowledge interact in it. | Does the report distinguish your definition from your use of the idea in the example? |
-| 4. AP Psychology → Central executive | Try a question about divided attention. After your first attempt, request one small hint, then ask for a different scenario to try on your own. | Does the report identify the specific idea Tutor supplied and what you contributed after it? |
-| 5. AP Psychology → Prospective memory | Explain an example of remembering to do something later. Interrupt Tutor once to add a detail. Mute briefly, unmute, stop voice and reconnect in the same lesson. Give another example and finish once. | Are there two calls, one review, the right speakers and a fair account of the interrupted thought? |
-
-After each lesson, keep a short note of the subject, approximate start time, and one moment you particularly want checked. Write what you said or did and what Tutor had already supplied, preferably before reading the report. Include an approximate call time if you remember it. For the fifth lesson, note what was said during the overlap. No recording export is needed. Review within seven days.
+Before reading a report, note one moment you want to check. Record the approximate time, what the learner contributed and what Tutor had already supplied. For overlapping speech, note what each speaker said. Compare the report with the audio while it is still available.
 
 ## What the observer receives
 
@@ -75,16 +59,6 @@ A missing track, a broken attachment or an incomplete capture is reported explic
 The seven-day window begins when the opted-in lesson is created. Reviews expire with the audio. The API denies access at expiry and prunes expired records at startup and hourly. The backup archive excludes temporary recording, call and audio-part rows. The ordinary lesson, diagnostics and provider usage accounting have separate lifetimes.
 
 **Session → Audio review → Delete recording and review** revokes capture for the whole linked lesson and removes its temporary data. This works during the lesson too. The worker checks ownership and expiry again just before dispatch. Knowledge cannot recall a request already delivered to OpenAI. The local retention window does not describe the provider’s own data handling.
-
-## Baseline verification on 26 December 2026
-
-The initial check used an isolated database, a synthetic student and real GPT Live 1.2 calls. Two short lessons produced three calls and three Astra Low runs including one deliberate replay. The first review and its replay agreed about a correction during a slope comparison and showed the same input fingerprint.
-
-The second lesson included a reconnect. The supplied transcript deliberately omitted a reversal of rise and run. The review identified the incorrect division and the correction from the recording and linked to 5.0–13.9 seconds in the first call. Both the original graph and shared change remained available. Opening an editable practice copy in the simulator left those snapshots intact.
-
-The two initial reviews took about 7–8 seconds each in the worker. All three reviews together cost an estimated $0.11 at list prices, excluding Live. A lesson without a call made no observer request. Removal, expiry, authorization, duplicate replay prevention and backup exclusions were also checked in isolation.
-
-These observations establish that the path works for these examples. They do not measure assessment accuracy, performance on longer lessons, or the acoustics and timing of a real iPhone conversation.
 
 ## Implementation boundary
 

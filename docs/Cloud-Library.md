@@ -98,7 +98,7 @@ Fresh ChatGPT credentials can serve concurrent requests without taking the refre
 
 ## Import review and corrections
 
-The matcher described in the [19 December benchmark](archive/Import-Performance-and-Learning-Objectives.md) uses a subject-scoped index, compact IDs and explicit source witnesses. It checks candidate claims, including selected draft and saved material. It validates direct pairs before resolving aliases and cycles across groups, preserves manual decisions and checks supporting evidence again after warnings and repairs. Reconciliation validates complete, unique batch-concept coverage inside the existing three-attempt repair loop and supplies missing/unexpected IDs as repair feedback.
+The [import matcher](../packages/backend/src/import-matching.ts) uses a subject-scoped index, compact IDs and explicit source witnesses. It checks candidate claims, including selected draft and saved material. It validates direct pairs before resolving aliases and cycles across groups, preserves manual decisions and checks supporting evidence again after warnings and repairs. Reconciliation validates complete, unique batch-concept coverage inside the existing three-attempt repair loop and supplies missing/unexpected IDs as repair feedback.
 
 Naming suggestions are optional during save; concepts without a suggestion retain their wording provenance normally. Pause/Resume controls fetch current job status/version before issuing a versioned command and inspect again on a status race. An already running retry is a no-op; edits and explicit funding/model changes retain their conflict-review requirements.
 

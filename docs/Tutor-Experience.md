@@ -6,7 +6,7 @@
 
 This is the experience described in *Evaluate progressive tutor mode* and *Tutor · First session* on 19–20 December 2026. Blockquotes reproduce the student's requests verbatim. The surrounding text consolidates the discussion, using the later decision where a preference changed. The teaching examples illustrate the decisions. Proposed policies and longer-term ideas are marked separately.
 
-See [first-session design and examples](Tutor-First-Session.md) for longer exchanges and [Tutor instructions](Tutor-Instructions.md) for current behavior. The [20 December review](archive/Tutor-Experience-Review-2026-12-20.md) compares the Sleep lesson with the goals here.
+See [first-session design and examples](Tutor-First-Session.md) for longer exchanges and [Tutor instructions](Tutor-Instructions.md) for current behavior.
 
 ## What it should feel like
 
@@ -250,4 +250,4 @@ The [optional audio review](Tutor-Audio-Review.md) gives us a way to check how w
 - **Development feedback.** Turn diagnostics on by default for this unreleased prototype. Make them controllable. Retain enough information to compare both transcripts, visible work, interruptions, timing and teaching decisions. Keep troubleshooting separate from learning history. Make it possible to spot poor sessions without asking the student to reconstruct each one.
 - **Open technical choices.** We discussed a faster Decisions API for narrowly defined judgments. We did not choose it as the grader. We wanted a way to exercise real voice independently and explicitly set aside building a simulated voice mode. Text lessons can exercise the shared teaching logic but cannot establish what someone heard.
 
-The [early Live feasibility notes](archive/Tutor-Live-Feasibility.md) and [19 December import benchmark](archive/Import-Performance-and-Learning-Objectives.md) document the original technical proposals. The central question remains whether the student can now think through something that used to stop them.
+The central question remains whether the student can now think through something that used to stop them.

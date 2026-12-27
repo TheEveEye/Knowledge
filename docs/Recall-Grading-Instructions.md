@@ -40,7 +40,7 @@ Confirmed awards persist per-criterion evidence and the verification policy. An 
 
 Follow-ups are optional. A substantive partial answer or a genuine ambiguity can receive one per criterion, with at most two in total. A probe that supplies the whole missing meaning is omitted rather than asking for repetition. A partial cue is a hint; only genuine ambiguity permits uncued clarification. The pre-probe acknowledgment remains neutral. Source viewing is available after grading and does not remove credit. Self-assessment remains optional.
 
-The server saves the assessment with its policy version and time. A reconsideration records the dispute and its scope. The [history](archive/Recall-Question-History.md#earlier-grading-diagnostics) describes the earlier device diagnostics. For voice evidence and the limits of playback measurements, see [Voice Recall](Voice-Recall.md#lifecycle-and-diagnostics).
+The server saves the assessment with its policy version and time. A reconsideration records the dispute and its scope. For voice evidence and the limits of playback measurements, see [Voice Recall](Voice-Recall.md#lifecycle-and-diagnostics).
 
 Follow the [verification rules in AGENTS.md](../AGENTS.md#verification). Compilation alone cannot establish grading accuracy.
 

@@ -2,7 +2,7 @@
 
 Knowledge keeps the original document, the reviewed claims and the learning objectives separate. A correction can then change an explanation or exercise without rewriting an earlier attempt. For upload limits, recovery and server commands, see the [cloud library](Cloud-Library.md#uploads-and-storage).
 
-The [subject proposal](Subject-Resources.md) and [worked examples](Subject-Resource-Examples.md) explain the intended experience. The [import comparison](experiments/Import-Results.md) reports results for the frozen importer. New objective preparation groups related abilities and prepares [resources for individual criteria](Tutor-Educational-Resources.md).
+The [subject proposal](Subject-Resources.md) and [worked examples](Subject-Resource-Examples.md) explain the intended experience. New objective preparation groups related abilities and prepares [resources for individual criteria](Tutor-Educational-Resources.md).
 
 ## What survives a correction
 

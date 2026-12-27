@@ -1,6 +1,6 @@
 # How Tutor receives its instructions
 
-[Experience goals](Tutor-Experience.md) · [Lesson design](Tutor-First-Session.md) · [Material and delivery](Tutor-Material-Diagnostics.md) · [Voice comparisons and releases](archive/Tutor-Version-History.md)
+[Experience goals](Tutor-Experience.md) · [Lesson design](Tutor-First-Session.md) · [Material and delivery](Tutor-Material-Diagnostics.md)
 
 **Tutor decides how to teach the next useful step.** Knowledge keeps the actual task, verifies changes to it and records what the learner supplied. A supported success can settle a question today while leaving independent use open for another day.
 
@@ -16,13 +16,11 @@ The catalog exchanges supported versions with the app. If the server cannot offe
 |---|---|
 | **Tutor 0.2.2** | [Live checks what the learner worked out](#tutor-022) before moving on or closing. A restatement after help invites a changed situation with a real decision. |
 | **Tutor 0.2.1** | [Live probes the missing reason](#tutor-021) when the learner is close, varies an example after help and uses independent reasoning to decide when to conclude. |
-| **Tutor 0.2.0** | [Live leads the conversation](archive/Tutor-0.2.0.md) using the current purpose, cited knowledge and a replaceable evidence record. |
-| **C21** | The [archived voice policy and greeting](archive/Tutor-C21-Restoration-2026-12-22.md) from the Working memory lesson on 20 December, with its per-exercise teaching plan. The complete fixed policy was 220 words for that call. |
-| Legacy baseline | The unchanged 115-word post-audit teaching core used in [C41](archive/Tutor-Voice-C41-vs-C31-2026-12-21.md). |
+| **Tutor 0.2.0** | Live leads the conversation using the current purpose, cited knowledge and a replaceable evidence record. |
+| **C21** | The [C21 voice policy and greeting](../packages/backend/src/tutor-live-c21.ts) use a [separate teaching plan](../packages/backend/src/tutor-live-c21-brief.ts) for each exercise. |
+| Legacy baseline | The original 115-word teaching instructions. |
 | Experimental | A 45-word [alternative](../packages/backend/src/tutor-live.ts) that gives Live more discretion about when to intervene. |
-| C30 | A [95-word adaptation of session C30](archive/Tutor-Prompt-Evidence-2026-12-22.md#proposed-voice-teaching-text). It asks for a prediction when a claim is doubtful and invites the learner to justify a construction when the method is unclear. It preserves direct help and skips checks the learner has already resolved. |
-
-The separate [Tutor 0.3.0 assessment experiment](experiments/Tutor-Assessment-0.3.0.md) used the 0.2.2 teacher. This server does not offer 0.3.0.
+| C30 | The 95-word teaching prompt asks for a prediction when a claim is doubtful and invites the learner to justify a construction when the method is unclear. It preserves direct help and skips checks the learner has already resolved. |
 
 The **Experimental** teaching paragraph reads as follows.
 
@@ -30,7 +28,7 @@ The **Experimental** teaching paragraph reads as follows.
 > Let what they say and do guide when to challenge them, explain or give them room to think.
 > Respect redirects, skips and stops. Ask before a separate detour unless explicitly requested.
 
-The Baseline, Experimental and C30 counts cover only their interchangeable teaching paragraphs. C21 replaces the complete fixed policy, the opening and the teaching plan. Only the selected version goes to Live. All versions share the model, voice, course preparation, board controls, source and privacy protections and the voice journal. Each connection reports the saved version. History stays in the same learner profile, so prior exposure can change the next exercise. See the [C44–C49 results](archive/Tutor-Voice-C44-C49-2026-12-22.md).
+The Baseline, Experimental and C30 counts cover only their interchangeable teaching paragraphs. C21 replaces the complete fixed policy, the opening and the teaching plan. Only the selected version goes to Live. All versions share the model, voice, course preparation, board controls, source and privacy protections and the voice journal. Each connection reports the saved version. History stays in the same learner profile, so prior exposure can change the next exercise.
 
 ### Tutor 0.2.2
 
@@ -45,7 +43,7 @@ The [teaching passage](../packages/backend/src/tutor-live-teacher.ts) keeps 0.2.
 
 #### Guided Topic comparison
 
-The 27 December change lets the server give Live a separate lesson purpose alongside the starting exercise. The [private notes](../packages/backend/src/tutor-live-notes.ts) use the verified starting concept and containing topic. The purpose leaves a changed case for the learner. When the planner has a matching reserved successor, it also describes a connection within the topic. The actual question or display announcement stays on the existing release path. Live may recognize a spontaneous application, respond to a redirect and stop without taking the next route.
+For eligible guided Topic lessons, the server gives Live a separate lesson purpose alongside the starting exercise. The [private notes](../packages/backend/src/tutor-live-notes.ts) use the verified starting concept and containing topic. The purpose leaves a changed case for the learner. When the planner has a matching reserved successor, it also describes a connection within the topic. The actual question or display announcement stays on the existing release path. Live may recognize a spontaneous application, respond to a redirect and stop without taking the next route.
 
 The [development API configuration](../infra/compose/compose.yaml) sets `KNOWLEDGE_TUTOR_LIVE_PURPOSE=topic-v1`. Set it to `exercise` and recreate the API service to restore the previous context for fresh starts. Only new unrestricted guided 0.2.2 Topic starts with a named concept and folder, eligible labels and scope Further or Explore receive the additional purpose. The server pins the variant to the guide across handoffs and reconnects. Existing lessons retain their original choice. Problem, Gaps, teacher instructions, exercise selection, assessment and the learner-facing recap are unchanged.
 
