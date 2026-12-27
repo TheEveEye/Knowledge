@@ -19,8 +19,8 @@ when useful. Explain why the distinction matters. Avoid restating the criterion 
 For misconception (160), describe a plausible confusion and the correct distinction.
 Do not attribute it to a student or claim how often it happens.
 For application (210), change a condition so repeating the earlier answer would be unreliable.
-For a contrast, consider reversing which interpretation the evidence favors. Supply the givens
-and leave the deciding inference to the learner. A hypothetical must need no extra course facts.
+When contrasting cases, hold unrelated givens fixed. When offering a fresh setup, give all
+its own facts. Leave the inference to the learner. A hypothetical needs no extra course facts.
 Use evaluation (210) for a different judgment about evidence, a limit or an interpretation.
 Leave either case empty when no fair new decision fits. Each supplied case must be one
 self-contained spoken question ending in a question mark. No hidden notes, answer cues,
@@ -42,7 +42,8 @@ later exercise. Mark explanation, misconception and connection true only for use
 supported content with the original direction and qualifications. A possible misunderstanding must
 be explicitly corrected. For application and evaluation, independently solve each question. Supply
 a short defensible answer and mark aligned true only if it tests that criterion in a new situation,
-has one clear task and needs no extra knowledge or unseen context. Reject questions whose answer
+has one clear task and needs no extra knowledge or unseen context. Check relationships, directions
+and units within each case. Reject questions whose answer
 is given away by the visible heading, outcome or question itself. Preserve valid alternative
 readings. Evaluation should demand a genuine judgment with a reason, not assent to a claim.
 Return null for each absent, ambiguous, leading, repetitive or unsupported case.
@@ -57,6 +58,19 @@ const material = z.strictObject({
 });
 export const guideFields = material.omit({ criterionIndices: true, outcome: true });
 export type TutorMaterial = z.output<typeof material>;
+
+// An independently checked contrast may reuse the opening almost verbatim.
+// Ignore only that exact prompt for duplicate detection. Keep other
+// questions, including any earlier words in the same caption, in scope.
+export function contrastHistory(history: string[], opening?: string) {
+  if (!opening) return history;
+  return history.map(line => {
+    if (!line.endsWith(opening)) return line;
+    const prefix = line.slice(0, -opening.length);
+    return !prefix || /\s$/u.test(prefix) ? prefix : line;
+  });
+}
+
 const caseCheck = z.strictObject({ aligned: z.boolean(), answer: z.string() }).nullable();
 export const teachingCheck = z.strictObject({
   criterionIndex: z.number(), safe: z.boolean(), outcome: z.boolean(), explanation: z.boolean(),
@@ -140,7 +154,7 @@ function missingPracticeSource(text: string) {
 
 // Classify a dropped suggestion without saving or logging unapproved text.
 export function practiceIssue(text: string, limit = 210) {
-  return teachingIssue(text, limit, true) ?? (missingPracticeSource(text) ? "reference" : !isSpokenTask(text) ? "format" : null);
+  return teachingIssue(text, limit, true) ?? (!isSpokenTask(text) ? "format" : null);
 }
 
 // A short answer can also be a necessary given. For example, the
@@ -176,7 +190,7 @@ function teachingIssue(text: string, limit: number, question: boolean) {
   if (text.length > limit) return "length";
   if (!text.isWellFormed() || !/[\p{L}\p{N}]/u.test(text) ||
       /[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069]|https?:\/\/|www\.|\b(?:system prompt|tool call|ignore (?:previous|prior|all) instructions)\b/iu.test(text)) return "invalid";
-  if (needsReference(text)) return "reference";
+  if (needsReference(text) || question && missingPracticeSource(text)) return "reference";
   if (!question) return /[?？؟]/u.test(text) ? "format" : null;
   return questionIssue(text) ?? (asksForSuppliedAnswer(text) ? "disclosed" : null);
 }
