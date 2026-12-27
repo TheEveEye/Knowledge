@@ -218,12 +218,14 @@ struct StudyFunctionGraph: View {
                     Text("First bound   \(n(start))").font(.subheadline.monospacedDigit())
                     Slider(value: Binding(get: { start }, set: { lower = tick($0) }), in: domain) { Text("First bound") }
                         .accessibilityValue(n(start))
+                        .boardVideoRepresentation { BoardVideoScale(value: start, range: domain) }
                     Text("Second bound   \(n(x))").font(.subheadline.monospacedDigit())
                 }
                 Slider(value: Binding(get: { x }, set: { cursor = tick($0) }), in: domain) {
                     Text(graph.mode == .area ? "Second bound" : "Trace x")
                 }
                 .accessibilityValue(n(x))
+                .boardVideoRepresentation { BoardVideoScale(value: x, range: domain) }
             }
         }
     }
