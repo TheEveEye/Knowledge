@@ -1153,8 +1153,8 @@ export class TutorService {
         const recap = guided && lesson.liveRoot && (!successor || lesson.history.length <= 3) &&
           (action === "ask" || action === "answer" || action === "check")
           ? await this.db.transaction(tx => guidedSessionSummary(tx, row, lesson, true), readOnly) : null;
-        const help = (action === "explain" || action === "ask" && cue === "help") && !turn.work.strokes.length
-          ? textHelp(lesson) : undefined;
+        const choices = (action === "explain" || action === "ask") && !turn.work.strokes.length
+          ? textHelp(lesson, turn.message) : undefined;
         const context: TutorContext = {
           ...strategy(settings, [objective]), action, message: turn.message, board: current.board, work: turn.work,
           checksGrouping: !!current.groupCheck,
@@ -1171,7 +1171,8 @@ export class TutorService {
           demonstratedCriterionIDs: demonstratedCriterionIDs(lesson, own),
           settledCriterionIDs: settledCriterionIDs(lesson, own),
           ...(intent === "continue" ? { sessionIntent: intent } : {}),
-          material: settings.sourceIDs.length || lesson.suspended || lesson.detour ? undefined : help ?? lesson.material,
+          material: settings.sourceIDs.length || lesson.suspended || lesson.detour ? undefined : lesson.material,
+          textChoices: choices,
           guidance: progress?.direction,
           wrapped: current.wrapped === true,
           ...(current.lastShared ? { lastShared: current.lastShared } : {}),

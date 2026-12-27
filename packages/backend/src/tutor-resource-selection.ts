@@ -25,18 +25,18 @@ function earlierQuestions({ guide, earlierTasks, current, history }: TutorLesson
     current.prompt.text, ...history.filter(m => m.role === "tutor").map(m => m.text)];
 }
 
-function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[]) {
+function freshExamples(lesson: TutorLesson, pin: LessonResources, index: number, previous: string[], message = "") {
   const { id, meaning } = lesson.objective.criteria[index]!;
   const contributions = lesson.history.filter(m => m.role === "student" && !m.live?.withdrawn && !m.live?.uncertain &&
     !m.live?.blocked && !m.live?.visual).map(m => m.text);
+  if (message) contributions.push(message);
   return pin.examples.filter(e => e.criterionID === id && freshQuestion(previous, e.prompt) &&
     !repeatsSetup(e.prompt, previous) && !repeatsExample(e.prompt, contributions, meaning));
 }
 
-// For a direct request in a text lesson, use only the skill on the page.
-// The same pinned public fields can support an explanation or repair a
-// request to parrot it. A private solution never enters the conversation.
-export function textHelp(lesson: TutorLesson): TutorMaterial | undefined {
+// Only the skill on the page. Keep alternatives server-side in case
+// the explanation itself works through the first prepared application.
+export function textHelp(lesson: TutorLesson, message = "") {
   const { settings, objective, current, resources } = lesson;
   if (!uses022Teaching(settings.voiceVersion) || resources?.mode !== "study" || lesson.lastLiveVersion || lesson.spokenBoundary ||
       settings.mode !== "topic" || settings.sourceIDs.length || current.wrapped || lesson.detour || lesson.suspended ||
@@ -46,14 +46,16 @@ export function textHelp(lesson: TutorLesson): TutorMaterial | undefined {
   const index = objective.criteria.findIndex(c => c.id === id && c.evidence.length);
   if (index < 0 || lesson.declined.includes(id)) return;
   const previous = earlierQuestions(lesson);
-  const examples = freshExamples(lesson, resources, index, previous);
+  const examples = freshExamples(lesson, resources, index, previous, message);
   const explanation = resources.aids.find(a => a.criterionID === id)?.explanation;
-  return {
+  const applications = examples.filter(e => e.role === "application").map(e => e.prompt);
+  const material: TutorMaterial = {
     criterionIndices: [index], outcome: "", misconception: "", connection: "",
     explanation: explanation && !previous.some(p => p.includes(explanation)) ? explanation : "",
-    application: examples.find(e => e.role === "application")?.prompt ?? "",
+    application: applications[0] ?? "",
     evaluation: examples.find(e => e.role === "evaluation")?.prompt ?? "",
   };
+  return { material, applications };
 }
 
 // An explicit change of example after help, never a reason to interrupt
@@ -64,16 +66,16 @@ export function exampleAfterHelp(lesson: TutorLesson) {
   if (last?.role !== "tutor" || last.version !== current.prompt.version || last.live || current.draft ||
       !(last.action === "hint" || last.action === "explain" ||
         last.action === "ask" && request?.role === "student" && request.version === last.version &&
-        tutorCue(request.text, null, false, false) === "help")) return;
+        helpRequest(request.text) === "teach")) return;
   const help = textHelp(lesson);
   if (!help) return;
-  const focus = objective.criteria[help.criterionIndices[0]!]!;
+  const focus = objective.criteria[help.material.criterionIndices[0]!]!;
   if (!current.assistedCriterionIDs.includes(focus.id)) return;
   const stretch = settings.practice === "stretch" && settings.scope !== "required";
-  const prompt = stretch && help.evaluation ? help.evaluation : help.application;
-  if (!prompt) return;
+  const questions = stretch && help.material.evaluation ? [help.material.evaluation, ...help.applications] : help.applications;
   const language = reviewLanguage({ objective, history });
-  if (language && reviewLanguage({ objective, question: prompt }) === language) return { focus, prompt };
+  const prompt = language && questions.find(question => reviewLanguage({ objective, question }) === language);
+  if (prompt) return { focus, prompt };
 }
 
 // Work from the same corrected findings as the learner record. Choice of a
