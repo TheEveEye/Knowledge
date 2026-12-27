@@ -124,6 +124,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
 
     struct NotebookPage: Decodable, Sendable {
         let version: Int
+        let setup: String?
         let reference: String?
         let figure: TutorBoard?
     }

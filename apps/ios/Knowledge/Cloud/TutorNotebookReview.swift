@@ -53,7 +53,8 @@ import UniformTypeIdentifiers
                stillSharing: @escaping @MainActor () -> Bool) {
         encoding?.cancel()
         guard let id = Self.availableID(for: lesson), isEnabled(for: id), stillSharing(),
-              !lesson.exerciseRetired, lesson.liveTaskPending != true, lesson.pendingTransitionID == nil,
+              !lesson.exerciseRetired, lesson.notebookPage?.setup == nil,
+              lesson.liveTaskPending != true, lesson.pendingTransitionID == nil,
               let question = lesson.liveQuestion?.version ?? lesson.current?.version, question > 0,
               let elapsedMs, (0...1_200_000).contains(elapsedMs) else { return }
         let sessionID = lesson.id

@@ -659,6 +659,7 @@ nonisolated enum TutorSpeechRouting {
               !matches(spoken, #"(?:^|[\s:])'(?!cause\b)\p{L}|\b(?:if i (?:say|ask)|(?:said|asked|says|reads?)[: ]+)(?:\s*)(?:can|could|would|will) you\b"#),
               !matches(spoken, #"\b(?:never mind|nevermind|cancel that|forget it|actually (?:no|don't)|(?:don'?t|do not|never|not|not to)(?: want (?:you )?to)? (?:please |just |actually |like )*(?:draw|show|change|plot|clear|hide|display|make|create|move|shift|graph|give|bring|highlight|sketch|put|write|open|restore|reopen|go back|return to|pull|add|reveal|build|generate|visuali[sz]e)|without (?:a |the )?(?:graph|diagram)|doch nicht|vergiss es|nicht (?:zeigen|zeichnen))\b"#)
         else { return nil }
+        if matches(spoken, #"\b(?:without (?:actually |also )?(?:drawing|sketching|marking|circling|adding|showing)|(?:don'?t|do not|never|not to) (?:please |just )?(?:mark|circle|label))\b"#) { return nil }
         if tutor && (announcesWorkspace(words) || matches(text, #"\b(?:do you want|would you like|shall i|should i|i could|if you want)\b"#)) { return nil }
         let reference = !tutor && topicOverviews && matches(spoken, #"\b(?:overview|list|table)\b"#)
         if reference {
@@ -715,6 +716,16 @@ nonisolated enum TutorSpeechRouting {
         if matches(spoken, create + #"[^.!?。！？]{0,112}"# + controls) { return .illustrate }
         if !tutor, matches(spoken, lead + #"(?:make (?:this|that|it|the board|the canvas) editable|let me (?:edit|write on|draw on) (?:the |this |that )?(?:board|canvas|white ?board))\b"#) { return .illustrate }
         if !tutor, hasPaper, discussingSketch(words) { return nil }
+        // Requesting an extra construction is different from asking how
+        // to make it or checking work the learner has already drawn.
+        if hasPaper {
+            let ask = tutor ? lead :
+                #"^(?:(?:yes|sure|hey|okay|ok|well|so|please|now) )*(?:(?:can|could|would|will) you |i want you to |i need you to )?(?:just |also |please )*"#
+            let mark = #"(?:circle|highlight|show|draw|mark|add) (?:(?:me|you) )?(?:(?:a|the|this|that|its|force's) ){0,3}"#
+            if matches(spoken, ask + mark + #"(?:pivot|line of action|perpendicular distance|moment arm|lever arm)\b"#) {
+                return .illustrate
+            }
+        }
         if !tutor, matches(spoken, #"\b(?:can|could) (?:i|we) (?:please |just |also |like )*(?:see|get|have) (?:(?:some|a|an|the|this|that|those|these|both|two|same|new|blank) ){0,3}(?:boards?|canvases|canvas|white ?boards?|graphs?|plots?|diagrams?|tables?|charts?|equations?|expressions?|formula(?:s|e)?|visuals?|illustrations?|pictures?|sketch(?:es)?)\b"#) {
             return .illustrate
         }

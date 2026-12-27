@@ -60,6 +60,14 @@ nonisolated struct TutorSketch: Codable, Equatable, Sendable {
     }
 
     let marks: [Mark]
+
+    // Both adding a guide and returning to the drawing it came from
+    // preserve every coordinate of the original marks.
+    func sharesBase(with other: Self) -> Bool {
+        !marks.isEmpty && !other.marks.isEmpty &&
+            (marks.starts(with: other.marks) || other.marks.starts(with: marks))
+    }
+
     var summary: String {
         // Avoid listing every unlabelled guide and endpoint alongside the
         // geometry they annotate. Keep them if they are the diagram itself.

@@ -400,7 +400,7 @@ private struct TutorLessonView: View {
             TutorPanelView(panel: panel, model: model).cloudConnectionGate()
         }
         .sheet(isPresented: $showsNotebookHistory) {
-            TutorNotebookHistoryView(entries: model.notebookHistory.entries).cloudConnectionGate()
+            TutorNotebookHistoryView(entries: earlierPages).cloudConnectionGate()
         }
         .confirmationDialog("Include shared notebook pages in audio review?", isPresented: Binding(
             get: { requestedNotebookReview != nil },
@@ -556,8 +556,15 @@ private struct TutorLessonView: View {
         }
     }
 
+    // The active sheet is already on screen. After voice ends, every
+    // page is available here, including the last one used on the call.
+    private var earlierPages: [TutorNotebookHistory.Entry] {
+        let current = model.usesNotebook ? model.notebookKey : nil
+        return model.notebookHistory.entries.filter { $0.id != current }
+    }
+
     @ViewBuilder private var notebookActions: some View {
-        if model.notebookHistory.entries.count > (model.usesNotebook ? 1 : 0) {
+        if !earlierPages.isEmpty {
             Button("Notebook pages", systemImage: "book.pages") { showsNotebookHistory = true }
                 .disabled(model.interacting)
         }
@@ -826,7 +833,10 @@ private struct TutorLessonView: View {
             }, submit: { model.submitBoardFrame($0, surface: surface) },
             sketchVisibility: { model.notebookDiagramVisibility(surface, shown: $0) },
             settled: { model.settledNotebook($0, image: $1, surface: surface) },
-            display: { model.surfaceVisibility(surface, visible: $0) })
+            display: { visible in
+                guard sketch == model.notebookFigure?.sketch else { return }
+                model.surfaceVisibility(surface, visible: visible)
+            })
         if graph {
             board.environment(\.tutorNotebook, context)
         } else {
@@ -992,6 +1002,7 @@ struct TutorCallPrompt {
         // A supporting picture never replaces the problem or its givens.
         // A walkthrough owns just its current line.
         guard supplement?.progression == nil else { return nil }
+        if let setup = lesson.notebookPage?.setup { return Self(text: setup) }
         if let followUp = lesson.liveQuestion {
             if model.usesNotebook, let setup = lesson.notebookPage?.reference, setup != followUp.text {
                 return Self(text: followUp.text, reference: setup)
@@ -1028,7 +1039,7 @@ private struct TutorCallHeader: View {
         }
         if voice.sharing {
             if model.usesNotebook {
-                return (voice.boardTransmitting ? "Sharing notebook" : "Starting notebook sharing…", "rectangle.on.rectangle")
+                return (voice.boardTransmitting ? "Sending full page" : "Starting notebook sharing…", "rectangle.on.rectangle")
             }
             if voice.boardIdle { return ("Board video paused", "pause.rectangle") }
             return (voice.boardTransmitting ? "Sharing board" : "Starting board video…", "rectangle.on.rectangle")

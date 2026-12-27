@@ -194,7 +194,7 @@ export type TutorLesson = {
     retired?: true; question?: { text: string; sameCase: boolean }; givens?: string;
     // One sheet per case. Follow-up questions can change version without
     // replacing its ink or drawing. Null means the original prepared task.
-    page?: { version: number; text: string; phraseID: string } | null;
+    page?: { version: number; text: string; phraseID: string; setupOnly?: true } | null;
   };
   // Present only between opening an empty voice problem and hearing the
   // student's actual question. Null means Tutor may choose within the scope.

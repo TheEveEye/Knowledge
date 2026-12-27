@@ -1407,6 +1407,10 @@ export class TutorService {
     const receiptToken = natural ? liveReceipt(this.ai.vault, row, lesson) : null;
     const resuming = resume && natural && !opening;
     const heard = liveContext(lesson);
+    // A reconnect can happen after the givens but before the question.
+    // Keep the active presentation separate from assessment history.
+    const display = natural && !opening ? voiceDisplay(lesson) : null;
+    const setup = display?.page?.setupOnly && !display.retired ? display.page.text : null;
     const deferPlan = !!planMode && opening && natural && !("pendingGoal" in lesson);
     // On reconnect the focus goes straight into Live, but only the phone
     // receives the reserved question. Never release it for a thinking pause.
@@ -1435,7 +1439,8 @@ export class TutorService {
       objective: "pendingGoal" in lesson ? "Hear the learner's own problem. They may also show it by camera or photo." : lesson.objective.title,
       mode: settings.mode, scope: settings.scope, practice: settings.practice,
       question: settings.question, feedback: settings.feedback, detour: lesson.detour,
-      board: describeWork(current.board, current.work), currentPrompt: heard.question, instructionActive: !heard.spoken && current.instructionActive !== false,
+      board: describeWork(current.board, current.work), currentPrompt: setup ?? heard.question,
+      instructionActive: !setup && !heard.spoken && current.instructionActive !== false,
       history: heard.history,
     }, signal, dcid, voiceOptions);
     // A recorder failure must never abandon a billable peer or trigger a

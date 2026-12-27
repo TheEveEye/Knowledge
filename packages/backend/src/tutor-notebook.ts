@@ -23,5 +23,6 @@ export function notebookPage(lesson: TutorLesson, display = voiceDisplay(lesson)
   const figure = text ? leverSketch(text, display.page?.phraseID ?? board.id) : undefined;
   const reference = display.page && display.question && display.page.text !== display.question.text
     ? display.page.text : undefined;
-  return { version, ...(reference && { reference }), ...(figure && { figure }) };
+  const setup = display.page?.setupOnly && !display.retired ? text : undefined;
+  return { version, ...(setup && { setup }), ...(reference && { reference }), ...(figure && { figure }) };
 }

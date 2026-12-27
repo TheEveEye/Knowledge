@@ -37,7 +37,8 @@ final class TutorSessionController {
                 heldPaper = nil
                 voiceReference = nil
                 resetIllustrations()
-            } else if oldValue.notebookPage?.version != lesson.notebookPage?.version {
+            } else if oldValue.notebookPage?.version != lesson.notebookPage?.version ||
+                        oldValue.notebookPage?.figure != lesson.notebookPage?.figure {
                 // A spoken variation is a new presentation, even though
                 // the prepared board and the transport both stayed put.
                 voiceReference = nil
@@ -48,6 +49,9 @@ final class TutorSessionController {
                 } else {
                     resetIllustrations()
                 }
+            } else if let setup = oldValue.notebookPage?.setup, lesson.notebookPage?.setup == nil,
+                      let question = lesson.liveQuestion?.text, question.hasPrefix(setup) {
+                notebookHistory.completeSetup(id: notebookKey, question: question)
             }
         }
     }
@@ -136,6 +140,7 @@ final class TutorSessionController {
         let entry: TutorLiveJournal.Entry
         // An installed sheet is provisional until its own layout reports visibility.
         var previous: (sheet: TutorIllustration?, earlier: [TutorIllustration], hidden: Bool)?
+        var revealingPage: TutorInkPage?
     }
     @ObservationIgnored private var visualRequest: VisualRequest?
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
@@ -428,7 +433,7 @@ final class TutorSessionController {
                 return "Case reference: \(reference)\nCurrent question: \(prompt.text)"
             }
             return prompt.text
-        }
+        } ?? lesson.notebookPage?.setup
         voice.updateBoard(lesson.board, work: work, version: lesson.version,
                           promptVersion: lesson.current?.version ?? 0,
                           signoff: lesson.liveSignoff, transitionID: lesson.liveGoal?.transitionID,
@@ -1579,7 +1584,11 @@ private extension TutorSessionController {
 extension TutorSessionController {
     var surfaceID: String {
         let surface = exerciseHidden ? "hidden" : illustration?.board.id ?? lesson.board.id
-        if usesNotebook { return "\(notebookKey)-\(surface)-\(notebookPresentation)" }
+        if usesNotebook {
+            // A guide changes the sketch, not the paper being shared.
+            let source = illustration?.board.sketch == nil ? surface : notebookLesson.board.id
+            return "\(notebookKey)-\(source)-\(notebookPresentation)"
+        }
         // A prompt-only surface needs a fresh visibility receipt when its
         // words change. Never re-key an editable board for a spoken turn.
         let plain = !exerciseHidden && illustration == nil && lesson.board.kind == "prompt" && work.strokes.isEmpty
@@ -1766,6 +1775,8 @@ extension TutorSessionController {
         if outcome != .shown, let previous = request.previous,
            entry.sessionID == lesson.id, entry.boardID == lesson.board.id,
            entry.promptVersion == lesson.current?.version {
+            if let page = request.revealingPage, !page.sketchHidden { page.toggleDiagram() }
+            notebookPresentation += 1
             visibleSurface = nil
             confirmedSurface = nil
             earlierIllustrations = previous.earlier
@@ -1874,6 +1885,23 @@ extension TutorSessionController {
         visualRequest = VisualRequest(entry: entry)
         preparingIllustration = false
         voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil)
+        if usesNotebook, let drawing = notebookFigure?.sketch {
+            let page = notebook.page(for: notebookKey)
+            if intent == .clear {
+                if !page.sketchHidden { page.toggleDiagram() }
+                settleVisual(entry, .shown)
+                voice.cancelIllustration()
+                notebookDiagramVisibility(surfaceID, shown: false)
+                return true
+            }
+            if intent == .restore, page.sketchHidden, page.diagram?.sketch == drawing {
+                visualRequest?.previous = (illustration, earlierIllustrations, exerciseHidden)
+                visualRequest?.revealingPage = page
+                page.toggleDiagram()
+                awaitIllustrationLayout()
+                return true
+            }
+        }
         switch intent {
         case .exercise:
             if illustration != nil || exerciseHidden { installIllustration(nil) }
@@ -1956,9 +1984,17 @@ extension TutorSessionController {
     }
 
     private func installIllustration(_ next: TutorIllustration?) {
+        let current = notebookFigure?.sketch
+        let nextSketch = next?.board.sketch ?? (next == nil ? notebookLesson.notebookPage?.figure?.sketch : nil)
+        let editingDrawing = usesNotebook && nextSketch.map { current?.sharesBase(with: $0) == true } == true &&
+            next?.restored != true && illustration?.restored != true && !notebook.page(for: notebookKey).sketchHidden
+        let alreadyVisible = editingDrawing && current == nextSketch && visibleSurface == surfaceID
         voiceReference = nil
         visualRequest?.previous = (illustration, earlierIllustrations, exerciseHidden)
-        if voice.sharing { voice.stopSharing(userInitiated: false) }
+        if !editingDrawing {
+            notebookPresentation += 1
+            if voice.sharing { voice.stopSharing(userInitiated: false) }
+        }
         if let prior = illustration {
             earlierIllustrations.removeAll { $0.board.id == prior.board.id }
             earlierIllustrations.append(prior)
@@ -1968,10 +2004,22 @@ extension TutorSessionController {
         while earlierIllustrations.count > 6, let index = earlierIllustrations.firstIndex(where: {
             !$0.work.changed(on: $0.board) && $0.work.strokes.isEmpty
         }) { earlierIllustrations.remove(at: index) }
-        visibleSurface = nil
+        if !alreadyVisible { visibleSurface = nil }
         confirmedSurface = nil
         exerciseHidden = false
         illustration = next
+        if usesNotebook && nextSketch != nil {
+            let page = notebook.page(for: notebookKey)
+            if page.sketchHidden, page.diagram?.sketch == nextSketch {
+                visualRequest?.revealingPage = page
+                page.toggleDiagram()
+            }
+        }
+        awaitIllustrationLayout()
+        if alreadyVisible { confirmVisibleSurface() }
+    }
+
+    private func awaitIllustrationLayout() {
         guard let entry = visualRequest?.entry else { return }
         illustrationTimeout?.cancel()
         illustrationTimeout = Task { [weak self] in

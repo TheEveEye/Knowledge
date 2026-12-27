@@ -55,7 +55,8 @@ final class TutorInkPage {
 
     func install(_ sketch: TutorSketch?) {
         guard diagram?.sketch != sketch else { return }
-        diagram = sketch.map { TutorNotebookDiagram($0, page: self) }
+        let previous = diagram
+        diagram = sketch.map { TutorNotebookDiagram($0, page: self, previous: previous) }
         sketchHidden = false
     }
 
@@ -111,8 +112,14 @@ struct TutorNotebookDiagram: Equatable {
     let sketch: TutorSketch
     let frame: CGRect
 
-    init(_ sketch: TutorSketch, page: TutorInkPage) {
+    init(_ sketch: TutorSketch, page: TutorInkPage, previous: TutorNotebookDiagram? = nil) {
         self.sketch = sketch
+        // A guide added to the drawing is a layer on the existing marks.
+        // Moving it to an empty corner would detach the learner's ink.
+        if let previous, sketch.sharesBase(with: previous.sketch) {
+            frame = previous.frame
+            return
+        }
         let size = page.size(hasGraph: false)
         let rect = CGRect(x: size.width - 576, y: 24, width: 552, height: 368)
         let left = CGRect(origin: CGPoint(x: 24, y: 24), size: rect.size)

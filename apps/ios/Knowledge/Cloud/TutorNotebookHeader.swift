@@ -197,7 +197,7 @@ struct TutorNotebookHeader: View {
     private var status: (title: String, symbol: String, busy: Bool) {
         if model.notebookPaused { return ("Voice paused", "pause.circle", false) }
         if voice.sharing {
-            return voice.boardTransmitting ? ("Sharing notebook", "rectangle.on.rectangle", false)
+            return voice.boardTransmitting ? ("Sending full page", "rectangle.on.rectangle", false)
                 : ("Starting notebook sharing…", "rectangle.on.rectangle", true)
         }
         if voice.waitingForTutor { return (voice.recoveryHint ?? "Waiting for Tutor…", "waveform", true) }

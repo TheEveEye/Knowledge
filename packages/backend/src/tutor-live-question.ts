@@ -6,7 +6,7 @@ import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor
 import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
 import { writtenReaction } from "./tutor-reaction.js";
 import { speechAside as aside, directQuestionAfterOverlap, invitesExplanation, isSpokenTask } from "./tutor-spoken-task.js";
-import { uses022Teaching } from "./tutor-version.js";
+import { tutor023, uses022Teaching } from "./tutor-version.js";
 import { invitesQuestions, quotedInvitation } from "./tutor-closing.js";
 export { isSpokenTask } from "./tutor-spoken-task.js";
 
@@ -366,7 +366,23 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const newCase = !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
     !current.prompt.text.includes(s) && !current.board.instructions.includes(s));
   if (!newCase && (restatesCurrentTask(lesson, message) || message.text.trim() === current.prompt.text.trim())) return anchor;
-  if (!question || !asksLearner(lesson, question)) return prior;
+  if (!question || !asksLearner(lesson, question)) {
+    // A fully spoken spatial setup is useful while the question is
+    // still being asked. Keep it separate from an answerable question.
+    // Only the confirmed, unreserved words can reach the notebook.
+    if (lesson.settings.voiceVersion !== tutor023 || live.uncertain || live.currentQuestionAt !== undefined ||
+        current.board.kind !== "prompt" || current.wrapped || current.board.progression || lesson.settings.sourceIDs.length ||
+        lesson.detour || lesson.suspended || lesson.suggestion || lesson.spokenBoundary || "pendingGoal" in lesson ||
+        !/[.!。！]$/u.test(speech) || /[?？؟]/u.test(speech) || isReservedQuestion(lesson, speech) ||
+        reservedCaptions(lesson, history, index)) return prior;
+    const parts = sentencesIn(speech);
+    const start = parts.findLastIndex(s => caseStart.test(s) || changeCase.test(s));
+    if (start < 0 || parts.some(isSpokenTask)) return prior;
+    const text = parts.slice(start).join(" ");
+    const previous = prior.page?.text ?? current.board.instructions;
+    if (!changedSetup(previous, text) || !leverSketch(text, live.phraseID)) return prior;
+    return { ...anchor, page: { version, phraseID: live.phraseID, text, setupOnly: true } };
+  }
   // Idle saves can occur halfway through a question. The overlap path
   // above independently verifies an unpunctuated clean tail.
   if (!/[.!?。！？؟]$/u.test(question) && !live.cleanTail) return prior;
@@ -405,8 +421,16 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   // Revise the question without resetting a drawing already in use. A
   // genuinely different exercise, including a one-fact variation on the
   // same prepared board, gets its own paper and its own display receipt.
-  const page = startsPage && !(prior.page?.phraseID === live.phraseID && !changed)
-    ? { version, phraseID: live.phraseID, text } : prior.page ?? null;
+  let page = prior.page ?? null;
+  if (page?.setupOnly && !changed && text.startsWith(page.text)) {
+    page = { version: page.version, phraseID: page.phraseID, text };
+  } else if (startsPage && (changed || page?.phraseID !== live.phraseID)) {
+    page = { version, phraseID: live.phraseID, text };
+  } else if (page?.setupOnly) {
+    // The setup can remain as a reference even after the learner
+    // interrupted it. Do not join their words into the next question.
+    page = { version: page.version, phraseID: page.phraseID, text: page.text };
+  }
   return { ...anchor, page, question: { text, sameCase }, ...(givens && { givens }) };
 }
 

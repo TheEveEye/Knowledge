@@ -7,7 +7,7 @@ import SwiftUI
 final class TutorNotebookHistory {
     struct Entry: Identifiable {
         let id: String
-        let title: String
+        var title: String
         let page: TutorInkPage
         let graph: TutorBoard?
         let work: TutorBoardWork?
@@ -27,9 +27,15 @@ final class TutorNotebookHistory {
 
     private(set) var entries: [Entry] = []
 
+    func completeSetup(id: String, question: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].title = question
+    }
+
     func remember(id: String, page: TutorInkPage, lesson: TutorSession, graph: TutorBoard, work: TutorBoardWork) {
         let index = entries.firstIndex { $0.id == id }
-        let title = index.map { entries[$0].title } ?? lesson.liveQuestion?.text ?? lesson.board.instructions
+        let setup = lesson.notebookPage?.setup ?? lesson.notebookPage?.reference
+        let title = index.map { entries[$0].title } ?? setup ?? lesson.liveQuestion?.text ?? lesson.board.instructions
         let plot = graph.kind == "graph"
         let entry = Entry(id: id, title: title, page: page, graph: plot ? graph : nil, work: plot ? work : nil)
         if let index { entries[index] = entry }
@@ -46,7 +52,7 @@ struct TutorNotebookHistoryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(entries.reversed()) { entry in
-                        TutorBoardText(entry.title)
+                        TutorBoardText(entry.title).accessibilityAddTraits(.isHeader)
                         NotebookPreview(entry: entry)
                     }
                 }
@@ -78,11 +84,19 @@ private struct NotebookPreview: View {
                     .overlay { Rectangle().strokeBorder(.separator) }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Notebook page")
+                    .accessibilityValue(Text(verbatim: description))
             } else {
                 Color.clear.aspectRatio(frame.size, contentMode: .fit)
             }
         }
         .task(id: frame) { image = frame.render() }
         .onDisappear { image = nil }
+    }
+
+    private var description: String {
+        let strokes = entry.page.completedInk.strokes.count
+        let diagram = entry.page.sketchHidden ? nil : entry.page.diagram?.sketch.summary
+        return [diagram ?? entry.graph?.title, strokes == 1 ? "1 stroke" : "\(strokes) strokes"]
+            .compactMap { $0 }.joined(separator: ". ")
     }
 }
