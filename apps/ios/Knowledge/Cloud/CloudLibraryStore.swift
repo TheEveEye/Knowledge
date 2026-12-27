@@ -63,6 +63,7 @@ import Observation
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let operationFile: URL
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var receivingLibraryEvents = false
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var operationIDs: [String: UUID] = [:]
     @ObservationIgnored private var generation = UUID()
@@ -172,27 +173,53 @@ import Observation
         }
         isForeground = true
         connectionGeneration = UUID()
-        eventTask?.cancel()
+        let previous = eventTask
+        previous?.cancel()
         refreshTask?.cancel()
         refreshTask = nil
         isConnecting = true
         let run = generation, connection = connectionGeneration
-        eventTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if connectionGeneration == connection { eventTask = nil; isConnecting = false } }
-            while !Task.isCancelled, generation == run, connectionGeneration == connection, isForeground {
-                isConnecting = true
+        eventTask = Task { [weak self, client] in
+            defer {
+                if let self, connectionGeneration == connection {
+                    eventTask = nil
+                    isConnecting = false
+                    receivingLibraryEvents = false
+                }
+            }
+            await previous?.value
+            var retrying = false
+            while !Task.isCancelled, client.account.user?.id == client.userID {
+                // Losing the invalidation channel alone says nothing about an
+                // active call. Revalidate the library and selected subject first.
                 do {
+                    guard let self, generation == run, connectionGeneration == connection, isForeground else { return }
+                    isConnecting = true
+                    receivingLibraryEvents = false
+                    if retrying { bootstrapRead = nil }
                     invalidateSubjectSnapshots()
                     try await refresh()
                     try Task.checkCancellation()
                     guard connectionGeneration == connection, isForeground else { return }
                     isConnecting = false
+                } catch {
+                    guard let self, !Task.isCancelled, generation == run, connectionGeneration == connection, isForeground else { return }
+                    isConnecting = false
+                    if !(error is CancellationError) { state = .unavailable(error.localizedDescription) }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    continue
+                }
+                if retrying {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                }
+                retrying = true
+                do {
                     try await client.events { [weak self] event, value in
                         guard let self, generation == run, connectionGeneration == connection, isForeground else { throw CancellationError() }
                         if event == "unauthorized" { client.account.cloudSessionEnded(userID: client.userID); throw CancellationError() }
                         if event == "reconnect" { throw URLError(.networkConnectionLost) }
                         if event == "invalidate" {
+                            receivingLibraryEvents = true
                             let resource = value.text("resource")
                             // Keep personal activity independent of curriculum
                             // reads. Only an open activity view needs a refresh.
@@ -226,17 +253,11 @@ import Observation
                             if resource != "recallSessions" { scheduleRefresh() }
                         }
                     }
-                    try Task.checkCancellation()
-                    guard generation == run, connectionGeneration == connection, isForeground else { return }
-                    state = .unavailable("Knowledge lost its server connection. Retry to continue.")
-                } catch is CancellationError {
-                    if Task.isCancelled || generation != run || connectionGeneration != connection || !isForeground { return }
                 } catch {
-                    guard !Task.isCancelled, generation == run, connectionGeneration == connection, isForeground else { return }
-                    isConnecting = false
-                    state = .unavailable(error.localizedDescription)
+                    // A timeout, server reconnect or malformed stream follows
+                    // the same revalidation path as an orderly end of stream.
+                    if Task.isCancelled || client.account.user?.id != client.userID { return }
                 }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
     }
@@ -249,7 +270,8 @@ import Observation
         for controller in recallControllers.values { controller.interrupt(message: "Assessment paused. Your answer was kept; retry when you resume.") }
         for controller in recallVoiceControllers.values { controller.stop() }
         refreshGeneration = UUID()
-        eventTask?.cancel(); eventTask = nil
+        eventTask?.cancel()
+        receivingLibraryEvents = false
         refreshTask?.cancel(); refreshTask = nil
         pendingProgressSubjects.removeAll()
         cancelSubjectReads(); state = .loading
@@ -592,7 +614,7 @@ import Observation
             if read.reviewingImportID == reviewingImportID { return try await read.task.value }
             read.task.cancel(); subjectReads[subject.id] = nil
         }
-        if !force, let snapshot = subjectSnapshots[subject.id], snapshot.subject.version == subject.version,
+        if !force, receivingLibraryEvents, let snapshot = subjectSnapshots[subject.id], snapshot.subject.version == subject.version,
            snapshotReviewIDs[subject.id] == reviewingImportID,
            snapshotEpochs[subject.id] == subjectEpochs[subject.id] { return snapshot }
         let id = subject.id, run = generation, token = UUID(), epoch = subjectEpochs[subject.id] ?? UUID()
@@ -679,7 +701,7 @@ import Observation
         guard isForeground, let selected = activeSubjectID, let subject = subjects.first(where: { $0.id == selected }) else { return }
         // Draft review can reuse confirmed data while the event connection is healthy.
         // Mutations, server events and reconnects invalidate the snapshot's epoch.
-        if reuseConfirmedSnapshot, ready,
+        if reuseConfirmedSnapshot, ready, receivingLibraryEvents,
            let snapshot = subjectSnapshots[selected], snapshot.subject.version == subject.version,
            snapshotReviewIDs[selected] == importReview?.id,
            snapshotEpochs[selected] == subjectEpochs[selected] {
