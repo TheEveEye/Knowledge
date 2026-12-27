@@ -232,5 +232,5 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
       }
     } else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
   }
-  return { focus: lines.join("\n"), transition: reservation(lesson, offer), record };
+  return { focus: lines.join("\n"), transition: closing ? null : reservation(lesson, offer), record };
 }

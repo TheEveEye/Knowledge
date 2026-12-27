@@ -264,16 +264,16 @@ function canLeavePractice(lesson: TutorLesson, checks: Attempt[]) {
 // Either side of the invitation can arrive over several caption writes.
 // An unanswered invitation and an answer to a learner's follow-up both
 // leave the floor with the learner. A later exchange can still finish.
-function finalExchange(lesson: TutorLesson) {
+export function finalExchange(lesson: TutorLesson) {
   const { history } = lesson;
   const last = history.at(-1);
-  if (!last?.live || last.role !== "tutor" || !uses022Teaching(lesson.settings.voiceVersion)) return;
+  if (!last?.live || !uses022Teaching(lesson.settings.voiceVersion)) return;
   const { streamID, promptVersion } = last.live;
   const start = history.findLastIndex(m => m.live?.streamID !== streamID || m.live.promptVersion !== promptVersion);
   const recent = history.slice(start + 1).filter(m => !m.live?.withdrawn);
   const replies = recent.findLastIndex(m => m.role === "student");
   if (invitesQuestions(recent.slice(replies + 1).map(m => m.text).join(" "))) return "inviting";
-  if (replies < 0 || !signedOff(last.text)) return;
+  if (replies < 0 || last.role === "tutor" && !signedOff(last.text)) return;
   const exchange = recent.slice(0, replies + 1);
   const previous = exchange.findLastIndex(m => m.role === "tutor");
   if (previous < 0) return;
@@ -284,10 +284,15 @@ function finalExchange(lesson: TutorLesson) {
   const input = exchange.slice(previous + 1);
   const reply = input.map(m => m.text).join(" ").trim();
   if (sessionIntent(reply) === "finish") return;
+  // Keep optional practice out of the pause before the goodbye. A
+  // question or request for more help can resume teaching immediately.
+  if (last.role === "student") return declinedInvitation(reply) ? "inviting" : undefined;
   if (!declinedInvitation(reply) || quotedInvitation(question) || input.some(m => m.live?.requestedVisual) ||
       !invitation.every(reliable) || invitation.at(-1)!.live!.endMs > input[0]!.live!.startMs) return "followup";
   const boundary = lesson.spokenBoundary;
-  if (!boundary && input.every(reliable)) return;
+  // Ordinary declines still use the standard sign-off checks. Lifting
+  // a hold requires a stronger match, even on an otherwise clean stream.
+  const fallback = !boundary && input.every(reliable) ? undefined : "followup";
   // An unconfirmed proposal can obscure which exercise an answer belongs
   // to. It cannot grant credit or supply consent. Require independent
   // proof of clear speech and an uninterrupted final exchange.
@@ -295,7 +300,7 @@ function finalExchange(lesson: TutorLesson) {
   if (boundary && (boundary.delivery || boundary.streamID !== streamID || boundary.promptVersion !== promptVersion ||
       boundary.anchorVersion === undefined || boundary.anchorVersion >= first.version ||
       boundary.anchorEndMs === undefined || boundary.anchorEndMs > first.live!.startMs)) return "followup";
-  if (replies !== recent.length - 2 || !exactClosingPair(question, last.text)) return "followup";
+  if (replies !== recent.length - 2 || !exactClosingPair(question, last.text)) return fallback;
   const turns = history.slice(history.indexOf(first));
   if (turns.some((m, i) => {
     const live = m.live!;
@@ -303,7 +308,7 @@ function finalExchange(lesson: TutorLesson) {
         live.endedWithConnection || live.continued || live.endMs <= live.startMs ||
         i > 0 && turns[i - 1]!.live!.endMs > live.startMs) return true;
     return !reliable(m) && !(m.role === "student" && live.clearSpeech && (!live.blocked || live.heldForTransition));
-  })) return "followup";
+  })) return fallback;
   return "declined";
 }
 
@@ -369,9 +374,12 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   // exercise. A new task, unresolved reasoning, or actual speech still wins.
   const atEnd = signedEnding && finalGoal && !reservedStep(lesson);
   const need = teachingNeed(lesson, atEnd && !teacher);
-  // An assessment question alone cannot reopen a genuinely completed
-  // lesson. Leave the claim open in review. Mandatory work still wins.
-  const waiting = atEnd && need?.kind === "verify" ? undefined : need;
+  // An explanation can be enough for today. Only the complete, ordered
+  // invitation, decline and sign-off supersede that earlier request. A
+  // courtesy reply during an exercise cannot clear it or imply success.
+  const declinedMoreHelp = signedEnding && exchange === "declined" &&
+    (need?.kind === "teach" || need?.kind === "clarify");
+  const waiting = declinedMoreHelp || (atEnd && need?.kind === "verify") ? undefined : need;
   if (!askedToEnd && (waiting || !leavePractice && ((!finalGoal && (!!lesson.guide || !signedEnding)) ||
       reservedStep(lesson)) || (lesson.spokenBoundary && exchange !== "declined") ||
       lesson.suspended || lesson.detour || lesson.suggestion ||

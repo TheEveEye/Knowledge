@@ -46,7 +46,7 @@ import { linkHeldAnswers } from "./tutor-transition-review.js";
 import { selectionSchema } from "./structured.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
-import { controlText, demonstratedCriterionIDs, sessionArc, sessionOutcome, settledCriterionIDs, teachingPhase } from "./tutor-session-arc.js";
+import { controlText, demonstratedCriterionIDs, finalExchange, sessionArc, sessionOutcome, settledCriterionIDs, teachingPhase } from "./tutor-session-arc.js";
 import { teachingNeed } from "./tutor-live-focus.js";
 import { graphInk } from "./tutor-graph-ink.js";
 import { resumeRequest, sessionIntent } from "./tutor-session-intent.js";
@@ -456,8 +456,8 @@ export class TutorService {
       const opening = row.version === 1 && !lesson.liveRoot;
       const trace = naturalVoice && tracesLesson(settings.voiceVersion) && !awaitingProblem && diagnosticStatus(row).enabled ? new BriefTrace() : undefined;
       const plan = !naturalVoice ? null : teacher
-        ? lessonNotes(lesson, id, contributions, proficiency, closing ? null : liveGoal, guided?.recap, trace,
-          closing || row.finished || outdated || !!stopping)
+        ? lessonNotes(lesson, id, contributions, proficiency, liveGoal, guided?.recap, trace,
+          closing || !!arc.invitingQuestions || row.finished || outdated || !!stopping)
         : restored
         ? c21.livePlan(lesson, proficiency, focusedHistory ? difficultyGuidance(focusedHistory, objective) : [],
           liveGoal, opening, progress, arc.phase, trace)
@@ -478,7 +478,7 @@ export class TutorService {
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
           lesson.selection.funding === "chatgpt" && Boolean(lesson.selection.connectionID),
         reuseOpeningPlan: naturalVoice && !awaitingProblem && row.version === 1 && !lesson.liveRoot && !!plan,
-        liveFocus: liveAvailable && !closing ? teachingNeed(lesson)?.kind ?? null : null,
+        liveFocus: liveAvailable && !closing ? teachingNeed(lesson)?.kind ?? (arc.invitingQuestions ? "questions" : null) : null,
         ...(liveAvailable && !closing && current.groupCheck && current.instructionActive !== false && {
           checksGrouping: true,
           presentedGrouping: lastStudent?.live?.presentedGroups && lastStudent.version === row.version &&
@@ -1337,7 +1337,9 @@ export class TutorService {
       const state = objectiveState(evidence, objective);
       if (usesLiveTeacher(settings.voiceVersion)) {
         const earlier = lesson.liveRoot && lesson.guide ? await guidedSessionSummary(tx, row, lesson, true) : null;
-        return { row, lesson, plan: lessonNotes(lesson, id, evidence, state, offer, earlier?.recap, trace?.decisions, !!stopping) };
+        const ending = finalExchange(lesson);
+        return { row, lesson, plan: lessonNotes(lesson, id, evidence, state, offer, earlier?.recap, trace?.decisions,
+          !!stopping || ending === "inviting" || ending === "declined") };
       }
       const progress = dialogueProgress(lesson, state, id, settings.voiceVersion === "c21" ? "c21" : undefined);
       const phase = teachingPhase(lesson, evidence.filter(item => item.sessionID === id), !offer && !turn, progress);
