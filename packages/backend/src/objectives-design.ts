@@ -5,13 +5,16 @@ import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonArray, jsonObject, stringValue } from "./core.js";
 import { recordObjectiveReview, recordResourceReview, type ObjectiveRejection } from "./import-work.js";
 import { asJSON, structured } from "./structured.js";
-import { checkedGuides, criterionGuide, designCriteria, guideChecks, reviewCriteria, type ReviewedChoice } from "./criterion-resources.js";
+import { checkedGuides, criterionGuide, designCriteria, guideChecks, practiceCounts, practicePlan,
+  reviewCriteria, type ReviewedChoice } from "./criterion-resources.js";
 import { differentApplication } from "./tutor-conversation.js";
 import { repeatsReasoning } from "./tutor-dialogue.js";
 import { openingBoard } from "./tutor-board.js";
 import { graphExerciseSchema, plotInstructions, preparedGraph } from "./tutor-plot.js";
+import { acceptPlacement, placement, placementInstructions } from "./objective-graphs.js";
 import { activityUI, activityInstructions as controls } from "./tutor-activity.js";
-import { materialInstructions, materialReviewInstructions, needsReference, recommendsCare, reviewedTeaching,
+import { materialInstructions, materialReviewInstructions, needsReference, practiceAnswerHidden, practiceIssue,
+  readTutorMaterial, recommendsCare, reviewedTeaching,
   solutionHidden, standaloneQuestion, teachingCheck, teachingDraft, teachingText, type TutorMaterial } from "./tutor-material.js";
 export { requiresTreatmentEvaluation } from "./tutor-material.js";
 
@@ -123,6 +126,9 @@ const taskCheck = z.strictObject({
 });
 export const activityCheck = taskCheck.extend({
   caseChecks: z.array(taskCheck.extend({ aligned: z.boolean() })).max(2),
+});
+const graphReview = taskCheck.extend({
+  placement, caseChecks: z.array(taskCheck.extend({ aligned: z.boolean(), placement })).max(2),
 });
 
 const activityPoints = z.array(z.strictObject({ x: z.number(), y: z.number() }));
@@ -237,10 +243,15 @@ function planSchema(input: ObjectiveInput, grouped: boolean) {
     prerequisiteKeys: z.array(keys(input.concepts)).max(4) });
   const contextKeys = z.array(z.enum([...input.unitKeys.values()])).max(12);
   if (!grouped) return list.extend({ objectives: z.array(goal).max(4), contextKeys });
-  const revised = goal.omit({ teaching: true }).extend({
+  const skill = criteria.omit({ evidenceKeys: true }).extend({
+    materialKeys: z.array(z.enum([...input.unitKeys.values()])).min(1).max(5), practice: practicePlan, guide: criterionGuide,
+  });
+  // Give the author the actual opening and worked example to contrast
+  // with each application before asking for the skill's practice cases.
+  const revised = goal.omit({ teaching: true, criteria: true }).extend({
     outcome: teachingText(120),
-    criteria: z.array(criteria.extend({ guide: criterionGuide })).min(1).max(5),
     study: proposed.shape.study.unwrap().omit({ change: true, insufficient: true }).nullable(),
+    criteria: z.array(skill).min(1).max(5),
   });
   return list.extend({ objectives: z.array(revised).max(4), contextKeys });
 }
@@ -248,18 +259,59 @@ function verdict(plan: Plan, input: ObjectiveInput) {
   const decisions = plan.objectives.map((objective, i) => {
     const shared = {
       supported: z.boolean(), assessable: z.boolean(), prerequisitesSupported: z.boolean(), activityUsable: z.boolean(), studySound: z.boolean(), workedExampleSoundAndDistinct: z.boolean(),
-      activityCheck: objective.openingActivity ? activityCheck : z.null(),
+      activityCheck: !objective.openingActivity ? z.null() :
+        "outcome" in objective && objective.openingActivity.kind === "graph" ? graphReview : activityCheck,
     };
     const criteria = z.strictObject(Object.fromEntries(objective.criteria.map((_, j) => ["k" + j, z.boolean()])));
+    // Let the independent reader select the original support. A citation
+    // can never introduce another claim into the writer's requirement.
+    const citations = (skills: { materialKeys: string[] }[]) => z.strictObject(Object.fromEntries(skills.map((c, j) => {
+      const allowed = [...input.proofs].filter(([, p]) => c.materialKeys.includes(input.unitKeys.get(p.material.id)!));
+      const id = allowed.length && allowed.length <= 80 ? z.enum(allowed.map(([k]) => k)) : key;
+      return ["k" + j, z.array(id).max(6)] as const;
+    })));
     const decision = "teaching" in objective
       ? z.strictObject({ ...shared, teachingCheck: objective.teaching ? teachingCheck.nullable() : z.null(), criteria })
-      : z.strictObject({ ...shared, outcome: z.boolean(), guideChecks: guideChecks(objective.criteria), criteria });
+      : z.strictObject({ ...shared, outcome: z.boolean(), criteria, citations: citations(objective.criteria),
+        guideChecks: guideChecks(objective.criteria) });
     return ["o" + i, decision] as const;
   });
   const coverageByMaterial = z.strictObject(Object.fromEntries([...input.unitKeys.values()].map(k => [k, z.boolean()] as const)));
   return z.strictObject({ coverageComplete: z.boolean(), coverageByMaterial, decisions: z.strictObject(Object.fromEntries(decisions)) });
 }
 type Verdict = z.infer<ReturnType<typeof verdict>>;
+
+// The reviewer checks each graph by position. Keep a sound opening if a
+// later board fails, and never shift a verdict onto a different case.
+function reviewedOpening(proposal: Plan["objectives"][number],
+  review: z.output<typeof activityCheck> | z.output<typeof graphReview> | null,
+  criteria: LearningObjective["criteria"], topic: string): Opening | undefined {
+  const task = proposal.openingActivity;
+  if (!task || !review) return;
+  if ("outcome" in proposal && task.kind === "prompt" && (practiceIssue(task.prompt.trim(), 240) ||
+      !practiceAnswerHidden(review.answer, topic, proposal.title, task.prompt))) return;
+  const ready = (candidate: Opening, verdict: z.output<typeof activityCheck>) =>
+    verdict.answer.isWellFormed() && !verdict.answer.includes("\0") &&
+    usableActivity(candidate, criteria, topic, proposal) && checkedActivity(candidate, verdict, topic);
+  if (!("placement" in review)) return ready(task, review) ? task : undefined;
+  const base = { ...task, cases: [] };
+  const constructions = new Set<string>();
+  if (!ready(base, { ...review, caseChecks: [] }) || !acceptPlacement(base, review.placement, constructions)) return;
+  if (task.cases.length !== review.caseChecks.length) return base;
+  const prompts = new Set([objectiveText(task.prompt)]);
+  const cases = task.cases.filter((item, index) => {
+    const verdict = review.caseChecks[index]!;
+    const prompt = objectiveText(item.prompt);
+    if (!verdict.aligned || prompts.has(prompt) || !task.graph) return false;
+    const candidate: Opening = { kind: "graph", labels: [], points: item.points, graph: item.graph,
+      prompt: item.prompt, criterionIndices: [item.criterionIndex] };
+    if (!ready(candidate, { ...verdict, caseChecks: [] }) || !acceptPlacement(candidate, verdict.placement, constructions)) return false;
+    prompts.add(prompt);
+    return true;
+  });
+  return { ...task, cases };
+}
+
 // Preserve case, accents, superscripts and mathematical operators in identity
 // and quotation checks. A search-normalized label can change their meaning.
 export const objectiveText = (s: string) => s.normalize("NFC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
@@ -308,6 +360,7 @@ export interface ObjectiveInput {
   visibleTopic: string;
   signature: string;
   data: JSONObject;
+  curriculum: JSONObject;
   concepts: Map<string, string>;
   proofs: Map<string, { material: Material; ref: Evidence }>;
   unitKeys: Map<string, string>;
@@ -371,11 +424,19 @@ function pack(conceptID: string, units: Material[], concepts: Map<string, Librar
   }
   const data = { focus: aliases.get(conceptID)!, concepts: wireConcepts, materials, existing,
     unresolved: units.filter(m => recheck.has(m.id)).map(m => unitKeys.get(m.id)!) };
+  // A passage can mix approved and disputed clauses. Keep the whole
+  // document available for verification, including its original notation.
+  // Only the approved premises and their qualifications go to the author.
+  const curriculum = { ...data,
+    concepts: Object.fromEntries(Object.entries(wireConcepts).map(([k, c]) => [k, { name: c.name, aliases: c.aliases }])),
+    materials: materials.map(({ evidence, supporting, ...m }) => ({ ...m,
+      supporting: supporting.map(({ evidence, ...s }) => s) })),
+  };
   const signatures = Object.fromEntries(units.map(m => [m.id, m.signature]));
   const evidence = Object.fromEntries(units.map(m => [m.id, bindings(m)]));
   const { subjectID, fields } = concepts.get(conceptID)!;
   return { subjectID, conceptID, signature: hash([objectivePolicy, subjectID, conceptID, signatures, evidence]),
-    visibleTopic: stringValue(fields.name), data, concepts: names, proofs, unitKeys, units: signatures, bindings: evidence };
+    visibleTopic: stringValue(fields.name), data, curriculum, concepts: names, proofs, unitKeys, units: signatures, bindings: evidence };
 }
 
 // Keep independently verified goals when another claim changes. Extra citations
@@ -555,8 +616,21 @@ export function visibleObjectives(parts: ObjectivePart[], hidden: JSONObject) {
   return [...published.values()];
 }
 
-// Keep exercise review independent of the curriculum verdict. A solved
-// alternative may replace a missing opening on this newly constructed goal.
+// The solver may approve a case but explicitly report repeating the task.
+// Limit this English check to direct assertions. A shared setting, method
+// or result alone says nothing about whether the decision changed.
+function reviewerReportsRepeat(change: string) {
+  const clauses = change.replace(/[.!]$/u, "").split(/(?:[.!;]\s+|\b(?:but|yet)\s+)/iu);
+  const last = clauses.pop()!.trim();
+  if (/\b(?:answer|conclusion|decision|sign|direction|outcome|result|choice|verdict|method)s?\b|\brevers\w*/iu.test(clauses.join(" ")) ||
+      /\b(?:not|no|if|whether|without|avoid\w*|never|unless|different|changes?|revers\w*|claims?|says?)\b/iu.test(last)) return false;
+  if (/^(?:(?:the|both) (?:[\p{L}-]+ ){0,5})?(?:reasoning|task|decision) (?:is|are|remains?|stays?) (?:the same|identical|unchanged)$/iu.test(last)) return true;
+  const action = last.replace(/^(?:it|this|the (?:new )?(?:exercise|case|question|practice)) /iu, "");
+  return /^(?:(?:keeps|retains|preserves) the same|repeats the (?:same|(?:worked )?(?:example|opening|question)['’]s)) (?:[\p{L}–-]+ ){0,4}(?:reasoning|task|decision)$/iu.test(action);
+}
+
+// Exercise review is independent of the curriculum verdict. Grouped goals
+// reserve the practice case even if the opening needs a fallback.
 function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][number],
   check: Verdict["decisions"][string], visibleTopic: string): { draft?: ResourceDraft; note?: TutorMaterial } {
   const { criteria } = goal;
@@ -565,74 +639,101 @@ function preparedStudy(goal: LearningObjective, proposal: Plan["objectives"][num
   const compact = "teaching" in proposal && "teachingCheck" in check
     ? reviewedTeaching(proposal.teaching, check.teachingCheck, goal, visibleTopic, goal.openingActivity?.prompt, openingAnswer)
     : undefined;
+  const legacy = "teachingCheck" in check ? check.teachingCheck : null;
   const choices: ReviewedChoice[] = grouped && "guideChecks" in check
     ? checkedGuides(goal, visibleTopic, check.outcome ? proposal.outcome : "", openingAnswer, proposal.criteria, check.guideChecks)
-    : compact && "teachingCheck" in check && check.teachingCheck
-      ? [{ note: compact, insufficient: "", application: check.teachingCheck.application, evaluation: check.teachingCheck.evaluation }]
-      : [];
+    : compact && legacy ? [{ note: compact, insufficient: "",
+      cases: (["application", "evaluation"] as const).flatMap(role => {
+        const prompt = compact[role], answer = legacy[role]?.answer;
+        return prompt && answer ? [{ role, prompt, answer }] : [];
+      }) }] : [];
   const study = check.studySound ? proposal.study : null;
   const classic = check.studySound && "teaching" in proposal ? proposal.study : null;
   const worked = study?.workedExample.trim();
   const workedSteps = worked && check.workedExampleSoundAndDistinct && study?.workedSteps.length &&
-    ![goal.openingActivity?.prompt, ...choices.flatMap(c => [c.note.application, c.note.evaluation])]
+    ![goal.openingActivity?.prompt, ...choices.flatMap(c => c.cases.map(item => item.prompt))]
       .some(p => p && objectiveText(p) === objectiveText(worked))
     ? [worked, ...study.workedSteps] : [];
   const tasks: ResourceDraft["tasks"] = [];
   // A sibling guide is visible on the same study page. Check the complete
   // set of accepted aids, including the compact projection, for an answer.
+  const opening = goal.openingActivity;
+  const boardCases = opening?.cases ?? [];
   const visibleAids = grouped ? [study?.explanation ?? "", study?.alternatives ?? "", ...workedSteps,
+    ...(opening?.labels ?? []), ...(opening?.graph?.plot.annotations.map(a => a.text) ?? []),
+    ...boardCases.flatMap(c => c.graph.plot.annotations.map(a => a.text)),
     ...choices.flatMap(({ note, insufficient }) => [note.outcome, note.explanation, note.connection,
       note.misconception, insufficient])] : [];
-  const proposals = "teaching" in proposal ? [proposal.teaching] : proposal.criteria.map(c => c.guide);
-  const casesProposed = proposals.reduce((n, d) => n + Number(!!d?.application) + Number(!!d?.evaluation), 0);
-  let casesReviewed = 0;
+  const counts = grouped && "guideChecks" in check ? practiceCounts(proposal.criteria, check.guideChecks)
+    : { casesProposed: "teaching" in proposal
+      ? Number(!!proposal.teaching?.application) + Number(!!proposal.teaching?.evaluation) : 0 };
+  let casesReviewed = 0, casesUnusable = 0, casesRepeated = 0, casesDisclosed = 0;
   if (goal.openingActivity && check.activityCheck?.answer) tasks.push({ role: "opening",
     prompt: goal.openingActivity.prompt, answer: check.activityCheck.answer, indices: goal.openingActivity.criterionIndices,
     representations: [goal.openingActivity.kind] });
-  for (const choice of choices) for (const role of ["application", "evaluation"] as const) {
-    const solved = choice[role], prompt = choice.note[role], indices = choice.note.criterionIndices;
-    if (!prompt || !solved?.answer) continue;
+  for (const choice of choices) for (const { role, prompt, answer, probe } of choice.cases) {
+    const indices = choice.note.criterionIndices;
     casesReviewed++;
     const alternate = { prompt, kind: "prompt" as const, criterionIndices: indices, labels: [], points: [] };
-    const prior = [...workedSteps.slice(0, 1), ...tasks.map(t => t.prompt)];
-    if (!usableActivity(alternate, criteria, visibleTopic, goal) ||
-        grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
-          !solutionHidden(solved.answer, visibleTopic, goal.title, goal.openingActivity?.prompt ?? "", ...visibleAids))) {
-      if (grouped) choice.note[role] = "";
+    const key = probe && probe.reasoning !== answer ? answer + "\n" + probe.reasoning : answer;
+    const prior = [...workedSteps.slice(0, 1), ...boardCases.map(c => c.prompt), ...tasks.map(t => t.prompt)];
+    const usable = usableActivity(alternate, criteria, visibleTopic, goal);
+    // Discarded drafts and tasks for another criterion do not count.
+    const priorCase = tasks.some(t => t.indices.includes(indices[0]!));
+    const repeated = grouped && (!differentApplication(prior, prompt) || repeatsReasoning(prompt, prior) ||
+      priorCase && probe && reviewerReportsRepeat(probe.change) ||
+      key !== answer && tasks.some(t => objectiveText(t.answer) === objectiveText(key)));
+    // Both questions can be on the same study page. Check for solutions
+    // in both directions, giving priority to the earlier approved task.
+    const disclosed = grouped && (!practiceAnswerHidden(answer, visibleTopic, prompt, goal.title, ...prior, ...visibleAids) ||
+      tasks.some(t => !practiceAnswerHidden(t.answer, prompt)));
+    if (!usable || repeated || disclosed) {
+      if (!usable) casesUnusable++;
+      else if (repeated) casesRepeated++;
+      else casesDisclosed++;
       continue;
     }
-    // Reuse a separately solved verbal case when the requested board
-    // didn't pass. Do not offer that exercise twice in the same lesson.
-    const first = !goal.openingActivity;
+    if (grouped && !choice.note[role]) choice.note[role] = prompt;
+    // Retain the old promotion behavior only on the classic path.
+    const first = !grouped && !goal.openingActivity;
     if (first) {
       goal.openingActivity = alternate;
       choice.note[role] = "";
     }
-    tasks.push({ role: first ? "opening" : role, prompt, indices, representations: ["prompt"], answer: solved.answer,
-      ...(solved.probe ? { probe: solved.probe } : {}),
+    // Disclosure checks use the short conclusion. Keep the requested work
+    // with the answer in the private key, even for an explanation question.
+    tasks.push({ role: first ? "opening" : role, prompt, indices, representations: ["prompt"], answer: key,
+      ...(probe ? { probe: { conclusion: answer, change: probe.change, shortcut: probe.shortcut } } : {}),
       ...(!first && role === "application" && classic?.change ? { change: classic.change } : {}) });
   }
   const practice = tasks.filter(task => task.role !== "opening");
   const practiced = new Set(practice.flatMap(task => task.indices));
-  recordResourceReview({ criteriaConsidered: criteria.length, casesProposed, casesReviewed,
+  recordResourceReview({ criteriaConsidered: criteria.length, ...counts, casesReviewed,
+    ...(grouped && { casesUnusable, casesRepeated, casesDisclosed }),
     casesPromoted: Number(!openingAnswer && !!goal.openingActivity), casesPrepared: practice.length,
     criteriaWithPractice: practiced.size, laterCriteriaWithPractice: practiced.size - Number(practiced.has(0)) });
   // Keep a single projection for older readers and the control selector.
   // A guide for a sibling criterion never changes the opening task's target.
-  const usable = grouped ? choices.filter(({ note }) => note.explanation || note.misconception ||
-    note.application || note.evaluation || note.connection) : choices;
+  const usable = grouped ? choices.filter(({ note }) => readTutorMaterial(note, goal)) : choices;
   const primary = usable.find(c => c.note.criterionIndices[0] === goal.openingActivity?.criterionIndices[0]) ?? usable[0];
-  if (!study && !choices.length && !tasks.length) return {};
+  const guides = choices.filter(({ note, insufficient }) => note.explanation || note.misconception || note.connection || insufficient);
+  if (!study && !guides.length && !tasks.length) return {};
   const draft: ResourceDraft = { origin: "generated",
     explanation: study?.explanation || primary?.note.explanation || "", workedSteps,
     alternatives: study?.alternatives ?? "", insufficient: classic?.insufficient ?? primary?.insufficient ?? "",
     connection: primary?.note.connection ?? "", contrast: primary?.note.misconception ?? "", tasks,
-    ...(grouped && { guides: choices.filter(({ note, insufficient }) =>
-      note.explanation || note.misconception || note.connection || insufficient).map(({ note, insufficient }) => ({
+    ...(grouped && { guides: guides.map(({ note, insufficient }) => ({
       index: note.criterionIndices[0]!, explanation: note.explanation, contrast: note.misconception,
       connection: note.connection, insufficient,
     })) }),
   };
+  // With no approved opening, a compact case would itself become the
+  // opening. Keep it in the edition for the after-help decision instead.
+  if (grouped && primary && !goal.openingActivity) {
+    const { explanation, misconception, connection } = primary.note;
+    return { draft, ...(explanation || misconception || connection
+      ? { note: { ...primary.note, application: "", evaluation: "" } } : {}) };
+  }
   return { draft, ...(primary && { note: primary.note }) };
 }
 
@@ -666,13 +767,43 @@ function bind(input: ObjectiveInput, plan: Plan, review: Verdict): Design {
     if (!check?.assessable) reasons.push("unassessable");
     if (!proposal.criteria.every((_, j) => check?.criteria["k" + j])) reasons.push("criterion");
     const materials = new Set<Material>();
-    const cited = proposal.criteria.map(c => {
+    const cited = proposal.criteria.map((c, j) => {
       const evidence = new Map<string, Evidence>();
-      for (const key of c.evidenceKeys) {
+      const required = new Set("materialKeys" in c ? c.materialKeys : []);
+      const references = "evidenceKeys" in c ? c.evidenceKeys :
+        check && "citations" in check ? check.citations["k" + j] ?? [] : [];
+      const supported = new Set<string>();
+      for (const key of references) {
         const proof = input.proofs.get(key);
         if (!proof) return null;
+        const material = input.unitKeys.get(proof.material.id)!;
+        if (required.size && !required.has(material)) return null;
+        // A sibling's citation cannot supply the reviewed inference for
+        // this criterion, even when both use the same material.
+        if (!proof.material.inferred || proof.material.inferenceEvidence.includes(hash(proof.ref))) supported.add(material);
         materials.add(proof.material);
         evidence.set(hash(proof.ref), proof.ref);
+      }
+      // A single passage can have a different e-key for each direct claim.
+      // Share only the exact citation within this skill. Keep both owners
+      // so removing either claim still invalidates the objective.
+      if (supported.size < required.size && review.coverageComplete) {
+        const direct = (m: Material) => !m.inferred && m.concepts.length === 1 && !m.supporting.length &&
+          review.coverageByMaterial[input.unitKeys.get(m.id)!];
+        const directCitations = new Set(references.flatMap(key => {
+          const { material, ref } = input.proofs.get(key)!;
+          return direct(material) ? [hash(ref)] : [];
+        }));
+        for (const { material, ref } of input.proofs.values()) {
+          const key = input.unitKeys.get(material.id)!;
+          if (!required.has(key) || supported.has(key) || !direct(material) || !directCitations.has(hash(ref))) continue;
+          materials.add(material);
+          supported.add(key);
+        }
+      }
+      if (required.size && supported.size !== required.size) {
+        reasons.push("criterion");
+        for (const [id, key] of input.unitKeys) if (required.has(key)) rejected.add(id);
       }
       return { meaning: c.meaning, evidence: [...evidence.values()] };
     }).filter(c => c !== null);
@@ -698,10 +829,9 @@ function bind(input: ObjectiveInput, plan: Plan, review: Verdict): Design {
     // Equivalent requirements can be demonstrated by multiple sources. Titles
     // identify a capability, while its criteria and prerequisites version it.
     const version = hash([id, prerequisiteConceptIDs, criteria.map(c => c.id).sort()]);
+    const openingActivity = check.activityUsable && reviewedOpening(proposal, check.activityCheck, criteria, visibleTopic);
     const goal: LearningObjective = { id, version, title: proposal.title, dimension: proposal.dimension, conceptID: input.conceptID,
-      ...(check.activityUsable && proposal.openingActivity && usableActivity(proposal.openingActivity, criteria, visibleTopic, proposal)
-          && checkedActivity(proposal.openingActivity, check.activityCheck, visibleTopic)
-        ? { openingActivity: proposal.openingActivity } : {}),
+      ...(openingActivity && { openingActivity }),
       teachingIntent: proposal.teachingIntent, demonstrationForms: proposal.demonstrationForms, conceptIDs, materialIDs, prerequisiteConceptIDs, criteria };
     objectives.push(goal);
     const { note, draft } = preparedStudy(goal, proposal, check, visibleTopic);
@@ -722,14 +852,14 @@ function bind(input: ObjectiveInput, plan: Plan, review: Verdict): Design {
 export async function designObjectives(ai: AIService, userID: string, selection: AISelection, inputs: ObjectiveInput[],
   signal: AbortSignal, meanings: Map<string, string[]>, current: () => Promise<Set<string>>, grouped: boolean): Promise<Design[]> {
   const schema = z.strictObject(Object.fromEntries(inputs.map((input, i) => ["g" + i, planSchema(input, grouped)])));
-  const groups = Object.fromEntries(inputs.map((input,i) => ["g" + i, input.data]));
+  const groups = Object.fromEntries(inputs.map((input,i) => ["g" + i, grouped ? input.curriculum : input.data]));
   const unresolved = (i: ObjectiveInput): Design => ({ teaching: new Map(), resources: new Map(), part: { signature: i.signature, units: i.units,
     bindings: i.bindings, unresolved: Object.keys(i.units), objectives: [] } });
   try {
     const hints = Object.fromEntries(inputs.map((input,i) => ["g" + i,
       Object.fromEntries([...input.unitKeys].filter(([id]) => meanings.has(id)).map(([id, key]) => [key, meanings.get(id)!]))]));
     const guidance = objectiveGuidance + (inputs.some(i => i.data.referenceOnly) ? referenceInstructions : "");
-    const design = grouped ? designCriteria + guidance + activityInstructions : planInstructions + guidance + activityPlan;
+    const design = grouped ? designCriteria + activityInstructions : planInstructions + guidance + activityPlan;
     const plans = await structured(ai, userID, selection, "objectives_plan", design,
       { groups, ...(Buffer.byteLength(JSON.stringify(hints)) <= 6_000 ? { hints } : {}) }, schema, signal, true, 2);
     // The planning request may outlive a pause or edit. Recheck the lease
@@ -739,12 +869,15 @@ export async function designObjectives(ai: AIService, userID: string, selection:
     if (!retained.length) return inputs.map(unresolved);
     const labeled = Object.fromEntries(retained.map(([key, plan]) => [key, { contextKeys: plan.contextKeys,
       objectives: Object.fromEntries(plan.objectives.map((p, i) => ["o" + i, { ...p,
-        criteria: Object.fromEntries(p.criteria.map((c, j) => ["k" + j, c])) }])) }]));
+        criteria: Object.fromEntries(p.criteria.map((c, j) => ["k" + j, "practice" in c
+          ? { ...c, practice: { application: c.practice.application, alternative: c.practice.alternative } }
+          : c])) }])) }]));
     const reviews = z.strictObject(Object.fromEntries(retained.map(([key, plan, input]) => [key, verdict(plan, input)])));
-    const verification = grouped ? reviewCriteria + guidance + coverageInstructions + openingReview
+    const graphs = retained.some(([, plan]) => plan.objectives.some(p => p.openingActivity?.kind === "graph"));
+    const verification = grouped ? reviewCriteria + guidance + coverageInstructions + openingReview + (graphs ? placementInstructions : "")
       : verifyInstructions + guidance + coverageInstructions + activityReview;
     const checked = await structured(ai, userID, selection, "objectives_verify", verification,
-      { groups: Object.fromEntries(retained.map(([key]) => [key, groups[key]!])), plans: asJSON(labeled) }, reviews, signal, true, 2);
+      { groups: Object.fromEntries(retained.map(([key, , input]) => [key, input.data])), plans: asJSON(labeled) }, reviews, signal, true, 2);
     return inputs.map((input, i) => active.has(input.conceptID) ? bind(input, plans["g" + i]!, checked["g" + i]!) : unresolved(input));
   } catch (error) {
     signal.throwIfAborted();
