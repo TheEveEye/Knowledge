@@ -4,6 +4,7 @@ import type { AISelection, JSONObject, JSONValue } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database } from "./database.js";
 import { DomainError, hash } from "./core.js";
+import { audioInput } from "./tutor-audio-upload.js";
 import { notebookEvidence } from "./tutor-notebook-review.js";
 import { addCallContext, lessonContext, modelContext, type Moment, type ReviewContext } from "./tutor-recording-context.js";
 import { bytesPerMs, captureError, recordingBinding, renderTracks, type RecordedCall, type Recording } from "./tutor-recording-media.js";
@@ -76,8 +77,7 @@ function digest(value: Buffer) { return createHash("sha256").update(value).diges
 function encodedSize(bytes: number) { return 4 * Math.ceil(bytes / 3) + 32; }
 function attachment(call: number, role: string, pcm: Buffer): JSONValue[] {
   return [{ type: "input_text", text: "Call " + call + " · " + role + " · time starts at 0 ms" },
-    { type: "input_audio", audio_url: "data:audio/pcm;base64," + pcm.toString("base64"),
-      format: { type: "audio/pcm", sample_rate: 24000 } }];
+    audioInput(pcm)];
 }
 
 // Place images on the same clock as speech before assigning the final

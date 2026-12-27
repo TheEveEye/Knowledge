@@ -6,6 +6,7 @@ import { DomainError } from "./core.js";
 import type { Database } from "./database.js";
 import { tutorRecordings as jobs, tutorRecordingCalls as calls, tutorSessions } from "./schema.js";
 import { observeAudio, prepareAudioReview, startRun, type AudioRun } from "./tutor-audio-observer.js";
+import { releaseAudio } from "./tutor-audio-upload.js";
 import { recordingBinding, type Recording } from "./tutor-recording-media.js";
 import { idleMediaMs, recordingBuffer } from "./tutor-recording-buffer.js";
 
@@ -78,6 +79,7 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
   const run = startRun(row);
   const revoked = new AbortController();
   const signal = AbortSignal.any([shutdown, revoked.signal, AbortSignal.timeout(320_000)]);
+  let prepared: Awaited<ReturnType<typeof prepareAudioReview>> | undefined;
   let checking = false;
   const guard = setInterval(async () => {
     if (checking) return;
@@ -89,7 +91,8 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
   }, 2000);
   try {
     const streams = await db.select().from(calls).where(eq(calls.recordingId, row.id)).orderBy(asc(calls.ordinal));
-    const { frozen, problem, content } = await prepareAudioReview(db, ai, row, streams, signal);
+    prepared = await prepareAudioReview(db, ai, row, streams, signal);
+    const { frozen, problem, content } = prepared;
     if (row.captureOwner) recordingBuffer(db).discard(row.id);
     run.inputDigest = frozen.digest;
     run.model = frozen.selection.model;
@@ -120,6 +123,8 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
     if (run.inputTokens !== undefined) run.issue = "response";
   } finally {
     clearInterval(guard);
+    // Admission, revocation or shutdown can stop a review before upload.
+    if (prepared) releaseAudio(prepared.content);
     if (row.captureOwner) recordingBuffer(db).discard(row.id);
   }
   await publish(db, ai, row, run, row.issue ? "incomplete" : run.issue ? "failed" : "complete");
