@@ -184,6 +184,19 @@ struct PracticeInputs: View {
     private func selectionMenu(_ label: String, options: [String], placeholder: String, values: Binding<[String]>) -> some View {
         let selection = selectedIndex(values)
         let current = selection.wrappedValue.flatMap { options.indices.contains($0) ? options[$0] : nil }
+        let row = LabeledContent {
+            HStack(spacing: 5) {
+                Text(current ?? placeholder)
+                    .foregroundStyle(current == nil ? Color.secondary : Color(uiColor: .label))
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium))
+                    .foregroundStyle(.tint).accessibilityHidden(true)
+            }
+        } label: {
+            Text(label).foregroundStyle(Color(uiColor: .label))
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
         return Menu {
             Picker(label, selection: selection) {
                 Text(placeholder).tag(Int?.none)
@@ -191,23 +204,12 @@ struct PracticeInputs: View {
             }
             .pickerStyle(.inline)
         } label: {
-            LabeledContent {
-                HStack(spacing: 5) {
-                    Text(current ?? placeholder)
-                        .foregroundStyle(current == nil ? Color.secondary : Color(uiColor: .label))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium))
-                        .foregroundStyle(.tint).accessibilityHidden(true)
-                }
-            } label: {
-                Text(label).foregroundStyle(Color(uiColor: .label))
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(.rect)
+            row
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(label)
         .accessibilityValue(current ?? placeholder)
+        .boardVideoRepresentation { row }
     }
 
     private func countControl(_ field: PracticeWorkspace.Field, at i: Int, stacked: Bool) -> some View {
@@ -220,6 +222,7 @@ struct PracticeInputs: View {
                 .buttonStyle(.bordered)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Use zero for \(field.label)")
+                .boardVideoRepresentation { Text("—") }
             } else {
                 Text(count(at: i).wrappedValue.formatted()).monospacedDigit().fontWeight(.medium)
                     .frame(minWidth: 44, minHeight: 44)
@@ -228,6 +231,7 @@ struct PracticeInputs: View {
             Stepper(field.label, value: count(at: i), in: 0...Int(field.max ?? 1))
                 .labelsHidden()
                 .accessibilityValue(draft[i].isEmpty ? "Unanswered" : count(at: i).wrappedValue.formatted())
+                .boardVideoRepresentation { EmptyView() }
         }
     }
 
@@ -254,6 +258,10 @@ struct PracticeInputs: View {
             .lineLimit(!onBoard && height == .compact && editing == i ? 1...2 : (size.isAccessibilitySize ? 3...4 : 3...9))
             .focused($editing, equals: i)
             .accessibilityLabel(field.label)
+            .boardVideoRepresentation(alignment: .topLeading) {
+                Text(verbatim: draft[i].first ?? "—")
+                    .lineLimit(size.isAccessibilitySize ? 4 : 9)
+            }
             .padding(.vertical, 5)
         }
     }
@@ -347,6 +355,22 @@ private struct PracticeChoice: View {
     private var picker: some View {
         PracticeSegments(options: options, selected: selectedIndex($values))
         .frame(minHeight: 44)
+        .boardVideoRepresentation {
+            HStack(spacing: 4) {
+                ForEach(options.indices, id: \.self) { i in
+                    let selected = values.first == String(i)
+                    HStack(spacing: 3) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        Text(options[i])
+                    }
+                    .font(.subheadline)
+                    .fontWeight(selected ? .semibold : .regular)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
         .accessibilityRepresentation {
             HStack {
                 ForEach(options.indices, id: \.self) { i in
@@ -461,6 +485,12 @@ private struct PracticeNumber: View {
                     .multilineTextAlignment(.trailing)
                     .focused($editing, equals: index)
                     .frame(minWidth: 62, maxWidth: stack ? .infinity : 110, minHeight: 44)
+                    .boardVideoRepresentation(alignment: .trailing) {
+                        Text(verbatim: values.isEmpty ? "—" : binding.wrappedValue)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 if let unit = field.unit, !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
             }
         }
@@ -487,13 +517,20 @@ private struct PracticeScale: View {
             set: { value = min + Double($0) * step }
         )
         let display = value?.formatted(.number.precision(.fractionLength(0...8))) ?? "—"
+        let reading = LabeledContent(label, value: display + (unit.map { " " + $0 } ?? ""))
+            .monospacedDigit()
         VStack(alignment: .leading, spacing: 2) {
             Stepper(value: ticks, in: 0...steps) {
-                LabeledContent(label, value: display + (unit.map { " " + $0 } ?? ""))
-                    .monospacedDigit()
+                reading
             }
             .accessibilityValue(display)
             .frame(minHeight: 44)
+            .boardVideoRepresentation {
+                HStack {
+                    reading
+                    Stepper(label, value: ticks, in: 0...steps).labelsHidden().hidden()
+                }
+            }
             HStack {
                 let minimum = min.formatted(.number.precision(.fractionLength(0...8)))
                 Button { value = min } label: {
@@ -507,6 +544,9 @@ private struct PracticeScale: View {
                        in: 0...Double(steps), step: 1, onEditingChanged: tracking)
                     .accessibilityLabel(label)
                     .accessibilityValue(display)
+                    .boardVideoRepresentation {
+                        BoardVideoScale(value: value, range: min...max)
+                    }
             }
         }
     }

@@ -13,6 +13,48 @@ private nonisolated struct ActivityDrag: Codable, Transferable {
     }
 }
 
+// ImageRenderer can't draw platform controls. Keep their layout so ink stays
+// aligned and draw only the visible value from the board's frozen work.
+private struct BoardVideoRepresentation<Display: View>: ViewModifier {
+    @Environment(\.renderingBoardVideo) private var video
+    let alignment: Alignment
+    let display: () -> Display
+
+    func body(content: Content) -> some View {
+        if video {
+            content.hidden().overlay(alignment: alignment, content: display).clipped()
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func boardVideoRepresentation<Display: View>(alignment: Alignment = .center,
+                                                  @ViewBuilder _ display: @escaping () -> Display) -> some View {
+        modifier(BoardVideoRepresentation(alignment: alignment, display: display))
+    }
+}
+
+struct BoardVideoScale: View {
+    let value: Double?
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        GeometryReader { area in
+            Capsule().fill(.secondary.opacity(0.4)).frame(height: 4)
+                .frame(maxHeight: .infinity)
+            if let value, range.upperBound > range.lowerBound {
+                let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: max(0, area.size.width - 14) * fraction)
+                    Circle().frame(width: 14, height: 14)
+                }
+            }
+        }
+    }
+}
+
 /// A board authored as bounded data. The same view is used on the live
 /// surface, in shared frames and for a read-only review of the attempt.
 struct TutorActivityView: View {
@@ -107,6 +149,10 @@ struct TutorActivityView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                .boardVideoRepresentation(alignment: .trailing) {
+                    Text(value.isEmpty ? "Choose" : value)
+                        .foregroundStyle(value.isEmpty ? Color.secondary : .primary)
+                }
             }
         } else {
             let label = value.isEmpty ? "Enter answer" : value
@@ -120,6 +166,7 @@ struct TutorActivityView: View {
                         in: field.min...field.max)
                     .labelsHidden()
                     .accessibilityValue(value)
+                    .boardVideoRepresentation { EmptyView() }
             }
         }
     }
@@ -143,6 +190,7 @@ struct TutorActivityView: View {
                     }
                     .accessibilityLabel("Add to \(group.label)")
                     .disabled(remaining.isEmpty || members.count >= group.capacity)
+                    .boardVideoRepresentation { EmptyView() }
                 }
             }
         }
