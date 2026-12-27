@@ -3,6 +3,7 @@ import type { LearningObjective } from "@knowledge/contracts";
 import { differentApplication, oneQuestion } from "./tutor-conversation.js";
 import { asksForSuppliedAnswer } from "./tutor-dialogue.js";
 import { isSpokenTask } from "./tutor-spoken-task.js";
+import { spokenTokens } from "./tutor-spoken-math.js";
 
 // These are optional teaching choices, never assessment requirements, evidence,
 // diagnoses or a script. All of them address the same verified criterion.
@@ -111,10 +112,30 @@ export function recommendsCare(text: string, context: string, goal?: ActivityGoa
 // Spoken practice has no attachment. A prompt may describe its own figure
 // or table, but it cannot ask the learner to consult a different document.
 function missingPracticeSource(text: string) {
-  const request = /\b(?:according to|based on|from|use|look at|refer to|(?:where|what|how|why|which) (?:does|did|would)) (?:the|this|that|our|your) (\p{L}*chart|\p{L}*sheet|diagram|figure|graph|map|table|document|source|book|handout|image)\b/iu.exec(text);
-  if (!request || text.slice(0, request.index).toLowerCase().includes(request[1]!.toLowerCase())) return false;
-  // The equation can supply the graph directly in the question.
-  return request[1]!.toLowerCase() !== "graph" || !/^ of [^?]*=/iu.test(text.slice(request.index + request[0].length));
+  const source = /\b(?:\p{L}*chart|\p{L}*sheet|diagram|figure|graph|map|table|document|source|book|handout|image|illustration|plot|sketch)\b/giu;
+  const request = /\b(?:according to|based on|from|use|read|see|consult|look at|refer to|shown (?:in|on)) (?:the|this|that|our|your) (?:\p{L}+ )?$/iu;
+  const indirect = /\b(?:where|what|how|why|which) (?:does|did|would) (?:the|this|that|our|your) $/iu;
+  const described = new Set<string>();
+  for (const match of text.matchAll(source)) {
+    const name = match[0].toLowerCase(), before = text.slice(0, match.index), after = text.slice(match.index + match[0].length);
+    if (/^ (?:is )?(?:missing|unavailable|not (?:shown|provided|reproduced))\b/iu.test(after)) return true;
+    // A reference can point back to givens in the setup. A mere mention
+    // of the same kind of source is insufficient.
+    if (name === "graph" && /^ of [^?]*=/iu.test(after) ||
+        /^(?: (?:above|below))? (?:shows|lists|gives|reports|plots|contains|records|depicts|has|is|uses) (?!not\b)[^?]*[.!] /iu.test(after)) {
+      described.add(name);
+      continue;
+    }
+    if (described.has(name)) continue;
+    // "This image" or "that source" can refer to the preceding text.
+    // A request for a location on a visual still needs that visual.
+    const literary = /^(?:image|plot|figure|source|book|document)$/u.test(name) &&
+      /\b(?:this|that) $/iu.test(before) && /[.!]["”]?\s|["“][^"”]+["”]/u.test(before);
+    if (request.test(before) || (indirect.test(before) && !literary) ||
+        /\b(?:the (?:attached|accompanying|provided|preceding|previous)|(?:on|in) (?:this|that)) $/iu.test(before) ||
+        /^ (?:above|below|shown|attached|provided|here)\b/iu.test(after) || name === "figure" && /^ \d/u.test(after)) return true;
+  }
+  return false;
 }
 
 // Classify a dropped suggestion without saving or logging unapproved text.
@@ -131,11 +152,20 @@ export function practiceAnswerHidden(key: string, ...visible: string[]) {
   if (!solutionHidden(conclusion, "", ...visible)) return false;
   const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/−/gu, "-");
   const answer = normalize(conclusion.trim()).replace(/[.。]$/u, "");
+  const reading = (s: string) => spokenTokens(s).map(t => t.value).join(" ");
   return !visible.some(text => {
     const line = normalize(text);
-    for (const match of line.matchAll(/\b(?:answer|result|solution)\s*(?:is\b|[:=])\s*/gu)) {
+    const label = /\b(?:(?:answer|solution)(?: key| to this question)?|result|(?:right|correct) (?:option|choice))\s*(?:is\b\s*[:=]?|[:=])\s*(?:exactly )?["“'‘]?/gu;
+    for (const match of line.matchAll(label)) {
       const rest = line.slice(match.index + match[0].length);
-      if (rest.startsWith(answer) && !/^(?:[\p{L}\p{N}]|[.,]\d)/u.test(rest.slice(answer.length))) return true;
+      if (rest.startsWith(answer) && !/^(?:[\p{L}\p{N}]|[.,/]\d)/u.test(rest.slice(answer.length))) return true;
+      // Only compare whole labeled values. The same number can be a
+      // legitimate given or part of a different quantity elsewhere.
+      if (/^[+-]?\d+(?:\.\d+)?$/u.test(answer) &&
+          reading(rest.split(/[.!?;](?:\s|$)/u, 1)[0]!) === reading(answer)) return true;
+    }
+    for (const match of line.matchAll(/(?:^|[\s(])([\p{L}\p{N}+-]+) is (?:correct|the (?:right|correct) (?:choice|answer|option))\b/gu)) {
+      if (match[1] === answer) return true;
     }
     return false;
   });
