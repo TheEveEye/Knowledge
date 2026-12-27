@@ -1,5 +1,12 @@
 # Project instructions
 
+## How agents work
+
+- Own the requested outcome. Choose implementation details, try reversible alternatives and compare working end-to-end prototypes without waiting for the orchestrator. Use authorized services when useful. There is no default offline-only restriction.
+- Ask the user directly and early when feedback, access, examples or a real session would improve the result. Say what you need, what it would settle and whether it blocks progress.
+- Reuse approvals within their stated scope. If an action needs permission, explain the specific reason and ask for that action. Continue independent work while waiting.
+- Respect explicit pauses and visual checkpoints at the stage the user specifies. Otherwise, explore options freely and get approval before merging meaningful UI changes or committing to a new product direction or architecture.
+
 ## Repository layout
 
 - The iOS app, Xcode project, and app configuration live together in `apps/ios/`.
@@ -15,7 +22,7 @@
 - All Knowledge agents have standing permission to merge their own completed, verified work into `main` through a pull request. Use separate branches and worktrees for concurrent tasks. The owner handles fixes and merging without waiting for the orchestrator.
 - Check the final diff against the current target, resolve dependencies, and repeat affected checks if the code changes. Record the verification and any remaining limitations in the PR. Merge only the verified revision and confirm it reached `main`.
 - Use the authenticated GitHub account’s no-reply address for commits and merge commits. Set the merge author explicitly with `gh pr merge --author-email <no-reply-address> --match-head-commit <verified-sha>` or an equivalent tool.
-- Honor explicit pauses and keep unfinished experiments in draft. Obtain the user's approval for meaningful UI changes, product or architecture decisions, and real-world testing. Deployments and the restricted actions under Verification require separate authorization.
+- Keep unfinished experiments in draft. Merge permission does not include deployment.
 
 ## Voice Tutor trial reviews
 
@@ -51,5 +58,5 @@
 - Verify the changed behavior and the most relevant failure or recovery path. Report what you checked and what still needs a real session.
 - Run builds, typechecks, existing local tests and manual or automated iOS Simulator checks without asking. Simulator checks can include launching the app, driving the UI and inspecting screenshots and accessibility information.
 - Exercise the real API, worker and database locally without asking when isolated from live services. Use disposable storage, synthetic inputs or already authorized examples. Keep credentials, recordings, transcripts and learner data out of Git. Clean up temporary copies after verification.
-- Get explicit authorization before spending model credits, sending private examples to a provider, testing on a physical device or changing live learner data. Reuse authorization already given within its scope.
+- Get explicit authorization before deploying, running trials in production or with learners, spending model credits, sending private examples to a provider, installing or testing on a physical device, or changing live learner data. You can invite the user to run a session without prior approval.
 - Keep verification temporary unless asked to add or restore tests, targets, fixtures, probes or harnesses. These rules also apply when following a skill.
