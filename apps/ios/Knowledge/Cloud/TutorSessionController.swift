@@ -511,7 +511,7 @@ final class TutorSessionController {
         guard version == lesson.version, visible, !covered, !interacting, !lesson.finished,
               let response = lesson.current else { return }
         let needsLayout = !exerciseHidden && (lesson.board.kind != "prompt" || !work.strokes.isEmpty ||
-            lesson.suggestion == nil && lesson.wrapped != true && !earlierFeedback && voice.media.source == nil)
+            lesson.suggestion == nil && lesson.wrapped != true && !lesson.exerciseRetired && !earlierFeedback && voice.media.source == nil)
         if voice.active, needsLayout, visibleSurface != surfaceID, let speech, speech.stamp == voice.stamp, !missingLayout {
             // Simultaneous keyboard or text-size changes can push a plot
             // entirely below the fold. A real display callback wins at once.
@@ -1498,9 +1498,11 @@ private extension TutorSessionController {
 extension TutorSessionController {
     var surfaceID: String {
         let surface = exerciseHidden ? "hidden" : illustration?.board.id ?? lesson.board.id
-        let question = !exerciseHidden && illustration == nil && lesson.board.kind == "prompt" &&
-            work.strokes.isEmpty ? lesson.liveQuestion?.version : nil
-        return "\(lesson.id)-\(lesson.current?.version ?? 0)-\(surface)-\(question ?? 0)"
+        // A prompt-only surface needs a fresh visibility receipt when its
+        // words change. Never re-key an editable board for a spoken turn.
+        let plain = !exerciseHidden && illustration == nil && lesson.board.kind == "prompt" && work.strokes.isEmpty
+        let question = lesson.exerciseRetired ? "retired" : String(lesson.liveQuestion?.version ?? 0)
+        return "\(lesson.id)-\(lesson.current?.version ?? 0)-\(surface)-\(plain ? question : "0")"
     }
 
     func setSceneActive(_ active: Bool) {

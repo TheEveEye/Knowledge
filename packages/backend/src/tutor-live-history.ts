@@ -20,7 +20,7 @@ import { sessionIntent } from "./tutor-session-intent.js";
 import { liveParts } from "./tutor-progress.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
-import { activeQuestion, resumedAnswer } from "./tutor-live-question.js";
+import { activeQuestion, hasEmbeddedQuestion, resumedAnswer, trackQuestionRevision, updateVoiceDisplay } from "./tutor-live-question.js";
 import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
@@ -205,7 +205,7 @@ export function boundedHistory(messages: Message[], promptVersion: number) {
   // A run of interleaved acknowledgments can fill the window without
   // introducing any new task. Keep the actual follow-up as well.
   const spoken = messages.findLast(m => m.role === "tutor" && m.live?.promptVersion === promptVersion &&
-    !m.live.withdrawn && isSpokenTask(m.text));
+    !m.live.withdrawn && (m.live.displacedQuestionEnd !== undefined || isSpokenTask(m.text) || hasEmbeddedQuestion(m.text)));
   if (spoken && !recent.slice(-39).includes(spoken)) return [prompt, spoken, ...recent.slice(-38)];
   return [prompt, ...recent.slice(-39)];
 }
@@ -338,7 +338,9 @@ export async function reviseLive(db: Database, userID: string, id: string, subje
     await withdrawLiveReview(tx, userID, id, last.version, "replaced");
     // Late transcript revisions change a message's version but preserve
     // its position. Keep the question that was actually asked.
-    lesson.history = lesson.history.slice(0, lesson.history.indexOf(last));
+    const index = lesson.history.indexOf(last);
+    if (lesson.history.slice(index).some(m => m.version === lesson.voiceDisplay?.version)) delete lesson.voiceDisplay;
+    lesson.history = lesson.history.slice(0, index);
     lesson.current.draft = last.text;
     await tx.update(tutorSessions).set({ state: jsonObject(lesson), version, updatedAt: new Date() }).where(sessionKey(userID, id));
     await tx.insert(tutorTurns).values({ userId: userID, subjectId: subjectID, sessionId: id, version, action: "restore",
@@ -686,6 +688,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
         !invalidated && !retired && (!asked?.live || asked.live.endMs <= startMs) && { heldForTransition: true }),
       ...(retired ? { withdrawn: true } : {}) };
     const message: Message = { role, text, action: "live", version, citations: [], supplemental: false, live };
+    if (existing && role === "tutor" && !stale) trackQuestionRevision(lesson, existing, message);
     if (sameTask && role === "tutor" && (!existing || lesson.history.at(-1) === existing)) {
       checkpoint(lesson, message, before);
     }
@@ -697,6 +700,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       history: boundedHistory(messages, task) };
     if (role === "student" && sameTask && !replaces && input.work) next.current.work = input.work;
     if (sameTask) trackSpokenBoundary(next, message, existing);
+    if (sameTask && !stale && role === "tutor") updateVoiceDisplay(lesson, next, message, existing);
     // expectedVersion fences another device's edits. A newer local draft
     // stays in the composer and is saved separately after this receipt.
     if (role === "student" && sameTask && input.origin === "typed" && !existing) {
@@ -730,7 +734,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       boundary.anchorVersion !== undefined && active.version >= boundary.anchorVersion && active.version === Number(questionID) &&
       heard && !heard.uncertain && !heard.visual && !heard.blocked && heard.endMs <= startMs &&
       !visualExpired && !unfinishedSpeech(text) && !endedWithConnection && !work.strokes.length && !input.confirmationOverlap &&
-      !continued && !active.joined && !interruptedTail(input, before) && !correctionToSpeech(text) &&
+      !continued && !active.joined && !active.unattributed && !interruptedTail(input, before) && !correctionToSpeech(text) &&
       heldQuestion(lesson, question);
     // Keep what was actually available before the answer. A later hint,
     // the repair and a subsequent board must never become part of it.

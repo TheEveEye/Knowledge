@@ -128,6 +128,9 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     // Start of a current-task follow-up after a withdrawn announcement.
     // The full caption remains intact for corrections and help accounting.
     currentQuestionAt?: number;
+    // A revision displaced a spoken task. Keep the end of its verbatim
+    // prefix for context, or null if the question itself was removed.
+    displacedQuestionEnd?: number | null;
     visualAnchor?: { version: number; revision: number; length: number };
     visualOutcome?: "shown" | "unavailable" | "cancelled";
     visualOnly?: boolean;
@@ -184,6 +187,12 @@ export type TutorLesson = {
   // Only a server-confirmed handoff can nominate an earlier workspace.
   previousBoardSessionID?: string;
   lastLiveVersion?: number;
+  // The transcript window can roll past an invitation or a case setup.
+  // Never use this presentation state for answer attribution.
+  voiceDisplay?: {
+    boardID: string; promptVersion: number; version: number;
+    retired?: true; question?: { text: string; sameCase: boolean }; givens?: string;
+  };
   // Present only between opening an empty voice problem and hearing the
   // student's actual question. Null means Tutor may choose within the scope.
   pendingGoal?: string | null;

@@ -314,21 +314,17 @@ private struct TutorLessonView: View {
                 guard let check, inCall, !lesson.finished, check == lesson.liveRepair else { return }
                 reader.scrollTo(check.version, anchor: .top)
             }
-            .onChange(of: lesson.liveQuestion) { _, question in
-                guard question != nil, voice.active, !model.interacting, !model.exerciseHidden,
-                      !model.earlierFeedback, voice.media.source == nil, model.illustration == nil || model.illustration?.overviewTitle != nil,
-                      voice.visibleCheck == nil, !lesson.finished else { return }
+            .onChange(of: lesson.liveQuestionPhraseID) { _, phrase in
+                guard phrase != nil, voice.active, !model.interacting, !usingKeyboard, !showingPanel,
+                      model.illustration == nil, voice.visibleCheck == nil,
+                      TutorCallPrompt.current(model) != nil else { return }
                 reader.scrollTo("sessionContent", anchor: .top)
             }
-            .onChange(of: model.surfaceID) { _, id in
-                guard inCall, !lesson.finished, !model.exerciseHidden else { return }
-                if let sheet = model.illustration, sheet.overviewTitle != nil {
-                    reader.scrollTo(sheet.board.id, anchor: .top)
-                } else if let board = model.illustration?.board, board.progression != nil {
-                    reader.scrollTo(TutorBoardDecision.ScrollTarget(boardID: board.id), anchor: .center)
-                } else {
-                    reader.scrollTo(model.illustration == nil ? "sessionContent" : id, anchor: .top)
-                }
+            // A new editable step needs its answer field in view. Changes
+            // to a reference or a transcript revision leave the reader alone.
+            .onChange(of: model.illustration?.board.id) { _, id in
+                guard let id, model.illustration?.board.progression != nil, inCall, !lesson.finished else { return }
+                reader.scrollTo(TutorBoardDecision.ScrollTarget(boardID: id), anchor: .center)
             }
         }
     }
@@ -690,14 +686,19 @@ private struct TutorLessonView: View {
     private var board: some View {
         let surface = model.surfaceID
         let extra = inCall ? model.illustration : nil
-        let active = lesson.wrapped != true && lesson.instructionActive != false &&
-            (!inCall || lesson.liveQuestion?.sameCase != false)
+        let showInstructions: Bool
+        if let extra {
+            showInstructions = !lesson.exerciseRetired && extra.board.instructions != TutorCallPrompt.current(model)?.text
+        } else {
+            showInstructions = lesson.wrapped != true && lesson.instructionActive != false &&
+                (inCall ? !lesson.exerciseRetired && lesson.liveQuestion == nil : !duplicatePrompt)
+        }
         let followUp = inCall && model.work.points == lesson.checkedPoints ? lesson.constructionQuestion : nil
         let edits = extra.map { model.illustrationBinding($0) } ?? model.workBinding(for: lesson.board)
         return TutorBoardView(board: extra?.board ?? lesson.board.displaying(followUp), work: edits,
                               editable: model.canDraw, sharing: voice.sharingSurface == surface && !voice.boardIdle,
                               onFrame: { model.submitBoardFrame($0, surface: surface) },
-                              showInstructions: extra != nil || (active && (inCall || !duplicatePrompt)),
+                              showInstructions: showInstructions,
                               onInteractionChange: model.boardInteraction,
                               onSurfaceVisibility: inCall ? { model.surfaceVisibility(surface, visible: $0) } : nil)
             .frame(maxWidth: .infinity)
@@ -819,55 +820,10 @@ private struct TutorCallPrompt {
     let text: String
     var reference: String?
 
-    // A projection of the current speech only. This never changes the
-    // exercise, creates a visibility receipt or routes a learner answer.
-    struct Preview {
-        let question: String
-        let lead: String
-        let planned: Bool
-    }
-
-    static func preview(_ model: TutorSessionController) -> Preview? {
-        let lesson = model.lesson, voice = model.voice
-        guard voice.active, voice.natural, let turn = voice.spokenTurn, model.questionChoice == nil,
-              model.editable, !model.earlierFeedback, !model.exerciseHidden,
-              lesson.board.kind == "prompt", model.work.strokes.isEmpty,
-              model.illustration == nil, !voice.sharingAnything, voice.visibleCheck == nil,
-              voice.visualQuestion == nil, lesson.suggestion == nil, lesson.wrapped != true,
-              lesson.liveRepair == nil, lesson.sessionArc?.phase != "closing",
-              lesson.sessionArc?.invitingQuestions != true else { return nil }
-        let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let written = current(model)?.text ?? ""
-        if !written.isEmpty, text.hasSuffix(written) { return nil }
-        if voice.studentSpeakingLast && !text.hasSuffix("?") && !text.hasSuffix("？") { return nil }
-        // Require a sentence boundary and a distinctive verbatim prefix.
-        // Recompute on every revision so a paraphrase drops the prediction.
-        if let goal = lesson.liveGoal, goal.automatic == true, goal.requiresBoard != true,
-           let task = goal.guidedPrompt, !task.isEmpty, task != written {
-            let prefix = task.prefix(while: { !$0.isNewline }).prefix(22)
-            if prefix.count >= 12, let match = text.range(of: String(prefix), options: [.backwards, .caseInsensitive]),
-               task.lowercased().hasPrefix(text[match.lowerBound...].lowercased()) {
-                let lead = text[..<match.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-                if lead.last.map({ ".!?:。！？".contains($0) }) ?? true {
-                    return Preview(question: task, lead: lead, planned: true)
-                }
-            }
-        }
-        // Unplanned speech can only display words that actually arrived.
-        let boundary = text.dropLast().lastIndex { ".!?:。！？\n".contains($0) }
-        let start = boundary.map { text.index(after: $0) } ?? text.startIndex
-        let tail = text[start...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard tail.count >= 9, !tail.hasSuffix("."), !written.localizedCaseInsensitiveContains(tail),
-              tail.range(of: #"(?i)^(?:what|which|why|how|where|when|who|would|could|does|do|is|are|can|was|wie|warum|welche|wo|wann|kann|ist)\s+\S+"#,
-                         options: .regularExpression) != nil else { return nil }
-        return Preview(question: tail, lead: text[..<start].trimmingCharacters(in: .whitespacesAndNewlines),
-                       planned: false)
-    }
-
     static func current(_ model: TutorSessionController) -> Self? {
         let lesson = model.lesson
         guard model.editable, !model.earlierFeedback, lesson.suggestion == nil,
-              lesson.sessionArc?.phase != "closing", lesson.sessionArc?.invitingQuestions != true,
+              !lesson.exerciseRetired, model.voice.visualQuestion == nil,
               lesson.wrapped != true, !model.exerciseHidden, model.illustration?.restored != true,
               model.voice.media.source == nil else { return nil }
         let supplement = model.illustration?.board
@@ -875,8 +831,7 @@ private struct TutorCallPrompt {
         // A walkthrough owns just its current line.
         guard supplement?.progression == nil else { return nil }
         if let followUp = lesson.liveQuestion {
-            if followUp.sameCase, supplement != nil || lesson.board.kind == "prompt" && model.work.strokes.isEmpty,
-               lesson.instructionActive != false, lesson.board.instructions != followUp.text {
+            if followUp.sameCase, lesson.instructionActive != false, lesson.board.instructions != followUp.text {
                 return Self(text: followUp.text, reference: lesson.board.instructions)
             }
             return Self(text: followUp.text)
@@ -884,7 +839,7 @@ private struct TutorCallPrompt {
         if lesson.instructionActive != false {
             guard supplement != nil || lesson.board.kind == "prompt" && model.work.strokes.isEmpty else { return nil }
             let task = lesson.board.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-            return task.isEmpty || supplement?.instructions == task || supplement?.title == task ? nil : Self(text: task)
+            return task.isEmpty ? nil : Self(text: task)
         }
         guard let text = lesson.current?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         // Keep the setup with the question, including notation and units.
@@ -940,28 +895,12 @@ private struct TutorSpokenTurn: View {
 
     var body: some View {
         if let turn = model.voice.spokenTurn {
-            let question = TutorCallPrompt.current(model)?.text
-            let preview = TutorCallPrompt.preview(model)
-            let caption = preview?.lead ?? turn.context(before: question)
-            if !caption.isEmpty {
-                let plain = model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
-                    model.illustration == nil && !model.voice.sharingAnything && model.voice.visibleCheck == nil
-                TutorCaptionText(text: caption, keyboard: keyboard,
-                                 capacity: !plain ? 3 : preview != nil ? 4 : question == nil ? 10 : 6)
-                    .id(turn.id)
-            }
+            let plain = model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
+                model.illustration == nil && !model.voice.sharingAnything && model.voice.visibleCheck == nil
+            TutorCaptionText(text: turn.text, keyboard: keyboard,
+                             capacity: !plain ? 3 : TutorCallPrompt.current(model) == nil ? 10 : 6)
+                .id(turn.id)
         }
-    }
-}
-
-private extension TutorLiveTranscript.Caption {
-    // When the written question catches up, keep its spoken lead-in.
-    // Only remove an exact, complete suffix. Never guess at a paraphrase.
-    func context(before question: String?) -> String {
-        guard let question, !question.isEmpty, text.hasSuffix(question) else { return text }
-        let prefix = text.dropLast(question.count)
-        guard prefix.last?.isWhitespace ?? true else { return text }
-        return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -1224,34 +1163,30 @@ private struct TutorCallWorkspace: View {
                         .onScrollVisibilityChange(threshold: 0.5) { visible in
                             if visible, check == model.lesson.liveRepair { voice.checkAppeared(check) }
                         }
-                } else if let preview = TutorCallPrompt.preview(model) {
-                    TutorPromptText(text: preview.question)
-                        .onScrollVisibilityChange(threshold: 0.1) { visible in
-                            if visible {
-                                model.diagnostics.record("cue", preview.planned ? "Planned question preview visible." : "Spoken question preview visible.",
-                                                         stream: voice.streamID)
-                            }
-                        }
-                        .id(preview.planned)
-                    if !preview.planned, let original = TutorCallPrompt.current(model)?.text {
-                        DisclosureGroup("Previous question") { TutorBoardText(original) }
-                            .font(.callout)
-                    }
                 } else if let prompt = TutorCallPrompt.current(model) {
                     let surface = model.surfaceID
                     let followUp = lesson.liveQuestion
                     TutorPromptText(text: prompt.text)
-                        .onScrollVisibilityChange(threshold: 0.1) { shown in
-                            if shown, let followUp, model.lesson.liveQuestion == followUp, surface == model.surfaceID {
-                                model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(prompt.text)",
-                                                         stream: voice.streamID)
-                            }
-                            if model.illustration == nil, model.lesson.liveQuestion == followUp,
-                               lesson.board.kind == "prompt", model.work.strokes.isEmpty {
-                                model.surfaceVisibility(surface, visible: shown)
-                            }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(FormulaSpeech.readable(prompt.text))
+                        .accessibilityAddTraits(.isHeader)
+                        .background {
+                            // Recheck actual visibility without recreating
+                            // the text, selection or accessibility focus.
+                            Color.clear
+                                .onScrollVisibilityChange(threshold: 0.1) { shown in
+                                    guard surface == model.surfaceID, model.lesson.liveQuestion == followUp,
+                                          !model.lesson.exerciseRetired else { return }
+                                    if shown, let followUp {
+                                        model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(prompt.text)",
+                                                                 stream: voice.streamID)
+                                    }
+                                    if model.illustration == nil, lesson.board.kind == "prompt", model.work.strokes.isEmpty {
+                                        model.surfaceVisibility(surface, visible: shown)
+                                    }
+                                }
+                                .id("\(surface)-\(followUp?.version ?? 0)")
                         }
-                        .id("\(surface)-\(followUp?.version ?? 0)")
                     if let reference = prompt.reference, !reference.isEmpty {
                         DisclosureGroup {
                             TutorBoardText(reference)

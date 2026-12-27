@@ -128,7 +128,7 @@ private struct TutorConversation: View {
     @State private var evidence: EvidencePresentation?
 
     var body: some View {
-        let dialogue = model.lesson.dialogue
+        let dialogue = model.lesson.dialogue(keepingOriginals: true)
         ScrollViewReader { reader in
             List(dialogue) { message in
                 VStack(alignment: .leading) {
