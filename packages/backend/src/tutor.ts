@@ -31,6 +31,7 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
+import { lessonSources, quotationAccess, resolveLessonSources } from "./lesson-sources.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { notebookPage } from "./tutor-notebook.js";
@@ -901,6 +902,7 @@ export class TutorService {
       }
       active.throwIfAborted();
       await pinResources(tx, userID, subjectId, lesson, saved.resources?.mode);
+      lesson.sourcePin = (await resolveLessonSources(tx,userID,subjectId,lesson.objective,settings.sourceIDs,undefined,lesson.current.targetCriterionIDs)).pin;
       const receipt = await this.insertSession(tx, userID, subjectId, lesson, opening, diagnostics, trace);
       await this.recordings.handoff(tx, userID, subjectId, lesson.liveRoot, row.id, receipt.sessionID);
       const recovered = confirmed && input.transitionID && move !== "skip"
@@ -970,6 +972,8 @@ export class TutorService {
           context.material = material;
         }
         context.phase = "orientation";
+        context.sources = goals.length === 1 ? await lessonSources(this.db,userID,subjectID,goal,input.sourceIDs,active)
+          : await quotationAccess(this.db,userID,subjectID,input.sourceIDs);
         reply = await teach(this.ai, userID, tutorSelection(input.selection), context, active);
       }
       const objective = requireValue(goals.find(goal => goal.id === reply.objectiveID));
@@ -1008,6 +1012,8 @@ export class TutorService {
         }
         active.throwIfAborted();
         const repeated = await pinResources(tx, userID, subjectID, lesson, resourceMode(lesson.settings.voiceVersion));
+        if (!("pendingGoal" in lesson)) lesson.sourcePin = (await resolveLessonSources(tx,userID,subjectID,objective,
+          input.sourceIDs,context.sources?.pin,lesson.current.targetCriterionIDs)).pin;
         // A compact application can be the default return exercise even
         // though it was delivered without an answer. Swap only for an
         // eligible application on the same skill before planning a handoff.
@@ -1121,6 +1127,8 @@ export class TutorService {
         const { goals, prior } = await this.initialGoals(userID, subjectID,
           { ...settings, query: turn.message, objectiveID: lesson.pendingGoal ?? null });
         reply = await teach(this.ai, userID, lesson.selection, {
+          sources: goals.length === 1 ? await lessonSources(this.db,userID,subjectID,goals[0]!,settings.sourceIDs,active)
+            : await quotationAccess(this.db,userID,subjectID,settings.sourceIDs),
           ...strategy({ ...settings, question: turn.message }, goals), action: "start", message: "", phase: "diagnosis",
           material: goals.length === 1 && !settings.sourceIDs.length
             ? await this.material(this.db, userID, subjectID, goals[0]!) : undefined,
@@ -1231,6 +1239,9 @@ export class TutorService {
           history: heard.history, assistedCriterionIDs: supportBefore(lesson, turn),
           detour: action === "detour" || action === "stay" ? lesson.suggestion!.skill : lesson.detour, previousEvidence,
         };
+        context.sources = !lesson.suspended && !context.detour && lesson.sourcePin
+          ? await lessonSources(this.db,userID,subjectID,objective,settings.sourceIDs,active,lesson.sourcePin,current.targetCriterionIDs)
+          : await quotationAccess(this.db,userID,subjectID,settings.sourceIDs);
         reply = await teach(this.ai, userID, lesson.selection, context, active);
       }
       // Include prepared replies as well as fresh ones. A delegated tool
@@ -1253,6 +1264,7 @@ export class TutorService {
         };
       }
       const { next, additions, observations } = advanceLesson(lesson, { ...turn, action }, reply, turn.action === "voice", firstGoal, control);
+      if (firstGoal) next.sourcePin = (await lessonSources(this.db,userID,subjectID,firstGoal,settings.sourceIDs,active)).pin;
       if (firstGoal && !settings.sourceIDs.length) {
         const material = await this.material(this.db, userID, subjectID, firstGoal);
         if (material) next.material = material;
@@ -1427,10 +1439,15 @@ export class TutorService {
       ? (uses022Teaching(settings.voiceVersion) && lesson.guide?.title) ||
         lesson.guide?.startTopic || lesson.guide?.title || lesson.objective.title : undefined;
     const brief = topic ? "Topic " + JSON.stringify(topic) + "\n" + notes : notes;
+    const course = lesson.sourcePin && !lesson.suspended && !lesson.detour && !("pendingGoal" in lesson)
+      ? await lessonSources(this.db,userID,row.subjectId,lesson.objective,settings.sourceIDs,signal,lesson.sourcePin,current.targetCriterionIDs)
+      : undefined;
     const planned = performance.now();
     const voiceVersion = settings.voiceVersion ?? "baseline";
     const connection = await this.ai.createTutorVoiceSession(userID, sdp, {
       opening, resuming, natural, voiceVersion, guided: Boolean(lesson.guide), brief, shortOpening: deferPlan,
+      ...(course?.evidence && { courseSources: course.evidence }),
+      ...(course?.image && { courseFigure: "data:image/jpeg;base64," + course.image.toString("base64") }),
       ...(opening && lesson.introducePrerequisite && { introducePrerequisite: true }),
       illustrations: illustrations && natural && lesson.selection.funding === "chatgpt" &&
         Boolean(lesson.selection.connectionID) && !("pendingGoal" in lesson),

@@ -312,12 +312,27 @@ export class LibraryService {
       if (already) { await tx.update(jobs).set({ progress: { stage: "completed", result: { revisionID: already.id, version: subject.version } } }).where(eq(jobs.id, job.id)); return; }
       const before = await snapshot(tx, userId, subjectID), map = new Map(before.map(r => [r.id, structuredClone(r)]));
       const conflicts: JSONObject[] = [];
+      // An edited item may still need a table, its topic or another
+      // continuation from the very same import. Keep those dependencies
+      // transitively, even when the table preceded the edit in source order.
+      const created = new Map(revision.changes.flatMap(c => !c.before && c.after ? [[c.after.id, c.after] as const] : []));
+      const keep = new Set<string>();
+      const pending = before.filter(r => !r.isRetired && r.kind === "material" &&
+        (!created.has(r.id) || canonical(r) !== canonical(created.get(r.id))));
+      while (pending.length) {
+        for (const { id } of references(pending.pop()!)) {
+          const dependency = map.get(id);
+          if (!created.has(id) || !dependency || keep.has(id)) continue;
+          keep.add(id);
+          pending.push(dependency);
+        }
+      }
       for (const change of revision.changes) {
         const id = (change.after ?? change.before)!.id, current = map.get(id);
         if (!current) continue;
         if (!change.before) {
           const dependedOn = before.some(r => r.id !== id && !r.isRetired && references(r).some(ref => ref.id === id) && !revision.changes.some(c => c.after?.id === r.id && !c.before));
-          if (!dependedOn && canonical(current) === canonical(change.after)) map.set(id, { ...current, isRetired: true });
+          if (!keep.has(id) && !dependedOn && canonical(current) === canonical(change.after)) map.set(id, { ...current, isRetired: true });
           continue;
         }
         // Boundaries, links and visibility form one reading. Never publish

@@ -158,6 +158,7 @@ export type TutorLesson = {
   // A launch-time cue for an unfamiliar prerequisite, never a learner rating.
   introducePrerequisite?: true;
   resources?: LessonResources;
+  sourcePin?: import("./lesson-sources.js").SourcePin;
   suspended: Activity | null; detour: string | null; suggestion: TutorReply["suggestion"]; declined: string[];
   detourOrigin?: DetourOrigin;
   recognitions?: Recognition[];

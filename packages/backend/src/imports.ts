@@ -71,6 +71,13 @@ async function sourcePassages(tx: Database | Transaction, userId: string, subjec
     .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
   return rows.map(({ reading, ...p }) => reading ? { ...p, reading } : p);
 }
+async function previousMaterials(tx: Transaction, row: typeof imports.$inferSelect) {
+  const [previous] = await tx.select({ materials:sql<MaterialDraft[]>`${imports.draft}->'materials'` }).from(imports)
+    .where(and(eq(imports.userId,row.userId),eq(imports.subjectId,row.subjectId),eq(imports.sourceId,row.sourceId),
+      eq(imports.status,"saved"),sql`jsonb_typeof(${imports.draft}->'materials') = 'array'`))
+    .orderBy(desc(imports.updatedAt),desc(imports.id)).limit(1);
+  return previous?.materials;
+}
 // Reconciliation/review can exclude a prerequisite after extraction selected its
 // dependents. Preserve that exclusion and cascade it through facts and connections.
 const collapsedLink = "Both ends of this connection now refer to the same concept. Keep the concepts separate to include the connection.";
@@ -327,16 +334,21 @@ export class ImportService {
       if (rereadOriginal) {
         if (materialsOnly || !["images","pdf"].includes(source.kind))
           throw new DomainError("INVALID_SOURCE", "Select an import model to read the original pages.");
+        const [copyInReview] = await tx.select({ id:imports.id }).from(imports)
+          .innerJoin(jobs,and(eq(jobs.userId,userId),eq(jobs.subjectId,subjectID),eq(jobs.importId,imports.id)))
+          .where(and(eq(imports.userId,userId),eq(imports.subjectId,subjectID),ne(imports.status,"saved"),
+            sql`${jobs.input}->>'rereadOf' = ${sourceID}`)).limit(1);
+        if (copyInReview) throw new DomainError("DRAFT_EXISTS","A new reading is already in your drafts.",409);
         // Never replace passage IDs underneath a saved citation. A fresh copy
         // follows the same storage, checkpoint and discard rules as an upload.
         const files = new FileStore();
         const stored = await files.put(await files.bytes(source.storageKey));
         if (stored.digest !== source.digest) throw new DomainError("SOURCE_CHANGED", "Check the original before importing.", 409);
-        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title,
+        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title.slice(0,218) + " (new reading)",
           photos: source.photos, kind: source.kind, digest: stored.digest, storageKey: stored.key, byteCount: stored.byteCount }).returning();
         const id = requireValue(copy).id;
         await invalidate(tx, userId, "sources", subjectID, 1);
-        return { sourceID: id, ...await enqueueImport(tx, subject, id, settings) };
+        return { sourceID: id, ...await enqueueImport(tx, subject, id, settings, undefined, sourceID) };
       }
       const segments = await sourcePassages(tx, userId, subjectID, sourceID);
       return enqueueImport(tx, subject, sourceID, settings, segments);
@@ -569,7 +581,7 @@ export class ImportService {
         const saved = await snapshot(tx, job.userId, row.subjectId);
         proposeLinks(materials, saved);
         await tx.update(imports).set({ status: "review", version: row.version + 1, updatedAt: new Date(),
-          draft: draftJSON({ materials: preserveMaterial(materials, saved, row.sourceId), coverage, entries: [], updates: [], reviewNotes: [] }), checkpoint: {} }).where(eq(imports.id, row.id));
+          draft: draftJSON({ materials: preserveMaterial(materials, saved, row.sourceId, await previousMaterials(tx,row)), coverage, entries: [], updates: [], reviewNotes: [] }), checkpoint: {} }).where(eq(imports.id, row.id));
         await invalidate(tx, job.userId, "imports", row.subjectId, row.version + 1);
       });
       return;
@@ -654,6 +666,11 @@ export class ImportService {
         const window = batchContext(batch, allPassages, 2_000, readings);
         const instructions = policies.import_extractionInstructions + `
 For material, identify each required segment's use in context. Keep competing or conditional accounts separate.
+Treat a numbered explanation and its nested points as a unit across pages. Keep the givens, labels,
+diagram and ordered steps of one worked example together. Start a new example at a change of case.
+Use context for a diagram label, work only for learner marks. A request to derive, calculate or show
+something is a task even when written as an instruction. Distinguish the following solution from its givens.
+Do not flag a partial preview as a source defect. Flag a genuinely ambiguous reading on its own segment.
 Use author only for a literal attribution. Mark shared givens and instructions context. Identify prompts,
 commentary, examples, learner work, rubric, hints and keys separately, including annotations and options.
 Use continues for a definite continuation of a previous segment and references for explicit dependencies
@@ -819,7 +836,15 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
       excludeUnavailableDependents(draft, saved);
       excludeDuplicateInferences(draft, saved);
       proposeLinks(draft.materials ?? [], [...saved, ...draft.entries.filter(e => e.selected).map(e => e.record)]);
-      draft.materials = preserveMaterial(draft.materials ?? [], saved, row.sourceId);
+      draft.materials = preserveMaterial(draft.materials ?? [], saved, row.sourceId, await previousMaterials(tx,row));
+      if (job.input.rereadOf) {
+        // A new transcription has new locators. A match by proximity or
+        // wording cannot safely transfer edits, exclusions or permission.
+        for (const m of draft.materials) m.selected = false;
+        for (const e of draft.entries) e.selected = false;
+        draft.updates = [];
+        draft.reviewNotes.unshift("New reading. Choose only the material you want to add. The earlier reading and your edits stay in place.");
+      }
       recordDraftCounts("review", draft);
       const metadata: JSONObject = { objectiveSelection: objectiveGrant(job.input.objectiveSelection, selection) };
       if (checkpoint.reviewedDecisions) metadata.reviewedDecisions = checkpoint.reviewedDecisions;
@@ -1136,7 +1161,10 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
             if (l.relation === "assesses") return [l];
             const targetID = resolveID(l.targetID);
             if (targetID !== m.id && (chosen.has(targetID) || map.has(targetID) && !map.get(targetID)?.isRetired)) return [{ ...l, targetID }];
-            if (l.relation === "uses" || l.relation === "continues") item.issue = "Required context was excluded.";
+            if (l.relation === "uses" || l.relation === "continues") {
+              item.missingContext = true;
+              item.issue = "Required context was excluded.";
+            }
             if (l.origin === "learner" && !draft.materials?.some(x => x.id === targetID))
               throw new DomainError("INVALID_REFERENCE", "Choose a link in this subject.");
             return [];

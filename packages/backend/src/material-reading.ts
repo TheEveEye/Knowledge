@@ -3,6 +3,7 @@ import { materialRoles, materialRelations, type MaterialDraft, type MaterialPart
 import { z } from "zod";
 import { DomainError, hash, jsonArray, jsonObject, normalizeName, requireValue, stringValue } from "./core.js";
 import { isColumnDivider } from "./document-tables.js";
+import { diagramLabel, instructionTask, structure, unitRole } from "./material-structure.js";
 
 // Suggestions from the existing extraction call. Literal text, order, region
 // and containment always come from the reader, even for an unfamiliar form.
@@ -12,10 +13,10 @@ export const interpretation = z.strictObject({
 });
 export type Interpretation = z.infer<typeof interpretation>;
 const clean = (s: string) => s.trim().replace(/^(?:#{1,6}\s*|[*_>]+\s*)/u, "").replace(/[*_]+$/u, "").trim();
-const number = (s: string) => clean(s).match(/^(?:(?:question|q|uppgift|fråga|exercise)\s*)?(\d+)[.):\s]/iu)?.[1];
+const number = (s: string) => clean(s).match(/^(?:(?:question|q|problem|uppgift|fråga|exercise|exercice|ejercicio|aufgabe)\s*)?(\d+)(?:[.):\s]|$)/iu)?.[1];
 const key = /^(?:\d+[.)]\s*)?(?:answer(?:s| key)?|solutions?|model (?:answer|response)s?|correct (?:answer|option)|key|facit|svar|lösning(?:ar)?|réponses?|corrigé|respuestas?|lösung(?:en)?|解答|答案)(?:\s*(?:\d+[.:)]?|[:=：–-])|\s*$)/iu;
-const inlineKey = /(?:\s|[[(])(?:answer|solution|correct(?: answer)?|svar|facit|réponse|respuesta|lösung|hint|答案)\s*[:=：]|[✓✔☑✅]|\b(?:correct|model answer)\s*[)\]]/iu;
-const task = /^(?:(?:\d+|[a-z])[.)]\s*)?(?:task|assignment|question|exercise|problem|fråga|uppgift|exercice|ejercicio|aufgabe|calculate|compare|explain|write|prove|discuss|determine|justify|identify|solve|find|décrivez|beräkna|förklara)\b/iu;
+const inlineKey = /(?:^|\s|[[(])(?:answers?|solutions?|correct(?: answer| option)?|key|model (?:answer|response)|student (?:answer|work)|my (?:answer|work)|svar|facit|réponse|respuesta|lösung|hint|答案)\s*[:=：]|[✓✔☑✅]|\b(?:correct|model answer)\s*[)\]]/iu;
+const task = /^(?:(?:\d+|[a-z])[.)]\s*)?(?:task|assignment|question|exercise|problem|fråga|uppgift|exercice|ejercicio|aufgabe|calculate|compare|explain|write|prove|discuss|determine|justify|identify|solve|find|describe|décrivez|beräkna|förklara)\b/iu;
 const byline = /^([\p{Lu}][\p{L}\p{M}’'.-]*(?:\s+[\p{Lu}][\p{L}\p{M}’'.-]*){0,3}):\s+[“"'‘«]|[”"'’»]\s*[—–-]\s*(.{1,80})$/u;
 export const isPrompt = (r: MaterialRole) => r === "question" || r === "assignment";
 export function previewText(text: string) {
@@ -44,14 +45,20 @@ function classify(p: SourcePassage, suggestion?: Interpretation): MaterialRole {
   if (r === "annotation") return "work";
   if (/^(?:notice|reminder|administration|announcement|meddelande)\s*:/iu.test(s)) return "notice";
   if (r === "table" || r === "row") return "table";
-  if (r === "figure" || /^(?:figure|fig\.?|diagram|illustration|chart|map|label|bild|schéma|grafik)\s*[\d:.-]/iu.test(s)) return "figure";
+  if (r === "figure" || /^(?:figure|fig\.?|diagram|illustration|chart|map|label|bild|schéma|grafik)\s*[\d:.-]/iu.test(s) ||
+      /^label\s+[\p{L}\d]{1,5}\s*[:.–-]/iu.test(s)) return "figure";
   if (r === "question") return "question";
+  // A nested outline can introduce an explanation with a question.
+  // Punctuation alone does not overturn its explicit contextual role.
+  if (suggestion?.role === "context" && p.reading?.method === "layout" && r === "body" &&
+      p.reading.parentID && /^[\p{L}\d]+[.)]\s/u.test(s) && !task.test(s)) return "context";
+  if ((r === "instruction" || r === "given" || suggestion?.role === "context") && instructionTask(s)) return "assignment";
   if (r === "given" || r === "instruction" || r === "blank" || /^(?:given|instructions?|use the|refer to|data|context|förutsättningar)\b/iu.test(s)) return "context";
   if (r === "step" || /^(?:(?:worked )?example|step \d+|exempel|steg \d+|exemple|étape \d+)\b/iu.test(s)) return "example";
   if (byline.test(s)) return "account";
   if (suggestion && suggestion.role !== "reading") return suggestion.role;
-  if (/[?？]\s*$/u.test(s)) return "question";
-  if (task.test(s)) return "assignment";
+  if (/[?？]\s*$/u.test(previewText(s))) return "question";
+  if (task.test(s) || instructionTask(s)) return "assignment";
   if (r === "equation" || /^(?:reference|formula|definition)\s*:/iu.test(s)) return "reference";
   return "reading";
 }
@@ -59,29 +66,48 @@ export function materialID(sourceID: string, segmentID: string) {
   const h = hash(["material", sourceID, segmentID]);
   return [h.slice(0,8), h.slice(8,12), "5" + h.slice(13,16), "9" + h.slice(17,20), h.slice(20,32)].join("-");
 }
-const titleFor = (p: MaterialPart) => p.reading?.cells?.filter(Boolean).join(" · ").slice(0, 100)
-  || clean(p.correction ?? p.text).slice(0, 100) || "Original";
+const titleFor = (p: MaterialPart) => previewText(p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.correction ?? p.text))
+  .slice(0, 100) || (p.visibility === "open" ? "Original" : "Protected material");
 function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID: string, origin: MaterialLink["origin"]) {
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))
     item.links.push({ relation, targetID, origin });
 }
 export function interpretMaterial(sourceID: string, source: SourcePassage[], suggestions: Interpretation[] = []) {
+  const { roots, annotations, captions, byID: passages } = structure(source);
   const hints = new Map(suggestions.map(h => [h.segmentID, h]));
   const items: MaterialDraft[] = [], owners = new Map<string, MaterialDraft>();
+  const outlineTail = new Map<string, MaterialDraft | null>();
   const hidden = new Map<string, MaterialRole>(), numbered = new Map<string, MaterialDraft[]>();
   const refs = new Map<MaterialDraft, string[]>(), help: MaterialDraft[] = [];
   let section: string | null = null, privateSection: MaterialRole | undefined;
   let previous: MaterialDraft | undefined, table: MaterialDraft | undefined;
+  let worked: MaterialDraft | undefined;
   let shared: MaterialDraft[] = [], questions: MaterialDraft[] = [], readings: MaterialDraft[] = [];
   for (const [order, p] of source.entries()) {
     const hint = hints.get(p.id), s = clean(p.text), r = p.reading, parent = r?.parentID;
     if (isColumnDivider(r)) continue;
-    const heading = r?.role === "heading";
+    const root = roots.get(p.id);
+    const heading = r?.role === "heading" && (!root || root === p.id);
     let role = classify(p, hint);
+    // An unfamiliar instruction can still be the next numbered member
+    // of an exercise. Require the previous task and consecutive numbering.
+    const lastTask = questions.at(-1);
+    if (!heading && !privateSection && role === "reading" && lastTask && (!r || r.role === "body") &&
+        /^\d+[.)]\s/u.test(s) && Number(number(s)) === Number(number(lastTask.parts[0]!.text)) + 1 &&
+        previous === lastTask && !roots.has(p.id)) role = "assignment";
+    // A solution written beside a task is still a solution when a model
+    // calls its intermediate equations "reference" or the file is read offline.
+    if (r?.method === "vision" && (r.role === "step" || r.role === "equation") &&
+        worked && worked.parts[0]?.page === p.page && visibility(role) === "open" && !isPrompt(role)) role = "solution";
+    if (!["step","equation","annotation","solution","response","blank"].includes(r?.role ?? "")) worked = undefined;
+    const note = annotations.get(p.id);
+    const label = !!note && role === "work" && (!hint || visibility(hint.role) === "open") &&
+      diagramLabel(p, passages.get(note));
+    if (label) role = "context";
     if (heading || /^(?:answers?|solutions?|answer key|facit|corrigé|lösungen|respuestas)\s*:?\s*$/iu.test(s)) {
       privateSection = visibility(role) === "open" ? undefined : role;
       if (!privateSection) {
-        section = s;
+        section = captions.get(p.id) ?? s;
         if (!/^(?:tasks?|questions?|assignments?|exercises?|problems?|uppgifter|frågor)\s*:?\s*$/iu.test(s)) {
           shared = [];
           readings = [];
@@ -90,46 +116,94 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       }
       previous = table = undefined;
       if (privateSection) hidden.set(p.id, privateSection);
-      if (source.length > 1 && !hint?.references.length &&
-          (role === "reading" || /^(?:tasks?|questions?|assignments?|exercises?|problems?|uppgifter|frågor|hints?|answers?|solutions?|answer key|facit|corrigé|lösungen|respuestas)\s*:?\s*$/iu.test(s))) continue;
+      if (source.length > 1 && !root && (!hint?.references.length || r?.method === "layout") &&
+          (r?.method === "layout" && (role === "context" || role === "reading") ||
+          /^(?:(?:worked )?examples?|exemp(?:el|les?)|steps?|steg)\s*:?$/iu.test(s) ||
+          role === "reading" || /^(?:tasks?|questions?|assignments?|exercises?|problems?|uppgifter|frågor|hints?|answers?|solutions?|answer key|facit|corrigé|lösungen|respuestas)\s*:?\s*$/iu.test(s))) continue;
     }
     const inherited = (parent && hidden.get(parent)) || privateSection;
     if (inherited && !["work","notice","rubric","hint"].includes(role)) role = inherited;
     if (visibility(role) !== "open") hidden.set(p.id, role);
-    const part: MaterialPart = { sourceID, segmentID: p.id, role, visibility: visibility(role),
+    const part: MaterialPart = { sourceID, segmentID: p.id, role, visibility: visibility(role), ...(label && { label: true }),
       text: p.text, page: p.page, ...(r && { reading: r }) };
     const author = s.match(byline);
-    const attribution = hint?.author && p.text.includes(hint.author) ? hint.author : author?.[1] ?? author?.[2] ?? null;
-    const explicit = hint?.continues ? owners.get(hint.continues) : undefined;
+    const attribution = hint?.author && p.text.includes(hint.author) && (role === "account" || !root)
+      ? hint.author : author?.[1] ?? author?.[2] ?? null;
+    const continuation = hint?.continues ? owners.get(hint.continues) : undefined;
+    const explicit = continuation && (!root || root === roots.get(hint!.continues!)) &&
+      !/^(?:example|exempel|exemple|figure|diagram)\s*\d/iu.test(s) &&
+      (!attribution || continuation.author === attribution) && !heading &&
+      (!isPrompt(role) || !number(s) && isPrompt(continuation.role)) &&
+      !["notice","original"].includes(continuation.role) ? continuation : undefined;
     const container = parent ? owners.get(parent) : undefined;
-    const group: MaterialDraft | undefined = explicit ?? (r?.role === "row" ? container ?? table
+    const structural = root && root !== p.id ? (outlineTail.has(root) ? outlineTail.get(root) ?? undefined : owners.get(root)) : undefined;
+    // The source's explicit containment is stronger than adjacency or a
+    // number inside an equation. Keep the protected part with its owner,
+    // even if that part may be opened only in Study.
+    const host = container && isPrompt(container.role) ? container : structural;
+    if (r?.method === "vision" && host && part.visibility !== "open" && r.role !== "deleted" &&
+        (isPrompt(host.role) || host.parts.some(q => q.reading?.role === "given")) &&
+        (r.role === "step" || r.role === "equation" || r.role === "solution" || r.role === "response")) {
+      host.parts.push(part);
+      if (!isPrompt(host.role) && part.visibility === "answer") {
+        host.role = "example";
+        shared = shared.filter(m => m !== host);
+      }
+      owners.set(p.id, host);
+      continue;
+    }
+    const group: MaterialDraft | undefined = structural ?? explicit ?? (r?.role === "row" ? container ?? table
       : r?.role === "blank" && container ? container
+      : root || heading ? undefined
       : role === "example" && /^(?:step|steg|étape)\b/iu.test(s) && previous?.role === "example" ? previous
       : role === "figure" && previous?.role === "figure" && /^label\b/iu.test(s) ? previous
       : isPrompt(previous?.role ?? "reading") && (/^(?:\(?[a-z][.)]|[-•])\s+/iu.test(s) || parent && container === previous) ? previous
       : role === "reading" && previous?.role === "reading" && !author && !/^[“"‘«>]/u.test(s) &&
-        previous.parts.at(-1)?.page === p.page && !/^(?:\d+[.)]|[-•])\s/u.test(s) && previous.parts.length < 8 ? previous
+        !roots.has(previous.parts[0]!.segmentID) && !/^(?:\d+[.)]|[IVX]+[.)]|[A-Z][.)]|[-•])\s/u.test(s) &&
+        (previous.parts.at(-1)?.page === p.page || /^[\p{Ll}]/u.test(s) && !/[.!?。؟]$/u.test(previous.parts.at(-1)!.text)) &&
+        previous.parts.length < 12 ? previous
       : undefined);
     const issue = r?.uncertainty || hint?.doubt || (inseparable(part) && visibility(role) === "open" ? "The answer may be visible in the original." : null);
-    if (group && group.parts[0]?.visibility === part.visibility && !attribution &&
-        (!isPrompt(role) || !!explicit || /^[a-z][.)]\s/iu.test(s))) {
+    if (issue) part.concern = issue;
+    if (note && container && (part.visibility === "private" || label) && container.role !== "notice") {
+      container.parts.push(part);
+      owners.set(p.id,container);
+      if (label) container.issue ??= issue;
+      continue;
+    }
+    if (group && group.parts[0]?.visibility === part.visibility && (!attribution || group.author === attribution) &&
+        !(isPrompt(group.role) && !!number(s) && isPrompt(role)) &&
+        !(role === "account" && group.role !== "account") &&
+        !["notice","original"].includes(role) && (!isPrompt(role) || !!explicit || isPrompt(group.role) && /^\(?[a-z][.)]\s/iu.test(s)) &&
+        !(isPrompt(group.role) && ["example","commentary"].includes(role))) {
       group.parts.push(part);
+      if (part.visibility === "open") group.role = unitRole(group.role, role, r?.role);
+      if (group.role === "example") shared = shared.filter(m => m !== group);
+      else if (group.role === "figure" && !shared.includes(group)) shared = [group];
       group.issue ??= issue;
       owners.set(p.id, group);
-      refs.get(group)?.push(...(hint?.references ?? []));
+      refs.get(group)?.push(...(hint?.references ?? []), ...(r?.links ?? []).map(l => l.targetID));
       previous = group;
       continue;
     }
     const item: MaterialDraft = { id: materialID(sourceID, p.id), role, order, title: titleFor(part), author: attribution,
-      collection: section, selected: role !== "notice" && r?.role !== "deleted", issue, parts: [part], links: [], protectedFields: [] };
+      structure: 2, collection: captions.get(p.id) ?? section, selected: role !== "notice" && r?.role !== "deleted", issue, parts: [part], links: [], protectedFields: [] };
     if (role === "notice") item.issue = "Unrelated notice";
     if (r?.role === "deleted") item.issue = "Crossed out in the original";
-    if (hint?.continues && !explicit) item.issue ??= "Check where this continuation belongs.";
+    if (hint?.continues && !continuation && !root) item.issue ??= "Check where this continuation belongs.";
     items.push(item); owners.set(p.id, item); previous = item;
+    // Once a task uses the preceding argument, a later sibling must
+    // not silently become part of the task's givens or reveal its answer.
+    if (root && outlineTail.get(root) === null && part.visibility === "open" && !isPrompt(role) && role !== "notice")
+      outlineTail.set(root,item);
     refs.set(item, [...(hint?.references ?? []), ...(r?.links ?? []).map(l => l.targetID)]);
     if (role === "table" && r?.role === "table") table = item;
     if (isPrompt(role)) {
-      if (!hint?.references.length) {
+      worked = item;
+      if (structural && !isPrompt(structural.role) && visibility(structural.role) === "open" && structural.role !== "notice") {
+        link(item,"uses",structural.id,"source");
+        if (root) outlineTail.set(root,null);
+      } else if (!hint?.references.some(id => owners.has(id) && owners.get(id) !== item && visibility(owners.get(id)!.role) === "open")) {
         const tables = shared.filter(m => m.role === "table");
         const accounts = readings.filter(m => m.role === "account");
         if (/\b(?:accounts|authors|interpretations|viewpoints)\b/iu.test(s) && accounts.length > 1) {
@@ -147,10 +221,12 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     } else if (part.visibility !== "open") {
       help.push(item);
       const n = number(s.replace(/^(?:answer|solution|hint|svar)\s*/iu, ""));
-      const possible = n ? numbered.get(n) : questions.length === 1 ? questions : [];
-      if (!hint?.references.length && possible?.length === 1) link(item, "related", possible[0]!.id, "inferred");
+      const possible = n ? numbered.get(n) : worked ? [worked] : questions.length === 1 ? questions : [];
+      if (possible?.length === 1) link(item, "related", possible[0]!.id, "inferred");
     } else if (["context", "figure", "original", "table"].includes(role)) {
       if (questions.length) { shared = []; questions = []; }
+      if (role === "figure" && shared.some(m => m.role === "figure")) shared = [];
+      if (r?.method === "vision") shared = shared.filter(m => m.parts.at(-1)?.page === p.page);
       shared.push(item);
     } else if (role !== "notice") {
       if (role === "account" || role === "reading") readings.push(item);
@@ -161,7 +237,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
   for (const [item, ids] of refs) for (const id of ids) {
     const target = owners.get(id);
     if (!target || target === item) {
-      if (!target) item.issue ??= "Check the reference against the original.";
+      if (!target && !passages.has(id)) item.issue ??= "Check the reference against the original.";
       continue;
     }
     link(item, isPrompt(item.role) && ["context","table","figure","original","reference","reading","account"].includes(target.role)
@@ -174,7 +250,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       const q = byID.get(l.targetID);
       return q && isPrompt(q.role) ? [q] : [];
     });
-    if (targets.length === 1 && item.selected) {
+    if (targets.length === 1 && item.selected && !item.parts.some(p => p.reading?.role === "deleted")) {
       targets[0]!.parts.push(...item.parts);
       if (item.issue) targets[0]!.issue ??= item.issue;
       attached.add(item.id);
@@ -184,32 +260,90 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     }
   }
   return items.filter(m => !attached.has(m.id)).map(m => {
-    m.links = m.links.filter(l => !attached.has(l.targetID));
+    m.links = m.links.filter(l => !attached.has(l.targetID) && byID.get(l.targetID)?.role !== "notice");
     return m;
   });
 }
 
 // A re-read can add previously excluded passages. Retain the approved
 // boundaries and edits for any material already in the subject.
-export function preserveMaterial(items: MaterialDraft[], records: LibraryEntity[], sourceID: string) {
+export function preserveMaterial(items: MaterialDraft[], records: LibraryEntity[], sourceID: string, previous?: MaterialDraft[]) {
   const saved = records.filter(r => r.kind === "material" && !r.isRetired && r.fields.sourceID === sourceID);
-  if (!saved.length) return items;
+  if (!saved.length && !previous) return items;
   const reserved = new Set(saved.flatMap(r => jsonArray(r.fields.parts).map(p => jsonObject(p).segmentID)));
   const kept = saved.map(r => ({ ...structuredClone(r.fields) as unknown as MaterialDraft, priorVersion: hash(r.fields) }));
+  // A corrected item can be deliberately left out of the library. Keep
+  // its boundary and corrections for the next review, still unselected.
+  const excluded = (previous ?? []).filter(m => !m.selected && m.protectedFields.length &&
+    m.parts.every(p => p.sourceID === sourceID && !reserved.has(p.segmentID)));
+  for (const m of excluded) for (const p of m.parts) reserved.add(p.segmentID);
   const fresh = items.flatMap(m => {
     const parts = m.parts.filter(p => !reserved.has(p.segmentID));
-    if (parts.length === m.parts.length) return [m];
+    if (parts.length === m.parts.length) return [{ ...m, selected: false }];
     if (!parts.length) return [];
     const first = parts[0]!;
-    return [{ ...m, parts, id: materialID(sourceID, first.segmentID), title: titleFor(first), role: first.role,
+    return [{ ...m, parts, links: [], id: materialID(sourceID, first.segmentID), title: titleFor(first), role: first.role,
       selected: false, issue: "Check this difference from the saved reading." }];
   });
-  return [...kept, ...fresh].sort((a,b) => a.order - b.order);
+  return offerLabels([...kept, ...excluded, ...fresh].sort((a,b) => a.order - b.order));
+}
+
+const passage = (p: MaterialPart): SourcePassage => ({
+  id:p.segmentID, text:p.text, page:p.page, section:null, ...(p.reading && { reading:p.reading }),
+});
+
+// An earlier reader treated *all* annotations as work. Offer a decision
+// beside the actual figure. The excluded reading remains private until
+// the learner approves the individual label. Never suggest a marked answer.
+export function offerLabels(items: MaterialDraft[]) {
+  const figures = new Map(items.filter(m=>m.selected).flatMap(m=>m.parts)
+    .filter(p=>p.visibility === "open" && p.reading?.role === "figure").map(p=>[p.segmentID,p]));
+  for (const m of items) {
+    if (m.selected || m.priorVersion || m.protectedFields.length) continue;
+    for (const p of m.parts) {
+      const parent = figures.get(p.reading?.parentID ?? "");
+      if (parent && parent.sourceID === p.sourceID && !p.correction && (p.role === "work" || p.label) &&
+          !inseparable(p) && diagramLabel(passage(p),passage(parent))) p.labelOption = true;
+    }
+  }
+  return items;
+}
+
+function reviewLabels(items: MaterialDraft[], item: MaterialDraft, changes: { segmentID: string; include: boolean }[]) {
+  const invalid = () => new DomainError("INVALID_LABEL","Check the label and its diagram in this draft.");
+  if (!item.selected || new Set(changes.map(c=>c.segmentID)).size !== changes.length) throw invalid();
+  for (const {segmentID,include} of changes) {
+    const row = items.find(m=>m.parts.some(p=>p.segmentID === segmentID));
+    const label = row?.parts.find(p=>p.segmentID === segmentID);
+    const parent = item.parts.find(p=>p.segmentID === label?.reading?.parentID);
+    if (!row || !label || !parent || parent.visibility !== "open" || label.sourceID !== parent.sourceID ||
+        !(label.label || label.labelOption) || row !== item && (row.selected || row.priorVersion || row.protectedFields.length ||
+          items.some(m=>m.links.some(l=>l.targetID === row.id && l.origin === "learner"))) ||
+        include && (label.correction || inseparable(label) || !diagramLabel(passage(label),passage(parent)))) throw invalid();
+    if (row !== item) {
+      if (!include) throw invalid();
+      row.parts.splice(row.parts.indexOf(label),1);
+      if (!row.parts.length) {
+        items.splice(items.indexOf(row),1);
+        for (const m of items) m.links = m.links.filter(l=>l.targetID !== row.id);
+      } else {
+        row.title = titleFor(row.parts[0]!);
+        row.role = row.parts[0]!.role;
+      }
+      const end = item.parts.findLastIndex(p=>p === parent || p.reading?.parentID === parent.segmentID);
+      item.parts.splice(end+1,0,label);
+    }
+    label.labelOption = true;
+    label.label = include;
+    label.visibility = include ? "open" : "private";
+    label.role = include ? "context" : "work";
+  }
 }
 
 export function restrictedEvidence(items: MaterialDraft[] | undefined) {
   return new Set(items?.flatMap(m => m.parts.filter(p => p.visibility !== "open" || isPrompt(m.role) ||
-    isPrompt(p.role) || ["notice","original"].includes(p.role) || p.segmentID.startsWith("original-") ||
+    isPrompt(p.role) || p.role === "context" && /[?？]\s*$/u.test(p.text) || !!p.concern || p.reading?.role === "annotation" || !!p.reading?.uncertainty ||
+    ["notice","original"].includes(p.role) || p.segmentID.startsWith("original-") ||
     inseparable(p)).map(p => p.segmentID)));
 }
 
@@ -227,11 +361,11 @@ export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
     }
   }
   for (const item of items) {
-    if (visibility(item.role) !== "open" || !item.selected) continue;
+    if (visibility(item.role) !== "open" || !item.selected || item.role === "notice") continue;
     for (const p of item.parts) if (p.visibility === "open") {
       for (const r of witnesses.get(p.sourceID + "/" + p.segmentID) ?? []) {
         if (r.kind === "concept") link(item, "illustrates", r.id, "inferred");
-        else if (!isPrompt(item.role) && jsonArray(r.fields.evidence).map(jsonObject).some(e =>
+        else if (!isPrompt(item.role) && !p.concern && !p.reading?.uncertainty && !p.label && jsonArray(r.fields.evidence).map(jsonObject).some(e =>
           e.sourceID === p.sourceID && e.segmentID === p.segmentID && e.quote && p.text.includes(stringValue(e.quote))))
           link(item, "supports", r.id, "inferred");
       }
@@ -250,14 +384,17 @@ export const materialEdit = z.strictObject({
     z.strictObject({ relation: z.literal("assesses"), targetID: goalKey, targetVersion: goalKey }),
   ])).max(128).optional(),
   corrections: z.array(z.strictObject({ segmentID: z.string(), text: z.string().trim().max(8000) })).max(128).optional(),
+  labels: z.array(z.strictObject({ segmentID:z.string().min(1).max(200), include:z.boolean() })).min(1).max(256).optional(),
   splitAt: z.string().optional(), join: uuid.optional(),
 });
 export type MaterialEdit = z.infer<typeof materialEdit>;
 export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   const item = requireValue(items.find(m => m.id === edit.id));
-  if ((item.priorVersion && (edit.join || edit.splitAt)) || (edit.join && edit.splitAt))
+  if (item.issue === "Required context was excluded.") item.missingContext = true;
+  if ((item.priorVersion && (edit.join || edit.splitAt || edit.selected === false)) || (edit.join && edit.splitAt))
     throw new DomainError("INVALID_EDIT", "Keep previously saved boundaries and choose one change at a time.");
   const fields = new Set([...item.protectedFields, ...Object.keys(edit).filter(k => k !== "id")]);
+  const autoTitle = !fields.has("title") && item.parts[0] && item.title === titleFor(item.parts[0]);
   if (edit.title) item.title = edit.title;
   if (edit.author !== undefined) item.author = edit.author || null;
   if (edit.selected !== undefined) item.selected = edit.selected;
@@ -265,7 +402,17 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
     if (visibility(item.role) !== "open" && visibility(edit.role) === "open")
       throw new DomainError("PRIVATE_PART", "Keep answers and learner work separate from the prompt.");
     item.role = edit.role;
-    for (const p of item.parts) if (p.visibility === "open") { p.role = edit.role; p.visibility = visibility(edit.role); }
+    for (const p of item.parts) if (p.visibility === "open") {
+      if (p === item.parts[0] || visibility(edit.role) !== "open") p.role = edit.role;
+      p.visibility = visibility(edit.role);
+    }
+  }
+  if (edit.labels) reviewLabels(items,item,edit.labels);
+  if (edit.links && item.missingContext && edit.links.some(l =>
+    (l.relation === "uses" || l.relation === "continues") &&
+    !item.links.some(existing => existing.targetID === l.targetID && existing.relation === l.relation))) {
+    delete item.missingContext;
+    item.issue = null;
   }
   if (edit.links) item.links = edit.links.map(l => item.links.find(x => x.relation === l.relation &&
     x.targetID === l.targetID && (l.relation !== "assesses" || x.targetVersion === l.targetVersion)) ?? { ...l, origin: "learner" });
@@ -275,18 +422,29 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
     if (change.text) p.correction = change.text;
     else delete p.correction;
   }
-  if (edit.confirm) item.issue = null;
+  if (autoTitle && item.parts[0]) item.title = titleFor(item.parts[0]);
+  if (edit.confirm && !item.missingContext) item.issue = null;
   if (edit.splitAt) {
     const at = item.parts.findIndex(p => p.segmentID === edit.splitAt);
-    if (at < 1) throw new DomainError("INVALID_SPLIT", "Choose where the second item begins.");
+    if (at < 1 || item.parts[at]?.visibility !== "open" || item.parts[at]?.label ||
+        item.parts.some(p => p.visibility === "answer" || p.visibility === "hint") ||
+        item.parts.slice(at).some(p => p.visibility !== "open" && !p.reading?.parentID) ||
+        item.parts.slice(at).some(p => p.reading?.role === "annotation" &&
+          item.parts.slice(0,at).some(before => before.segmentID === p.reading?.parentID)))
+      throw new DomainError("INVALID_SPLIT", "Keep a diagram with its labels and a task with its answer.");
     const parts = item.parts.splice(at), p = parts[0]!;
-    items.splice(items.indexOf(item) + 1, 0, { ...structuredClone(item), id: materialID(p.sourceID, p.segmentID),
-      role: p.role, title: titleFor(p), parts, order: item.order + at, protectedFields: ["splitAt"] });
+    const id = materialID(p.sourceID, p.segmentID);
+    if (items.some(m => m.id === id)) throw new DomainError("INVALID_SPLIT", "This passage already starts another item.");
+    items.splice(items.indexOf(item) + 1, 0, { ...structuredClone(item), id, links: item.links.filter(l => l.relation === "topic"),
+      role: p.role, title: titleFor(p), parts, issue: parts.find(q => q.concern)?.concern ?? null,
+      order: item.order + at, protectedFields: ["splitAt"] });
+    item.links = item.links.filter(l => l.relation !== "assesses");
   }
   if (edit.join) {
     const other = requireValue(items.find(m => m.id === edit.join && m.id !== item.id));
-    if (other.priorVersion || other.order < item.order || visibility(item.role) !== "open" ||
-        item.author && other.author && item.author !== other.author)
+    if (other.priorVersion || other.order <= item.order || visibility(item.role) !== "open" ||
+        other.parts[0]?.visibility !== "open" || other.author !== item.author || !other.selected ||
+        [...item.parts,...other.parts].some(p => p.visibility === "answer" || p.visibility === "hint"))
       throw new DomainError("INVALID_JOIN", "Choose a following continuation with the same author.");
     item.parts.push(...other.parts);
     item.issue ??= other.issue;
@@ -302,6 +460,7 @@ export function independent(item: MaterialDraft, parts: MaterialPart[]) {
   return isPrompt(item.role) && !item.issue && parts.some(p => isPrompt(p.role) && p.visibility === "open") &&
     parts.every(p => p.visibility !== "open" || (
       p.reading?.method !== "vision" && !p.reading?.uncertainty && !p.reading?.marks &&
+      !["response","deleted","solution","annotation"].includes(p.reading?.role ?? "") &&
       !["figure","original","work","solution","rubric","hint","example","commentary"].includes(p.role) &&
       !inseparable(p)));
 }

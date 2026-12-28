@@ -43,18 +43,25 @@ export type MaterialRole = typeof materialRoles[number];
 export const materialRelations = ["topic", "illustrates", "supports", "disputes", "requires", "assesses", "related", "compares", "uses", "continues", "possibleMatch"] as const;
 export type MaterialLink = { relation: typeof materialRelations[number]; targetID: string; targetVersion?: string; origin: "source" | "inferred" | "learner" };
 export interface MaterialPart {
+  concern?: string;
+  label?: boolean;
+  labelOption?: boolean;
   addition?: "generated" | "authored";
   contextTitle?: string; contextAuthor?: string;
   sourceID: string; segmentID: string; role: MaterialRole; visibility: "open" | "hint" | "answer" | "private";
   text: string; page: number | null; reading?: SourceReading; correction?: string; context?: boolean;
 }
 export interface MaterialDraft {
+  structure?: number;
+  missingContext?: boolean;
   priorVersion?: string;
   id: string; title: string; role: MaterialRole; author: string | null; order: number;
   selected: boolean; issue: string | null; parts: MaterialPart[]; links: MaterialLink[];
   protectedFields: string[]; collection: string | null;
 }
 export interface MaterialSummary {
+  memberIDs?: string[];
+  collectionIDs?: string[];
   editable: boolean;
   id: string; version: string; title: string; role: MaterialRole; author: string | null;
   sourceIDs: string[]; collection: string | null; order: number; issue: string | null;

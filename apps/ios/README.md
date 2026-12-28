@@ -30,7 +30,7 @@ Sign-out cancels URLSession requests and event streams, clears displayed account
 
 **Import notes** uses AI analysis. Confirm the model, funding source and optional learning objectives before starting. The default import model is GPT-6.1 Terra. A custom import model takes precedence. Opening a saved source lets you read the original without starting another import.
 
-Review each proposed item against its original, correct wording or attribution, split or join parts, change links, or exclude the item. A learner can save a collection before it has a concept.
+Review the draft by page or section. Check flagged readings against the original, edit wording or attribution, split or join continuations, review a diagram’s labels and choose which items to save. A collection can be saved before it has a concept.
 
 **Browse materials** filters by kind, topic, origin and source. Subject search also finds original wording, labels, authors, topics, source names and concept aliases. Tap a topic title to open its contents or use its disclosure control to expand the outline. Source and concept screens link to the same items. Swipe a ready source to archive it. Restore it from **Archived sources**.
 

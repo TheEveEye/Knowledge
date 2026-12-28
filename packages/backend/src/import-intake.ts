@@ -34,7 +34,7 @@ export function initialExtraction(segments: SourcePassage[], previous: JSONObjec
 
 /** The caller owns the subject lock. Only new uploads need a file-preparation step. */
 export async function enqueueImport(tx: Transaction, subject: typeof subjects.$inferSelect, sourceID: string,
-                                    settings: ImportSettings, segments?: SourcePassage[]) {
+                                    settings: ImportSettings, segments?: SourcePassage[], rereadOf?: string) {
   const { userId, id: subjectId, revisionId } = subject;
   const { selection, objectiveSelection } = settings;
   const initial = segments ? initialExtraction(segments) : { checkpoint: {}, progress: { stage: "preparingSource", completed: 0 } };
@@ -44,6 +44,7 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   // revokes it. The separate Tutor job applies its own model at enqueue.
   const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...selection } : null };
   if (!segments) input.sourceID = sourceID;
+  if (rereadOf) input.rereadOf = rereadOf;
   if (settings.materialsOnly) input.materialsOnly = true;
   const job = requireValue((await tx.insert(jobs).values({ userId, subjectId, importId: draft.id, kind: "import", input, ...initial,
     selection, aiConnectionId: selection.connectionID }).returning({ id: jobs.id }))[0]);

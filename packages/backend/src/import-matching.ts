@@ -183,7 +183,8 @@ export function changedDecisions(before: DraftState, after: DraftState) {
     const old = originals.get(e.record.id);
     return !old || previous.get(e.record.id) !== current.get(e.record.id) || e.mergeTargetID !== old.mergeTargetID ||
       old.record.fields.fromConceptID !== e.record.fields.fromConceptID || old.record.fields.toConceptID !== e.record.fields.toConceptID ||
-      e.acceptMerge !== old.acceptMerge || e.reviewReason !== old.reviewReason || e.selected !== old.selected;
+      e.acceptMerge !== old.acceptMerge || e.selected !== old.selected ||
+      (e.selected && e.reviewReason !== old.reviewReason);
   }).map(e => e.record.id);
 }
 

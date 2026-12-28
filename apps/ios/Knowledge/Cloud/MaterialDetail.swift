@@ -32,7 +32,9 @@ struct MaterialDetail: View {
         if let conceptID { return all.filter { $0.illustrates(conceptID) } }
         guard let topicID else { return all }
         var branch = Set([topicID])
-        for _ in 0..<3 {
+        var previous = 0
+        while previous != branch.count {
+            previous = branch.count
             for topic in library.conceptIndex.hierarchy.topics {
                 if let parent = topic.parentTopicID, branch.contains(parent) { branch.insert(topic.id) }
             }
@@ -88,7 +90,7 @@ struct MaterialDetail: View {
                                 MaterialReading(entry: entry, intent: intent, focus: focus(entry))
                             } header: {
                                 let item = entry.value("item")
-                                Text([item.text("role").capitalized, item.text("collection")].filter { !$0.isEmpty }.joined(separator: " · ")).textCase(nil)
+                                Text([materialKind(item.text("role")), item.text("collection")].filter { !$0.isEmpty }.joined(separator: " · ")).textCase(nil)
                             }
                         }
                     }
@@ -181,11 +183,11 @@ struct MaterialDetail: View {
         Section {
             if items.allSatisfy({ $0.value("canDiscuss").flag }) {
                 Button("Ask Tutor", systemImage: StudyTool.tutor.icon) { selectedPart = nil; sessionIntent = "tutor" }
-                if items.count == 1, let parts = delivered.first?.value("parts").array.filter({ !$0.value("context").flag && $0.text("visibility") == "open" }),
+                if items.count == 1, let parts = delivered.first?.value("parts").array.filter({ !$0.value("context").flag && $0.text("visibility") == "open" && !$0.value("label").flag }),
                    parts.count > 1 {
                     Menu("Ask about a passage", systemImage: "text.quote") {
                         ForEach(parts, id: \.self) { p in
-                            Button(String(p.text("text").prefix(100))) { selectedPart = p.text("segmentID"); sessionIntent = "tutor" }
+                            Button(String((p.value("correction").string ?? p.text("text")).prefix(100))) { selectedPart = p.text("segmentID"); sessionIntent = "tutor" }
                         }
                     }
                 }
@@ -268,6 +270,12 @@ struct MaterialDetail: View {
     }
 
     @ViewBuilder private func connections(_ item: CloudJSON) -> some View {
+        let members = Set(item.value("memberIDs").array.compactMap(\.string))
+        if !members.isEmpty {
+            Section("Saved passages") {
+                MaterialRows(items: library.subjectMaterials.filter { members.contains($0.cloudID) })
+            }
+        }
         let links = item.value("links").array.filter { $0.text("relation") != "assesses" }
         let skills = item.value("objectives").array
         if !skills.isEmpty {
@@ -312,7 +320,11 @@ private struct MaterialReading: View {
         }
         if let issue = item.value("issue").string { Text(issue).foregroundStyle(.secondary) }
         if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
-        ForEach(parts, id: \.self) { p in
+        ForEach(parts.filter { !$0.value("label").flag || $0.text("segmentID") == focus }, id: \.self) { p in
+            let labels = parts.filter {
+                $0.value("label").flag && $0.text("sourceID") == p.text("sourceID") &&
+                    $0.value("reading").text("parentID") == p.text("segmentID") && $0.text("segmentID") != focus
+            }
             if let author = p.value("contextAuthor").string, !p.text("text").hasPrefix(author) {
                 Text(author).font(.headline)
             }
@@ -320,7 +332,9 @@ private struct MaterialReading: View {
             if p.text("visibility") != "open" {
                 Text(p.text("visibility") == "answer" ? "Answer" : p.text("visibility") == "private" ? "Learner work" : "Hint").font(.headline)
             }
-            if p.text("segmentID") == focus { Label("Selected passage", systemImage: "text.quote").font(.subheadline) }
+            if !p.value("context").flag && p.text("segmentID") == focus {
+                Label("Selected passage", systemImage: "text.quote").font(.subheadline)
+            }
             let cells = p.value("reading").value("cells").array
             if !cells.isEmpty && p.text("correction").isEmpty {
                 HStack(alignment: .firstTextBaseline) {
@@ -343,6 +357,9 @@ private struct MaterialReading: View {
                 if let page = p["page"], page.int > 0, ["figure", "original"].contains(p.text("role")) {
                     CloudSourceRegion(sourceID: id, page: page.int, isPhoto: source.text("kind") == "images", segment: SourceSegment(p))
                 }
+            }
+            if !labels.isEmpty {
+                LabeledContent("Labels", value: labels.map { $0.value("correction").string ?? $0.text("text") }.joined(separator: " · "))
             }
         }
         if intent == "study" {
