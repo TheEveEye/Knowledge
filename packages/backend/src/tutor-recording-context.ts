@@ -6,6 +6,7 @@ import type { Database } from "./database.js";
 import { entities, subjects, tutorSessions, tutorTurns } from "./schema.js";
 import { describeWork, initialWork, validateWork, type TutorBoard, type TutorBoardWork } from "./tutor-board.js";
 import { compareExercise } from "./tutor-exercise.js";
+import { leverSketch } from "./tutor-sketch.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { continuesSpokenTask } from "./tutor-live-question.js";
 import type { VisibleSheet } from "./tutor-progressive.js";
@@ -36,11 +37,19 @@ type VisualUse = { stream: string; version: number; question: string };
 // Earlier journals lack the displayed question receipt. Keep the original
 // reference and clear follow-ups. A mismatch retires the old association
 // until a newly verified display explicitly reconnects it.
-function possibleReference(prior: VisualUse | null | undefined, instructions: string, current: VisualUse) {
+function possibleReference(prior: VisualUse | null | undefined, board: TutorBoard, current: VisualUse) {
   if (!current.question || prior === null || prior && prior.stream !== current.stream) return false;
-  const earlier = prior?.question ?? instructions;
+  const earlier = prior?.question ?? board.instructions;
   const relation = compareExercise(earlier, current.question);
   if (relation === "conflict") return false;
+  // A claim to check can add a number absent from the drawing. Match
+  // the public geometry, labels and descriptions from the spoken task
+  // itself before considering a weaker text match. This does not grant
+  // access to ink, prove exact timing or connect a reply for grading.
+  if (board.sketch) {
+    const restored = leverSketch(current.question, board.id);
+    if (restored) return hash(restored) === hash(board);
+  }
   if (prior?.version === current.version) return true;
   const quantities = (text: string): string[] => text.match(/[-+−]?\d+(?:[.,]\d+)?/gu) ?? [];
   const previous = quantities(earlier);
@@ -150,13 +159,13 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
         // submission path above may include those edits in audio review.
         const sheet = speech?.illustration as VisibleSheet | undefined;
         let reference: number | undefined;
-        if (!submitted && speech && sheet) {
+        if (!submitted && speech && sheet && !retired.has(version)) {
           const current = { stream, version: questionVersion, question: stringValue(speech.question) };
           const confirmed = speech.illustrationQuestionVersion;
           const matches = confirmed === undefined
-            ? possibleReference(references.get(sheet.board.id), sheet.board.instructions, current)
+            ? possibleReference(references.get(sheet.board.id), sheet.board, current)
             : confirmed === questionVersion;
-          if (!changedQuestion && !retired.has(version) && !retired.has(questionVersion) &&
+          if (!changedQuestion && !retired.has(questionVersion) &&
               Number.isSafeInteger(questionVersion) && questionVersion > 0 && matches) {
             references.set(sheet.board.id, current);
             const givens = initialWork(sheet.board);

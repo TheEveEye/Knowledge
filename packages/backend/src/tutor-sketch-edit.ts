@@ -210,7 +210,8 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
     const arrow = candidates[0]!;
     const { a, b, label } = arrow;
     if (!pair && !(magnitude(arrow) > 0) && !/^(?:force|weight)(?: direction)?$/iu.test(label) &&
-        !(label === "F" && /\b(?:force|weight)\b/iu.test(board.instructions))) unavailable();
+        !(label === "F" && /\b(?:force|weight)\b/iu.test(board.instructions)) &&
+        !(label === "T" && /\btension T\b/iu.test(board.instructions))) unavailable();
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
     // A qualitative through-pivot drawing can already supply the full

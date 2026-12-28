@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DomainError } from "./core.js";
 import type { TutorBoard } from "./tutor-board.js";
 import { beamLoads, quantities, unit, type Beam } from "./tutor-beam.js";
+import { balanceSetup, type Balance } from "./tutor-statics.js";
 
 // The renderer draws these marks on a fixed 600 × 400 page, origin at the
 // top left. No markup, executable paths, screen coordinates or learner ink.
@@ -108,7 +109,7 @@ function throughPivot(id: string, direction: Direction, weight: boolean, force?:
   ]);
 }
 
-// Only the span between the known application points is shown. Both
+// Only the span between the application points is shown. Known
 // distances share a scale. Known forces share a separate scale. If an
 // arrow would be unreadable, omit the figure instead of distorting it.
 function drawBeam({ left, right }: Beam, id: string) {
@@ -116,11 +117,12 @@ function drawBeam({ left, right }: Beam, id: string) {
   const sameDirection = left.direction === right.direction;
   const y = known && sameDirection ? 200 - 52 * left.direction : 200;
   const start = { x: 84, y }, end = { x: 516, y };
-  const pivot = { x: start.x + (end.x - start.x) * left.metres / (left.metres + right.metres), y };
+  const ratio = left.metres && right.metres ? left.metres / (left.metres + right.metres) : undefined;
+  const pivot = { x: start.x + (end.x - start.x) * (ratio ?? 0.5), y };
   const maxLength = sameDirection ? 186 : 134;
   const peak = Math.max(Number(left.force ?? 0), Number(right.force ?? 0));
   const arrowLength = (force?: string) => known ? maxLength * Number(force) / peak : 92;
-  const longer = left.metres >= right.metres ? left : right;
+  const longer = pivot.x >= 300 ? left : right;
   const centered = sameDirection && (Math.min(pivot.x - start.x, end.x - pivot.x) >= 116 ||
     Math.min(arrowLength(left.force), arrowLength(right.force)) >= 46);
   const label = { x: pivot.x + (centered ? 0 : longer === left ? -62 : 62), y: y + 42 * longer.direction };
@@ -142,7 +144,10 @@ function drawBeam({ left, right }: Beam, id: string) {
     items.push({ label: load === left ? "Left" : "Right", detail: (force ? force + " N" : "An unknown force") +
       " acts " + (direction > 0 ? "down" : "up") + " at " + distance + " to the " + load.side + " of the pivot." });
   }
-  if (!known) {
+  if (ratio === undefined) {
+    marks.push(mark("text", { x: 300, y: 306 }, undefined, "Not to scale"));
+    items.push({ label: "Distance", detail: "The unknown distance is marked r. The beam is not to scale." });
+  } else if (!known) {
     const note = "Arrows show direction only";
     marks.push(mark("text", { x: 300, y: 370 }, undefined, note));
     items.push({ label: "Arrows", detail: note + "." });
@@ -150,12 +155,41 @@ function drawBeam({ left, right }: Beam, id: string) {
   return diagram(id, "Forces on a beam", marks, items);
 }
 
-type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; side: "left" | "right" | undefined };
+// In a tension problem the given weight torque does not tell us the
+// weight or its point of application. Show the torque as a given, and
+// draw the rope from its actual attachment, never a fictitious load.
+function drawRope({ force, distance, degrees, torque }: Balance, id: string) {
+  const rad = (degrees ?? 54) * Math.PI / 180;
+  const p = (x: number, y: number) => ({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+  const pivot = p(94, 255), hook = p(319, 255), guide = p(525, 255);
+  const end = p(hook.x + 185 * Math.cos(rad), hook.y - 185 * Math.sin(rad));
+  const radius = degrees === 90 ? 76 : 146;
+  const arcAt = degrees !== undefined && degrees < 23
+    ? p(548, 220) : p(hook.x + radius * Math.cos(rad / 2), hook.y - radius * Math.sin(rad / 2));
+  const angle = degrees === undefined ? "θ" : degrees + "°";
+  const marks = [
+    mark("bar", pivot, hook), mark("point", pivot, pivot, "Pivot", p(94, 219)),
+    mark("dashed", guide, hook), mark("arrow", hook, end, force, p(end.x, end.y - 34)),
+    mark("point", hook), mark("angle", hook, guide, angle, arcAt, end),
+    mark("dashed", p(94, 265), p(94, 309)), mark("dashed", p(319, 265), p(319, 309)),
+    mark("measure", p(94, 309), p(319, 309), distance, p(206, 340)),
+    mark("text", p(151, 54), undefined, "Torque " + torque),
+    mark("text", p(489, 356), undefined, "Not to scale"),
+  ];
+  return diagram(id, "Angled support", marks, [
+    { label: "Balance", detail: "Given torque " + torque + ". Schematic only, not to scale." },
+    { label: "Attachment", detail: distance + " along the bar from the pivot." },
+    { label: "Rope", detail: "Tension " + force + " acts along the rope at " + angle + " to the bar." },
+  ]);
+}
+
+type Lever = { force: string; weight: boolean; distance: string; degrees: number; labelled: boolean; side: "left" | "right" | undefined;
+  inverse?: Balance };
 
 // Measure along the position vector, never along the entire bar or an
 // inferred moment arm. The force begins at the exact end of that vector.
 // A dashed parallel to the weight places the given angle at the pivot.
-function drawLever({ force, weight, distance, degrees, labelled, side }: Lever, id: string): TutorBoard {
+function drawLever({ force, weight, distance, degrees, labelled, side, inverse }: Lever, id: string): TutorBoard {
   const rad = degrees * Math.PI / 180;
   const dx = Math.sin(rad), dy = Math.cos(rad);
   const reach = 194 + 115 * (1 - Math.abs(dy));
@@ -191,17 +225,23 @@ function drawLever({ force, weight, distance, degrees, labelled, side }: Lever, 
     { label: weight ? "Weight" : "Force", detail: force + " vertically down from the marked point." },
     { label: "Distance", detail: distance + " from the pivot to the marked point." },
   ];
+  const angle = inverse && inverse.degrees === undefined ? "θ" : degrees + "°";
+  if (inverse) {
+    marks.push(mark("text", p(114, 364), undefined, "Torque " + inverse.torque),
+      mark("text", p(494, 366), undefined, "Not to scale"));
+    items.push({ label: "Given torque", detail: inverse.torque + ". Schematic only, not to scale." });
+  }
   if (labelled && degrees > 0 && degrees < 180) {
     const reference = p(x, y + (degrees < 60 ? 155 : 110));
     const radius = Math.max(75, 38 / Math.sin(rad / 2));
     const at = degrees < 30 ? p(x - 64, y + 99) : p(x + radius * Math.sin(rad / 2), y + radius * Math.cos(rad / 2));
     marks.push(mark("dashed", pivot, reference));
     if (degrees < 30) marks.push(mark("line", p(x - 25, y + 99), p(x + 80 * Math.sin(rad / 2), y + 80 * Math.cos(rad / 2))));
-    marks.push(mark("angle", pivot, load, degrees + "°", at, reference));
+    marks.push(mark("angle", pivot, load, angle, at, reference));
   } else if (labelled) {
     marks.push(mark("text", degrees ? p(x + 65, y - 97) : p(x - 65, y + 97), undefined, degrees + "°"));
   }
-  if (labelled) items.push({ label: "Angle", detail: degrees + "° between the position vector and the downward force." });
+  if (labelled) items.push({ label: "Angle", detail: angle + " between the position vector and the downward force." });
   return diagram(id, weight ? "Pivot and weight" : "Pivot and force", marks, items);
 }
 
@@ -230,9 +270,27 @@ function caseText(text: string) {
   // A claimed torque (N·m) is neither the force nor the distance.
   return spokenNumbers(text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
     .split(freshCase).at(-1)!.trim()
+    .replace(/^(?:(?:now|next|then|so|okay)[, ]+)*(?:try |let['’]s )?revers(?:e|ing) (?:it|this|the problem)[:., ]+/u, "")
     .replace(/(?<=[a-z\d])[‐‑-](?=[a-z])/gu, " ").replace(/(?<=\d) °/gu, "°")
     .replace(/\bright through\b/gu, "through"))
-    .replace(/(?<=[\d ])(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:(?:centi|milli)?met(?:er|re)s?|[cm]?m)\b/gu, "torque");
+    .replace(/(?<=[\d ])(?:nm|(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:met(?:er|re)s?|m))\b/gu, " torque")
+    .replace(/(?<=[\d ])(?:newtons?|n)\s*(?:[·⋅*×-]|\s)\s*(?:(?:centi|milli)met(?:er|re)s?|[cm]m)\b/gu, " scaled torque")
+    .replace(/\s+/gu, " ");
+}
+
+// Only an explicit single change to a known support can reuse earlier
+// givens. Keep the new distance on the page, never the old one.
+export function movedAttachment(previous: string, setup: string, question: string) {
+  if (!/\bsame (?:bar|beam|rod)(?: and|, same) angle\b/iu.test(setup) ||
+      !/\b(?:rope|cable|cord) (?:attaches|acts|is attached|is fixed)\b/iu.test(setup) ||
+      !/\btension\b/iu.test(question) || /[\d°]|\b(?:new|different|change|instead)\b/iu.test(question)) return;
+  const prior = balanceSetup(caseText(previous), "");
+  const next = caseText(setup);
+  const span = /\b(\d+(?:\.\d+)?)\s*(m|cm|mm|(?:centi|milli)?met(?:re|er)s?) from (?:the |a )?pivot(?: instead)?[.!]?$/u.exec(next);
+  if (!span || span[1]!.length > 7 || !(Number(span[1]) > 0) || /\d|°|\b(?:not|weight|torque|other|second|left|right|above|below)\b/u.test(next.slice(0, span.index)) ||
+      prior?.kind !== "rope" || prior.force !== "T" || prior.degrees === undefined) return;
+  const distance = span[1] + " " + unit(span[2]!);
+  return "Torque " + prior.torque + ". A rope acts " + distance + " from the pivot at " + prior.degrees + "° to the bar.";
 }
 
 function changedCase(text: string) {
@@ -282,6 +340,11 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   const task = caseText(text).replace(/^(?:can|could|would) you (?:please )?(?:draw|sketch|show) /u, "");
   const followup = caseText(question);
   if (followup !== task && freshCase.test(question.toLowerCase())) return;
+  if (!changedCase(task) && !changedCase(followup)) {
+    const balance = balanceSetup(task, followup);
+    if (balance) return balance.kind === "rope" ? drawRope(balance, id) :
+      drawLever({ ...balance, degrees: balance.degrees ?? 54, weight: true, labelled: true, side: undefined, inverse: balance }, id);
+  }
   const givens = task.split(/\b(?:what|which|how|where|who|why|does|would|could|should|will|is it|determine|find|calculate|explain|claims?|says?|guesses?|suggests?)\b|(?:^|[.?!;,] )(?:is|are|has|did|can|do) /u, 1)[0]!;
   const prompt = task.slice(givens.length).trim();
   const ask = prompt + " " + (task.includes(followup) ? "" : followup.replace(givens, ""));
@@ -299,14 +362,18 @@ export function leverSketch(text: string, id: string = randomUUID(), question = 
   // weight at ...?"). A later guard-only caption cannot add that load.
   const asksLoad = /^(?:what|which) (?:(?:downward|upward) )?(?:weight|force)\b/u.test(prompt) &&
     quantities(prompt).some(m => m[2]!.includes("m"));
-  const setup = asksLoad ? givens + ". " + prompt : givens;
+  const asksDistance = /^(?:how far|(?:what|which) distance) (?:to )?(?:the )?(?:left|right) of\b/u.test(prompt) &&
+    quantities(prompt).some(m => unit(m[2]!) === "N");
+  const loadQuestion = prompt.replace(/\bbalances? the (?:bar|beam|rod|lever|plank|seesaw)(?=[?!. ]*$)/u, "balance it");
+  const setup = asksLoad || asksDistance ? givens + ". " + loadQuestion : givens;
   const measures = quantities(setup);
   if (quantities(ask).some(m => !measures.some(n => sameMeasure(m, n)))) return;
   if (measures.some(m => m[1]!.length > 8)) return;
   const weights = measures.filter(m => m[2]!.startsWith("n"));
   const lengths = measures.filter(m => m[2]!.includes("m"));
   const angles = measures.filter(m => /^(?:°|degree)/u.test(m[2]!));
-  if (lengths.length === 2 && !angles.length) {
+  if (!angles.length && (lengths.length === 2 ||
+    (lengths.length === 1 && weights.length === 2 && (asksDistance || /\bunknown distance\b/u.test(setup))))) {
     const pair = beamLoads(setup, ask);
     return pair && drawBeam(pair, id);
   }

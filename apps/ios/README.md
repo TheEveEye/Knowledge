@@ -134,7 +134,7 @@ Say **Close the session** to open Session Review directly. **End the call** disc
 
 **Review discussion** shows the learner's contributions to a combined explanation. **Partly shown** records what was demonstrated when a skill is still open. **Connections you made** shows uses of earlier concepts, with links to the work and controls to remove a note. **Try a new example** follows the recommendation across the whole lesson, including an earlier exercise that still needs practice.
 
-**Session review** includes the goal, saved conversation and available next practice. For a spoken lesson without assessed highlights, **From the transcript** can show up to two verbatim exchanges. An excerpt requires clear timing and the original question link. A separate reflection question can appear when a checked, unused application fits the same skill. These are reading aids and do not update progress. The recap checks for a pending **Audio review** while visible and previews its first observation when ready. Unrecorded lessons get no automatic voice observations. Older sessions keep their saved findings, issues and correction controls. To retry eligible older assessment failures, select a ChatGPT connection in Account and confirm the batch from a finished review. Reading a review makes no model request.
+**Session review** includes the goal, saved conversation and available next practice. For a spoken lesson without assessed highlights, **From the transcript** can show up to two verbatim exchanges. A guided lesson can include an exchange from an earlier goal in the same call. Each excerpt requires clear timing and the original question link in its own session record. A separate reflection question can appear when a checked, unused application fits the same skill. These are reading aids and do not update progress. The recap checks for a pending **Audio review** while visible and previews its first observation when ready. Unrecorded lessons get no automatic voice observations. Older sessions keep their saved findings, issues and correction controls. To retry eligible older assessment failures, select a ChatGPT connection in Account and confirm the batch from a finished review. Reading a review makes no model request.
 
 The summary lists every linked objective in sequence. It separates reasoning shown independently from work done with help and marks goals where the evidence is still inconclusive. Tap an earlier goal to inspect that step.
 
@@ -152,7 +152,14 @@ The workspace can show a complete setup before the question. Incomplete speech s
 
 On iPad, the [notebook](Knowledge/Cloud/TutorNotebook.swift) keeps the task alongside the call and leaves room to write. A complete new case can start its own page. Tutor can add a diagram or a guide to the existing one while keeping the learner’s ink in place. Page changes wait for a stroke to finish. **Notebook pages** shows earlier work in this open lesson, including the last page after voice ends. The app keeps these pages in memory.
 
-**Share full page** sends the current paper, including earlier ink on that page, without the surrounding controls or captions. The notebook requires an explicit tap even if automatic board sharing is on. A page change, a panel covering the page or a lost connection stops sharing. Check the current page before sharing again. A circle around one label while sharing can give Live a location to check against the frame. It carries no judgment about the learner’s answer.
+For supported lever, beam and angled rope problems, the notebook can draw directly from the stated quantities. An unknown stays symbolic. A diagram marked **Not to scale** illustrates the setup without revealing the missing value. A clipped question after an interruption stays in captions.
+
+**Share full page** sends the entire paper, including earlier ink on that page, without the surrounding controls or captions. The notebook requires an explicit choice even if automatic board sharing is on.
+
+- **This page only** stops when the exercise moves to another page.
+- **This page and new pages** can resume on a fresh page in the same call once the new paper is visible. Returning to existing work requires a new choice.
+
+**Stop sharing**, a panel covering the page, leaving the app or losing the connection ends sharing. If the switch cannot be confirmed, check the page before sharing again. A circle around one label while sharing can give Live a location to check against the frame. It carries no judgment about the learner’s answer.
 
 For eligible recorded lessons, **Include shared pages in review** is a separate choice, off by default. It allows up to six images from edits while sharing to accompany the audio at **Finish**. Turn it off before finishing to discard them. See [audio review](../../docs/Tutor-Audio-Review.md) for retention, time limits and recovery.
 

@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { compareExercise } from "./tutor-exercise.js";
-import { leverSketch } from "./tutor-sketch.js";
+import { incompleteRequest, unfinishedClaim } from "./tutor-live-assessment.js";
+import { leverSketch, movedAttachment } from "./tutor-sketch.js";
 import { interruptedHint, spokenTaskVersion } from "./tutor-live-support.js";
 import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor-guided-handoff.js";
 import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
@@ -13,7 +14,21 @@ export { isSpokenTask } from "./tutor-spoken-task.js";
 
 type Message = TutorLesson["history"][number];
 
+// A question mark can belong to the end of a sentence spoken across
+// an interruption. Preserve the caption without assigning a new task.
+function trailingQuestion(text: string) {
+  const last = sentencesIn(text).at(-1)?.trim() ?? "";
+  if (!/[?？؟]$/u.test(last)) return false;
+  if (incompleteRequest(last)) return true;
+  // "What would you set 10 N·m equal to?" is complete. Its numeric
+  // tail after another speaker took the floor is not.
+  if (/^(?:(?:now|so|then|specifically|and)[, ]+)*(?:what|which|who|how|where|why|when|was|wie|welche[rsn]?)\b/iu.test(last)) return false;
+  return unfinishedClaim(last) ||
+    /^(?:(?:and|or|so|then)\s+)?(?:[-+−]?\d|[=×÷])[^?]*\b(?:equal|equals|times|plus|minus|over|by|at|from|to|of|and|or)\s*[?？؟]$/iu.test(last);
+}
+
 function asksLearner(lesson: TutorLesson, text: string) {
+  if (lesson.settings.voiceVersion === tutor023 && trailingQuestion(text)) return false;
   return isSpokenTask(text) || uses022Teaching(lesson.settings.voiceVersion) && invitesExplanation(text);
 }
 
@@ -203,6 +218,11 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     const optional = uses022Teaching(lesson.settings.voiceVersion);
     const invitation = optional && invitesQuestions(m.text);
     const asked = !invitation && asksOrRepeatsBoard(lesson, m.text);
+    if (!combined && lesson.settings.voiceVersion === tutor023 && trailingQuestion(recovered ?? m.text)) {
+      // Do not turn the preceding task into a certain evidence link.
+      uncertain = true;
+      continue;
+    }
     const ambiguous = displaced !== undefined || !asked && !combined && hasEmbeddedQuestion(m.text);
     if (invitation && !ambiguous) continue;
     const current = m.live.currentQuestionAt;
@@ -246,7 +266,7 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
 type Display = NonNullable<TutorLesson["voiceDisplay"]>;
 const sentencesIn = (text: string) => text.trim().split(/(?<=[.!?。！？؟])(?:\s+|(?=\p{Lu}\p{Ll}))|\n+/u);
 const caseStart = /^(?:(?:now|next|then|so|okay)[, ]+)*(?:suppose|imagine|consider|assume|given|let(?!['’]s|\s+(?:me|us)\b)|what if|angenommen|stell dir)\b/iu;
-const changeCase = /^(?:(?:now|next|then|so|okay|and)[, ]+)*(?:change (?:one|a|the|just|only|that)\b|(?:try|take|for|in|here['’]s|here is) (?:a |an |the )?(?:different|new|another|next) (?:example|case|problem|exercise|one)\b|what if\b|was wäre wenn\b)/iu;
+const changeCase = /^(?:(?:now|next|then|so|okay|and)[, ]+)*(?:change (?:one|a|the|just|only|that)\b|(?:try |let['’]s )?revers(?:e|ing) (?:it|this|the problem)\b|(?:try|take|for|in|here['’]s|here is) (?:a |an |the )?(?:different|new|another|next) (?:example|case|problem|exercise|one)\b|what if\b|was wäre wenn\b)/iu;
 const drawingNotice = /^(?:(?:now|okay|so|yes|sure|and)[, ]+)*(?:(?:the |your |our |this )?(?:notebook|sketch|diagram|drawing|screen) (?:now |already )?(?:shows?|is (?:up|visible|ready|on))\b|(?:let me|i['’]ll|i will|i['’]ve) (?:draw|sketch|put|show|added|drawn)\b)/iu;
 
 // Compare the setup, not the last numeric answer. This normalization
@@ -365,6 +385,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   if (!speech) return prior;
   if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, page: prior.page ?? null, retired: true };
   if (activeBoundary(lesson)) return prior;
+  if (lesson.settings.voiceVersion === tutor023 && trailingQuestion(speech)) return prior;
   const example = live.currentQuestionAt === undefined ? completeExample(lesson, speech) : undefined;
   // The orientation can precede an exact reading of the displayed task.
   // It must not be interpreted as givens for a new sheet of paper.
@@ -373,6 +394,11 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const sentences = sentencesIn(example?.prompt ?? speech);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
   const question = sentences.pop()?.trim();
+  // The narration of a failed drawing can contain repeated numbers and
+  // a coaching question. It is not a new problem or a new sheet of paper.
+  if (lesson.settings.voiceVersion === tutor023 &&
+      /\b(?:diagram|drawing|sketch|visual|picture) (?:still )?(?:didn['’]t|hasn['’]t|isn['’]t|did not|has not|is not|failed to|won['’]t)\b/iu.test(speech) &&
+      !sentences.some(s => caseStart.test(s) || changeCase.test(s))) return prior;
   // Two cases can end with the identical request ("What is its
   // derivative?"). A fresh setup takes precedence over that match.
   const newCase = !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
@@ -418,8 +444,10 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const start = example ? 0 : setup >= 0 ? setup : sentences.findIndex(s =>
     /^(?:a|an|if|for|in|take|use|at|wenn)\b/iu.test(s) ||
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
-  const setupText = start >= 0 ? sentences.slice(start).join(" ") : "";
   const previous = prior.page?.text ?? current.board.instructions;
+  const setupWords = start >= 0 ? sentences.slice(start).join(" ") : "";
+  const setupText = (lesson.settings.voiceVersion === tutor023 && !example &&
+    movedAttachment(previous, setupWords, question)) || setupWords;
   const probingAnswer = !setupText && probesReasoning.test(question);
   const changed = !probingAnswer && changedSetup(previous, setupText + " " + question);
   const startsPage = !!example || changed || changeCase.test(question) ||
@@ -427,7 +455,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   const continuing = !startsPage && start < 0 && continuesSpokenTask(question) && !prior.retired &&
     compareExercise(prior.question?.text ?? current.prompt.text, question) !== "conflict";
   const sameCase = !startsPage && (live.currentQuestionAt !== undefined || continuing && prior.question?.sameCase !== false);
-  const givens = start >= 0 ? sentences.slice(start).join(" ")
+  const givens = start >= 0 ? setupText
     : continuing ? prior.givens ?? (sameCase ? boardSetup(lesson) : undefined) : undefined;
   const text = writtenReaction(givens ? givens + " " + question : question);
   // A previously valid schematic can suggest a sign that was never
@@ -444,7 +472,15 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   // genuinely different exercise, including a one-fact variation on the
   // same prepared board, gets its own paper and its own display receipt.
   let page = prior.page ?? null;
-  if (page?.setupOnly && !changed && text.startsWith(page.text)) {
+  const originalDrawing = lesson.settings.voiceVersion === tutor023 && !changed && !!setupText &&
+    !prior.retired && (!startsPage || text === previous) && leverSketch(previous, "comparison");
+  if (originalDrawing && isDeepStrictEqual(originalDrawing.sketch, leverSketch(text, "comparison")?.sketch)) {
+    // A repeat may be dictated with different units or punctuation.
+    // Keep the existing identity for ink and use one coherent prompt
+    // for the diagram so the repeat isn't read as a second set of data.
+    if (page) page = { version: page.version, phraseID: page.phraseID, text };
+    else return anchor;
+  } else if (page?.setupOnly && !changed && text.startsWith(page.text)) {
     page = { version: page.version, phraseID: page.phraseID, text };
   } else if (startsPage && (changed || page?.phraseID !== live.phraseID)) {
     page = { version, phraseID: live.phraseID, text };
@@ -486,7 +522,8 @@ export function updateVoiceDisplay(before: TutorLesson, next: TutorLesson, messa
   if (display === prior && prior.version === previous?.version) {
     // The correction invalidated the displayed question. Neither its
     // predecessor nor the original board is a new assignment.
-    next.voiceDisplay = !live.uncertain && message.text.startsWith(previous.text)
+    const clippedTail = next.settings.voiceVersion === tutor023 && trailingQuestion(message.text);
+    next.voiceDisplay = (!live.uncertain || clippedTail) && message.text.startsWith(previous.text)
       ? { ...prior, version: message.version }
       : { boardID: prior.boardID, promptVersion: prior.promptVersion, version: message.version, retired: true };
   } else {

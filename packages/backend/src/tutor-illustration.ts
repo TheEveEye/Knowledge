@@ -230,6 +230,13 @@ function notebookSketch(lesson: TutorLesson, message: TutorLesson["history"][num
   // A named new subject, quantity or edit belongs to the design path.
   // The direct shortcut accepts only a reference back to the setup.
   const command = text.toLowerCase().replace(/[,?!.:-]/gu, " ").trim();
+  // A request to repeat the current drawing can include a report of
+  // trouble. Require a definite redraw, with no replacement premises.
+  const repeat = /\b(?:ask|repeat|say) (?:me )?(?:the |that )?question again\b.*\b(?:draw|show|sketch) (?:me )?(?:the|that|this) (?:diagram|picture|drawing)(?: (?:try )?again)?$/u;
+  if (repeat.test(command.replace(/\s+/gu, " ")) &&
+      !/\d|[=°]|\b(?:change|instead|another|new|different|replace|without|not|don['’]t)\b/u.test(command)) {
+    return leverSketch(task, undefined, drawingQuestion(task, display));
+  }
   if (!/\b(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make)\b/u.test(command)) return;
   if (!command.split(/\s+/u).every(w => /^(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make|can|could|would|will|may|you|i|we|now|just|please|this|that|it|one|me|us|again|here|in|into|on|to|of|for|a|an|the|our|my|diagram|picture|visual|drawing|setup|example|bar|lever|beam|weight|pivot|force|notebook|screen|board|page)$/u.test(w))) return;
   return leverSketch(task, undefined, drawingQuestion(task, display));

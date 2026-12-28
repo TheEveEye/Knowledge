@@ -4,7 +4,7 @@ export const quantities = (text: string) => [...text.matchAll(/(?<![\p{L}\d.,+-]
 export const unit = (s: string) => s.startsWith("n") ? "N" : s.startsWith("c") ? "cm" :
   s.startsWith("milli") || s === "mm" ? "mm" : s.startsWith("m") ? "m" : "°";
 
-type Load = { side: "left" | "right"; pivot: string; direction: 1 | -1; metres: number; distance: string; force: string | undefined };
+type Load = { side: "left" | "right"; pivot: string; direction: 1 | -1; metres?: number; distance: string; force: string | undefined };
 export type Beam = { left: Load; right: Load };
 
 // A location must be measured from the pivot, never the end of the
@@ -15,8 +15,11 @@ function pointLoad(clause: string, common: string): Load | undefined {
   const values = quantities(clause);
   const position = values.find(m => m[2]!.includes("m"));
   const force = values.find(m => unit(m[2]!) === "N");
-  if (!position || values.length !== (force ? 2 : 1) || values.some(m => Number(m[1]) <= 0)) return;
-  const after = clause.slice(position.index + position[0].length).trimStart();
+  const missing = /\b(?:unknown distance|how far|(?:what|which) distance)\b/u.exec(clause);
+  const anchor = position ?? missing;
+  if (!anchor || position && missing || values.length !== (force ? 1 : 0) + (position ? 1 : 0) ||
+      values.some(m => Number(m[1]) <= 0)) return;
+  const after = clause.slice(anchor.index + anchor[0].length).trimStart();
   const relation = /^(?:(?:to|on) )?(?:the )?(left|right) of (?:the |a |its )?((?:pivot|fulcrum|hinge)(?: [a-z0-9]\b)?)\b/u.exec(after);
   if (!relation || clause.match(/\b(?:left|right)\b/gu)?.length !== 1) return;
   const side = relation[1] === "left" ? "left" : "right";
@@ -26,6 +29,7 @@ function pointLoad(clause: string, common: string): Load | undefined {
   const up = /\bup(?:wards?)?\b/u.test(description);
   const down = /\b(?:down(?:wards?)?|weights?|hangs?|hanging)\b/u.test(description);
   if (up === down) return;
+  if (!position) return { side, pivot: relation[2]!, direction: down ? 1 : -1, distance: "r", force: force?.[1] };
   const u = unit(position[2]!);
   const metres = Number(position[1]) / (u === "mm" ? 1000 : u === "cm" ? 100 : 1);
   return { side, pivot: relation[2]!, direction: down ? 1 : -1, metres, distance: position[1]! + " " + u, force: force?.[1] };
@@ -47,8 +51,12 @@ export function beamLoads(givens: string, ask: string): Beam | undefined {
   if (!first || !second || parts.some(s => /\b(?:left|right|end|weights?|forces?|loads?|masses?|hangs?|hanging|unknown)\b|\d/u.test(s))) return;
   const a = pointLoad(first, heading), b = pointLoad(second, heading);
   if (!a || !b || a.side === b.side || a.pivot !== b.pivot) return;
-  // Never infer an application point or balance the forces to supply
-  // a missing value. One named unknown magnitude may be the question.
+  // Only draw a symbolic distance for an explicit equilibrium question
+  // with both forces known. Never solve for the missing position.
+  if (!a.metres || !b.metres) {
+    if (!a.force || !b.force || !a.metres && !b.metres || a.direction !== b.direction ||
+        !/\b(?:how far|distance|where)\b/u.test(ask) || !/\b(?:balanc\w*|equilibrium)\b/u.test(givens + " " + ask)) return;
+  }
   if (!a.force && !b.force) return;
   if ((!a.force || !b.force) && !/\b(?:what|find|determine|calculate|how much)\b.*\b(?:force|weight|weigh)\b/u.test(ask)) return;
   return a.side === "left" ? { left: a, right: b } : { left: b, right: a };

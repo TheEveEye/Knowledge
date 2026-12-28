@@ -88,7 +88,7 @@ struct TutorSessionRecap: View {
         if !referenceOnly, let recap {
             let excerpts = recap.excerpts(in: history)
             if let last = excerpts.last {
-                if current?.observation == nil || earlierShown {
+                if current?.observation == nil || earlierShown || recap.previous?.isEmpty == false {
                     Section("From the transcript") {
                         exchange(last)
                         if excerpts.count > 1, let first = excerpts.first {

@@ -195,6 +195,10 @@ final class TutorVoice {
     private(set) var active = false
     private(set) var muted = false
     private(set) var sharingSurface: String?
+    private(set) var sharesNewPages = false
+    // Bound to exactly one upcoming sheet in this peer. Any stop,
+    // coverage change, media switch or reconnect revokes the transfer.
+    @ObservationIgnored private var nextPaper: (id: String, call: UUID, deadline: ContinuousClock.Instant, includeNew: Bool, same: Bool)?
     private(set) var boardTransmitting = false
     private(set) var boardIdle = false
     @ObservationIgnored private var boardIdleTask: Task<Void, Never>?
@@ -647,23 +651,53 @@ final class TutorVoice {
 
     func resumeAutomaticSharing() { automaticSharingPaused = false }
 
-    func shareBoard(surface: String, manual: Bool) {
+    func shareBoard(surface: String, manual: Bool, includeNewPages: Bool = false) {
         guard active, natural, !sharingAnything,
               manual || !automaticSharingPaused else { return }
+        nextPaper = nil
         if manual {
             resumeConversation()
             error = nil
             automaticSharingPaused = false
         }
+        beginBoard(surface: surface, automatic: !manual, includeNewPages: manual && includeNewPages)
+    }
+
+    func transferPaper(to id: String, samePage: Bool) {
+        guard active, natural, sharing, !boardIdle, samePage || sharesNewPages else { return }
+        let includeNew = sharesNewPages
+        // Stop the encoder immediately so it cannot repeat an old frame
+        // under the next question. Only a new layout receipt may restart it.
+        stopSharing(notify: false, userInitiated: false)
+        nextPaper = (id, connection, .now.advanced(by: .seconds(4)), includeNew, samePage)
+        sendGuidance("Silent. The notebook is changing. Discard all earlier frames and ink locations. Wait for fresh video before referring to marks.",
+                     label: "Waiting for a fresh notebook page.")
+    }
+
+    func cancelPaperTransfer() { nextPaper = nil }
+
+    func resumePaperIfRequested(id: String, surface: String, safe: Bool, pristine: Bool) {
+        guard let next = nextPaper else { return }
+        nextPaper = nil
+        guard safe, next.same || (pristine && next.includeNew), next.id == id, next.call == connection,
+              ContinuousClock.now < next.deadline,
+              active, natural, !sharingAnything, !media.isLoading, !automaticSharingPaused else { return }
+        beginBoard(surface: surface, automatic: false, includeNewPages: next.includeNew)
+        diagnostics?.record("sharing", "Resumed explicit sharing on the visible notebook page.", stream: connection)
+    }
+
+    private func beginBoard(surface: String, automatic: Bool, includeNewPages: Bool) {
         sharingSurface = surface
+        sharesNewPages = includeNewPages
         boardTransmitting = false
         lastInkProfile = nil
         sentInkPolicy = false
         transport?.setSharing(true)
         guard sharing else { return }
-        if !manual { watchBoardActivity(surface) }
+        if automatic { watchBoardActivity(surface) }
         recordingMarkers?.mark("sharing")
-        diagnostics?.record("sharing", manual ? "Board video requested." : "Automatic board video requested.", stream: connection)
+        diagnostics?.record("sharing", automatic ? "Automatic board video requested." :
+            includeNewPages ? "Notebook video requested, including fresh pages." : "Board video requested.", stream: connection)
     }
 
     // The encoder repeats its last image even when SwiftUI has nothing to
@@ -708,6 +742,7 @@ final class TutorVoice {
     func sharePhoto(_ photo: PhotosPickerItem) { beginMedia(photo) }
 
     private func beginMedia(_ photo: PhotosPickerItem?) {
+        cancelPaperTransfer()
         if boardIdle { stopSharing() }
         guard active, !sharingAnything else { return }
         resumeConversation()
@@ -739,6 +774,8 @@ final class TutorVoice {
     }
 
     func stopSharing(notify: Bool = true, userInitiated: Bool = true) {
+        cancelPaperTransfer()
+        sharesNewPages = false
         // A stop button or spoken stop wins for the rest of the call.
         // Visibility changes may suspend the renderer but cannot take the
         // student's turn, cancel a verified closing or opt the learner in.
@@ -765,7 +802,7 @@ final class TutorVoice {
         sendingImage = false
         transport?.setSharing(false)
         diagnostics?.record("sharing", "Visual sharing stopped.", stream: connection)
-        if active && notify { append("Sharing stopped. Ignore all previous frames. Rely only on current speech and structured edits.") }
+        if active && notify { append("Sharing stopped. Ignore all previous frames. You cannot see new ink. If a location is unclear ask which points or lines they mean.") }
     }
 
     func submitFrame(_ frame: CGImage, surface: String) {
@@ -1844,7 +1881,7 @@ final class TutorVoice {
             boardTransmitting = true
             diagnostics?.record("sharing", "Outbound board video confirmed. No server receipt implied.", stream: connection)
             let paper = TutorNotebook.enabled
-                ? " Notebook ink is purple. Distinguish it from Tutor drawings. A visibility check calls for a brief description, no solution."
+                ? " Notebook ink is purple. Distinguish it from Tutor drawings. Sending does not confirm what you see. For a visibility check name one detail you can see or say what is unclear. No solution."
                 : ""
             sendGuidance("Board video sending. Use only newly visible frames. Wait through edits. No image grading." + paper,
                          label: "Sent board video availability.")
@@ -2236,12 +2273,15 @@ final class TutorVoice {
         if shown, !restored, let step {
             sendGuidance(step.liveGuidance, label: "Bound Tutor to visible step \(step.index) of \(step.count).")
         }
+        let ink = boardTransmitting && sharing && !boardIdle
+            ? "Only fresh frames can show their marks. Ask which lines or points if unclear."
+            : "No fresh ink is confirmed. Do not claim to see their marks. Clarify a pointing reference in words."
         let label = restored
             ? "Earlier workspace restored for discussion only. To resume, say “Let's return to the current exercise” and await display confirmation."
             : shown && onNotebook
-            ? "Drawing visible on the current notebook page. The learner can write on it. Discard older drawings. Only shared frames can show their ink. No need to announce the display."
+            ? "Drawing visible on the current notebook page. The learner can write on it. Discard older drawings. \(ink) Use a visible label when guiding their next mark."
             : shown ? "Current visual confirmed. Discard older supporting visuals."
-            : "No new visual appeared. Use only the confirmed workspace. No automatic retry."
+            : "No new visual appeared. Keep the current problem. Use only confirmed givens. No automatic retry."
         if continueTurn, stamp == expected, !muted, !awaitingAction, lastHandoff != expected {
             display = Display(stamp: expected, board: board, delegation: delegation, phase: .confirming(
                 id: id, shown: shown, prior: lastOutput, input: lastInput, step: step != nil), outstanding: outstanding)
@@ -2275,7 +2315,7 @@ final class TutorVoice {
             ? "Ask only the unanswered question on the visible line."
             : shown
             ? "Use the confirmed visual to fulfill the request. A reference can be enough."
-            : "If needed, explain the display failure briefly and continue verbally from the givens."
+            : "Briefly acknowledge the missing visual. Give one short step to draw or reason from the same givens, then wait. No second question."
         if sendInstruction(text + " Stay silent if interrupted, answered or no reply is due. No delegation.",
                            id: UUID().uuidString.lowercased(), delegation: follow.delegation, optional: true) {
             lastHandoff = stamp

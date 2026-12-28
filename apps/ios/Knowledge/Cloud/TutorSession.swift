@@ -43,17 +43,32 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             let questionVersion: Int
             let replyVersion: Int
         }
+        struct Previous: Decodable, Sendable {
+            let sessionID: String
+            let questionVersion: Int
+            let replyVersion: Int
+            let question: String
+            let reply: String
+        }
+        let previous: [Previous]?
         let exchanges: [Exchange]
         let reflection: String?
 
         func excerpts(in history: [Message]) -> [(question: String, reply: String)] {
-            exchanges.suffix(2).compactMap { pair in
+            // Version numbers restart at every goal. An earlier exchange
+            // is verified on its own record and never indexes this history.
+            let prior = (previous ?? []).filter {
+                !$0.sessionID.isEmpty && $0.questionVersion > 0 && $0.replyVersion > $0.questionVersion &&
+                !$0.question.isEmpty && !$0.reply.isEmpty
+            }.map { (question: $0.question, reply: $0.reply) }
+            let current: [(question: String, reply: String)] = exchanges.suffix(2).compactMap { pair in
                 guard let index = history.firstIndex(where: { $0.version == pair.replyVersion && $0.role == "student" }),
                       index > 0, history[index].isLive else { return nil }
                 let question = history[index - 1]
                 guard question.isLive, question.role == "tutor", question.version == pair.questionVersion else { return nil }
                 return (question.text, history[index].text)
             }
+            return Array((prior + current).suffix(2))
         }
     }
 

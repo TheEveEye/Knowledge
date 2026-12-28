@@ -479,7 +479,9 @@ export class TutorService {
       const spoken = row.finished && !outdated && !awaitingProblem && lesson.lastLiveVersion &&
         !arc.summary && !contributions.length && !recognitions.length && !applications.length && !progressReceipt?.pending
         ? await voiceRecap(tx, userID, row.subjectId, id, lesson, transcript,
-          practice?.sessionID === id ? practice.criterionID : undefined) : undefined;
+          practice?.sessionID === id ? practice.criterionID : undefined,
+          guided?.approved?.filter(step =>
+            guided.goals?.some(g => g.sessionID === step.sessionID && g.kind === "unassessed"))) : undefined;
       // The unassessed fallback can be the marking rubric itself. Preserve
       // the routing IDs without suggesting that text as the next exercise.
       if (spoken && practice?.sessionID === id &&

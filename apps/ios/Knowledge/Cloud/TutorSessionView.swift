@@ -823,9 +823,10 @@ private struct TutorLessonView: View {
         let sharing = voice.sharingSurface == surface && !voice.boardIdle
         let context = TutorNotebookSurface(page: writing, editable: model.canDraw,
             canShare: model.canShareBoard, sharing: sharing,
-            changeSharing: {
+            changeSharing: { includeNewPages in
                 guard surface == model.surfaceID else { return }
-                if sharing { voice.stopSharing() } else { model.updateBoardSharing(manual: true) }
+                if sharing { voice.stopSharing() }
+                else { model.updateBoardSharing(manual: true, includeNewPages: includeNewPages) }
             }, visibility: { visible in
                 model.notebookVisibility(surface, visible: visible, ownsSurface: empty && sketch == nil)
             }, interaction: { active in
@@ -1039,7 +1040,8 @@ private struct TutorCallHeader: View {
         }
         if voice.sharing {
             if model.usesNotebook {
-                return (voice.boardTransmitting ? "Sending full page" : "Starting notebook sharing…", "rectangle.on.rectangle")
+                let active = voice.sharesNewPages ? "Sharing new pages" : "Sending full page"
+                return (voice.boardTransmitting ? active : "Starting notebook sharing…", "rectangle.on.rectangle")
             }
             if voice.boardIdle { return ("Board video paused", "pause.rectangle") }
             return (voice.boardTransmitting ? "Sharing board" : "Starting board video…", "rectangle.on.rectangle")

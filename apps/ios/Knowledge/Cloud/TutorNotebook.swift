@@ -8,6 +8,8 @@ final class TutorNotebook {
     static let enabled = UIDevice.current.userInterfaceIdiom == .pad
     private var pages = [String: TutorInkPage]()
 
+    func hasPage(_ key: String) -> Bool { pages[key] != nil }
+
     func page(for exercise: String) -> TutorInkPage {
         if let page = pages[exercise] { return page }
         let page = TutorInkPage()
@@ -164,7 +166,7 @@ struct TutorNotebookSurface {
     let editable: Bool
     let canShare: Bool
     let sharing: Bool
-    let changeSharing: () -> Void
+    let changeSharing: (_ includeNewPages: Bool) -> Void
     let visibility: (Bool) -> Void
     let interaction: (Bool) -> Void
     let submit: (CGImage) -> Void
@@ -186,6 +188,7 @@ struct TutorNotebookView: View {
     @Environment(\.locale) private var locale
     @State private var visible = false
     @State private var editedWhileSharing = false
+    @State private var choosingShare = false
     @State private var nextFrame = ContinuousClock.now
     private var page: TutorInkPage { surface.page }
     private var canMove: Bool { graph?.hasMovablePoints == true }
@@ -325,14 +328,24 @@ struct TutorNotebookView: View {
     }
 
     private var sharing: some View {
-        Button(action: surface.changeSharing) {
+        Button {
+            if surface.sharing { surface.changeSharing(false) }
+            else { choosingShare = true }
+        } label: {
             Label(surface.sharing ? "Stop sharing" : "Share full page",
                   systemImage: surface.sharing ? "stop.circle.fill" : "rectangle.on.rectangle")
                 .frame(minHeight: 44)
         }
-        .accessibilityLabel(surface.sharing ? "Stop sharing notebook" : "Share entire notebook page")
-        .accessibilityHint(surface.sharing ? "Stops sending the page to Tutor." : "Shares the full sheet with Tutor, including any parts scrolled out of view.")
+        .accessibilityLabel(surface.sharing ? "Stop sharing notebook" : "Share notebook")
+        .accessibilityHint(surface.sharing ? "Stops sending the page to Tutor." : "Choose which pages to share during this call.")
         .disabled(!surface.sharing && !surface.canShare)
+        .confirmationDialog("Share with Tutor", isPresented: $choosingShare, titleVisibility: .visible) {
+            Button("This page only") { surface.changeSharing(false) }
+            Button("This page and new pages") { surface.changeSharing(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Tutor receives full pages, including offscreen ink, during this call only. Earlier pages won’t be sent again. Audio review is a separate choice.")
+        }
     }
 }
 

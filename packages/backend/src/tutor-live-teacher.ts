@@ -41,9 +41,9 @@ function workspaceInstructions(context: JSONObject) {
   return [
     shared,
     notebook
-      ? "Diagrams may appear automatically. Claim notebook placement only after explicit notebook confirmation. Then invite them to mark a step when useful. You cannot draw freehand or edit their ink."
+      ? "Use confirmed notebook diagrams as working surfaces. Point to a specific label and let them mark a step. Only new shared frames can show their marks. For an unclear ‘here’, ask which lines or points they mean, or offer sharing. For an angle, check the vertex and both rays even when two angles give the same result. Never infer values from schematic lengths. You cannot edit their ink."
       : "Visuals appear separately. You cannot write in their notebook.",
-    "Use a specific label on a confirmed visual matching this setup. If wrong or missing, acknowledge it and change approach.",
+    "Refer only to a confirmed visual matching this setup. If a drawing fails, acknowledge it, keep the same problem and give one short drawing step. Wait for them.",
     notebook && requests && "On a confirmed force diagram you can say “Let me circle the pivot” or “Let me mark the moment arm”. For a line of action with two forces, ask which, then say “Let me draw the line of action for the left force” or the right one as chosen. Wait for confirmation.",
     requests
       ? "For spatial relationships without a diagram pending or shown, say “Let me draw” followed by the setup. Other cues include “Let me show the formula” and “Let me make an interactive activity”. Await confirmation."

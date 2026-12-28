@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 
 @MainActor @Observable
@@ -41,6 +42,7 @@ final class TutorSessionController {
                         oldValue.notebookPage?.figure != lesson.notebookPage?.figure {
                 // A spoken variation is a new presentation, even though
                 // the prepared board and the transport both stayed put.
+                transferNotebook(from: oldValue, to: lesson)
                 voiceReference = nil
                 if interacting && usesNotebook {
                     if heldPaper == nil { heldPaper = oldValue }
@@ -573,7 +575,7 @@ final class TutorSessionController {
     }
 
     func setCovered(_ value: Bool) {
-        if value { cancelClosing(); finishAfterStroke = nil }
+        if value { cancelClosing(); finishAfterStroke = nil; voice.cancelPaperTransfer() }
         covered = value
         reevaluateNotebookVisibility()
         updateBoardSharing()
@@ -1227,6 +1229,9 @@ final class TutorSessionController {
         lastBrief = nil
         progressTask?.cancel()
         progressTask = nil
+        if !keepingQuestion && !skip && result.settings.mode == "topic" {
+            transferNotebook(from: lesson, to: result)
+        }
         if voice.sharingAnything { voice.stopSharing(userInitiated: false) }
         if !withinGoal { diagnostics.deliveries.finish() }
         diagnostics.flush()
@@ -1601,6 +1606,7 @@ extension TutorSessionController {
     }
 
     func setSceneActive(_ active: Bool) {
+        if !active { voice.cancelPaperTransfer() }
         sceneActive = active
         reevaluateNotebookVisibility()
         if !active { finishAfterStroke = nil; cancelClosing("scene inactive"); cancelPendingVisual() }
@@ -1630,12 +1636,29 @@ extension TutorSessionController {
     }
 
     var notebookKey: String {
-        let task = notebookLesson
-        let board = illustration?.board ?? task.board
+        notebookKey(for: notebookLesson, overlay: illustration?.board)
+    }
+
+    private func notebookKey(for task: TutorSession, overlay: TutorBoard? = nil) -> String {
+        let board = overlay ?? task.board
         // A graph has its own axes. Plain paper and Tutor ink share a
         // coordinate system, including after a redraw of the same case.
         let base = board.kind == "graph" ? board.id : task.board.id
         return "\(task.id)-\(base)-\(task.current?.version ?? 0)-\(task.notebookPage?.version ?? 0)"
+    }
+
+    private func transferNotebook(from previous: TutorSession, to next: TutorSession) {
+        voice.cancelPaperTransfer()
+        guard usesNotebook, visible, sceneActive, !covered, !isClosing, action != .finish,
+              library.isForeground, library.ready, library.activeSubjectID == next.subjectID,
+              next.subjectID == previous.subjectID, next.editable, !next.restricted, !next.exerciseRetired,
+              next.notebookPage != nil, next.board.kind == "prompt", next.work.strokes.isEmpty,
+              let shared = voice.sharingSurface, visibleNotebook == shared,
+              illustration?.restored != true, illustration?.board.kind != "graph" else { return }
+        let old = notebookKey(for: previous, overlay: illustration?.board)
+        let key = notebookKey(for: next)
+        guard shared.hasPrefix(old + "-"), old == key || !notebook.hasPage(key) else { return }
+        voice.transferPaper(to: key, samePage: old == key)
     }
 
     var notebookFigure: TutorBoard? {
@@ -1678,19 +1701,31 @@ extension TutorSessionController {
 
     var canShareBoard: Bool { canShareSurface && !isClosing && action != .finish }
 
-    func updateBoardSharing(manual: Bool = false) {
+    func updateBoardSharing(manual: Bool = false, includeNewPages: Bool = false) {
+        if !visible || !sceneActive || covered || !library.isForeground || !library.ready ||
+            library.activeSubjectID != lesson.subjectID || !lesson.editable || lesson.restricted ||
+            voice.media.source != nil || action == .finish || isClosing {
+            voice.cancelPaperTransfer()
+        }
         if voice.sharing && (!canShareSurface || voice.sharingSurface != surfaceID) {
             voice.stopSharing(userInitiated: false)
         }
         guard canShareBoard else { return }
         if manual && voice.boardIdle { boardActivity() }
         guard !voice.sharing else { return }
+        if usesNotebook, !manual {
+            let paper = notebook.page(for: notebookKey)
+            voice.resumePaperIfRequested(id: notebookKey, surface: surfaceID,
+                safe: illustration?.restored != true && !exerciseHidden && !earlierFeedback && !lesson.exerciseRetired,
+                pristine: !paper.writing && paper.ink.strokes.isEmpty && !paper.canUndo && !paper.canRedo)
+            return
+        }
         let board = illustration?.board ?? lesson.board
         let edits = illustration?.work ?? work
         let visual = board.kind == "graph" || board.kind == "canvas" || !edits.strokes.isEmpty
         guard manual || (!TutorNotebook.enabled && library.automaticallyShareTutorBoards && visual &&
                          (!voice.awaitingGreeting || interacting)) else { return }
-        voice.shareBoard(surface: surfaceID, manual: manual)
+        voice.shareBoard(surface: surfaceID, manual: manual, includeNewPages: usesNotebook && includeNewPages)
     }
 
     private func boardActivity() {
@@ -1989,7 +2024,10 @@ extension TutorSessionController {
                     self.installIllustration(result)
                 } catch {
                     guard let self, !Task.isCancelled else { return }
-                    self.failIllustration(entry, reason: "Could not confirm the requested visual.")
+                    let limited = (error as? CloudFailure)?.code == "AI_LIMIT"
+                    self.failIllustration(entry, reason: limited
+                        ? "Drawing unavailable because the visual service reported a limit."
+                        : "Could not confirm the requested visual.")
                 }
             }
         }
@@ -2015,6 +2053,12 @@ extension TutorSessionController {
         voiceReference = nil
         visualRequest?.previous = (illustration, earlierIllustrations, exerciseHidden)
         if !editingDrawing {
+            if usesNotebook, voice.sharingSurface == surfaceID, visibleNotebook == surfaceID,
+               next?.restored != true, illustration?.restored != true,
+               next?.board.kind != "graph", illustration?.board.kind != "graph",
+               next?.overviewTitle == nil, nextSketch != nil {
+                voice.transferPaper(to: notebookKey, samePage: true)
+            }
             notebookPresentation += 1
             if voice.sharing { voice.stopSharing(userInitiated: false) }
         }
@@ -2152,7 +2196,8 @@ extension TutorSessionController {
         // compete with the greeting by sending its contents again.
         if sheet == nil, figure == nil, visualRequest == nil, earlierIllustrations.isEmpty {
             if !voice.awaitingGreeting {
-                voice.sendGuidance("Current exercise is visible. Ignore earlier supporting visuals.",
+                let paper = usesNotebook && !voice.boardTransmitting ? " The learner's ink is not visible. Ask which marks they mean if needed." : ""
+                voice.sendGuidance("Current exercise is visible. Ignore earlier supporting visuals." + paper,
                                    label: "Confirmed exercise visibility.")
             }
             return
