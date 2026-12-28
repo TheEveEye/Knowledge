@@ -36,6 +36,7 @@ struct SourceDetailContent: View {
                 } else {
                     if reader.source != .null {
                         SourceDetails(source: reader.source, openingPage: openingPage, onOpenOriginal: onOpenOriginal)
+                        LinkedMaterials(sourceID: reader.source.cloudID, collapsed: true)
                     }
                     SourceReadingStatus(reader: reader)
                     if let document { content(document) }

@@ -14,6 +14,8 @@ import Observation
     }
     private(set) var conceptIndex = CloudConceptIndex(entries: [])
     private(set) var sources: [CloudJSON] = []
+    private(set) var subjectMaterials: [CloudJSON] = []
+    private(set) var supportsMaterials = false
     private(set) var drafts: [CloudJSON] = []
     private(set) var allDrafts: [CloudJSON] = []
     private(set) var jobs: [CloudJSON] = []
@@ -314,6 +316,7 @@ import Observation
         practiceView = nil
         laterToday = [:]
         UserDefaults.standard.removeObject(forKey: laterKey)
+        subjectMaterials = []
         subjects = []; entries = []; sources = []; drafts = []; allDrafts = []; jobs = []; decisions = []; connections = []; models = []; preferences = .null; recall = .null; operationIDs = [:]; hasLoaded = false; state = .closed
         for directory in [folder, operationFile.deletingLastPathComponent()] where FileManager.default.fileExists(atPath: directory.path) {
             do { try FileManager.default.removeItem(at: directory) }
@@ -547,6 +550,7 @@ import Observation
         connections = configuration.value("items").array
         supportsPhotoImport = configuration.value("photoImportV1").flag
         supportsStudyResources = configuration.value("studyResourcesV1").flag
+        supportsMaterials = configuration.value("materialsV1").flag
         supportsPractice = configuration.value("practiceV1").flag
         supportsFunctionGraphs = configuration.value("functionGraphsV1").flag
         selfHostedEnabled = configuration.value("selfHostedEnabled").flag; apiEnabled = configuration.value("apiEnabled").flag
@@ -567,6 +571,7 @@ import Observation
         loadedSubjectID = nil
         displayedRevisionID = nil
         displayedSubjectVersion = nil
+        subjectMaterials = []
         entries = []; sources = []; drafts = []; jobs = []; decisions = []; recall = .null
     }
     private func display(_ snapshot: CloudSubjectSnapshot) {
@@ -576,6 +581,7 @@ import Observation
         }
         loadedSubjectID = snapshot.subject.id
         displayedSubjectVersion = snapshot.subject.version
+        subjectMaterials = snapshot.materials
         sources = snapshot.sources.sorted { $0.text("createdAt") > $1.text("createdAt") }
         // A direct draft read may have finished after this snapshot started.
         let confirmedDrafts = Dictionary(drafts.filter { UUID(uuidString: $0.text("subjectID")) == snapshot.subject.id }.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
@@ -789,6 +795,7 @@ import Observation
             }
         }
         let sessionOnly = operationPath.hasPrefix("/api/v1/tutor/sessions/") || operationPath.hasSuffix("/tutor/sessions")
+            || operationPath.contains("/materials/sessions")
             || operationPath.contains("/practice/sessions")
             || path.hasPrefix("/api/v1/recall/sessions/") && ["/answer", "/answer/edit", "/assess", "/explain", "/unknown", "/finish"].contains { path.hasSuffix($0) }
         if !sessionOnly, !path.hasPrefix("/api/v1/ai/"), path != "/api/v1/preferences" {
@@ -900,14 +907,15 @@ import Observation
         guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
         return file
     }
-    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {
+    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON], materialsOnly: Bool) async throws -> UUID {
         let run = generation
         guard let subject = activeSubject else { throw CloudFailure(code: "SUBJECT_UNAVAILABLE", message: "Choose a subject before importing.") }
         guard !data.isEmpty, data.count <= 25 * 1024 * 1024 else { throw CloudFailure(code: "SOURCE_TOO_LARGE", message: "Choose a nonempty file of at most 25 MiB.") }
         guard title.utf16.count <= 240 else { throw CloudFailure(code: "TITLE_TOO_LONG", message: "Choose a title of at most 240 characters.") }
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
-                                          "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
+                                          "objectiveSelection": prepareObjectives && !materialsOnly ? selection.forTutor.json : .null]
+        if materialsOnly { fields["materialsOnly"] = .bool(true) }
         if !photos.isEmpty {
             guard supportsPhotoImport else {
                 throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import photos.")

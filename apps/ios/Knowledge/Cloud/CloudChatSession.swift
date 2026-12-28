@@ -324,7 +324,8 @@ struct CloudSubjectChatOverlay: View {
             .environment(\.openURL, OpenURLAction { url in
                 if url == ChatGPTAccountLinks.usage { return .systemAction }
                 let sourceIDs = importID.map { id in library.drafts.filter { $0.text("id") == id }.map { $0.text("sourceID").lowercased() } }
-                    ?? library.entries.filter { !$0.isRetired }.flatMap { $0.fields["evidence"]?.array ?? [] }.map { $0.text("sourceID").lowercased() }
+                    ?? (library.entries.filter { !$0.isRetired }.flatMap { $0.fields["evidence"]?.array ?? [] }.map { $0.text("sourceID").lowercased() }
+                        + library.subjectMaterials.flatMap(\.materialSources))
                 guard url.scheme == "knowledge-source", let source = url.host, UUID(uuidString: source) != nil,
                       sourceIDs.contains(source.lowercased()), library.sources.contains(where: { $0.text("id").lowercased() == source.lowercased() && !$0.value("archived").flag }) else {
                     citationError = "This source passage is no longer available in this subject."; return .handled

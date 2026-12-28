@@ -18,6 +18,7 @@ struct CloudImportReviewView: View {
     @State private var reviewReader = UUID()
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var evidence: EvidencePresentation?
+    @State private var reviewingItem: MaterialReviewSelection?
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
     private var sourceTitle: String {
         library.sources.first { $0.text("id") == draft.text("sourceID") }?.text("title")
@@ -28,6 +29,10 @@ struct CloudImportReviewView: View {
         requestingRecheck || (pendingRecheckVersion ?? 0) > draft.value("version").int
     }
     private var acknowledging: Bool { editor?.acknowledging == true }
+    private var materials: [CloudJSON] { draft.value("draft").value("materials").array }
+    private var hasSelection: Bool {
+        editor?.draft.includedCounts.isEmpty == false || materials.contains { $0.value("selected").flag }
+    }
     private var hasPendingSave: Bool {
         CloudImportDecision.hasPendingSave(library, importID: importID)
     }
@@ -83,9 +88,17 @@ struct CloudImportReviewView: View {
                             }
                         }
                     }
-                    CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
-                                              evidence: $evidence, query: reviewQuery)
-                        .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
+                    if !materials.isEmpty {
+                        MaterialReviewSection(items: materials, query: reviewQuery) { item in
+                            reviewingItem = MaterialReviewSelection(item: item, version: editor.version)
+                        }
+                            .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
+                    }
+                    if materials.isEmpty || !draft.value("draft").value("entries").array.isEmpty {
+                        CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
+                                                  evidence: $evidence, query: reviewQuery)
+                            .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
+                    }
                 }
                 .disabled(acknowledging)
                 .modifier(ImportReadingWidth())
@@ -141,7 +154,7 @@ struct CloudImportReviewView: View {
                     ImportConfirmationButton(title: currentDecision == nil ? "Save" : "Changes", busyTitle: "Saving…",
                                              isBusy: committing, action: save)
                     .disabled(committing || hasPendingSave || rechecking || acknowledging || changingJob ||
-                              editor?.draft.includedCounts.isEmpty != false || editor?.requiresReview == true || editor?.chatEditing == true)
+                              !hasSelection || editor?.requiresReview == true || editor?.chatEditing == true)
                 }
             }
         }
@@ -185,6 +198,13 @@ struct CloudImportReviewView: View {
             if let editor { CloudImportChangesView(editor: editor, decision: decision, onSaved: finishSave) }
         }
         .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+        .sheet(item: $reviewingItem) { selected in
+            if let editor {
+                MaterialEditor(item: selected.item, parts: selected.item.value("parts").array, version: selected.version,
+                               editor: editor, candidates: materials) { reviewingItem = nil }
+                    .cloudConnectionGate()
+            }
+        }
     }
     private func discard() {
         guard !acknowledging else { return }
@@ -200,7 +220,7 @@ struct CloudImportReviewView: View {
     }
     private func save() {
         guard let editor, !committing, !rechecking, !acknowledging, !changingJob, !editor.chatEditing, !editor.requiresReview,
-              !editor.draft.includedCounts.isEmpty,
+              hasSelection,
               !CloudImportDecision.hasPendingSave(library, importID: importID) else { return }
         if let currentDecision { reviewDecision = currentDecision; return }
         let selection = draft.value("selection")

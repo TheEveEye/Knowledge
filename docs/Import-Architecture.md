@@ -4,6 +4,22 @@ Knowledge keeps the original document, the reviewed claims and the learning obje
 
 The [subject proposal](Subject-Resources.md) and [worked examples](Subject-Resource-Examples.md) explain the intended experience. New objective preparation groups related abilities and prepares [resources for individual criteria](Tutor-Educational-Resources.md).
 
+## Saving material without a concept
+
+The [material reader](../packages/backend/src/material-reading.ts) takes ordered passages from the existing readers. It uses headings, numbering, layout, attribution, marked responses and references to group parts. The subject name does not select a parser. A table keeps the header and rows. A question can refer to that table, carry multiple instructions and own a separately protected hint or key. Several accounts can disagree without sharing an attribution. Unrelated notices stay in the original and start excluded.
+
+The upload and source-import routes accept `materialsOnly`. This path reads text and layout locally, retains page locators for photographs and unreadable PDF pages, and makes no model request. A locator has no evidentiary value for a claim. A confirmed model import can use `rereadOriginal` to read a fresh copy without invalidating old citations. With analysis enabled, the existing extraction call also suggests roles, literal attributions, references, continuations and doubts. Its durable batch receipts preserve accepted work across retries. A prompt, response or key alone cannot establish a course fact.
+
+In review, `PATCH /imports/:importID/materials` applies a single versioned edit. Corrections accompany the literal text. A split takes its new ID from the first passage of the second item. Joining preserves the first ID and redirects incoming links. Reprocessing an existing source restores the saved boundaries and edits before offering new material. Save checks the source, each original passage, any preexisting material version, and referenced entities. It writes the approved graph and material in the same revision. A material-only commit queues no objective or Recall generation.
+
+## Finding and opening material
+
+[Migration 0019](../apps/api/drizzle/0019_materials.sql) adds a library entity kind and owner-scoped session state. The [catalog](../packages/backend/src/material-catalog.ts) projects available items and the exact live editions of prepared resources. Legacy recovery is read-only and requires citations for all parts of an item. Explicit review can fill gaps. Generic entry lists and revision details omit material payloads. Subject snapshots carry summaries. Search matches wording, corrections, authors, labels and source names. It skips protected parts. Opening the original deliberately shows the original file, which can include answers.
+
+Under `/subjects/:subjectID/materials`, `open` resolves a read-only selection. Creating a session pins the intent, items, versions, optional segment, topic or concept, permitted sources and subject revision. Each request resolves the selection again. A missing dependency blocks an independent attempt. Stale versions, an invalid scope or archived originals cannot be substituted. The session retains its references and earlier responses even when the selection becomes unavailable.
+
+The [session service](../packages/backend/src/materials.ts) records a learner response and each opened help category. It excludes keys, learner work, source previews and marked visuals from independent delivery. Existing prepared prompt IDs and versions carry through from Study. Their grading keys stay private. A discussion can include another related reading within its existing source and topic limits. Only an explicit question invokes the configured model. A selected visual can supply the cited page when it contains no separate out-of-scope passages. These discussions and attempts leave grading, scheduling, lesson control and proficiency unchanged.
+
 ## What survives a correction
 
 Suppose a teacher replaces a worked example with one in which the sign changes. The learner can still be working on the same skill. Their earlier attempt still refers to the first numbers and to the help they received. If the teacher instead requires a proof where a prediction was previously sufficient, the required evidence has changed. A new task, a new criterion and a new subject revision each answer a different question.

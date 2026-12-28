@@ -30,6 +30,7 @@ struct NewImportView: View {
     @State private var isPreparing = false
     @State private var cloudSelection = CloudSelection()
     @State private var prepareObjectives = true
+    @State private var materialsOnly = false
     @State private var didLoadSelection = false
     @FocusState private var focusedField: InputField?
     private var hasUnsavedInput: Bool {
@@ -67,7 +68,7 @@ struct NewImportView: View {
     }
 
     private var canStart: Bool {
-        !isPreparing && hasContent && validation == nil && TutorStartController.configured(cloudSelection, in: library)
+        !isPreparing && hasContent && validation == nil && (materialsOnly || TutorStartController.configured(cloudSelection, in: library))
     }
 
     private var inputPicker: some View {
@@ -134,7 +135,17 @@ struct NewImportView: View {
                     }
                     if let validation { InlineErrorMessage(message: validation) }
                 }
-                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
+                if library.supportsMaterials {
+                    Section {
+                        Picker("Import", selection: $materialsOnly) {
+                            Text("Materials only").tag(true)
+                            Text("Materials and AI analysis").tag(false)
+                        }
+                    }
+                }
+                if !materialsOnly {
+                    CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
+                }
                 if let error { Section { InlineErrorMessage(message: error).id("importError") } }
             }
             ScrollViewReader { reader in
@@ -226,6 +237,7 @@ struct NewImportView: View {
         .onAppear {
             if !didLoadSelection {
                 cloudSelection = library.selection(for: "import")
+                materialsOnly = library.supportsMaterials && !TutorStartController.configured(cloudSelection, in: library)
                 prepareObjectives = cloudSelection.funding == "chatgpt"
                 didLoadSelection = true
             }
@@ -259,11 +271,11 @@ struct NewImportView: View {
                 try Task.checkCancellation()
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
                 guard cloudSelection == selection, includeObjectives == prepareObjectives,
-                      TutorStartController.configured(selection, in: library) else {
+                      materialsOnly || TutorStartController.configured(selection, in: library) else {
                     throw CloudFailure(code: "SELECTION_CHANGED", message: "AI settings changed. Check them before importing.")
                 }
                 createdImportID = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
-                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos)
+                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos, materialsOnly: materialsOnly)
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }

@@ -62,6 +62,7 @@ struct CloudSavedImport: View {
                         Label("Read source", systemImage: "doc.text")
                     }
                 }
+                LinkedMaterials(sourceID: sourceID.uuidString.lowercased())
                 ImportedMaterialSections(material: material)
             }
             .modifier(ImportReadingWidth())

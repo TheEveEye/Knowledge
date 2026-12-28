@@ -141,6 +141,8 @@ struct CloudSourcePassagesView: View {
         let selection: CloudSelection
         let includeObjectives: Bool
         let subject: CloudSubject
+        var materialsOnly = false
+        var rereadOriginal = false
     }
 
     private var canStartImport: Bool {
@@ -173,11 +175,19 @@ struct CloudSourcePassagesView: View {
                 let selection = library.selection(for: "import")
                 let key = "import-source-" + sourceID
                 Menu {
+                    if library.supportsMaterials {
+                        Button("Review materials", systemImage: "books.vertical") {
+                            library.perform(key, reportError: { importError = $0 }) {
+                                try await startImport(SourceImport(selection: selection, includeObjectives: false, subject: subject, materialsOnly: true))
+                            }
+                        }
+                    }
                     Section(library.aiSelectionSummary(selection.json)) {
                         Toggle("Prepare objectives with GPT-6.1 Terra", isOn: $prepareObjectives)
                             .menuActionDismissBehavior(.disabled)
-                        Button("Import notes", systemImage: "square.and.arrow.down") {
-                            confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject)
+                        let reread = library.supportsMaterials && reader.readings?.passages.contains { $0.id.hasPrefix("original-") } == true
+                        Button(reread ? "Read original with AI" : "Import notes", systemImage: "square.and.arrow.down") {
+                            confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject, rereadOriginal: reread)
                         }
                     }
                 } label: {
@@ -188,7 +198,7 @@ struct CloudSourcePassagesView: View {
                 .confirmationDialog("Import notes into \(subject.name)?", isPresented: Binding(
                     get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
                 ), titleVisibility: .visible, presenting: confirmation) { approved in
-                    Button("Import notes") {
+                    Button(approved.rereadOriginal ? "Read a new copy with AI" : "Import notes") {
                         library.perform(key, reportError: { importError = $0 }) {
                             try await startImport(approved)
                         }
@@ -219,10 +229,12 @@ struct CloudSourcePassagesView: View {
               subject.id == UUID(uuidString: source.text("subjectID")), source.cloudID == sourceID else {
             throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this source before importing your notes.")
         }
-        guard selection == library.selection(for: "import"), TutorStartController.configured(selection, in: library) else {
+        guard approved.materialsOnly || (selection == library.selection(for: "import") && TutorStartController.configured(selection, in: library)) else {
             throw CloudFailure(code: "SELECTION_CHANGED", message: "Check your import settings before trying again.")
         }
         var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
+        if approved.materialsOnly { fields["materialsOnly"] = .bool(true) }
+        if approved.rereadOriginal { fields["rereadOriginal"] = .bool(true) }
         if approved.includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
         _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
     }
