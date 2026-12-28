@@ -15,7 +15,7 @@ This repository contains the Knowledge applications and shared documentation. It
 | `packages/backend/` | Shared schema, domain services, AI adapters, and scheduling |
 | `infra/` | Docker Compose, Caddy, PostgreSQL bootstrap, and deployment scripts |
 | `docs/` | Learning design, grading, architecture and deployment |
-| `AGENTS.md` | Project-wide instructions for AI development |
+| [`AGENTS.md`](AGENTS.md) | Local setup notes for coding agents |
 
 Future applications will use `apps/web/` and `apps/android/`.
 
@@ -36,7 +36,3 @@ Use Xcode 27 and the shared **Knowledge** scheme. See the [iOS README](apps/ios/
 ## Shared documentation
 
 Start with the [documentation index](docs/README.md) or go directly to [import](docs/Import-Architecture.md), [Tutor](docs/Tutor-Experience.md), [Practice](docs/Independent-Practice.md) or [Recall](docs/Recall-Question-System.md).
-
-## Development policy
-
-Follow [AGENTS.md](AGENTS.md) throughout the repository, including its [verification rules](AGENTS.md#verification).

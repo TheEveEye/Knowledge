@@ -2,7 +2,7 @@
 
 The purpose is to separate a gap in the course, a gap in the material selected for a turn, and a weak response after good material was supplied. This is observation of the existing lesson. The diagnostic data never becomes an instruction, an assessment input, a suggestion or a reason to start another model request.
 
-For a voice trial review, follow the [trial review instructions](../AGENTS.md#voice-tutor-trial-reviews) and use the [Tutor experience](Tutor-Experience.md) as the standard. [Audio review](Tutor-Audio-Review.md) is a separate, optional process after a recorded lesson.
+For a voice trial review, use the [Tutor experience](Tutor-Experience.md) as the standard. [Audio review](Tutor-Audio-Review.md) is a separate, optional process after a recorded lesson.
 
 ## Starting a comparison
 

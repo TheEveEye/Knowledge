@@ -21,7 +21,7 @@ To judge the effect, note the learner's last contribution, the help already avai
 
 ## Run a short lesson
 
-For development checks, follow [AGENTS.md](../AGENTS.md#verification). When reviewing trial diagnostics, use the [trial review instructions](../AGENTS.md#voice-tutor-trial-reviews) and the [material and delivery guide](Tutor-Material-Diagnostics.md).
+For trial diagnostics, see the [material and delivery guide](Tutor-Material-Diagnostics.md).
 
 1. Open **Study → Tutor** in a subject with prepared material. Use the usual ChatGPT connection for teaching. Select a topic or **Problem**. Under **Session options**, leave **Sources** at **Supplement as needed**. If you have a different version saved, select **Developer settings → Tutor version → Tutor 0.2.2**. The recording switch requires the server API allowance and a voice-eligible lesson.
 2. Choose **Start and record**. During internal trials, recording starts enabled for each new eligible voice lesson in every build. Turn off **Session options → Voice → Record for audio review** to skip recording for that lesson. Diagnostics and board video are separate choices.

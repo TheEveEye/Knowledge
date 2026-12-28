@@ -44,4 +44,4 @@ Advancing commits the participating reviews together and skips targets already c
 
 ## Verification
 
-Follow the [verification rules in AGENTS.md](../AGENTS.md#verification). To inspect a preparation failure, check the job and the material’s `bank.diagnostics` for the latest decisions. For uncertain submissions, see [answer receipts and recovery](Cloud-Library.md#recall-submissions). Compilation cannot establish question or grading quality.
+To inspect a preparation failure, check the job and the material’s `bank.diagnostics` for the latest decisions. For uncertain submissions, see [answer receipts and recovery](Cloud-Library.md#recall-submissions). Compilation cannot establish question or grading quality.
