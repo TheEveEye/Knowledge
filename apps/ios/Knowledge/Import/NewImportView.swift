@@ -61,8 +61,10 @@ struct NewImportView: View {
     @State private var isPreparing = false
     @State private var cloudSelection = CloudSelection()
     @State private var prepareObjectives = true
-    @State private var materialsOnly = false
+    @State private var pendingAnalysis: CloudSelection?
+    @State private var pendingObjectives = false
     @State private var didLoadSelection = false
+    @State private var showAccount = false
     @FocusState private var focusedField: InputField?
     private var hasUnsavedInput: Bool {
         createdImportID == nil && (!titleInput.text.isEmpty || !notesInput.text.isEmpty ||
@@ -99,7 +101,7 @@ struct NewImportView: View {
     }
 
     private var canStart: Bool {
-        !isPreparing && hasContent && validation == nil && (materialsOnly || TutorStartController.configured(cloudSelection, in: library))
+        !isPreparing && hasContent && validation == nil
     }
 
     private var inputPicker: some View {
@@ -166,17 +168,7 @@ struct NewImportView: View {
                     }
                     if let validation { InlineErrorMessage(message: validation) }
                 }
-                if library.supportsMaterials {
-                    Section {
-                        Picker("Import", selection: $materialsOnly) {
-                            Text("Materials only").tag(true)
-                            Text("Materials and AI analysis").tag(false)
-                        }
-                    }
-                }
-                if !materialsOnly {
-                    CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
-                }
+                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives, showAccount: $showAccount)
                 if let error { Section { InlineErrorMessage(message: error).id("importError") } }
             }
             ScrollViewReader { reader in
@@ -228,16 +220,17 @@ struct NewImportView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     ImportConfirmationButton(title: "Import", busyTitle: "Importing…", isBusy: isPreparing) {
-                        if hasOtherInput { confirmingSource = true }
-                        else { prepare() }
+                        pendingAnalysis = cloudSelection
+                        pendingObjectives = prepareObjectives
+                        confirmingSource = true
                     }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!canStart)
-                    .alert("Import only the selected source?", isPresented: $confirmingSource) {
+                    .disabled(!canStart || !TutorStartController.configured(cloudSelection, in: library))
+                    .alert("Analyze these notes?", isPresented: $confirmingSource) {
                         Button("Import") { prepare() }
                         Button("Keep editing", role: .cancel) {}
                     } message: {
-                        Text("Input in the other tabs will be discarded after a successful import.")
+                        Text(confirmationText)
                     }
                 }
             }
@@ -264,11 +257,11 @@ struct NewImportView: View {
             }
         }
         .modifier(ImportChatHost())
+        .sheet(isPresented: $showAccount) { CloudChatGPTAccountView() }
         .interactiveDismissDisabled(isPreparing || hasUnsavedInput)
         .onAppear {
             if !didLoadSelection {
                 cloudSelection = library.selection(for: "import")
-                materialsOnly = library.supportsMaterials && !TutorStartController.configured(cloudSelection, in: library)
                 prepareObjectives = cloudSelection.funding == "chatgpt"
                 didLoadSelection = true
             }
@@ -279,8 +272,23 @@ struct NewImportView: View {
         }
         .onChange(of: cloudSelection.funding) { _, funding in prepareObjectives = funding == "chatgpt" }
     }
+    private var confirmationText: String {
+        var lines: [String] = []
+        if let analysis = pendingAnalysis {
+            lines.append(library.aiSelectionSummary(analysis.json))
+            if pendingObjectives { lines.append("Prepare learning objectives · " + library.aiSelectionSummary(analysis.forTutor.json)) }
+        }
+        if hasOtherInput { lines.append("Input in the other tabs will be discarded after a successful import.") }
+        return lines.joined(separator: "\n")
+    }
+
     private func prepare() {
         guard canStart else { return }
+        guard pendingAnalysis == cloudSelection, pendingObjectives == prepareObjectives,
+              TutorStartController.configured(cloudSelection, in: library) else {
+            error = "The import settings changed. Check them before importing."
+            return
+        }
         isPreparing = true
         focusedField = nil
         error = nil
@@ -302,11 +310,11 @@ struct NewImportView: View {
                 try Task.checkCancellation()
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
                 guard cloudSelection == selection, includeObjectives == prepareObjectives,
-                      materialsOnly || TutorStartController.configured(selection, in: library) else {
+                      TutorStartController.configured(selection, in: library) else {
                     throw CloudFailure(code: "SELECTION_CHANGED", message: "AI settings changed. Check them before importing.")
                 }
                 let id = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
-                                                  selection: selection, prepareObjectives: includeObjectives, photos: upload.photos, materialsOnly: materialsOnly)
+                                                  selection: selection, prepareObjectives: includeObjectives, photos: upload.photos)
                 if let onCreated {
                     onCreated(id)
                     dismiss()

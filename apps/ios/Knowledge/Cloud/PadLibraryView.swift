@@ -38,6 +38,7 @@ struct PadLibraryView: View {
                     } actions: {
                         Button("Create a subject", systemImage: "plus") { newSubject = true }
                             .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
                     }
                 }
             }
@@ -109,9 +110,7 @@ struct PadLibraryView: View {
     }
 
     private var subjectGrid: some View {
-        // A List promotes a lone button to a full-row accessibility target.
-        // Match the tile to that target while there is only one subject.
-        let singleColumn = typeSize.isAccessibilitySize || library.subjects.count == 1
+        let singleColumn = typeSize.isAccessibilitySize
         let size: GridItem.Size = singleColumn ? .flexible() : .adaptive(minimum: columnWidth)
         return LazyVGrid(columns: [GridItem(size, spacing: 16, alignment: .top)], spacing: 16) {
             ForEach(library.subjects) { subject in
@@ -147,9 +146,11 @@ struct PadLibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(subject.name)
+                .accessibilityIdentifier("subject.\(subject.id)")
                 .accessibilityValue(due > 0 ? "\(due) due for recall" : "")
             }
         }
+        .accessibilityElement(children: .contain)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)

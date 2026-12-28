@@ -1,5 +1,23 @@
 import SwiftUI
 
+private extension Array where Element == CloudJSON {
+    var groupedMaterials: [CloudJSON] {
+        let visible = Set(map(\.cloudID))
+        return filter { !($0.value("collectionIDs").array.contains { visible.contains($0.string ?? "") }) }
+    }
+}
+
+func materialKind(_ value: String) -> String {
+    switch value {
+    case "account": "Source account"
+    case "work": "Learner work"
+    case "context": "Supporting material"
+    case "original": "Original source"
+    case "example": "Worked example"
+    default: value.capitalized
+    }
+}
+
 extension CloudJSON {
     var materialSources: [String] { value("sourceIDs").array.compactMap(\.string) }
     var materialTopics: Set<String> { Set(value("links").array.filter { $0.text("relation") == "topic" }.map { $0.text("targetID") }) }
@@ -26,7 +44,7 @@ struct MaterialLabel: View {
         Label {
             VStack(alignment: .leading) {
                 Text(item.text("title")).foregroundStyle(.primary).lineLimit(3)
-                Text([item.text("role").capitalized, item.text("author"),
+                Text([materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),
                       item.text("origin") == "generated" ? "Knowledge" : item.text("collection")]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -45,7 +63,7 @@ struct MaterialRows: View {
     var intent = "study"
 
     var body: some View {
-        ForEach(items, id: \.cloudID) { item in
+        ForEach(items.groupedMaterials, id: \.cloudID) { item in
             NavigationLink {
                 MaterialDetail(items: [item], topicID: topicID, conceptID: conceptID, intent: intent)
             } label: { MaterialLabel(item: item) }
@@ -70,7 +88,7 @@ struct LinkedMaterials: View {
                 if collapsed {
                     NavigationLink {
                         MaterialBrowser(initialSource: sourceID ?? "")
-                    } label: { Label("From this source (\(items.count))", systemImage: "books.vertical") }
+                    } label: { Label("From this source (\(items.groupedMaterials.count))", systemImage: "books.vertical") }
                 } else {
                     MaterialRows(items: items, conceptID: conceptID)
                 }
@@ -165,7 +183,7 @@ struct MaterialBrowser: View {
                 Menu("Filter", systemImage: "line.3.horizontal.decrease") {
                     Picker("Kind", selection: $kind) {
                         Text("All kinds").tag("")
-                        ForEach(Set(library.subjectMaterials.map { $0.text("role") }).sorted(), id: \.self) { Text($0.capitalized).tag($0) }
+                        ForEach(Set(library.subjectMaterials.map { $0.text("role") }).sorted(), id: \.self) { Text(materialKind($0)).tag($0) }
                     }
                     if topicID == nil {
                         Picker("Topic", selection: $topic) {

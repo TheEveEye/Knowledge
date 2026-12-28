@@ -10,6 +10,8 @@ struct CloudImportReviewView: View {
     @State private var saving = false
     @State private var pendingSaveJobID: String?
     @State private var requestingRecheck = false
+    @State private var confirmingRegroup = false
+    @State private var grouping = false
     @State private var pendingRecheckVersion: Int?
     @State private var reviewDecision: CloudImportDecision?
     @State private var selection = ImportReviewSelection()
@@ -26,7 +28,7 @@ struct CloudImportReviewView: View {
     }
     private var job: CloudJSON? { library.currentJob(importID: importID) }
     private var rechecking: Bool {
-        requestingRecheck || (pendingRecheckVersion ?? 0) > draft.value("version").int
+        grouping || requestingRecheck || (pendingRecheckVersion ?? 0) > draft.value("version").int
     }
     private var acknowledging: Bool { editor?.acknowledging == true }
     private var materials: [CloudJSON] { draft.value("draft").value("materials").array }
@@ -55,9 +57,21 @@ struct CloudImportReviewView: View {
         guard let editor, !committing, !rechecking else { return nil }
         return CloudImportDecision(library: library, editor: editor)
     }
-    private var committing: Bool {
-        saving || pendingSaveJobID != nil || library.jobs.contains {
+    private var saveJob: CloudJSON? {
+        library.jobs.first {
             $0.text("importID") == importID && $0.text("kind") == "prepareCommit" && ["queued", "running"].contains($0.text("status"))
+        }
+    }
+    private var committing: Bool { saving || pendingSaveJobID != nil || saveJob != nil }
+    private var saveProgress: String {
+        guard let progress = saveJob?.value("progress") else { return "Saving…" }
+        let total = progress.value("total").int
+        let count = min(total, max(0, progress.value("completed").int))
+        guard total > 0 else { return "Saving…" }
+        switch progress.text("phase") {
+        case "commit": return "Matching \(count)/\(total)"
+        case "changedInferences": return "Checking \(count)/\(total)"
+        default: return "Saving…"
         }
     }
     private var canShowChat: Bool {
@@ -88,15 +102,36 @@ struct CloudImportReviewView: View {
                             }
                         }
                     }
-                    if !materials.isEmpty {
+                    if library.supportsRegroup, materials.contains(where: {
+                        $0.value("structure") == .null && $0.value("priorVersion") == .null
+                    }) {
+                        Section {
+                            Button { confirmingRegroup = true } label: {
+                                ActionProgressLabel(title: "Group related passages", systemImage: "rectangle.stack",
+                                                    isBusy: grouping, busyTitle: "Grouping passages…")
+                            }
+                            .disabled(committing || hasPendingSave || rechecking || editor.chatEditing || editor.requiresReview)
+                            .confirmationDialog("Group passages in this draft?", isPresented: $confirmingRegroup, titleVisibility: .visible) {
+                                Button("Group passages") { regroup(editor) }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Uses the existing reading without AI. Edits and exclusions stay in place. Check the groups before saving.")
+                            }
+                        }
+                    }
+                    if !materials.isEmpty && draft.value("draft").value("entries").array.isEmpty {
+                        if !reviewQuery.trimmed.isEmpty && !materials.contains(where: { MaterialReviewSection.matches($0, query: reviewQuery) }) {
+                            ContentUnavailableView.search(text: reviewQuery)
+                        }
                         MaterialReviewSection(items: materials, query: reviewQuery) { item in
                             reviewingItem = MaterialReviewSelection(item: item, version: editor.version)
                         }
                             .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
-                    }
-                    if materials.isEmpty || !draft.value("draft").value("entries").array.isEmpty {
-                        CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
-                                                  evidence: $selection.evidence, query: reviewQuery)
+                    } else {
+                        CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking && !grouping,
+                                                  evidence: $selection.evidence, query: reviewQuery) { item in
+                            reviewingItem = MaterialReviewSelection(item: item, version: editor.version)
+                        }
                             .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
                     }
                 }
@@ -145,7 +180,7 @@ struct CloudImportReviewView: View {
             }
             if draft.text("status") == "review" {
                 ToolbarItem(placement: .confirmationAction) {
-                    ImportConfirmationButton(title: currentDecision == nil ? "Save" : "Changes", busyTitle: "Saving…",
+                    ImportConfirmationButton(title: currentDecision == nil ? "Save" : "Changes", busyTitle: saveProgress,
                                              isBusy: committing, action: save)
                     .disabled(committing || hasPendingSave || rechecking || acknowledging || changingJob ||
                               !hasSelection || editor?.requiresReview == true || editor?.chatEditing == true)
@@ -254,6 +289,27 @@ struct CloudImportReviewView: View {
         pendingSaveJobID = result.value("jobID").string
         if saveAcknowledged { pendingSaveJobID = nil }
         library.scheduleRefresh()
+    }
+    private func regroup(_ editor: CloudImportEditor) {
+        guard !committing, !rechecking, !hasPendingSave, !acknowledging, !editor.chatEditing else { return }
+        grouping = true
+        error = nil
+        Task {
+            defer { grouping = false }
+            do {
+                try await editor.flush()
+                guard !editor.dirty, !editor.saving, !acknowledging, !editor.requiresReview, !editor.chatEditing,
+                      !hasPendingSave, draft.text("status") == "review",
+                      UUID(uuidString: draft.text("subjectID")) == library.activeSubjectID else {
+                    throw CloudFailure(code: "VERSION_CONFLICT", message: "Review this draft again before grouping passages.")
+                }
+                _ = try await library.mutate("/api/v1/imports/\(importID)/materials/regroup",
+                                             fields: ["expectedVersion": .number(editor.version)])
+                try await library.loadDraft(importID)
+                try editor.synchronize()
+            } catch is CancellationError { }
+            catch { self.error = error.localizedDescription }
+        }
     }
     private func recheck(using selection: CloudJSON) {
         guard let editor, !committing, !hasPendingSave, !rechecking, !acknowledging, !editor.chatEditing, !editor.requiresReview else { return }

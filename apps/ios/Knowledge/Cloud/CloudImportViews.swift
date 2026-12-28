@@ -72,7 +72,7 @@ struct CloudImportModelPicker: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingKey: String?
     @State private var error: String?
-    @State private var showAccount = false
+    @Binding var showAccount: Bool
     private var key: String { selection.funding + (selection.connectionID?.uuidString ?? "") }
     private var connected: Bool { TutorStartController.configured(selection, in: library) }
     var body: some View {
@@ -82,24 +82,22 @@ struct CloudImportModelPicker: View {
                 if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
                 else { options }
                 ReloadModelsButton(isLoading: loadingKey == key) { await reload() }
-                    .foregroundStyle(Color(.label))
                 Toggle("Prepare learning objectives", isOn: $prepareObjectives)
                 if prepareObjectives {
                     LabeledContent("Tutor", value: library.aiSelectionSummary(selection.forTutor.json))
                 }
             } else {
-                Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
-                Button("Account settings") { showAccount = true }.foregroundStyle(Color(.label))
+                Text(library.apiEnabled ? "Choose how to fund analysis before importing." : "Connect ChatGPT before importing.")
+                    .foregroundStyle(.secondary)
+                Button("Set up AI") { showAccount = true }
             }
             if let error { InlineErrorMessage(message: error) }
         }
-        .task(id: key) { if connected { await reload() } }
         .onChange(of: selection.model) {
             if !RecallPreparationReasoning.options(for: selection.model).contains(where: { $0.rawValue == selection.reasoning }) {
                 selection.reasoning = "automatic"
             }
         }
-        .sheet(isPresented: $showAccount) { KnowledgeAccountView() }
     }
 
     @ViewBuilder private var options: some View {
@@ -188,12 +186,18 @@ struct CloudSourcePassagesView: View {
                         Toggle("Prepare objectives with GPT-6.1 Terra", isOn: $prepareObjectives)
                             .menuActionDismissBehavior(.disabled)
                         let reread = library.supportsMaterials && reader.readings?.passages.contains { $0.id.hasPrefix("original-") } == true
-                        Button(reread ? "Read original with AI" : "Import notes", systemImage: "square.and.arrow.down") {
+                        Button(reread ? "Read original with AI" : "Analyze stored reading", systemImage: "square.and.arrow.down") {
                             confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject, rereadOriginal: reread)
+                        }
+                        if !reread, library.supportsRegroup, ["pdf", "images"].contains(source.text("kind")) {
+                            Button("Read original again with AI", systemImage: "doc.viewfinder") {
+                                confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject, rereadOriginal: true)
+                            }
                         }
                     }
                 } label: {
-                    ActionProgressLabel(title: "Import notes", systemImage: "square.and.arrow.down", isBusy: library.busyActions.contains(key))
+                    ActionProgressLabel(title: "Review or reanalyze source", systemImage: "doc.text.magnifyingglass",
+                                        isBusy: library.busyActions.contains(key), busyTitle: "Preparing review…")
                 }
                 .disabled(library.busyActions.contains(key))
                 .onChange(of: selection.funding, initial: true) { _, funding in prepareObjectives = funding == "chatgpt" }
@@ -208,7 +212,12 @@ struct CloudSourcePassagesView: View {
                     Button("Cancel", role: .cancel) {}
                 } message: { approved in
                     let funding = library.aiSelectionSummary(approved.selection.json)
-                    Text(approved.includeObjectives ? "\(funding) · Prepare objectives with GPT-6.1 Terra" : funding)
+                    let summary = approved.includeObjectives ? "\(funding) · Prepare objectives with GPT-6.1 Terra" : funding
+                    if approved.rereadOriginal && library.supportsRegroup {
+                        Text("\(summary)\nCreates a separate draft from the original pages. Your saved version stays in place. Choose what to add before saving.")
+                    } else {
+                        Text(summary)
+                    }
                 }
             }
         }

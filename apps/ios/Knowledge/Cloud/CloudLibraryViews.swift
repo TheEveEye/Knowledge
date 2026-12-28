@@ -152,6 +152,8 @@ struct CloudLibraryView: View {
                 Section("Subjects") {
                     if library.subjects.isEmpty {
                         Button("Create a subject", systemImage: "plus") { newSubject = true }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
                     }
                     ForEach(library.subjects) { subject in
                         NavigationLink(value: Selection.subject(subject.id)) {
@@ -384,6 +386,7 @@ struct CloudSubjectView: View {
                     Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .accessibilityIdentifier("subject.import")
                 }
             }
         }

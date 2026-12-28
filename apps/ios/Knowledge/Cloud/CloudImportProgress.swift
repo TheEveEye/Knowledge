@@ -69,6 +69,7 @@ import Foundation
             }
         }
         result.stageCompleted = value.value("completed").int
+        result.phase = value.text("phase")
         result.stageTotal = value.value("total").int
         return result
     }

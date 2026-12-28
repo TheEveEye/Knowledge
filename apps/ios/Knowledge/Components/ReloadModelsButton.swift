@@ -8,7 +8,7 @@ struct ReloadModelsButton: View {
         Button {
             Task { await reload() }
         } label: {
-            ActionProgressLabel(title: "Reload models", isBusy: isLoading, busyTitle: "Loading your models…")
+            ActionProgressLabel(title: "Reload models", systemImage: "arrow.clockwise", isBusy: isLoading, busyTitle: "Loading your models…")
         }
         .disabled(isLoading)
     }

@@ -89,7 +89,7 @@ import SwiftUI
         version = .number(version.int + 1); values = next; requiresReview = false
     }
     private func defaults(for role: String, funding: CloudSelection) -> CloudSelection {
-        var value = funding; value.model = role == "assessment" ? "gpt-6.1-terra" : "gpt-6-luna"
+        var value = funding; value.model = ["import", "assessment"].contains(role) ? "gpt-6.1-terra" : "gpt-6-luna"
         value.reasoning = ["preparation", "assessment"].contains(role) ? "medium" : "automatic"
         return value
     }

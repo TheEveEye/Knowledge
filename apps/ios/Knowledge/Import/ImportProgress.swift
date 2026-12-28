@@ -25,6 +25,7 @@ nonisolated struct ExtractionProgress: Sendable {
     var feed: [ImportConceptFeedEntry] = []
     var stageCompleted = 0
     var stageTotal = 0
+    var phase = ""
     var sourceSections: [ImportSourceSection] = []
     var activeWorkerCount: Int { batches.filter { $0.state == .active }.count }
 
