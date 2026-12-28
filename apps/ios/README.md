@@ -34,13 +34,15 @@ With the `materialsV1` server capability, **Materials only** imports text and re
 
 **Study** shows the selection, its context and original citations. **Compare** keeps the two accounts separate. **Ask Tutor** can focus on one passage. Sending a question uses the displayed funding source. **Practice** on an eligible item saves an ungraded attempt and records requested hints or answers. An annotated or ambiguous task can remain available in Study. See the [material and session contract](../../docs/Import-Architecture.md#finding-and-opening-material).
 
-The library and subject screens put **Tutor** and **Practice** together above **Recall**. **Sessions** opens unfinished and recent work across all three tools. With one subject, a launch button opens that subject directly. With several, it opens a subject picker. The optional **Today** row offers one continuation or next step. **Why this?** links to earlier work, and **Later** hides the suggestion on this device for the day. Opening the library never creates an exercise or starts voice.
+On iPad, [Subjects](Knowledge/Cloud/PadLibraryView.swift) opens a grid with **All sessions** and any draft imports below it. Open a subject to start studying. Source and concept details, subject chat and import evidence open in an inspector. A lesson uses the whole window. Resizing the window keeps the navigation path.
+
+On iPhone, the library offers **Tutor**, **Practice**, **Recall** and **Sessions**. With one subject, a launch button opens that subject directly. With several, it opens a subject picker. On both devices, a subject with materials alone can open eligible items for study. The optional **Today** row offers one continuation or next step. **Why this?** links to earlier work, and **Later** hides the suggestion on this device for the day. Opening the library never creates an exercise or starts voice.
 
 The optional `study` summary in `GET /api/v1/library` supplies due counts, including reserved items. Recall keeps the full schedule, preparation, new items, history and text or voice starts. When the server omits `configuration.practiceV1`, Practice explains its availability and Sessions can still show active Recall sessions.
 
 The cloud client reuses the native account sheet, floating subject/import chat, study cards, topic hierarchy, evidence sheets, file preview, import fields, and Recall session presentation. Account-scoped adapters in `Knowledge/Cloud` issue asynchronous server commands; shared presentation views do not execute device-owned import, assessment, or scheduling work. Draft text stays separate from confirmed data, and conflicts retain input for explicit review.
 
-The library uses a navigation split view with subjects, topics, concepts, facts, connections, evidence, source reading, history, and subject settings. Wording and placement changes are versioned server commands. Manual wording is protected from later import proposals. Import and undo conflicts present explicit current/proposed choices.
+Wording and placement changes are versioned server commands. Manual wording is protected from later import proposals. Import and undo conflicts present explicit current/proposed choices.
 
 The import form accepts a PDF, TXT, Markdown, pasted text or an ordered set of HEIC, JPEG or PNG photographs. Select up to 32 photographs in page order in **Choose photos**. With **Choose files**, use the file's context menu to change its position or remove it. Choose a PDF or a set of photos of the pages once. Including the same material in both can create repeated proposals. The 25 MiB limit applies to the whole upload and the reconstructed document can contain up to 300,000 characters.
 
@@ -156,11 +158,13 @@ During voice, **Session → Tutor captions** starts on and follows Tutor’s lat
 
 The workspace can show a complete setup before the question. Incomplete speech stays in captions. A follow-up can keep the case and givens while the learner opens or closes a reference. **Original exercise** keeps the wording of a related board task available. An invitation for final questions clears the exercise from the active display until Tutor asks a new question or returns to the task. This does not change which question a saved answer belongs to.
 
-On iPad, the [notebook](Knowledge/Cloud/TutorNotebook.swift) keeps the task alongside the call and leaves room to write. A complete new case can start its own page. Tutor can add a diagram or a guide to the existing one while keeping the learner’s ink in place. Page changes wait for a stroke to finish. **Notebook pages** shows earlier work in this open lesson, including the last page after voice ends. The app keeps these pages in memory.
+On iPad, the [notebook](Knowledge/Cloud/TutorNotebook.swift) places the question below the writing area. Turn off **Notebook options → Question on page** to move it to the conversation. The question also moves there temporarily while typing or expanding the compact conversation. In a wide window with captions on, the conversation can sit beside the page, opposite the writing hand. Choose a writing hand in **Notebook options**. A change applies to new pages if the current one already has ink or undo history.
 
-For supported lever, beam and angled rope problems, the notebook can draw directly from the stated quantities. An unknown stays symbolic. A diagram marked **Not to scale** illustrates the setup without revealing the missing value. A clipped question after an interruption stays in captions.
+A complete new case can start its own page. Page changes wait for a stroke to finish. Adding a guide, hiding a diagram or resizing the window keeps existing marks aligned with their drawing. **Notebook pages** shows earlier work in this open lesson, including the last page after voice ends. The app keeps these pages in memory.
 
-**Share full page** sends the entire paper, including earlier ink on that page, without the surrounding controls or captions. The notebook requires an explicit choice even if automatic board sharing is on.
+The notebook can draw supported shapes, relative positions, directed flows and force diagrams from the stated givens. An unknown stays symbolic. A diagram marked **Not to scale** illustrates the setup without revealing the missing value. An incomplete question stays in captions. On iPhone, a supporting diagram can appear below the question. Use **Enlarge diagram** to zoom or read the labels, or **Annotate** to mark it.
+
+**Share full page** sends the entire paper, including earlier ink on that page. The printed question, controls, captions and hidden diagrams stay outside the shared image. The notebook requires an explicit choice even if automatic board sharing is on.
 
 - **This page only** stops when the exercise moves to another page.
 - **This page and new pages** can resume on a fresh page in the same call once the new paper is visible. Returning to existing work requires a new choice.
