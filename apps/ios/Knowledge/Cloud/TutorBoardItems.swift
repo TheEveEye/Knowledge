@@ -31,7 +31,17 @@ struct TutorBoardTable: View {
     let cells: [[String]]
     let editable: Bool
     let send: (TutorBoardAction) -> Void
+    var visibility: ((Bool) -> Void)?
+    @State private var visibleKeys: Set<String> = []
     @ScaledMetric(relativeTo: .callout) private var columnWidth: CGFloat = 66
+
+    private func record(_ key: String, _ shown: Bool) {
+        guard visibility != nil else { return }
+        if shown { visibleKeys.insert(key) } else { visibleKeys.remove(key) }
+        let grid = board.columns.indices.allSatisfy { visibleKeys.contains("header-\($0)") && visibleKeys.contains("cell-\($0)") }
+        let stack = board.columns.indices.allSatisfy { visibleKeys.contains("stack-\($0)") }
+        visibility?(grid || stack)
+    }
     @ScaledMetric(relativeTo: .caption) private var rowWidth: CGFloat = 24
 
     var body: some View {
@@ -45,6 +55,7 @@ struct TutorBoardTable: View {
                             .font(.headline)
                             .frame(minWidth: columnWidth, maxWidth: .infinity)
                             .accessibilityAddTraits(.isHeader)
+                            .onScrollVisibilityChange(threshold: 0.94) { record("header-\(index)", $0) }
                     }
                 }
                 ForEach(cells.indices, id: \.self) { row in
@@ -61,6 +72,9 @@ struct TutorBoardTable: View {
                         .accessibilityHidden(true)
                         ForEach(board.columns.indices, id: \.self) { column in
                             cell(row, column, stacked: false)
+                                .onScrollVisibilityChange(threshold: 0.94) {
+                                    if row == 0 { record("cell-\(column)", $0) }
+                                }
                         }
                     }
                 }
@@ -80,6 +94,9 @@ struct TutorBoardTable: View {
                     .accessibilityAddTraits(.isHeader)
                     ForEach(board.columns.indices, id: \.self) { column in
                         cell(row, column, stacked: true)
+                            .onScrollVisibilityChange(threshold: 0.94) {
+                                if row == 0 { record("stack-\(column)", $0) }
+                            }
                     }
                 }
             }

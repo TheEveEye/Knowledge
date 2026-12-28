@@ -266,7 +266,7 @@ extension View {
             // Text flows can span several screens at accessibility sizes.
             let height = scrollable ? min(bounds.height, viewport.height) : bounds.height
             return !bounds.isEmpty && !visible.isEmpty &&
-                visible.width * visible.height >= 0.65 * bounds.width * height
+                visible.width >= 0.96 * bounds.width && visible.height >= 0.94 * height
         } action: { changed?($0) }
         .onDisappear { changed?(false) }
     }

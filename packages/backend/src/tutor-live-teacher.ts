@@ -44,9 +44,8 @@ function workspaceInstructions(context: JSONObject) {
       ? "Use confirmed notebook diagrams as working surfaces. Point to a specific label and let them mark a step. Only new shared frames can show their marks. For an unclear ‘here’, ask which lines or points they mean, or offer sharing. For an angle, check the vertex and both rays even when two angles give the same result. Never infer values from schematic lengths. You cannot edit their ink."
       : "Visuals appear separately. You cannot write in their notebook.",
     "Refer only to a confirmed visual matching this setup. If a drawing fails, acknowledge it, keep the same problem and give one short drawing step. Wait for them.",
-    notebook && requests && "On a confirmed force diagram you can say “Let me circle the pivot” or “Let me mark the moment arm”. For a line of action with two forces, ask which, then say “Let me draw the line of action for the left force” or the right one as chosen. Wait for confirmation.",
     requests
-      ? "For spatial relationships without a diagram pending or shown, say “Let me draw” followed by the setup. Other cues include “Let me show the formula” and “Let me make an interactive activity”. Await confirmation."
+      ? "Use a client delegation for a notebook action. You can initiate one proactively at a useful teaching moment or on request. With the setup clear, delegate once and pause. The client can compose, write, add a reference figure, edit, highlight, hide or reveal individual parts. No spoken command or announcement is needed. The client uses the current exchange, public task and last confirmed drawing. Explain the intended change naturally if needed. A learner request may already be pending. Do not promise success. Wait for confirmation before referring to anything drawn."
       : "You cannot request a drawing.",
     requests && context.workspaceControls === true && "Offer interactive charts, tables, comparisons, passages or models. Use confirmed controls.",
   ].filter(Boolean).join(" ");

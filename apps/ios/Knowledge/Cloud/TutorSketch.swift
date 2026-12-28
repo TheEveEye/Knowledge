@@ -99,15 +99,32 @@ nonisolated struct TutorSketch: Codable, Hashable, Sendable {
     }
 
     let marks: [Mark]
+    let baseID: String?
+    let scene: TutorCanvasScene?
+    let referenceImage: Data?
+    // Decoded once for all display sizes, video, and page thumbnails.
+    let raster: CGImage?
+    enum CodingKeys: CodingKey { case marks, baseID, scene, referenceImage }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.marks == rhs.marks && lhs.baseID == rhs.baseID && lhs.scene == rhs.scene && lhs.referenceImage == rhs.referenceImage
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(marks)
+        hasher.combine(scene)
+    }
 
     // Both adding a guide and returning to the drawing it came from
     // preserve every coordinate of the original marks.
     func sharesBase(with other: Self) -> Bool {
-        !marks.isEmpty && !other.marks.isEmpty &&
+        if let id = scene?.id ?? baseID, id == (other.scene?.id ?? other.baseID) { return true }
+        return !marks.isEmpty && !other.marks.isEmpty &&
             (marks.starts(with: other.marks) || other.marks.starts(with: marks))
     }
 
     var summary: String {
+        if let scene { return scene.summary }
         // Avoid listing every unlabelled guide and endpoint alongside the
         // geometry they annotate. Keep them if they are the diagram itself.
         let content = marks.filter { !$0.label.isEmpty || ($0.kind != .dashed && $0.kind != .point) }
@@ -117,7 +134,16 @@ nonisolated struct TutorSketch: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         marks = try values.decode([Mark].self, forKey: .marks)
-        guard (1...32).contains(marks.count), marks.contains(where: { $0.kind != .text }), marks.allSatisfy(\.valid) else {
+        baseID = try values.decodeIfPresent(String.self, forKey: .baseID)
+        scene = try values.decodeIfPresent(TutorCanvasScene.self, forKey: .scene)
+        referenceImage = try values.decodeIfPresent(Data.self, forKey: .referenceImage)
+        raster = TutorCanvasScene.image(referenceImage)
+        let valid = if let scene {
+            marks.isEmpty && scene.valid && scene.needsImage == (raster != nil) && scene.needsImage == (referenceImage != nil)
+        } else {
+            referenceImage == nil && (1...32).contains(marks.count) && marks.contains(where: { $0.kind != .text }) && marks.allSatisfy(\.valid)
+        }
+        guard valid else {
             throw DecodingError.dataCorruptedError(forKey: .marks, in: values, debugDescription: "Invalid notebook drawing")
         }
     }
@@ -143,6 +169,7 @@ struct TutorSketchView: View {
                 guard plane.scale > 0 else { return }
                 context.translateBy(x: plane.origin.x + bleed, y: plane.origin.y + bleed)
                 context.scaleBy(x: plane.scale, y: plane.scale)
+                if let scene = sketch.scene { paint(scene, image: sketch.raster, in: &context) }
                 for mark in sketch.marks { draw(mark, in: &context) }
                 for mark in sketch.marks where !mark.label.isEmpty { label(mark, in: &context) }
             }

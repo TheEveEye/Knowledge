@@ -234,7 +234,12 @@ struct TutorNotebookConversation: View {
                         .controlSize(.small)
                 }
                 if let notice, !voice.connecting, model.action != .finish {
-                    line(notice, student: false)
+                    if model.visualIssue != nil, voice.visualQuestion == nil {
+                        Text(notice).font(.callout).foregroundStyle(.secondary)
+                        if model.canDrawSetup {
+                            Button("Draw current setup", systemImage: "pencil.and.outline") { model.drawSetup() }
+                        }
+                    } else { line(notice, student: false) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -296,6 +301,7 @@ struct TutorNotebookConversation: View {
         // A choice about the drawing belongs beside the problem even with
         // captions turned off. Never repeat the question as a caption.
         if let question = voice.visualQuestion { return question }
+        if let issue = model.visualIssue { return issue }
         if let hint = voice.recoveryHint, !voice.waitingForTutor, voice.error == nil,
            model.error == nil, model.action == nil { return hint }
         return nil
@@ -304,11 +310,14 @@ struct TutorNotebookConversation: View {
     private var status: (title: String, symbol: String, busy: Bool)? {
         if model.notebookPaused { return ("Voice paused", "pause.circle", false) }
         if voice.sharing {
+            if model.preparingIllustration && voice.boardTransmitting {
+                return ("Drawing · Sharing full page", "rectangle.on.rectangle", true)
+            }
             return voice.boardTransmitting ? ("Sending full page", "rectangle.on.rectangle", false)
                 : ("Starting notebook sharing…", "rectangle.on.rectangle", true)
         }
-        if voice.waitingForTutor { return (voice.recoveryHint ?? "Waiting for Tutor…", "waveform", true) }
         if model.preparingIllustration { return ("Preparing visual…", "pencil", true) }
+        if voice.waitingForTutor { return (voice.recoveryHint ?? "Waiting for Tutor…", "waveform", true) }
         if model.action == .voice { return ("Thinking…", "waveform", true) }
         // The microphone button already displays and announces its mute state.
         return nil

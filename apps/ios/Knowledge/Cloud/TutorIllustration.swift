@@ -24,6 +24,10 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
     // Set locally only after the sealed sheet matches the learner's request.
     private(set) var overviewTitle: String?
 
+    // Local notebook identity. An edit stays on its parent's paper. A new
+    // drawing cannot inherit private writing from a different drawing.
+    var paperID: String?
+
     /// Local presentation identity, never sent as learner work. A response
     /// without a notebook page can still supersede the written exercise.
     nonisolated struct Page: Equatable, Sendable {
@@ -44,6 +48,7 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
         let boardID: String
         let readings: CloudJSON?
         let canExtend: Bool
+        let isDiagram: Bool
 
         func value() async -> CloudJSON {
             .object(["reference": .string(reference), "work": await work.wireValue()])
@@ -60,7 +65,7 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
         // The text model doesn't see ink. Keep freehand work local to this
         // visual. The learner can separately opt in to sharing board video.
         return Sample(reference: reference, work: work.withoutInk, boardID: board.id,
-                      readings: sharingInk ? work.inkReadings(on: board) : nil, canExtend: canExtend)
+                      readings: sharingInk ? work.inkReadings(on: board) : nil, canExtend: canExtend, isDiagram: board.sketch != nil)
     }
 
     var canExtend: Bool {
@@ -132,6 +137,7 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             "phraseID": .string(phrase.id.uuidString.lowercased()), "revision": .number(phrase.revision)
         ]
         if workspaces { fields["workspaceControls"] = .bool(true) }
+        if entry.delegated { fields["delegated"] = .bool(true) }
         if entry.advanceLine {
             guard let parent, parent.canExtend, parent.board.id == entry.illustration?.boardID else {
                 throw KnowledgeAccountError.invalidResponse

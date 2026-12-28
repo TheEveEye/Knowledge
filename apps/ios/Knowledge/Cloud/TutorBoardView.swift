@@ -580,8 +580,11 @@ private struct TutorBoardPaper<Tools: View>: View {
                 }
                 .id(TutorFigureScrollTarget(boardID: board.id))
                 .preference(key: TutorDiagramAnnotation.self, value: drawing && measureDiagram != nil ? board.id : nil)
+            } else if board.kind == "table", board.reaction == nil {
+                // A table confirms its header and first row together.
+                surface
             } else if let onSurfaceVisibility, board.kind != "graph" {
-                surface.onScrollVisibilityChange(threshold: 0.1, onSurfaceVisibility)
+                surface.tutorFigureVisibility(onSurfaceVisibility, scrollable: true)
             } else {
                 surface
             }
@@ -628,7 +631,8 @@ private struct TutorBoardPaper<Tools: View>: View {
                 TutorReactionBoard(reaction: reaction, values: values, editable: editable,
                                    pointed: board.pointsTo("row", 0), send: send)
             } else {
-                TutorBoardTable(board: board, cells: work.cells, editable: editable, send: send)
+                TutorBoardTable(board: board, cells: work.cells, editable: editable, send: send, visibility: onSurfaceVisibility)
+                    .id(board.id)
             }
         case "diagram", "connections":
             TutorBoardDiagram(board: board, selected: work.selected, links: work.links, sourceIndex: sourceIndex,

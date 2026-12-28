@@ -30,7 +30,7 @@ export type VisibleSheet = {
 };
 // The remaining lines live only inside the existing authenticated,
 // opaque reference. They are never presented, summarized or assessed.
-export type StepSheet = VisibleSheet & { remaining?: Line[] };
+export type StepSheet = VisibleSheet & { remaining?: Line[]; document?: import("./tutor-canvas.js").CanvasDocument };
 
 const shared = [
   "Use the conversation language. Keep the exact task, givens and units. Use equation for notation, steps for a process. No medical advice.",

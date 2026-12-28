@@ -493,7 +493,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       for (const receipt of input.visualOutcomes) {
         const request = lesson.history.find(m => m.live?.streamID === streamID &&
           m.live.phraseID === receipt.phraseID && (m.live.revision === receipt.revision ||
-            m.live.visualAnchor?.revision === receipt.revision))?.live;
+            m.live.visualAnchor?.receipts.some(r => r.revision === receipt.revision)))?.live;
         if (request?.requestedVisual && request.promptVersion === task && !request.visualOutcome &&
             !request.withdrawn && !request.blocked) request.visualOutcome = receipt.outcome;
       }
@@ -633,10 +633,22 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     const request = interruption !== "clarify" && !input.visual && !stale && !crossing && !retired && !invalidated &&
       !visualExpired && !changedMeaning && correction === null && !lesson.spokenBoundary &&
       (input.requestGraph || input.requestPrevious) && !(role === "tutor" && hasSpokenClose(text));
+    // A clipped final word ("screen", "please") can overlap the reply.
+    // The independently clear prefix must already request a drawing. Keep
+    // uncertainty on the speech itself and do not authorize any other action.
+    const head = input.clearPrefix;
+    const overlapDisplay = input.origin === "speech" && input.uncertain && input.requestGraph && !input.requestPrevious &&
+      input.sketchControls && head && head.beforeMs - startMs >= 1000 && head.beforeMs < endMs &&
+      endMs - head.beforeMs <= 800 && head.length < text.length && text.slice(0, head.length).isWellFormed() &&
+      /\b(?:draw|sketch|plot|illustrate|visuali[sz]e|show|display|put|make|create|zeichne|zeig)\b/iu.test(text.slice(0, head.length)) &&
+      /^[\s,.!?:…]*(?:(?:on |in )?(?:the |my )?(?:screen|notebook|board|page|please|diagram|drawing|table|graph|thanks))?[\s,.!?…]*$/iu.test(text.slice(head.length));
     const visualOnly = !!(request && role === "student" && uncertain &&
-      !input.uncertain && !continued && !sessionIntent(text) && text.length <= 420 &&
-      (/\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) ||
-       input.sketchControls && isSketchEditRequest({ role, text })) &&
+      (!input.uncertain || overlapDisplay) && !continued && !endedWithConnection && !sessionIntent(text) && text.length <= 420 &&
+      (/\b(?:draw|plot|visuali[sz]e|sketch|show|display|put|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) ||
+       input.sketchControls && (isSketchEditRequest({ role, text }) ||
+         !!(illustration?.board.sketch || input.displayedPage?.figure && matchedPage?.figure) &&
+           /\b(?:change|edit|rotate|add|move|hide|reveal|erase|circle|underline|label|mark|highlight|connect|extend|shade|annotate)\b/iu.test(text) ||
+         /\b(?:blank|empty|clean|new) (?:page|canvas)\b/iu.test(text))) &&
       !/\b(?:never|cancel|don['’]?t|do not|forget|instead|ignore|stop|nicht)\b/iu.test(text));
     const captured = existing && !stale && role === "student" && persisted?.boardID === current.board.id &&
       existing.live?.promptVersion === task && persisted.work ? persisted : undefined;
@@ -676,6 +688,12 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       existing.live.startMs === startMs && existing.live.promptVersion === task && !existing.live.withdrawn &&
       !existing.live.blocked && text.startsWith(existing.text) &&
       extendsVisualRequest(text.slice(base?.length ?? existing.text.length));
+    const receipts = base?.receipts.slice() ?? [];
+    if (sameVisual && existing?.live) {
+      // Keep the first dispatch plus the most recent partial captions.
+      if (receipts.length >= 8) receipts.splice(1, 1);
+      receipts.push({ version: existing.version, revision: existing.live.revision });
+    }
     const live = { phraseID, streamID, revision, startMs, endMs, uncertain, promptVersion: sameTask ? input.promptVersion : 0,
       ...(clearSpeech && { clearSpeech: true as const }),
       ...(checkVersion && { displayedCheckVersion: checkVersion }),
@@ -685,8 +703,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       ...(proof && { presentedGroups: hash(answerWork.activity) }),
       ...(request && (!uncertain || visualOnly) && { requestedVisual: true,
         ...(visualOnly && { visualOnly: true }),
-        ...(sameVisual && existing.live && { visualAnchor: base ?? { version: existing.version,
-          revision: existing.live.revision, length: existing.text.length } }),
+        ...(sameVisual && { visualAnchor: { length: base?.length ?? existing.text.length, receipts } }),
         ...(existing?.live?.visualOutcome && (sameVisual || role === "tutor") && { visualOutcome: existing.live.visualOutcome }) }),
       ...(role === "tutor" && sameTask && input.releasedTransitionID && input.releasedTransitionID === transitionID(lesson) &&
         { releasedTransitionID: input.releasedTransitionID }),
@@ -879,6 +896,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
           (next.spokenBoundary?.transitionID ? " · move " + next.spokenBoundary.transitionID.slice(0, 10) : "") },
     ]);
     return { sessionID: id, version, ...(ready && { visualReference: ready }),
+      ...(input.requestGraph && { acceptedDisplay: !!live.requestedVisual && !live.visualOutcome && !live.blocked }),
       ...(forceChoice && { visualQuestion: "Do you want the line of action for the left force or the right force?" }),
       ...(interruption === "clarify" && { clarifyVisual: true }) };
   });

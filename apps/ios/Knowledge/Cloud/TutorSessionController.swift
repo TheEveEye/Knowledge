@@ -144,8 +144,15 @@ final class TutorSessionController {
         // An installed sheet is provisional until its own layout reports visibility.
         var previous: (sheet: TutorIllustration?, earlier: [TutorIllustration], hidden: Bool)?
         var revealingPage: TutorInkPage?
+        var waitingForPen: TutorIllustration?
     }
     private var visualRequest: VisualRequest?
+    // Voice transport and journal receipts arrive independently. Keep just
+    // the latest immutable turn and one delegation waiting on its write.
+    @ObservationIgnored private var notebookTurn: TutorLiveJournal.Entry?
+    @ObservationIgnored private var delegatedWrite: UUID?
+    @ObservationIgnored private var afterPen: (entry: TutorLiveJournal.Entry, receipt: CloudJSON)?
+    private(set) var visualIssue: String?
     @ObservationIgnored private var lastVisualCue: (phrase: UUID, stamp: UUID, role: String)?
     private var visibleSurface: String?
     private var confirmedSurface: String?
@@ -166,6 +173,7 @@ final class TutorSessionController {
     @ObservationIgnored private var notebookEdit = UUID()
     var notebookLesson: TutorSession { heldPaper ?? lesson }
     @ObservationIgnored private var illustratedPrompt: Int?
+    @ObservationIgnored private var canvasHintPage: TutorIllustration.Page?
 
     init(library: CloudLibraryStore, lesson: TutorSession) {
         self.library = library
@@ -195,6 +203,9 @@ final class TutorSessionController {
         }
         voice.checksGrouping = { [weak self] in self?.lesson.checksGrouping == true }
         voice.supportsIllustration = { [weak self] in self?.canIllustrate == true }
+        voice.delegateNotebook = { [weak self] role, end in
+            self?.delegateNotebook(role: role, end: end) == true
+        }
         voice.canExtendStep = { [weak self] in self?.canRevealStep == true }
         voice.onNewTurn = { [weak self] in self?.cancelPendingVisual() }
         voice.onBoardReference = { [weak self] in self?.boardActivity() }
@@ -506,6 +517,7 @@ final class TutorSessionController {
             }
             if canIllustrate, requestsLine(request.text) ||
                 TutorSpeechRouting.workspaceAction(request.text, tutor: false, hasPaper: hasDrawingSurface,
+                                                   hasDiagram: notebookFigure != nil || illustration?.board.sketch != nil,
                                                    topicOverviews: lesson.supportsTopicOverview) != nil ||
                 journal.acceptedActivity(request.text, streamID: voice.streamID) {
                 // The exact phrase is already in the ordered journal. The
@@ -545,7 +557,9 @@ final class TutorSessionController {
             notebookEdit = UUID()
             if usesNotebook { voice.notebookFocus(nil, surface: surfaceID) }
             cancelClosing()
-            cancelPendingVisual()
+            // PencilKit writes only to the learner layer. Never invalidate
+            // an independent Tutor edit just because a stroke began.
+            if !usesNotebook || heldPaper != nil || illustration?.board.kind == "graph" { cancelPendingVisual() }
         }
         interacting = active
         if !active, heldPaper != nil {
@@ -561,6 +575,15 @@ final class TutorSessionController {
                     submit(.finish)
                     return
                 }
+            }
+            if let queued = afterPen {
+                afterPen = nil
+                _ = handleIllustration(queued.entry, receipt: queued.receipt)
+            } else if let pending = visualRequest, let sheet = pending.waitingForPen {
+                visualRequest?.waitingForPen = nil
+                if respectsVisualRequest(pending.entry), sheet.belongs(to: lesson, stream: voice.streamID) {
+                    installIllustration(sheet)
+                } else { cancelPendingVisual() }
             }
             shareInkMeasurements()
             drainWaiting()
@@ -932,6 +955,7 @@ final class TutorSessionController {
         if kind == .ask && voice.active { voice.flushTranscript() }
         if kind == .ask, canIllustrate, requestsLine(message) ||
            TutorSpeechRouting.workspaceAction(message, tutor: false, hasPaper: hasDrawingSurface,
+                                              hasDiagram: notebookFigure != nil || illustration?.board.sketch != nil,
                                               topicOverviews: lesson.supportsTopicOverview) != nil ||
            journal.acceptedActivity(message, streamID: voice.streamID) {
             sendDuringCall(input, workspace: true)
@@ -1649,14 +1673,12 @@ extension TutorSessionController {
     }
 
     var notebookKey: String {
-        notebookKey(for: notebookLesson, overlay: illustration?.board)
+        notebookKey(for: notebookLesson, sheet: illustration ?? voiceReference)
     }
 
-    private func notebookKey(for task: TutorSession, overlay: TutorBoard? = nil) -> String {
-        let board = overlay ?? task.board
-        // A graph has its own axes. Plain paper and Tutor ink share a
-        // coordinate system, including after a redraw of the same case.
-        let base = board.kind == "graph" ? board.id : task.board.id
+    private func notebookKey(for task: TutorSession, sheet: TutorIllustration? = nil) -> String {
+        let board = sheet?.board ?? task.board
+        let base = board.kind == "graph" ? board.id : sheet?.paperID ?? task.board.id
         return "\(task.id)-\(base)-\(task.current?.version ?? 0)-\(task.notebookPage?.version ?? 0)"
     }
 
@@ -1668,7 +1690,7 @@ extension TutorSessionController {
               next.notebookPage != nil, next.board.kind == "prompt", next.work.strokes.isEmpty,
               let shared = voice.sharingSurface, visibleNotebook == shared,
               illustration?.restored != true, illustration?.board.kind != "graph" else { return }
-        let old = notebookKey(for: previous, overlay: illustration?.board)
+        let old = notebookKey(for: previous, sheet: illustration ?? voiceReference)
         let key = notebookKey(for: next)
         guard shared.hasPrefix(old + "-"), old == key || !notebook.hasPage(key) else { return }
         voice.transferPaper(to: key, samePage: old == key)
@@ -1841,6 +1863,7 @@ extension TutorSessionController {
            entry.sessionID == lesson.id, entry.boardID == lesson.board.id,
            entry.sourcePage == TutorIllustration.Page(lesson),
            entry.promptVersion == lesson.current?.version {
+            voice.cancelPaperTransfer()
             if let page = request.revealingPage, !page.sketchHidden { page.toggleDiagram() }
             notebookPresentation += 1
             visibleSurface = nil
@@ -1853,6 +1876,10 @@ extension TutorSessionController {
     }
 
     private func cancelPendingVisual() {
+        if let queued = afterPen {
+            journal.settleVisual(queued.entry, .cancelled)
+            afterPen = nil
+        }
         if let pending = visualRequest {
             settleVisual(pending.entry, .cancelled)
             diagnostics.record("discarded", "Canceled a pending visual after a change of turn or workspace.",
@@ -1883,10 +1910,13 @@ extension TutorSessionController {
         if voice.sharing { voice.stopSharing(notify: voice.active && visible, userInitiated: false) }
         cancelPendingVisual()
         lastVisualCue = nil
+        notebookTurn = nil
+        visualIssue = nil
         visibleSurface = nil
         visibleNotebook = nil
         confirmedSurface = nil
         illustratedPrompt = nil
+        canvasHintPage = nil
         illustration = nil
         earlierIllustrations.removeAll()
         diagramPages = diagramPages.filter { $0.key == voiceReference?.board.id }
@@ -1894,12 +1924,13 @@ extension TutorSessionController {
     }
 
     private func currentVisualTurn(_ entry: TutorLiveJournal.Entry) -> Bool {
-        guard voice.active, voice.natural, visible, sceneActive, !covered, !interacting, library.ready, library.isForeground,
+        guard voice.active, voice.natural, visible, sceneActive, !covered, !interacting || (usesNotebook && heldPaper == nil),
+              library.ready, library.isForeground,
               library.activeSubjectID == lesson.subjectID, entry.sessionID == lesson.id,
               entry.boardID == lesson.board.id, entry.promptVersion == lesson.current?.version,
               entry.sourcePage == TutorIllustration.Page(lesson),
               entry.phrase.streamID == voice.streamID, entry.stamp == voice.stamp,
-              !entry.visual, !entry.handoff, !entry.phrase.uncertain, draft.isEmpty,
+              !entry.visual, !entry.handoff, !entry.phrase.uncertain || entry.displayOnly, draft.isEmpty,
               !unsaved, !saving, leaving == nil, !needsReload,
               voice.media.source == nil, !isClosing,
               lesson.liveGoal?.spokenVersion == nil, lesson.sessionArc?.phase != "closing",
@@ -1912,24 +1943,88 @@ extension TutorSessionController {
             (lesson.liveRepair == nil || lesson.liveRepair?.reason == "visual")
     }
 
+    var canDrawSetup: Bool {
+        canIllustrate && canAct && visible && sceneActive && !covered && !interacting && !unsaved && !saving &&
+            draft.isEmpty && !needsReload && lesson.board.progression == nil && illustration?.board.progression == nil &&
+            visualRequest == nil && afterPen == nil &&
+            lesson.pendingTransitionID == nil && lesson.sessionArc?.phase != "closing" && !lesson.exerciseRetired
+    }
+
+    func drawSetup() {
+        guard canDrawSetup else { return }
+        visualIssue = nil
+        sendDuringCall("Draw the current setup on the notebook.", workspace: true, explicitDrawing: true)
+    }
+
+    func newNotebookPage() {
+        guard usesNotebook, canDrawSetup else { return }
+        visualIssue = nil
+        sendDuringCall("Open a blank page.", workspace: true, explicitDrawing: true)
+    }
+
+    var undoDrawing: TutorIllustration? {
+        guard usesNotebook, canDrawSetup, let current = illustration, let drawing = current.board.sketch else { return nil }
+        return earlierIllustrations.last { item in
+            guard item.paperID == current.paperID, item.belongs(to: lesson, stream: voice.streamID),
+                  let previous = item.board.sketch, previous.sharesBase(with: drawing) else { return false }
+            // Restoring an earlier sheet also puts the newer one in the
+            // history menu. Undo must keep moving toward the original.
+            if let scene = drawing.scene { return (previous.scene?.revision ?? 0) == scene.revision - 1 }
+            return previous.scene == nil && previous.marks.count < drawing.marks.count
+        }
+    }
+
+    private func delegateNotebook(role: String, end: Double) -> Bool {
+        guard canIllustrate, visualRequest == nil, !interacting || (usesNotebook && heldPaper == nil),
+              !unsaved, draft.isEmpty, !isClosing,
+              lesson.pendingTransitionID == nil, lesson.board.progression == nil, illustration?.board.progression == nil,
+              var turn = journal.entries.last ?? notebookTurn,
+              turn.phrase.role == role, abs(Double(turn.phrase.endMs) - end) <= 1,
+              turn.stamp == voice.stamp, turn.sessionID == lesson.id, turn.boardID == lesson.board.id,
+              turn.phrase.streamID == voice.streamID, turn.promptVersion == lesson.current?.version,
+              !turn.typed, !turn.handoff, !turn.visual, !turn.phrase.uncertain, turn.choice == nil,
+              lastVisualCue?.stamp != turn.stamp else { return false }
+        if !journal.entries.isEmpty {
+            delegatedWrite = turn.operationID
+            return true
+        }
+        guard turn.workspace == nil, lesson.history.last?.phraseID == turn.phrase.id,
+              lesson.history.last?.phraseRevision == turn.phrase.revision else { return false }
+        turn.workspace = .illustrate
+        turn.delegated = true
+        return handleIllustration(turn, receipt: .object(["version": .number(lesson.version)]))
+    }
+
     // Decide the request once, immediately after its journal receipt. An
     // unconfirmed move can block installation, never a request to clarify.
     private func handleIllustration(_ entry: TutorLiveJournal.Entry, receipt: CloudJSON) -> Bool {
         let question = receipt["visualQuestion"]?.string
         guard entry.workspace != nil || question != nil else { return false }
         let version = receipt.value("version").int
+        if entry.workspace == .illustrate, !entry.delegated, receipt["acceptedDisplay"]?.flag == false, question == nil {
+            diagnostics.record("discarded", "Notebook request was not authorized by the current turn.", stream: entry.phrase.streamID)
+            if entry.stamp == voice.stamp && visualRequest == nil && canIllustrate {
+                visualIssue = "The request was unclear. Ask again or choose Draw current setup."
+                voice.resolveDisplayRequest(entry.phrase, stamp: entry.stamp, question: nil)
+            }
+            return false
+        }
         guard currentVisualTurn(entry), entry.choice == nil,
-              lesson.version == version, lesson.history.last?.version == version,
-              lesson.history.last?.phraseID == entry.phrase.id,
-              lesson.history.last?.phraseRevision == entry.phrase.revision,
+              lesson.version >= version, lesson.history.contains(where: {
+                  $0.version == version && $0.phraseID == entry.phrase.id && $0.phraseRevision == entry.phrase.revision
+              }),
               !journal.entries.contains(where: {
                   if $0.phrase.id == entry.phrase.id {
                       return $0.phrase.role != "student" || $0.stamp != entry.stamp ||
-                          $0.workspace != entry.workspace || $0.phrase.uncertain
+                          $0.workspace != entry.workspace || ($0.phrase.uncertain && !$0.displayOnly)
                   }
                   return $0.phrase.role == "student" && ($0.stamp != entry.stamp ||
                       !TutorSpeechRouting.visualTail($0.phrase.text))
               }) else {
+            diagnostics.record("discarded", "Notebook request superseded before dispatch · " +
+                (entry.stamp != voice.stamp ? "turn" : entry.sourcePage != TutorIllustration.Page(lesson) ? "page" :
+                    interacting ? "interaction" : !journal.entries.isEmpty ? "new speech" : "presentation"),
+                stream: entry.phrase.streamID)
             journal.settleVisual(entry, .cancelled)
             return false
         }
@@ -1942,6 +2037,13 @@ extension TutorSessionController {
             return true
         }
         guard let intent = entry.workspace else { return false }
+        if interacting && usesNotebook {
+            if let previous = afterPen, (previous.entry.phrase.id != entry.phrase.id || previous.entry.stamp != entry.stamp) {
+                journal.settleVisual(previous.entry, .cancelled)
+            }
+            afterPen = (entry, receipt)
+            return true
+        }
         let ready = receipt["readyVisual"]
         if let prior = lastVisualCue, prior.stamp == entry.stamp, intent == .illustrate || intent == .restore,
            prior.phrase == entry.phrase.id || prior.role == "student" && entry.phrase.role == "tutor" {
@@ -1952,7 +2054,10 @@ extension TutorSessionController {
         }
         lastVisualCue = (entry.phrase.id, entry.stamp, entry.phrase.role)
         if let prior = visualRequest { settleVisual(prior.entry, .cancelled) }
+        visualIssue = nil
         visualRequest = VisualRequest(entry: entry, priorReference: voiceReference)
+        diagnostics.record("cue", entry.delegated ? "Tutor delegated a notebook action." : "Accepted notebook action.",
+                           stream: entry.phrase.streamID)
         preparingIllustration = false
         voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil)
         if usesNotebook, let drawing = notebookFigure?.sketch {
@@ -2017,7 +2122,7 @@ extension TutorSessionController {
             // Bound the earlier provider wait separately, with no paid retry.
             if !included {
                 illustrationTimeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     self?.failIllustration(entry, reason: "Requested visual did not arrive.")
                 }
             }
@@ -2046,24 +2151,48 @@ extension TutorSessionController {
                             self.diagramPages[result.board.id] = self.diagramPages[parent.board.id]
                         }
                     }
-                    self.installIllustration(result)
+                    if self.usesNotebook {
+                        if result.board.kind == "canvas" {
+                            result.paperID = result.board.id
+                        } else if let drawing = result.board.sketch {
+                            let previous = self.notebookFigure?.sketch
+                            let nativeBoard = (parent ?? resumed)?.board ?? self.lesson.board
+                            if previous.map({ !drawing.sharesBase(with: $0) }) ??
+                                (nativeBoard.kind != "canvas" && nativeBoard.kind != "prompt") {
+                                result.paperID = result.board.id
+                            } else {
+                                result.paperID = (parent ?? resumed)?.paperID
+                            }
+                        }
+                    }
+                    if self.usesNotebook && self.interacting {
+                        self.illustrationTimeout?.cancel()
+                        self.visualRequest?.waitingForPen = result
+                    } else { self.installIllustration(result) }
                 } catch {
                     guard let self, !Task.isCancelled else { return }
-                    let limited = (error as? CloudFailure)?.code == "AI_LIMIT"
-                    self.failIllustration(entry, reason: limited
-                        ? "Drawing unavailable because the visual service reported a limit."
-                        : "Could not confirm the requested visual.")
+                    switch (error as? CloudFailure)?.code {
+                    case "TUTOR_FIGURE_UNAVAILABLE":
+                        self.failIllustration(entry, reason: "No verified course figure for the current exercise.",
+                            notice: "There’s no matching figure available from the notes. You can ask Tutor for a new sketch.")
+                    case "AI_LIMIT":
+                        self.failIllustration(entry, reason: "Drawing unavailable because the visual service reported a limit.",
+                            notice: "Tutor reached its drawing limit. You can keep working on this page.")
+                    default:
+                        self.failIllustration(entry, reason: "Could not confirm the requested visual.")
+                    }
                 }
             }
         }
         return true
     }
 
-    private func failIllustration(_ entry: TutorLiveJournal.Entry, reason: String) {
+    private func failIllustration(_ entry: TutorLiveJournal.Entry, reason: String, notice: String? = nil) {
         guard visualRequest?.entry.operationID == entry.operationID else { return }
         settleVisual(entry, .unavailable)
         diagnostics.record("discarded", reason, stream: entry.phrase.streamID)
         guard respectsVisualRequest(entry) else { voice.cancelIllustration(); return }
+        visualIssue = notice ?? "Tutor couldn’t show the drawing. Your work is still here."
         voice.illustrationResult("", shown: false, stamp: entry.stamp,
                                  continueTurn: voice.waitingForVisualAnswer(entry.phrase, stamp: entry.stamp))
     }
@@ -2075,14 +2204,18 @@ extension TutorSessionController {
         let editingDrawing = usesNotebook && nextSketch.map { current?.sharesBase(with: $0) == true } == true &&
             next?.restored != true && illustration?.restored != true && !notebook.page(for: notebookKey).sketchHidden
         let alreadyVisible = editingDrawing && current == nextSketch && visibleSurface == surfaceID
+        let destination = notebookKey(for: notebookLesson, sheet: next)
+        let samePage = notebookKey == destination
         voiceReference = nil
         visualRequest?.previous = (illustration, earlierIllustrations, exerciseHidden)
         if !editingDrawing {
+            voice.cancelPaperTransfer()
             if usesNotebook, voice.sharingSurface == surfaceID, visibleNotebook == surfaceID,
                next?.restored != true, illustration?.restored != true,
                next?.board.kind != "graph", illustration?.board.kind != "graph",
-               next?.overviewTitle == nil, nextSketch != nil {
-                voice.transferPaper(to: notebookKey, samePage: true)
+               next?.overviewTitle == nil, nextSketch != nil || next?.board.kind == "canvas",
+               samePage || !notebook.hasPage(destination) {
+                voice.transferPaper(to: destination, samePage: samePage)
             }
             notebookPresentation += 1
             if voice.sharing { voice.stopSharing(userInitiated: false) }
@@ -2094,6 +2227,8 @@ extension TutorSessionController {
         if let next { earlierIllustrations.removeAll { $0.board.id == next.board.id } }
         // Never evict a student's edits to make room for a new sheet.
         while earlierIllustrations.count > 6, let index = earlierIllustrations.firstIndex(where: {
+            // The ink is retained in Notebook pages independently of
+            // this bounded list of reversible Tutor revisions.
             !$0.work.changed(on: $0.board) && $0.work.strokes.isEmpty
         }) { earlierIllustrations.remove(at: index) }
         if !alreadyVisible { visibleSurface = nil }
@@ -2238,7 +2373,13 @@ extension TutorSessionController {
             diagnostics.record("cue", "Editable step \(stage.index) of \(stage.count) visible · \(board.id.prefix(8)).",
                                stream: voice.streamID)
         }
-        if sheet != nil || (figure != nil && voiceReference != nil) { illustratedPrompt = lesson.current?.version }
+        if let scene = board.sketch?.scene {
+            // Moving back to a clean copy cannot undo a hint already seen.
+            // A setup consisting only of givens carries no such penalty.
+            if scene.help != "givens" { canvasHintPage = TutorIllustration.Page(lesson) }
+        } else if (sheet != nil && board.kind != "canvas") || (figure != nil && voiceReference != nil) {
+            illustratedPrompt = lesson.current?.version
+        }
         if let request = visualRequest, request.previous == nil { return }
         // The signed opening is already in Live's initial context. Do not
         // compete with the greeting by sending its contents again.
@@ -2307,23 +2448,26 @@ private extension TutorSessionController {
         let visible = displayed ? illustration?.sample(sharingInk: shareInk) : nil
         let page = displayed && usesNotebook && visibleNotebook == surfaceID ? lesson.notebookPage?.version : nil
         let automatic = page != nil && illustration == nil && voiceReference == nil && notebookFigure != nil
-        let helped = liveAssistance || (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
+        let previousHint = canvasHintPage == TutorIllustration.Page(lesson) &&
+            (visible == nil || illustration?.board.sketch?.scene?.help == "givens" || illustration?.board.sketch?.scene == nil)
+        let helped = liveAssistance || previousHint ||
+            (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
         return AnswerContext(work: work, illustration: visible, helped: helped,
                              displayedFigure: page != nil && (visible != nil || automatic) ? automatic : nil,
                              pageVersion: page)
     }
 
-    func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false, checked: AnswerContext? = nil) {
+    func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false, checked: AnswerContext? = nil, explicitDrawing: Bool = false) {
         guard voice.natural, phrase.streamID == voice.streamID else { return }
         let context = checked ?? answerContext(for: phrase)
         let matches = context.pageVersion == nil || context.pageVersion == lesson.notebookPage?.version
         journal.enqueue(phrase, typed: typed, lesson: lesson, voice: voice, work: context.work,
                         helped: context.helped, interacting: interacting, illustration: matches ? context.illustration : nil,
-                        displayedFigure: matches ? context.displayedFigure : nil)
+                        displayedFigure: matches ? context.displayedFigure : nil, explicitDrawing: explicitDrawing)
         drainJournal()
     }
 
-    func sendDuringCall(_ text: String, workspace: Bool = false, checking: Bool = false) {
+    func sendDuringCall(_ text: String, workspace: Bool = false, checking: Bool = false, explicitDrawing: Bool = false) {
         voice.flushTranscript()
         let phrase = journal.typed(text, streamID: voice.streamID)
         if !workspace, journal.choice(for: phrase, lesson: lesson) != nil {
@@ -2337,7 +2481,7 @@ private extension TutorSessionController {
         voice.askNaturally(text, workspace: workspace) { [weak self] accepted in
             guard let self else { return }
             if accepted {
-                self.capture(phrase, typed: true, checked: checked)
+                self.capture(phrase, typed: true, checked: checked, explicitDrawing: explicitDrawing)
                 if self.draft == text { self.draft = "" }
             }
             self.action = nil
@@ -2389,6 +2533,22 @@ private extension TutorSessionController {
                 diagnostics.installed(result)
                 conversationError = nil
                 journal.acknowledge(entry, version: result.version)
+                var delivered = entry
+                // Only the very utterance that created a new question may
+                // target its fresh page. Never rebase learner commands.
+                if entry.phrase.role == "tutor", result.history.last?.phraseID == entry.phrase.id,
+                   result.history.last?.phraseRevision == entry.phrase.revision,
+                   result.notebookPage?.version == result.version {
+                    delivered.sourcePage = TutorIllustration.Page(result)
+                }
+                if delegatedWrite == entry.operationID {
+                    delegatedWrite = nil
+                    if delivered.workspace == nil {
+                        delivered.delegated = true
+                        delivered.workspace = .illustrate
+                    }
+                }
+                notebookTurn = delivered
                 shareInkMeasurements()
                 if !entry.handoff && !entry.visual { voice.refreshPractice(result, after: entry.phrase) }
                 if previousNeed != result.liveFocus, voice.streamID == entry.phrase.streamID, !entry.handoff {
@@ -2413,7 +2573,7 @@ private extension TutorSessionController {
                    !entry.handoff, !entry.visual, entry.choice == nil {
                     journal.settleVisual(entry, .cancelled)
                     await adoptGuidedStep(goal, after: entry)
-                } else if handleIllustration(entry, receipt: receipt) {
+                } else if handleIllustration(delivered, receipt: receipt) {
                     continue
                 } else if let repair = result.liveRepair {
                     if result.liveFocus == "visual" && visualRequest != nil { continue }

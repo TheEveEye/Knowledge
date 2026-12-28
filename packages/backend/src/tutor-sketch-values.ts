@@ -92,7 +92,10 @@ export function diagramValues(text: string) {
     .replace(/seconds?\b/gu, "s").replace(/minutes?\b/gu, "min").replace(/hours?\b/gu, "h")
     .replace(/pounds?\b/gu, "lb").replace(/°\s*(celsius|fahrenheit|[cf])\b/gu, (_, t: string) => "°" + t[0])
     .replace(/\b(square|cubic) ((?:mega|giga|[mckμn])?m|in|ft|yd|mi)\b/gu, (_, d: string, u: string) => u + (d === "square" ? "^2" : "^3"))
-    .replace(/(?<!\p{L})n[ .-]([cm]?m)\b/gu, "n·$1");
+    .replace(/(?<!\p{L})n[ .-]([cm]?m)\b/gu, "n·$1")
+    // Spoken compound modifiers such as "a ten-newton force" retain
+    // their units. Keep minus signs, ranges and unrelated words intact.
+    .replace(new RegExp("(\\d)[-‐‑](?=" + unit + "(?![\\p{L}\\d]))", "gu"), "$1 ");
   return new Set([...source.matchAll(amount)].map(([, sign, n, u]) => (sign + n! + (u ?? "")).replace(/\s+/gu, "")));
 }
 
@@ -123,10 +126,16 @@ function terms(text: string) {
     .map(w => w.length >= 5 ? w.replace(/(?:ing|ion|ed|s)$/u, "") : w);
 }
 
-export function diagramGrounding(task: string) {
+export function diagramGrounding(task: string, additions: string[] = []) {
   const line = task.replace(/\s+/gu, " ").trim();
   const setup = diagramPremises(line);
   const quantities = diagramValues(setup), rotations = turns(setup);
+  // Earlier verified labels and current explicit changes can supply new
+  // values. They cannot change which quantity the exercise asks for.
+  for (const extra of additions) {
+    for (const value of diagramValues(extra)) quantities.add(value);
+    rotations.push(...turns(extra));
+  }
   const known = new Set(terms(setup));
   // "Find the height in metres" names a target and a unit. The unit
   // may still be used to label a known length.
@@ -137,8 +146,8 @@ export function diagramGrounding(task: string) {
     .map(m => m[1]!.toLowerCase()).filter(w => !/^(?:a|an|it|in|of|to)$/u.test(w)));
   const target = (s: string) => unknown.size > 0 && terms(s).some(w => unknown.has(w)) ||
     symbols.size > 0 && (s.toLowerCase().match(/\p{L}+/gu) ?? []).some(w => symbols.has(w));
-  return (text: string, label = "") => {
-    if (diagramClaim.test(text) || turns(text).some(d => !rotations.includes(d))) return false;
+  return (text: string, label = "", formula = false) => {
+    if (diagramClaim.test(formula ? text.replace(/[=<>]/gu, " ") : text) || turns(text).some(d => !rotations.includes(d))) return false;
     for (const clause of text.split(/[.!?;]\s+/u)) {
       const values = diagramValues(clause);
       if ([...values].some(n => !quantities.has(n))) return false;

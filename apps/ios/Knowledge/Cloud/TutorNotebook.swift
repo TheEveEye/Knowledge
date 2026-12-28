@@ -505,6 +505,15 @@ private struct TutorNotebookDots: View {
     }
 }
 
+// Publish only an installed drawing. The page can choose its position
+// after measuring the learner's ink, including the bottom of a long page.
+nonisolated struct TutorInstalledDrawing: PreferenceKey {
+    static let defaultValue: TutorSketch? = nil
+    static func reduce(value: inout TutorSketch?, nextValue: () -> TutorSketch?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// Same geometry for the live page and its control-free video representation.
 private struct TutorNotebookPaper: View {
     let graph: TutorBoardGraph?
@@ -533,6 +542,7 @@ private struct TutorNotebookPaper: View {
                     // Remeasure only the drawing, leaving PencilKit and
                     // the explicit whole-page share undisturbed.
                     .id(diagram.sketch)
+                    .preference(key: TutorInstalledDrawing.self, value: display == nil ? nil : diagram.sketch)
                     .position(x: diagram.frame.midX, y: diagram.frame.midY)
             }
         }

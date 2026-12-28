@@ -411,7 +411,7 @@ nonisolated enum TutorSpeechRouting {
 
     static func visualTail(_ text: String) -> Bool {
         matches(phrase(text).trimmingCharacters(in: CharacterSet(charactersIn: ".!… ")),
-                #"^(?:(?:maybe |hopefully )?(?:(?:that |it |this )?helps|(?:that |it )?would help)(?: me| a bit| a little)?|please|thanks|thank you|bitte|das hilft)$"#)
+                #"^(?:(?:maybe |hopefully )?(?:(?:that |it |this )?helps|(?:that |it )?would help)(?: me| a bit| a little)?|please|thanks|thank you|bitte|das hilft|compar(?:e|ing) (?:the|these|those) two)$"#)
     }
 
     static func asksToSeeCurrentWork(_ words: String) -> Bool {
@@ -589,7 +589,7 @@ nonisolated enum TutorSpeechRouting {
     }
 
     private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|(?:in|into|on|onto) (?:(?:the|my|our|your|this|a|shared) )*(?:note ?book|page)|visually|in writing)\b"#
-    private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
+    private static let graphic = #"\b(?:figures?|graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
 
     /// An early journal flush only. Keep the entire caption for routing so
     /// a later cancellation or a quote can still invalidate the request.
@@ -644,7 +644,7 @@ nonisolated enum TutorSpeechRouting {
     }
 
     // Evaluate a workspace request even if it follows a different question.
-    static func workspaceAction(_ words: String, tutor: Bool, hasPaper: Bool = false,
+    static func workspaceAction(_ words: String, tutor: Bool, hasPaper: Bool = false, hasDiagram: Bool = false,
                                 topicOverviews: Bool = false) -> WorkspaceAction? {
         // A missing prefix in a truncated caption must not make a quoted
         // command look like a standalone imperative.
@@ -668,7 +668,12 @@ nonisolated enum TutorSpeechRouting {
                 return .restore
             }
         }
-        let previous = #"(?:graph|plot|board|chart|diagram|sketch|drawing|visual|illustration|equation|table|screen|workspace|activity|builder|one"# +
+        if !tutor, matches(spoken, #"\b(?:show|open|put|display|annotate|draw|bring up|pull up)\b"#),
+           matches(spoken, #"\b(?:figure|image|diagram|photo|picture|chart|drawing|illustration|graph)s?\b"#),
+           matches(spoken, #"\b(?:source|notes|textbook|imported|course figure)\b"#) {
+            return .illustrate
+        }
+        let previous = #"(?:graph|plot|board|chart|diagram|sketch|drawing|visual|illustration|equation|table|screen|workspace|page|activity|builder|one"# +
             (reference ? "|overview|list)" : ")")
         if matches(spoken, #"(?:^|[.!?]\s*)(?:(?:now|okay|please|can you|can we|let's|let me|we'll|i'll) )*(?:show|reopen|return to|go back to|bring back|back to) (?:me )?(?:the |our )?(?:current|main) (?:exercise|task|problem|board|graph|question)\b"#) {
             return .exercise
@@ -682,7 +687,7 @@ nonisolated enum TutorSpeechRouting {
             matches(spoken, #"\b(?:zeig|zeige|öffne) (?:mir )?(?:den|die|das) (?:vorherige[nr]? |letzte[nr]? )?(?:graphen|skizze|diagramm) (?:wieder|nochmal)\b"#) {
             return .restore
         }
-        if matches(spoken, #"^(?:(?:please|can you|could you|would you|can we|let me|let's|i'll|just|now) )*(?:(?:open|give|bring up|create|make|show|use|(?:can|could) (?:i|we) (?:have|get|use)|i need|i want|i'd like) (?:me )?)?(?:(?:a|an|the) )?(?:(?:blank|empty|clean|new|editable|writable) ){0,2}(?:sketch ?pad|drawing (?:space|board|pad)|canvas|white ?board|(?:blank|empty|editable|writable) board)(?: please| to (?:draw|write)(?: on)?)?[.!?]*$"#) {
+        if matches(spoken, #"^(?:(?:please|can you|could you|would you|can we|let me|let's|i'll|just|now) )*(?:(?:open|give|bring up|create|make|show|use|(?:can|could) (?:i|we) (?:have|get|use)|i need|i want|i'd like) (?:me )?)?(?:(?:a|an|the) )?(?:(?:blank|empty|clean|new|editable|writable) ){0,2}(?:sketch ?pad|drawing (?:space|board|pad)|canvas|white ?board|(?:blank|empty|editable|writable) board|(?:new|clean|empty|blank) page)(?: please| to (?:draw|write)(?: on)?)?[.!?]*$"#) {
             return .illustrate
         }
         if !tutor, !hasPaper, matches(spoken, #"^(?:can i|could i|i'd like to|i want to|let me) (?:quickly |just )?(?:draw|sketch|write)(?: (?:it|this|that|something|my answer|my solution)(?: out| down)?)?(?: here| myself| please| on (?:a |the )?(?:board|canvas|white ?board|screen))?[.!?]*$"#) {
@@ -701,6 +706,11 @@ nonisolated enum TutorSpeechRouting {
         }
         if matches(text, lead + #"(?:clear|dismiss|hide|remove|close|put away) "# + object + #"(?: now| please)?[.!?]*$"#) {
             return .clear
+        }
+        if hasDiagram, !tutor,
+           matches(spoken, #"^(?:(?:please|now|just|also|can you|could you|would you|will you|let's) )*(?:change|edit|rotate|add|move|hide|reveal|erase|circle|underline|label|mark|highlight|connect|extend|shade|annotate|point to) \S"#),
+           !matches(spoken, #"\b(?:my|answer|question|exercise|task|subject|topic|voice|lesson|instead of|then don't|do not|never mind|forget|cancel|stop)\b"#) {
+            return .illustrate
         }
         if !tutor, matches(spoken, #"^(?:please )?(?:let me|can i|could i|i'd like to) (?:just )?(?:select|tap|pick|choose|highlight) (?:a |an |the )?(?:excerpt|phrase|row|data point|bar)(?: here| on (?:the |this )?(?:graph|chart|table|passage)| myself| please)?[.!?]*$"#) {
             return .illustrate

@@ -29,13 +29,13 @@ export function extendsVisualRequest(suffix: string) {
   // together with the reason. A second question still supersedes it.
   suffix = suffix.replace(/^[\s,.!…;:–—]*[?？؟]?[\s,.!…;:–—]*/u, "");
   const tail = words(suffix);
-  return !tail || /^(?:please|thanks|thank you|bitte|danke)$/u.test(tail) ||
+  return !tail || /^(?:please|thanks|thank you|bitte|danke|compar(?:e|ing) (?:the|these|those) (?:two|both)|(?:(?:and )?put it )?(?:(?:in|on) )?(?:the |my )?(?:notebook(?: screen)?|screen|board|page))$/u.test(tail) ||
     /^(?:because|since|'cause|so (?:that )?(?:i|we) can|weil)\b/u.test(tail) &&
     !/[\d=+*/^<>|?？؟]|\b(?:instead|rather|except|actually|cancel|wait|stop|no|never|not|don't|but|different|another|new|change|replace|add|remove|show|draw|move|hide|plot|switch|forget|wrong|make|can you|could you|would you|nicht|doch|aber)\b/iu.test(suffix);
 }
 
 export function visualTail(text: string) {
-  return /^(?:(?:maybe |hopefully )?(?:(?:that |it |this )?helps|(?:that |it )?would help)(?: me| a bit| a little)?|please|thanks|thank you|bitte|das hilft)$/u.test(words(text));
+  return /^(?:(?:maybe |hopefully )?(?:(?:that |it |this )?helps|(?:that |it )?would help)(?: me| a bit| a little)?|please|thanks|thank you|bitte|das hilft|compar(?:e|ing) (?:the|these|those) two)$/u.test(words(text));
 }
 
 // Only whole requests qualify. A learner may repair the audio and then
