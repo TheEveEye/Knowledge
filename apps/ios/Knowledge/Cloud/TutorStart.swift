@@ -1,25 +1,38 @@
 import Foundation
 
 nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
+    case v023 = "0.2.3"
     case v030 = "0.3.0"
     case v022 = "0.2.2"
     case v021 = "0.2.1"
     case v020 = "0.2.0"
     case c21, baseline, experimental, c30
 
-    // Both versions use the same voice, transcript and handoff policy.
-    var uses022Teaching: Bool { self == .v022 || self == .v030 }
+    // The teacher can change independently of the voice and handoff protocol.
+    var uses022Teaching: Bool { self == .v022 || self == .v023 || self == .v030 }
+
+    static func teachingPolicy(_ revision: String?, fallback: Self?) -> Self? {
+        revision.flatMap(Self.init(rawValue:)) ?? fallback
+    }
+
+    // A previous server may support the same protocol but not this
+    // teaching revision. Never substitute for an explicit comparison.
+    func negotiated(with supported: [String]?, explicit: Bool) -> Self? {
+        if supported?.contains(rawValue) ?? !usesLiveTeacher { return self }
+        if !explicit, self == .v023, supported?.contains(Self.v022.rawValue) == true { return .v022 }
+        return nil
+    }
 
     var usesLiveTeacher: Bool {
         switch self {
-        case .v030, .v022, .v021, .v020: true
+        case .v030, .v023, .v022, .v021, .v020: true
         case .c21, .baseline, .experimental, .c30: false
         }
     }
 
     var title: String {
         switch self {
-        case .v030, .v022, .v021, .v020: "Tutor \(rawValue)"
+        case .v030, .v023, .v022, .v021, .v020: "Tutor \(rawValue)"
         case .c21: "C21 (baseline)"
         case .baseline: "Legacy baseline"
         case .experimental: "Experimental"
@@ -119,6 +132,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
     let pendingConceptIDs: [UUID]
     let missingSources: Bool?
     let voiceVersions: [String]?
+    let temporaryAudioReview: Bool?
     let sessions: [Session]
     let gaps: [Gap]
     // Omitted by servers that predate cross-session evidence.

@@ -14,6 +14,11 @@ struct TutorAudioReviewView: View {
 
     private enum Action { case delete, replay }
     private var recordingID: UUID? { model.lesson.audioReview?.id }
+    private var temporary: Bool { review?.retainsAudio == false || model.lesson.audioReview?.retainsAudio == false }
+    private var deleteTitle: String {
+        if !temporary { return "Delete recording and review" }
+        return review?.pending == true ? "Stop and delete review" : "Delete review"
+    }
     private var path: String { model.audioReviewPath }
     private var recordingPath: String { path + "/" + (recordingID?.uuidString.lowercased() ?? "") }
     private var inCall: Bool { model.voice.active || model.voice.connecting }
@@ -33,7 +38,7 @@ struct TutorAudioReviewView: View {
                     if let runs = review.runs, !runs.isEmpty { results(runs, review) }
                     AudioReviewEvidence(review: review, path: recordingPath, inCall: inCall)
                 } else if review != nil {
-                    ContentUnavailableView("Recording unavailable", systemImage: "waveform.slash")
+                    ContentUnavailableView("Audio review unavailable", systemImage: "waveform.slash")
                 } else if error == nil {
                     ProgressView("Opening review…")
                 }
@@ -49,11 +54,15 @@ struct TutorAudioReviewView: View {
                 }
             }
             .refreshable { await load() }
-            .alert("Delete recording and review?", isPresented: confirming(.delete)) {
+            .alert(deleteTitle + "?", isPresented: confirming(.delete)) {
                 Button("Delete", role: .destructive) { perform(.delete) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This stops recording for this lesson and deletes its audio and reviews from Knowledge. The ordinary lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
+                if temporary {
+                    Text("This stops any recording and deletes the review and any remaining audio from Knowledge. The lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
+                } else {
+                    Text("This stops recording for this lesson and deletes its audio and reviews from Knowledge. The ordinary lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
+                }
             }
             .alert("Run another audio review?", isPresented: confirming(.replay)) {
                 Button("Run review") { perform(.replay) }
@@ -98,7 +107,10 @@ struct TutorAudioReviewView: View {
                 LabeledContent("Status", value: collecting && inCall && !model.voice.recordingProblem ? "Recording" : review.title)
             }
             if let expires = review.expiresAt.flatMap(CloudDates.date) {
-                LabeledContent("Expires", value: expires.formatted(date: .abbreviated, time: .shortened))
+                LabeledContent("Review expires", value: expires.formatted(date: .abbreviated, time: .shortened))
+            }
+            if temporary {
+                LabeledContent("Audio", value: review.pending ? "Temporary · No playback" : "Not retained")
             }
             if let issue = review.issue {
                 Text(TutorAudioReview.problem(issue))
@@ -113,7 +125,7 @@ struct TutorAudioReviewView: View {
 
     @ViewBuilder private func results(_ runs: [TutorAudioReview.Run], _ review: TutorAudioReview) -> some View {
         if let run = runs.first(where: { $0.revision == runID }) ?? runs.last {
-            Section("Observations") {
+            Section(run.revision == review.revision ? "Observations" : "Earlier observations") {
                 if runs.count > 1 {
                     Picker("Review", selection: Binding(get: { run.revision }, set: { runID = $0 })) {
                         ForEach(runs.reversed()) { item in
@@ -126,7 +138,7 @@ struct TutorAudioReviewView: View {
                     LabeledContent("Unverified observations withheld", value: String(withheld))
                 }
                 if let observations = run.observations {
-                    if observations.isEmpty && run.issue == nil { Text("No observations were returned for this lesson.") }
+                    if observations.isEmpty && run.issue == nil { Text("No observations are available for this review.") }
                     ForEach(Array(observations.enumerated()), id: \.offset) { _, observation in
                         NavigationLink {
                             AudioReviewObservation(observation: observation, review: review, path: recordingPath, inCall: inCall)
@@ -144,14 +156,14 @@ struct TutorAudioReviewView: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if review?.canReplay == true, !inCall {
+        if !temporary, review?.canReplay == true, !inCall {
             Button { confirmation = .replay } label: {
                 ActionProgressLabel(title: "Run again", systemImage: "arrow.clockwise",
                                     isBusy: busy == .replay, busyTitle: "Requesting review…")
             }.disabled(busy != nil)
         }
         Button(role: .destructive) { confirmation = .delete } label: {
-            ActionProgressLabel(title: "Delete recording and review", systemImage: "trash",
+            ActionProgressLabel(title: deleteTitle, systemImage: "trash",
                                 isBusy: busy == .delete, busyTitle: "Deleting…")
         }.disabled(busy != nil)
     }
@@ -162,14 +174,12 @@ struct TutorAudioReviewView: View {
     }
 
     private func load() async {
-        guard busy == nil, let recordingID else { return }
+        guard busy == nil, let summary = model.lesson.audioReview else { return }
         let current = refresh
         do {
-            let result = try await library.client.decoded(TutorAudioReview.self, path: path)
-            try Task.checkCancellation()
-            guard current == refresh, busy == nil, recordingID == self.recordingID else { return }
-            guard !result.available || result.id == recordingID else { throw KnowledgeAccountError.invalidResponse }
-            if !result.available { model.removedAudioReview(recordingID) }
+            let result = try await TutorAudioReview.fetch(summary, path: path, client: library.client)
+            guard current == refresh, busy == nil, summary.id == recordingID else { return }
+            if !result.available { model.removedAudioReview(summary.id) }
             review = result
             error = nil
         } catch is CancellationError {
@@ -192,7 +202,7 @@ struct TutorAudioReviewView: View {
                     review = nil
                     dismiss()
                 case .replay:
-                    guard let version = review?.revision else { return }
+                    guard !temporary, !inCall, review?.canReplay == true, let version = review?.revision else { return }
                     _ = try await library.client.json(recordingPath + "/replay", method: "POST",
                                                        body: .object(["revision": .number(version)]))
                     runID = nil

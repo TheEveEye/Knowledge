@@ -6,7 +6,8 @@ struct ChatOverlay: View {
     let conversationTitle: String
     @Binding var isExpanded: Bool
     let searchText: Binding<String>?
-    @State private var message = ""
+    @Binding var message: String
+    let inline: Bool
     @FocusState private var isFocused: Bool
 
     private var hasMessage: Bool { !message.trimmed.isEmpty }
@@ -38,13 +39,13 @@ struct ChatOverlay: View {
             .padding(.vertical, 6)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if isExpanded {
+            if isExpanded && !inline {
                 ChatToolbar(title: session.messages.isEmpty ? "New chat" : conversationTitle, close: closeChat)
                     .transition(.opacity)
             }
         }
         .background {
-            if isExpanded {
+            if isExpanded && !inline {
                 Color(uiColor: .systemBackground)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
@@ -52,8 +53,10 @@ struct ChatOverlay: View {
                     .accessibilityHidden(true)
             }
         }
-        .accessibilityAddTraits(isExpanded ? .isModal : [])
-        .accessibilityAction(.escape) { handleBackgroundTap() }
+        .accessibilityAddTraits(isExpanded && !inline ? .isModal : [])
+        .accessibilityAction(.escape) {
+            if isFocused { isFocused = false } else { closeChat() }
+        }
         .onChange(of: isExpanded) {
             if !isExpanded { isFocused = false; session.endVoice() }
         }
@@ -142,7 +145,7 @@ struct ChatOverlay: View {
     private func handleBackgroundTap() {
         if isFocused {
             isFocused = false
-        } else {
+        } else if !inline {
             closeChat()
         }
     }

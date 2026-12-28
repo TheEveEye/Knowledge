@@ -1,8 +1,10 @@
 import { and, asc, eq, gt, lt } from "drizzle-orm";
+import { setImmediate } from "node:timers/promises";
 import type { CredentialVault } from "./ai.js";
 import { DomainError } from "./core.js";
 import type { Database } from "./database.js";
 import { tutorRecordingParts as parts, type tutorRecordings, type tutorRecordingCalls } from "./schema.js";
+import { recordingBuffer } from "./tutor-recording-buffer.js";
 
 export type Recording = typeof tutorRecordings.$inferSelect;
 export type RecordedCall = typeof tutorRecordingCalls.$inferSelect;
@@ -78,6 +80,24 @@ export function rangeFor(call: RecordedCall) {
 
 export async function* readParts(db: Database, vault: CredentialVault, row: Recording, call: RecordedCall,
   window?: { from: number; to: number }) {
+  if (row.captureOwner !== null) {
+    const buffer = recordingBuffer(db);
+    if (window || row.captureOwner !== buffer.owner || row.id !== call.recordingId) throw captureError();
+    for (let i = 0; i < call.chunks; i++) {
+      const key = call.streamId + "/" + i;
+      const sealed = buffer.get(row.id, key);
+      if (!sealed) throw captureError();
+      // The one-shot observer is the only reader of this copy.
+      buffer.release(row.id, key);
+      try {
+        yield vault.open<CapturePart>(sealed, recordingBinding(row, key));
+      } catch { throw captureError(); }
+      // Short reconnects can each have fewer than four chunks. Yield at
+      // call boundaries too so a long chain cannot monopolize the API.
+      if ((i + 1) % 4 === 0 || i + 1 === call.chunks) await setImmediate();
+    }
+    return;
+  }
   // Bound memory for long recordings, even when they are too long for inference.
   let last = -1;
   for (;;) {

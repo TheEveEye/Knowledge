@@ -5,7 +5,10 @@ import { hash, jsonArray, requireValue, stringValue } from "./core.js";
 import type { Database } from "./database.js";
 import { entities, subjects, tutorSessions, tutorTurns } from "./schema.js";
 import { describeWork, initialWork, validateWork, type TutorBoard, type TutorBoardWork } from "./tutor-board.js";
+import { compareExercise } from "./tutor-exercise.js";
+import { leverSketch } from "./tutor-sketch.js";
 import type { TutorLesson } from "./tutor-lesson.js";
+import { continuesSpokenTask } from "./tutor-live-question.js";
 import type { VisibleSheet } from "./tutor-progressive.js";
 import { presentedBoard } from "./tutor-plot.js";
 import { captureError, marks, readParts, type Fragment, type RecordingEvent, type RecordedCall, type Recording } from "./tutor-recording-media.js";
@@ -13,9 +16,9 @@ import { captureError, marks, readParts, type Fragment, type RecordingEvent, typ
 export type Moment = {
   id: number; goal: number; version: number; kind: string; text: string;
   role?: "learner" | "tutor"; board?: number; call?: number; startMs?: number; endMs?: number;
-  uncertain?: boolean; retired?: boolean; questionVersion?: number;
+  uncertain?: boolean; retired?: boolean; questionVersion?: number; questionMoment?: number;
 };
-type Work = { id: number; board: TutorBoard; work: TutorBoardWork; offered: boolean; topicOverview?: true };
+type Work = { id: number; board: TutorBoard; work: TutorBoardWork; offered: boolean; topicOverview?: true; strokeCount?: number };
 type Reference = {
   id: number; title: string; version: string; topic: string; intent: string; question: string;
   candidateOnly?: true;
@@ -29,9 +32,35 @@ export type ReviewContext = {
   warnings: string[];
 };
 
+type VisualUse = { stream: string; version: number; question: string };
+
+// Earlier journals lack the displayed question receipt. Keep the original
+// reference and clear follow-ups. A mismatch retires the old association
+// until a newly verified display explicitly reconnects it.
+function possibleReference(prior: VisualUse | null | undefined, board: TutorBoard, current: VisualUse) {
+  if (!current.question || prior === null || prior && prior.stream !== current.stream) return false;
+  const earlier = prior?.question ?? board.instructions;
+  const relation = compareExercise(earlier, current.question);
+  if (relation === "conflict") return false;
+  // A claim to check can add a number absent from the drawing. Match
+  // the public geometry, labels and descriptions from the spoken task
+  // itself before considering a weaker text match. This does not grant
+  // access to ink, prove exact timing or connect a reply for grading.
+  if (board.sketch) {
+    const restored = leverSketch(current.question, board.id);
+    if (restored) return hash(restored) === hash(board);
+  }
+  if (prior?.version === current.version) return true;
+  const quantities = (text: string): string[] => text.match(/[-+−]?\d+(?:[.,]\d+)?/gu) ?? [];
+  const previous = quantities(earlier);
+  if (previous.length && quantities(current.question).some(value => !previous.includes(value))) return false;
+  return !prior || relation === "same" || continuesSpokenTask(current.question);
+}
+
 // Store an exact, bounded projection of this lesson. No submitted answer is
 // replaced by its old grade. Never import a recap, private draft or prior attempt.
-export async function lessonContext(db: Database, row: Recording, calls: RecordedCall[]): Promise<ReviewContext> {
+export async function lessonContext(db: Database, row: Recording, calls: RecordedCall[],
+  sessionGoals?: Map<string, number>): Promise<ReviewContext> {
   const { userId, subjectId } = row;
   return db.transaction(async tx => {
     const subject = requireValue((await tx.select({ name: subjects.name }).from(subjects)
@@ -42,11 +71,15 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
     const held = new Map<string, { moment: Moment; support: string }>();
     const workspace = (board: TutorBoard, work: TutorBoardWork, offered: boolean, topicOverview = false) => {
       validateWork(board, work);
-      const key = hash([board, work, offered, topicOverview]);
+      // The visual review never needs a second copy of point-by-point ink.
+      const strokeCount = work.strokes.length;
+      const structured = strokeCount ? { ...work, strokes: [] } : work;
+      const key = hash([board, structured, strokeCount, offered, topicOverview]);
       let id = snapshots.get(key);
       if (id === undefined) {
         id = boards.length + 1;
-        boards.push({ id, board, work, offered, ...(topicOverview && { topicOverview: true }) });
+        boards.push({ id, board, work: structured, offered, ...(strokeCount && { strokeCount }),
+          ...(topicOverview && { topicOverview: true }) });
         snapshots.set(key, id);
       }
       return id;
@@ -69,6 +102,7 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
       const teaching = [material?.outcome, material?.explanation, material?.connection, material?.misconception,
         ...(lesson.resources?.aids ?? []).flatMap(a => [a.explanation, a.connection, a.misconception])];
       const goal = goals.length + 1;
+      sessionGoals?.set(id, goal);
       goals.push({ id: goal, title: objective.title, version: objective.version, topic: guide?.title ?? "", intent: objective.teachingIntent,
         ...("pendingGoal" in lesson && { candidateOnly: true as const }),
         question: settings.question, concepts: labels([...new Set([objective.conceptID, ...objective.conceptIDs])]),
@@ -81,6 +115,7 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
         .orderBy(asc(tutorTurns.version));
       const retired = new Set(turns.flatMap(t => [t.payload.retiredVoice, t.payload.replaces]).filter(x => typeof x === "number"));
       const previous = new Map<string, Moment>();
+      const references = new Map<string, VisualUse | null>();
       let display: number | undefined;
       let next = "";
       for (const { version, action, payload: p } of turns) {
@@ -115,27 +150,45 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
         if (newBoard) display = workspace(newBoard, initialWork(newBoard), false);
         const entries = jsonArray(p.messages) as unknown as TutorLesson["history"];
         const speech = p.speech as JSONObject | undefined;
+        const changedQuestion = speech && jsonArray(speech.contextVersions).some(v => typeof v === "number" && retired.has(v));
+        const stream = stringValue(p.streamID);
+        const call = numbers.get(stream);
+        const questionVersion = Number(p.questionID);
         // A visible reference supplies givens for this turn only. Its
         // journal snapshot can contain unsubmitted edits. Only the explicit
         // submission path above may include those edits in audio review.
         const sheet = speech?.illustration as VisibleSheet | undefined;
         let reference: number | undefined;
-        if (!submitted && sheet) {
-          const givens = initialWork(sheet.board);
-          reference = workspace(sheet.board, givens, false, sheet.topicOverview);
-          if (hash(sheet.work) !== hash(givens)) {
-            warnings.add("A supporting visual shows its original content. Unsubmitted edits are excluded.");
+        if (!submitted && speech && sheet && !retired.has(version)) {
+          const current = { stream, version: questionVersion, question: stringValue(speech.question) };
+          const confirmed = speech.illustrationQuestionVersion;
+          const matches = confirmed === undefined
+            ? possibleReference(references.get(sheet.board.id), sheet.board, current)
+            : confirmed === questionVersion;
+          if (!changedQuestion && !retired.has(questionVersion) &&
+              Number.isSafeInteger(questionVersion) && questionVersion > 0 && matches) {
+            references.set(sheet.board.id, current);
+            const givens = initialWork(sheet.board);
+            reference = workspace(sheet.board, givens, false, sheet.topicOverview);
+            if (hash(sheet.work) !== hash(givens)) {
+              warnings.add("A supporting visual shows its original content. Unsubmitted edits are excluded.");
+            }
+          } else {
+            references.set(sheet.board.id, null);
+            warnings.add("A visual could not be matched to the current question and was omitted.");
           }
         }
-        const changedQuestion = speech && jsonArray(speech.contextVersions).some(v => typeof v === "number" && retired.has(v));
-        const stream = stringValue(p.streamID);
-        const call = numbers.get(stream);
         if (stream && !call) warnings.add("A journal contribution has no matching audio connection.");
         for (const message of entries) {
           const { live, role, text } = message;
           if (!text || live?.withdrawn) continue;
           const detached = p.handoff || live?.promptVersion === 0;
-          const ref = detached ? undefined : role === "student" ? reference ?? work : display;
+          // The original task can stay in session state for many spoken
+          // exercises. Its presence does not put it on the learner's page.
+          const liveTask = live && !submitted && !sheet && !live.visual && !live.blocked && !live.uncertain &&
+            !changedQuestion && !retired.has(questionVersion) && questionVersion === live.promptVersion;
+          const ref = detached ? undefined : role === "tutor" ? (!live || newBoard ? display : undefined) :
+            reference ?? (!live || submitted || liveTask ? work : undefined);
           const timed = live && call && p.inputAction === "voice";
           if (live?.visual) warnings.add("Some speech referred to a photo or camera view that is unavailable in this review.");
           const moment: Moment = { id: moments.length + 1, goal, version,
@@ -147,7 +200,8 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
             ...((detached || live?.uncertain || changedQuestion) && { uncertain: true }), ...(retired.has(version) && { retired: true }) };
           if (live) {
             if (role === "student" && !detached) {
-              const support = reference ? " with a visible supporting reference" : p.liveAssistance ? " after earlier support" : "";
+              const support = reference ? speech?.illustrationQuestionVersion === undefined
+                ? " with a possible visual reference" : " with a visible supporting reference" : p.liveAssistance ? " after earlier support" : "";
               moment.kind += support;
               // A task change can settle the destination of the reply,
               // never the help the speaker had when they started it.
@@ -155,8 +209,8 @@ export async function lessonContext(db: Database, row: Recording, calls: Recorde
                 held.set([id, version, live.phraseID, live.revision].join("/"), { moment, support });
               }
               if (speech && !live.blocked && !live.requestedVisual && !moment.uncertain && !moment.retired &&
-                  !speech.displayedCheckVersion && Number.isSafeInteger(Number(p.questionID))) {
-                moment.questionVersion = Number(p.questionID);
+                  !speech.displayedCheckVersion && Number.isSafeInteger(questionVersion) && questionVersion > 0) {
+                moment.questionVersion = questionVersion;
               }
             }
             const key = live.streamID + "/" + live.phraseID;
@@ -251,6 +305,7 @@ export function modelContext(context: ReviewContext) {
   // discussion without every comment being an answer to it.
   let previous: Moment | undefined, lastSpoken: Moment | undefined;
   const moments = context.moments.map(({ questionVersion, ...m }) => {
+    if (m.kind === "shared notebook") return m;
     const prompt = previous;
     // Live may timestamp the final punctuation separately, after the
     // journal already included it. Keep the extra caption and its ID, but
@@ -269,10 +324,10 @@ export function modelContext(context: ReviewContext) {
       (prompt.call === undefined || prompt.call === m.call)
       ? { ...m, precedingQuestionMoment: prompt.id } : m;
   });
-  return { ...context, moments, boards: context.boards.map(({ id, board, work, offered }) => {
+  return { ...context, moments, boards: context.boards.map(({ id, board, work, offered, strokeCount }) => {
     const description = describeWork(board, work);
     const { id: _board, ...visible } = description.board;
-    return { ...description, board: visible, id, offered };
+    return { ...description, board: visible, id, offered, strokeCount: strokeCount ?? description.strokeCount };
   }) };
 }
 

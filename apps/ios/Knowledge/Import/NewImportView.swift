@@ -4,6 +4,36 @@ import Observation
 import UIKit
 import UniformTypeIdentifiers
 
+extension View {
+    func newImportSheet(isPresented: Binding<Bool>, subjectID: UUID, openDraft: @escaping (UUID) -> Void) -> some View {
+        modifier(NewImportSheet(isPresented: isPresented, subjectID: subjectID, openDraft: openDraft))
+    }
+}
+
+private struct NewImportSheet: ViewModifier {
+    @Binding var isPresented: Bool
+    let subjectID: UUID
+    let openDraft: (UUID) -> Void
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var uploaded: UUID?
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented, onDismiss: {
+            // Wait for the sheet to leave before pushing onto the presenting stack.
+            guard let id = uploaded else { return }
+            uploaded = nil
+            guard library.activeSubjectID == subjectID else { return }
+            openDraft(id)
+        }) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                NewImportView(subjectID: subjectID, onCreated: { uploaded = $0 })
+            } else {
+                NewImportView(subjectID: subjectID)
+            }
+        }
+    }
+}
+
 struct NewImportView: View {
     private enum InputField: Hashable {
         case title, notes
@@ -14,6 +44,7 @@ struct NewImportView: View {
     }
 
     let subjectID: UUID
+    var onCreated: ((UUID) -> Void)? = nil
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -274,8 +305,14 @@ struct NewImportView: View {
                       materialsOnly || TutorStartController.configured(selection, in: library) else {
                     throw CloudFailure(code: "SELECTION_CHANGED", message: "AI settings changed. Check them before importing.")
                 }
-                createdImportID = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
-                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos, materialsOnly: materialsOnly)
+                let id = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
+                                                  selection: selection, prepareObjectives: includeObjectives, photos: upload.photos, materialsOnly: materialsOnly)
+                if let onCreated {
+                    onCreated(id)
+                    dismiss()
+                } else {
+                    createdImportID = id
+                }
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }

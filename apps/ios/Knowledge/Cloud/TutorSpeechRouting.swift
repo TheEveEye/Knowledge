@@ -588,7 +588,7 @@ nonisolated enum TutorSpeechRouting {
             || matches(text, "^" + lead + #"(?:(?:can|could) (?:i|we) (?:please )?(?:see|have|get) )?"# + target)
     }
 
-    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|visually|in writing)\b"#
+    private static let screenDestination = #"\b(?:on[- ]?screen|(?:on|onto) (?:(?:the|my|our|your|this|a) )?(?:screen|board|white ?board|canvas)|(?:in|into|on|onto) (?:(?:the|my|our|your|this|a|shared) )*(?:note ?book|page)|visually|in writing)\b"#
     private static let graphic = #"\b(?:graphs?|plots?|curves?|(?:tangent|secant)(?: line)?s?|diagrams?|tables?|charts?|boards?|white ?boards?|canvases|canvas|sketch(?:es)?|drawings?|workspaces?|number lines?|timelines?|axes|arrows?|points?|coordinates?|highlights?|equations?|expressions?|derivations?|calculations?|expansions?|numerators?|denominators?|quotients?|substitutions?|algebra|intermediate steps?|worked steps?|step[- ]by[- ]step|passages?|sliders?|steppers?|selectable (?:phrases?|excerpts?)|interactive|visuals?|illustrations?|functions?|comparisons?|lines?|slopes?|pictures?|formula(?:s|e)?|(?:chemical )?reactions?|particle models?|activit(?:y|ies)|builders?|movable pieces|sorting tasks?|fractions?|latex)\b"#
 
     /// An early journal flush only. Keep the entire caption for routing so
@@ -606,7 +606,7 @@ nonisolated enum TutorSpeechRouting {
         let tail = text.suffix(240)
         let end = tail.suffix(60).lowercased()
         if end.contains(/\b(?:this|that|the same) (?:function|curve)$/) ||
-            (end.contains(/(?:screen|board|canvas|visually|writing)$/) && matches(end, screenDestination + "$")) {
+            (end.contains(/(?:screen|board|canvas|notebook|page|visually|writing)$/) && matches(end, screenDestination + "$")) {
             return workspaceAction(text, tutor: false) == .illustrate
         }
         guard let reason = tail.firstMatch(of: /(?i)\s+(?:because|since|['’]cause|so (?:that )?(?:i|we) can)\b/) else { return false }
@@ -659,6 +659,7 @@ nonisolated enum TutorSpeechRouting {
               !matches(spoken, #"(?:^|[\s:])'(?!cause\b)\p{L}|\b(?:if i (?:say|ask)|(?:said|asked|says|reads?)[: ]+)(?:\s*)(?:can|could|would|will) you\b"#),
               !matches(spoken, #"\b(?:never mind|nevermind|cancel that|forget it|actually (?:no|don't)|(?:don'?t|do not|never|not|not to)(?: want (?:you )?to)? (?:please |just |actually |like )*(?:draw|show|change|plot|clear|hide|display|make|create|move|shift|graph|give|bring|highlight|sketch|put|write|open|restore|reopen|go back|return to|pull|add|reveal|build|generate|visuali[sz]e)|without (?:a |the )?(?:graph|diagram)|doch nicht|vergiss es|nicht (?:zeigen|zeichnen))\b"#)
         else { return nil }
+        if matches(spoken, #"\b(?:without (?:actually |also )?(?:drawing|sketching|marking|circling|adding|showing)|(?:don'?t|do not|never|not to) (?:please |just )?(?:mark|circle|label))\b"#) { return nil }
         if tutor && (announcesWorkspace(words) || matches(text, #"\b(?:do you want|would you like|shall i|should i|i could|if you want)\b"#)) { return nil }
         let reference = !tutor && topicOverviews && matches(spoken, #"\b(?:overview|list|table)\b"#)
         if reference {
@@ -715,12 +716,26 @@ nonisolated enum TutorSpeechRouting {
         if matches(spoken, create + #"[^.!?。！？]{0,112}"# + controls) { return .illustrate }
         if !tutor, matches(spoken, lead + #"(?:make (?:this|that|it|the board|the canvas) editable|let me (?:edit|write on|draw on) (?:the |this |that )?(?:board|canvas|white ?board))\b"#) { return .illustrate }
         if !tutor, hasPaper, discussingSketch(words) { return nil }
+        // Requesting an extra construction is different from asking how
+        // to make it or checking work the learner has already drawn.
+        if hasPaper {
+            let ask = tutor ? lead :
+                #"^(?:(?:yes|sure|hey|okay|ok|well|so|please|now) )*(?:(?:can|could|would|will) you |can we |i want you to |i need you to )?(?:just |also |please )*"#
+            let mark = #"(?:circle|highlight|show|draw|mark|add) (?:(?:me|you|us) )?(?:where )?(?:(?:a|the|this|that|its|force's) ){0,3}"#
+            let force = #"(?:(?:(?:left|right)(?:[- ]hand)?|\d+(?:\.\d+)?\s*(?:n|newtons?)) (?:force|weight)'s )?"#
+            if matches(spoken, ask + mark + #"(?:pivot|"# + force + #"line of action|perpendicular (?:distance|from (?:the |that |this )?pivot)|moment arm|lever arm)\b"#) {
+                return .illustrate
+            }
+        }
         if !tutor, matches(spoken, #"\b(?:can|could) (?:i|we) (?:please |just |also |like )*(?:see|get|have) (?:(?:some|a|an|the|this|that|those|these|both|two|same|new|blank) ){0,3}(?:boards?|canvases|canvas|white ?boards?|graphs?|plots?|diagrams?|tables?|charts?|equations?|expressions?|formula(?:s|e)?|visuals?|illustrations?|pictures?|sketch(?:es)?)\b"#) {
             return .illustrate
         }
         // The destination alone can specify a visual, even when the learner
         // names the content in their own words or refers to several things.
         let destination = #"\b[^.!?。！？]{1,160}"# + screenDestination
+        if !tutor, matches(spoken, #"^(?:(?:okay|please|so|well) )*(?:would you mind|could you try|how about) (?:sketching|drawing|putting|adding|showing|marking)"# + destination) {
+            return .illustrate
+        }
         if matches(spoken, lead + #"(?:put|show|draw|bring|display|write|place|pull up|lay out|list|project)"# + destination)
             || (!tutor && matches(spoken, #"\b(?:can|could) (?:i|we) (?:please |just )?see"# + destination)) {
             return .illustrate

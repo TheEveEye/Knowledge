@@ -90,11 +90,13 @@ nonisolated struct TutorLiveBoard {
     let strokeCount: Int
     private let pointer: TutorBoard.Pointer?
     private let instructionActive: Bool
+    private let currentTask: String?
     private let progression: TutorBoard.Progression?
 
-    init(board: TutorBoard, work: TutorBoardWork, instructionActive: Bool = true) {
+    init(board: TutorBoard, work: TutorBoardWork, instructionActive: Bool = true, currentTask: String? = nil) {
         id = board.id
         self.instructionActive = instructionActive
+        self.currentTask = currentTask
         points = work.points
         cells = work.cells
         selected = work.selected
@@ -122,9 +124,16 @@ nonisolated struct TutorLiveBoard {
         if prior == nil {
             lines.append("\(board.kind) · \(board.title)")
             if progression == nil {
-                if instructionActive { lines.append(board.instructions) }
-                for (index, item) in board.items.enumerated() {
-                    lines.append("\(index + 1). \(item.label) \(item.detail)")
+                // On reconnect or retransmission the saved board can
+                // predate several spoken variations. Live already knows
+                // its own questions, so a change alone emits no edit.
+                if instructionActive { lines.append(currentTask ?? board.instructions) }
+                if let sketch = board.sketch {
+                    lines.append("Tutor drawing · \(sketch.summary)")
+                } else {
+                    for (index, item) in board.items.enumerated() {
+                        lines.append("\(index + 1). \(item.label) \(item.detail)")
+                    }
                 }
             }
             if !board.columns.isEmpty { lines.append(board.columns.joined(separator: " | ")) }
@@ -149,7 +158,7 @@ nonisolated struct TutorLiveBoard {
         if !instructionActive && prior?.instructionActive != false {
             lines.append("The original board question is no longer active. Follow the newest lesson response.")
         } else if instructionActive && prior?.instructionActive == false && progression == nil {
-            lines.append(board.instructions)
+            lines.append(currentTask ?? board.instructions)
         }
         if pointer != prior?.pointer {
             if let pointer {
@@ -234,7 +243,7 @@ nonisolated struct TutorLiveBoard {
                 lines.append("Learner linked \(itemName(edge.from)) → \(itemName(edge.to)).")
             }
             if links.isEmpty { lines.append("No arrows.") }
-        } else if !board.connectsIdeas && !board.items.isEmpty && selected != prior?.selected {
+        } else if board.sketch == nil && !board.connectsIdeas && !board.items.isEmpty && selected != prior?.selected {
             // A new tap can point to just one line while the learner keeps
             // earlier highlights. Do not present every line as a new choice.
             if let prior {

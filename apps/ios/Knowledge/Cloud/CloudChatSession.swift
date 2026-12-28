@@ -303,6 +303,8 @@ struct CloudSubjectChatOverlay: View {
     var importID: String? = nil
     @Binding var isExpanded: Bool
     var search: Binding<String>? = nil
+    var inlineDraft: Binding<String>? = nil
+    @State private var overlayDraft = ""
     @Environment(CloudLibraryStore.self) private var library
     @State private var citation: CloudChatCitation?
     @State private var citationError: String?
@@ -310,7 +312,8 @@ struct CloudSubjectChatOverlay: View {
         let subject = library.subjects.first { $0.id == subjectID }?.name ?? "Subject chat"
         let title = importID == nil ? subject : library.allDrafts.first { $0.text("id") == importID }?.text("sourceTitle") ?? "Import chat"
         ChatOverlay(session: library.chat(for: subjectID, importID: importID),
-                    conversationTitle: title.isEmpty ? "Import chat" : title, isExpanded: $isExpanded, searchText: search)
+                    conversationTitle: title.isEmpty ? "Import chat" : title, isExpanded: $isExpanded,
+                    searchText: search, message: inlineDraft ?? $overlayDraft, inline: inlineDraft != nil)
             .background {
                 if let voice = library.chat(for: subjectID, importID: importID).voice, voice.active {
                     CloudSubjectVoiceTransport(voice: voice)

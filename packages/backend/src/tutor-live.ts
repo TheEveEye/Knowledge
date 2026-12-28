@@ -2,7 +2,7 @@ import type { JSONObject, JSONValue } from "@knowledge/contracts";
 import { DomainError, jsonArray, stringValue } from "./core.js";
 import { closingLine } from "./tutor-closing.js";
 import { c21Greeting, c21Instructions } from "./tutor-live-c21.js";
-import { uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
+import { tutor023, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { teacherInstructions } from "./tutor-live-teacher.js";
 import { plotLabels } from "./tutor-plot.js";
 import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
@@ -176,6 +176,13 @@ function openingInstruction(context: JSONObject) {
   if (context.voiceVersion === "c21") return c21Greeting(context, language);
   const start = "Speak first now in " + language + ". ";
   if (context.mode === "topic" && usesLiveTeacher(context.voiceVersion)) {
+    if (context.voiceVersion === tutor023) {
+      return start + "Greet them warmly. In a sentence or two, connect the topic to a concrete situation and say what they’ll learn to do. " +
+        (context.introducePrerequisite === true
+          ? "Briefly explain unfamiliar prerequisites unless they want to dive in. " : "") +
+        "Use the wider topic if the title gives away the answer. Leave the key inference to them. " +
+        "Ask the supplied first task once with all givens and the exact target. Then listen.";
+    }
     const foundation = uses022Teaching(context.voiceVersion)
       ? (context.introducePrerequisite === true
         ? "If the task assumes unfamiliar language, use part of that time to explain just the prerequisite. Skip it if they’re familiar or want to dive in. "
@@ -220,7 +227,7 @@ export function tutorLiveSession(context: JSONObject, options?: TutorVoiceOption
   });
   return {
     model: tutorLiveModel, instructions: [instructions,
-      context.illustrations === true && context.workspaceControls === true &&
+      context.illustrations === true && context.workspaceControls === true && (!natural || context.voiceVersion !== tutor023) &&
         "For this task you can offer an interactive chart, table, passage, comparison or model in any subject. Name the decision, wait for the display to be confirmed and use its actual controls. An edit alone is not a request for grading.",
       options && tutorDelivery(options)].filter(Boolean).join("\n"),
     store: false, speech_eagerness: options?.timing ?? "medium",

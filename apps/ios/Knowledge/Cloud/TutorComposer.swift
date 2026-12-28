@@ -23,7 +23,7 @@ struct TutorVoiceToolbar: ToolbarContent {
         }
         .prioritizeVoiceControl()
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        if voice.sharingAnything && !voice.boardIdle {
+        if voice.sharingAnything && !voice.boardIdle && !(model.usesNotebook && voice.sharing) {
             ToolbarItem(placement: .bottomBar) {
                 Button {
                     voice.stopSharing()
@@ -37,7 +37,7 @@ struct TutorVoiceToolbar: ToolbarContent {
                 .accessibilityLabel(voice.media.isLoading ? "Cancel sharing" : "Stop sharing")
             }
             .prioritizeVoiceControl()
-        } else {
+        } else if !voice.sharingAnything || voice.boardIdle {
             ToolbarItem(placement: .bottomBar) {
                 Button("Share camera", systemImage: "camera") { voice.shareCamera() }
                     .accessibilityHint("Shows the rear camera to Tutor during this call.")
@@ -52,7 +52,9 @@ struct TutorVoiceToolbar: ToolbarContent {
                     }
             }
         }
-        ToolbarSpacer(.flexible, placement: .bottomBar)
+        if !model.usesNotebook || !voice.sharing || voice.boardIdle {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+        }
         ToolbarItem(placement: .bottomBar) {
             Button("Type a message", systemImage: "keyboard") {
                 usingKeyboard = true
@@ -62,8 +64,13 @@ struct TutorVoiceToolbar: ToolbarContent {
         ToolbarSpacer(.fixed, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
             Button(role: .destructive) { model.stopVoice() } label: {
-                Label("End voice", systemImage: "phone.down.fill")
+                if model.usesNotebook {
+                    Text("End voice")
+                } else {
+                    Label("End voice", systemImage: "phone.down.fill")
+                }
             }
+            .accessibilityHint("Leave the call and continue in text.")
         }
         .prioritizeVoiceControl()
     }

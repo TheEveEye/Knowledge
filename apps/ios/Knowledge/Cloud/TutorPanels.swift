@@ -107,7 +107,7 @@ struct TutorPanelView: View {
                     NavigationLink("Developer settings") {
                         Form {
                             if !model.lesson.restricted { LabeledContent("Voice", value: "GPT Live 1.2") }
-                            if let version = model.lesson.settings.voiceVersion {
+                            if let version = model.lesson.settings.teachingPolicy {
                                 LabeledContent("Tutor version", value: version.title)
                             }
                             LabeledContent("Teaching model", value: "GPT-6.1 Terra · Medium")
@@ -121,7 +121,7 @@ struct TutorPanelView: View {
     }
 }
 
-private struct TutorConversation: View {
+struct TutorConversation: View {
     let model: TutorSessionController
     @Environment(\.dismiss) private var dismiss
     @State private var correction: TutorSession.Message?
@@ -195,6 +195,7 @@ private struct TutorConversation: View {
 struct TutorProgressContent: View {
     let model: TutorSessionController
     var reviewingEarlierGoal = false
+    var voiceReview: TutorSessionRecap?
 
     private var lesson: TutorSession { model.lesson }
     private var assessed: [TutorSession.Progress] { lesson.progress.filter { $0.latest != nil } }
@@ -292,6 +293,7 @@ struct TutorProgressContent: View {
             }
             TutorAssessmentStatus(model: model, earlierGoal: reviewingEarlierGoal)
         }
+        if let voiceReview { voiceReview }
         let hasEvidence = !assessed.isEmpty || !notes.shown.isEmpty || !notes.open.isEmpty ||
             !parts.current.isEmpty || lesson.applications?.isEmpty == false
         if recap != nil || !reviewedGoals.isEmpty {

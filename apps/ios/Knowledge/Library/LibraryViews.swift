@@ -172,6 +172,7 @@ nonisolated struct EvidencePresentation: Identifiable {
 
 struct EvidenceView: View {
     let presentation: EvidencePresentation
+    var onClose: (() -> Void)? = nil
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -216,8 +217,21 @@ struct EvidenceView: View {
                 }
             }
             .navigationTitle("Supporting passages")
-            .navigationBarTitleDisplayMode(presentation.showsContext && typeSize.isAccessibilitySize ? .inline : .automatic)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .navigationBarTitleDisplayMode(onClose != nil || (presentation.showsContext && typeSize.isAccessibilitySize) ? .inline : .automatic)
+            .overlay {
+                if onClose != nil && presentation.references.isEmpty {
+                    ContentUnavailableView("No supporting passages", systemImage: "doc.text.magnifyingglass")
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if let onClose {
+                        Button("Close supporting passages", systemImage: "xmark", action: onClose)
+                    } else {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
         }
         .task {
             guard !presentation.showsContext else { return }

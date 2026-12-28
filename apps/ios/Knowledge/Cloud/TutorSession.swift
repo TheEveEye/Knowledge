@@ -4,6 +4,10 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     struct Settings: Decodable, Sendable {
         let mode: String
         let voiceVersion: TutorVoiceVersion?
+        var teacherVersion: String?
+        var teachingPolicy: TutorVoiceVersion? {
+            TutorVoiceVersion.teachingPolicy(teacherVersion, fallback: voiceVersion)
+        }
         let question: String
         let sourceIDs: [UUID]
         let gapCriterionID: String?
@@ -31,6 +35,40 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
             var line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             while let last = line.last, ".!。！？?".contains(last) { line.removeLast() }
             return line
+        }
+    }
+
+    struct VoiceRecap: Decodable, Sendable {
+        struct Exchange: Decodable, Sendable {
+            let questionVersion: Int
+            let replyVersion: Int
+        }
+        struct Previous: Decodable, Sendable {
+            let sessionID: String
+            let questionVersion: Int
+            let replyVersion: Int
+            let question: String
+            let reply: String
+        }
+        let previous: [Previous]?
+        let exchanges: [Exchange]
+        let reflection: String?
+
+        func excerpts(in history: [Message]) -> [(question: String, reply: String)] {
+            // Version numbers restart at every goal. An earlier exchange
+            // is verified on its own record and never indexes this history.
+            let prior = (previous ?? []).filter {
+                !$0.sessionID.isEmpty && $0.questionVersion > 0 && $0.replyVersion > $0.questionVersion &&
+                !$0.question.isEmpty && !$0.reply.isEmpty
+            }.map { (question: $0.question, reply: $0.reply) }
+            let current: [(question: String, reply: String)] = exchanges.suffix(2).compactMap { pair in
+                guard let index = history.firstIndex(where: { $0.version == pair.replyVersion && $0.role == "student" }),
+                      index > 0, history[index].isLive else { return nil }
+                let question = history[index - 1]
+                guard question.isLive, question.role == "tutor", question.version == pair.questionVersion else { return nil }
+                return (question.text, history[index].text)
+            }
+            return Array((prior + current).suffix(2))
         }
     }
 
@@ -97,6 +135,13 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         let version: Int
         let text: String
         let sameCase: Bool
+    }
+
+    struct NotebookPage: Decodable, Sendable {
+        let version: Int
+        let setup: String?
+        let reference: String?
+        let figure: TutorBoard?
     }
 
     struct LiveRepair: Decodable, Sendable, Equatable {
@@ -310,6 +355,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveProgress: LiveProgress?
     let liveCoverage: LiveCoverage?
     let liveQuestion: LiveQuestion?
+    let notebookPage: NotebookPage?
     let liveQuestionRetired: Bool?
     let liveGoal: NextGoal?
     let liveTaskPending: Bool?
@@ -325,6 +371,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let liveAdjustment: String?
     let liveRepair: LiveRepair?
     let nextPractice: NextPractice?
+    let voiceRecap: VoiceRecap?
     let applications: [Application]?
     let partialObservations: [PartialObservation]?
     let instructionActive: Bool?
@@ -492,6 +539,9 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     }
 
     var practiceSuggestion: String? {
+        // An unassessed voice lesson can carry a private marking criterion
+        // as a routing fallback. Never put that in the follow-up chooser.
+        if finished, voiceRecap != nil { return nil }
         if finished, let next = sessionArc?.next, !next.isEmpty { return next }
         if let nextPractice { return nextPractice.suggestion }
         if let note = reviewNotes.open.first { return note.nextStep }
@@ -519,6 +569,10 @@ nonisolated enum TutorAction: String, Sendable {
 
 extension TutorBoardWork {
     nonisolated func fits(_ board: TutorBoard) -> Bool {
+        if board.sketch != nil {
+            guard board.kind == "diagram", board.edges.isEmpty, board.pointer == nil, selected.isEmpty,
+                  board.axes == nil, board.points.isEmpty, board.rows.isEmpty, board.columns.isEmpty else { return false }
+        }
         if let step = board.progression {
             guard ["equation", "steps"].contains(board.kind), (1...6).contains(step.count),
                   (1...step.count).contains(step.index), board.items.count == step.index,

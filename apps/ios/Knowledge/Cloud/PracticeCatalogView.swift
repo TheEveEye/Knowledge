@@ -17,6 +17,7 @@ struct PracticeCatalogView: View {
     @State private var preparing = false
     @State private var settings = false
     @State private var importing = false
+    @State private var openedImport: UUID?
     @State private var visible = false
 
     private var base: String { "/api/v1/subjects/" + scope.subjectID.uuidString.lowercased() }
@@ -140,7 +141,10 @@ struct PracticeCatalogView: View {
         .navigationSubtitle(title)
         .navigationDestination(item: $opened) { route in StudyDestinationView(route: route) }
         .sheet(isPresented: $settings) { CloudChatGPTAccountView() }
-        .sheet(isPresented: $importing) { NewImportView(subjectID: scope.subjectID) }
+        .newImportSheet(isPresented: $importing, subjectID: scope.subjectID) { openedImport = $0 }
+        .navigationDestination(item: $openedImport) { id in
+            CloudImportReviewView(importID: id.uuidString.lowercased())
+        }
         .sheet(item: $variant, onDismiss: {
             if let afterOptions { opened = afterOptions; self.afterOptions = nil }
         }) { goal in

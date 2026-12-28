@@ -48,6 +48,7 @@ final class TutorLiveTranscript {
     var onFinishRequest: ((Phrase) -> Void)?
     var onJoinedAnswer: (() -> Void)?
     var onBriefOverlap: (() -> Void)?
+    var onSpeechOverlap: ((Range<Double>) -> Void)?
     var signoff: String?
     var boardBridge: String?
 
@@ -56,6 +57,9 @@ final class TutorLiveTranscript {
         let start: Int
         let end: Int
         let text: String
+        // Keep exact, half-open media times for timing evidence. The
+        // journal's floor/ceil envelope can meet inside a single ms.
+        var speech: Range<Double>?
     }
 
     private struct Draft {
@@ -82,6 +86,7 @@ final class TutorLiveTranscript {
         var acknowledgmentEvents: [String] = []
         var confirmationID: UUID?
         var briefOverlap: Bool { confirmationID != nil }
+        var reportedOverlap = false
         var publishedVisualRequest = false
 
         // The first word on the other channel can precede the end of a
@@ -241,6 +246,20 @@ final class TutorLiveTranscript {
         }
 
         func interruptedTail(across other: Draft, with value: String, at time: Int) -> Bool {
+            // The final few words on one track can arrive after the next
+            // speaker has started. Keep each side's words together. This
+            // is competing speech, never a neutral acknowledgment.
+            if (-100...1_200).contains(time - end), other.start - end <= 300, time >= other.start,
+               time < other.end || (time - other.end <= 400 && other.text.last.map { "—–".contains($0) } == true),
+               !reordered, !other.reordered, crossed == nil,
+               !other.briefAcknowledgment, !briefAcknowledgment,
+               let last = text.last, !".!?。！？؟—–".contains(last) {
+                let next = value.drop(while: \.isWhitespace)
+                if next.first?.isLowercase == true,
+                   !Self.separateTurnLeads.contains(String(next.prefix(while: \.isLetter))),
+                   !TutorSpeechRouting.isConversationControl(String(next)),
+                   !TutorSpeechRouting.explicitFinish(String(next)) { return true }
+            }
             guard time - end <= 600, time - other.end <= 400, unfinishedBeforeExplanation(other) else { return false }
             let word = value.trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: ".!。！")))
             return word.first?.isLowercase == true && word.allSatisfy(\.isLetter) && !Self.separateTurnLeads.contains(word)
@@ -256,7 +275,8 @@ final class TutorLiveTranscript {
         }
 
         func canContinue(across other: Draft, with value: String, at time: Int) -> Bool {
-            guard other.revision == 0, time >= end, time - end < 3_000 else { return false }
+            guard time >= end, time - end < 3_000 else { return false }
+            guard other.revision == 0 || (crossed == other.id && overlaps[other.id] != nil) else { return false }
             if crossed == other.id { return true }
             // A comma can arrive with a single "Yes," before the student
             // completes the sentence. Only bridge the gap if they actually
@@ -411,11 +431,33 @@ final class TutorLiveTranscript {
     // fragments and revisions belong to the same turn. A brief “mm-hm”
     // in the middle of the learner's answer shouldn't displace the question.
     var tutorCaption: Caption? {
-        guard let turn = drafts.last(where: { $0.role == "tutor" }),
-              !turn.briefAcknowledgment, !turn.incompleteMurmur,
-              !turn.incompleteConfirmation, !turn.confirmationBeforeClause else { return nil }
-        let text = turn.text
-        return text.isEmpty ? nil : Caption(id: turn.id, text: text)
+        guard let index = drafts.lastIndex(where: {
+            $0.role == "tutor" && !$0.briefAcknowledgment && !$0.incompleteMurmur &&
+                !$0.incompleteConfirmation && !$0.confirmationBeforeClause
+        }) else { return nil }
+        let turn = drafts[index]
+        var id = turn.id, text = turn.text
+        guard let last = text.last else { return nil }
+        // A cut-off reply should not float over the student's next turn.
+        // A complete question can remain visible while they answer.
+        if !".!?。！？؟".contains(last),
+           let learner = drafts.last(where: { $0.role == "student" && !$0.listenerAcknowledgment }),
+           learner.end >= turn.end || ("—–".contains(last) && turn.overlaps[learner.id] != nil) { return nil }
+        // A long mid-clause pause may legitimately have published two
+        // phrases. Link only the caption, never their evidence or routing.
+        if index > 0, text.first?.isLowercase == true, !turn.ambiguous, turn.overlaps.isEmpty {
+            let before = drafts[index - 1]
+            if before.role == "tutor", (3_000...12_000).contains(turn.start - before.end),
+               !before.ambiguous, before.overlaps.isEmpty, !before.briefAcknowledgment,
+               let end = before.text.last, !".!?。！？؟—–".contains(end) {
+                id = before.id
+                text = before.text + " " + text
+            }
+        }
+        // Repair missing sentence spaces on screen only. Keep the exact
+        // delta text for revisions, prefix/suffix bounds and commands.
+        text = text.replacing(/(?:\p{Ll}\.|[!?])(?=\p{Lu})/) { String($0.output) + " " }
+        return Caption(id: id, text: text)
     }
 
     // A follow-up can be audible before its revision enters the journal.
@@ -424,6 +466,16 @@ final class TutorLiveTranscript {
     private var closedThrough = -1
     private var delegatedThrough = -1
     private var idle: Task<Void, Never>?
+
+    // The tool buffer is normally discarded once Tutor answers. Do not
+    // discard the opening words of a follow-up around a cut-off reply.
+    func continuesInterruptedInput(_ text: String, at offset: Double, after previous: Double) -> Bool {
+        guard let time = Int(exactly: offset.rounded(.down)),
+              let learner = drafts.suffix(2).last(where: { $0.role == "student" }),
+              let tutor = drafts.suffix(2).last(where: { $0.role == "tutor" }),
+              Double(learner.end) == previous.rounded(.up), tutor.end > learner.end else { return false }
+        return learner.interruptedTail(across: tutor, with: text, at: time)
+    }
 
     func begin(_ streamID: UUID) {
         reset()
@@ -448,7 +500,9 @@ final class TutorLiveTranscript {
               start >= 0, end >= start,
               let lower = Int(exactly: start.rounded(.down)),
               let upper = Int(exactly: end.rounded(.up)), upper > closedThrough else { return }
-        let part = Part(eventID: eventID, start: lower, end: upper, text: text)
+        let timed = start < end && text.contains { $0.isLetter || $0.isNumber }
+        let part = Part(eventID: eventID, start: lower, end: upper, text: text,
+                        speech: timed ? start..<end : nil)
         let other = role == "student" ? "tutor" : "student"
         if let marker = possibleMarkers[other]?.first, lower - marker.start > 1_500 {
             drainMarker(for: other)
@@ -580,7 +634,8 @@ final class TutorLiveTranscript {
         let resolvingConfirmation = !drafts[index].overlaps.isEmpty && drafts[index].incompleteConfirmation
         let afterConfirmation = drafts[index].confirmationBeforeClause
         let wasAcknowledgment = drafts[index].briefAcknowledgment
-        drafts[index].insert(Part(eventID: eventID, start: lower, end: upper, text: fragment), separator: separator)
+        drafts[index].insert(Part(eventID: eventID, start: lower, end: upper, text: fragment,
+                                  speech: separator ? nil : part.speech), separator: separator)
         if resolvingMurmur, drafts[index].briefAcknowledgment, drafts[index].revision == 0,
            index > 0, drafts[index - 1].role == "student", drafts[index - 1].revision == 0 {
             // The first half alone was ambiguous. Resolve only the
@@ -606,16 +661,25 @@ final class TutorLiveTranscript {
             // including the first word that originally sounded neutral.
             drafts[index - 1].crossed = nil
         }
-        for i in drafts.indices where i != index && drafts[i].role != role &&
-            drafts[i].crossed != drafts[index].id && drafts[index].crossed != drafts[i].id {
+        for i in drafts.indices where i != index && drafts[i].role != role {
+            let tutor = role == "tutor" ? index : i
+            let student = role == "student" ? index : i
+            // Timing is independent of interpretation. Either channel can
+            // arrive first, even for an acknowledgment. Count one actual
+            // shared interval per learner turn, never a gap between words.
+            if !separator, !drafts[student].reportedOverlap, let interval = part.speech,
+               drafts[i].start < upper, drafts[i].end > lower,
+               let other = drafts[i].parts.last(where: { $0.speech?.overlaps(interval) == true })?.speech {
+                drafts[student].reportedOverlap = true
+                onSpeechOverlap?(interval.clamped(to: other))
+            }
+            guard drafts[i].crossed != drafts[index].id, drafts[index].crossed != drafts[i].id else { continue }
             // A correction can arrive one syllable at a time after the overlapping confirmation.
             let revisit = expanded || drafts[i].confirmationID == drafts[index].id
             guard !separator || revisit else { continue }
             let onset = interrupted ? drafts[position - 1].start : revisit ? drafts[index].start : lower
             let through = revisit ? drafts[index].end : upper
             if drafts[i].start < through && drafts[i].end > onset {
-                let tutor = role == "tutor" ? index : i
-                let student = role == "student" ? index : i
                 if drafts[student].briefAcknowledgment || (!resolvingConfirmation && drafts[tutor].briefAcknowledgment) { continue }
                 if drafts[tutor].acknowledgedOnly(atEndOf: drafts[student], checkingGroups: checkingGroups) {
                     if resolvingConfirmation, drafts[tutor].revision == 0, drafts[student].revision == 0 {
@@ -635,6 +699,15 @@ final class TutorLiveTranscript {
                 drafts[i].markOverlap(with: currentID, from: onset, through: through)
                 drafts[index].markOverlap(with: otherID, from: otherStart, through: otherEnd)
             }
+        }
+
+        // Keep subsequent syllables of this same question together, even
+        // beyond the narrow window for identifying the initial crossover.
+        // Set this only after recording uncertainty on both sides.
+        if interrupted, role == "student", index == position - 2,
+           drafts[index].overlaps[drafts[position - 1].id] != nil {
+            let interruption = drafts[position - 1].id
+            drafts[index].crossed = interruption
         }
 
         // Only the router can close a new delegation, after it has matched
@@ -764,8 +837,9 @@ final class TutorLiveTranscript {
     // Keep an acknowledgment as its own transcript entry, while treating
     // the learner who continued through it as the last actual speaker.
     private func lastSpeaker(in turns: ArraySlice<Draft>) -> Draft? {
-        guard let last = turns.last, last.role == "tutor", last.briefAcknowledgment,
+        guard let last = turns.last, last.role == "tutor",
               let learner = turns.dropLast().last, learner.role == "student",
+              last.briefAcknowledgment || learner.overlaps[last.id] != nil,
               learner.crossed == last.id, learner.end >= last.end else { return turns.last }
         return learner
     }

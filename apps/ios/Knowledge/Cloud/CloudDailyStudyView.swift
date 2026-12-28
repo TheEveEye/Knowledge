@@ -74,45 +74,12 @@ struct CloudDailyStudyView: View {
                 if let failure { InlineErrorMessage(message: failure) }
             }
         }
+        if subjectID == nil { libraryLaunchers }
         Section {
-            let layout = size >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                ForEach([StudyTool.tutor, .practice], id: \.self) { tool in
-                    Button { start(tool) } label: {
-                        Label {
-                            Text(tool.name).font(.headline).foregroundStyle(Color(uiColor: .label))
-                        } icon: {
-                            Image(systemName: tool.icon).foregroundStyle(.tint).font(.title3)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                }
+            Group {
+                if subjectID == nil { libraryRecall }
+                else { subjectTools }
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        }
-        .listSectionMargins(.bottom, 0)
-        Section {
-            Button { start(.recall) } label: {
-                HStack {
-                    Label {
-                        Text("Recall").foregroundStyle(Color(uiColor: .label))
-                    } icon: {
-                        Image(systemName: StudyTool.recall.icon).foregroundStyle(.tint)
-                    }
-                    Spacer()
-                    if due > 0 { Text("\(due) due").foregroundStyle(.secondary) }
-                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary).accessibilityHidden(true)
-                }
-                .frame(minHeight: 32)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
             .sheet(item: $why) { item in
                 NavigationStack {
                     List {
@@ -161,6 +128,87 @@ struct CloudDailyStudyView: View {
                 summary = fresh
             } catch { if !Task.isCancelled { summary = nil } }
         }
+    }
+
+    private var subjectTools: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { studyButtons(inRow: true) }
+                .fixedSize(horizontal: false, vertical: true)
+            HStack { studyButtons(inRow: true, iconAbove: true) }
+                .fixedSize(horizontal: false, vertical: true)
+            VStack { studyButtons(inRow: false) }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private func studyButtons(inRow: Bool, iconAbove: Bool = false) -> some View {
+        let layout = iconAbove ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        let count = due
+        ForEach(StudyTool.allCases, id: \.self) { tool in
+            if tool != .tutor { Divider() }
+            Button { start(tool) } label: {
+                layout {
+                    Image(systemName: tool.icon).foregroundStyle(.tint).accessibilityHidden(true)
+                    HStack {
+                        Text(tool.name).foregroundStyle(Color(uiColor: .label))
+                        if tool == .recall, count > 0 {
+                            Text("\(count) due").font(.subheadline).foregroundStyle(Color(uiColor: .secondaryLabel))
+                        }
+                    }
+                }
+                // Fit the complete label, including the due count, before
+                // choosing a row. A narrow window can fall back to a column.
+                .fixedSize(horizontal: inRow, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel(Text(tool.name))
+            .accessibilityValue(tool == .recall && count > 0 ? Text("\(count) due") : Text(""))
+        }
+    }
+
+    private var libraryLaunchers: some View {
+        Section {
+            let layout = size >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                ForEach([StudyTool.tutor, .practice], id: \.self) { tool in
+                    Button { start(tool) } label: {
+                        Label {
+                            Text(tool.name).font(.headline).foregroundStyle(Color(uiColor: .label))
+                        } icon: {
+                            Image(systemName: tool.icon).foregroundStyle(.tint).font(.title3)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        .listSectionMargins(.bottom, 0)
+    }
+
+    private var libraryRecall: some View {
+        Button { start(.recall) } label: {
+            HStack {
+                Label {
+                    Text("Recall").foregroundStyle(Color(uiColor: .label))
+                } icon: {
+                    Image(systemName: StudyTool.recall.icon).foregroundStyle(.tint)
+                }
+                Spacer()
+                if due > 0 { Text("\(due) due").foregroundStyle(.secondary) }
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+            .frame(minHeight: 32)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private func heading(_ item: StudyActivity.Suggestion) -> String {

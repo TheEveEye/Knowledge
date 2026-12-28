@@ -21,6 +21,7 @@ import { advanceLesson, advancePreparedBoard, reaffirmQuestion, beforeLastVoice,
   type TutorStart, type TutorTurn, type tutorCatalogSchema } from "./tutor-lesson.js";
 import { attempts, gapsFor, goalSummaries, lessonProgress, liveApplications, liveFragments, liveNote, liveNotes, objectiveState, planGoals, teachingEvidence, tutorMapActivity } from "./tutor-progress.js";
 import { reviewPractice } from "./tutor-practice.js";
+import { voiceRecap } from "./tutor-voice-recap.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
 import { practiceExample, topicOpening } from "./tutor-opening.js";
@@ -30,8 +31,10 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { tracesLesson, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
+import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
+import { notebookPage } from "./tutor-notebook.js";
+import { sketchFigures } from "./tutor-sketch-figures.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
 import { earlierFeedback, spokenTaskVersion } from "./tutor-live-support.js";
 import { closingLine } from "./tutor-closing.js";
@@ -259,11 +262,15 @@ export class TutorService {
       signal, async active => {
         const notes = requestsOverview(lesson, illustrationAnchor(lesson, input)) && lesson.selection.funding === "chatgpt" &&
           lesson.selection.connectionID ? await this.db.transaction(tx => overviewNotes(tx, row, lesson), readOnly) : undefined;
-        const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes);
+        const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes,
+          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly));
         const proposal = sealIllustration(this.ai.vault, row, lesson, input.streamID, sheet);
         return async tx => {
           const saved = await this.session(userID, id, tx);
           const current = check(saved);
+          // A spoken variation can change the notebook without changing
+          // the prepared board while a drawing is being generated.
+          if (sheet.board.sketch) readIllustration(this.ai.vault, saved, current, input.streamID, proposal);
           await checkObjective(tx, userID, subjectID, current);
           active.throwIfAborted();
           // Preparing a visual does not prove that the phone displayed
@@ -345,7 +352,7 @@ export class TutorService {
         ...history.filter(item => item.objectiveID !== explicit.id),
       ] : history;
       const objectives = data.objectives.slice(0, 24);
-      return { ...data, objectives, sessions, proficiency: goalSummaries(reviewed, objectives),
+      return { ...data, objectives, sessions, temporaryAudioReview: true, proficiency: goalSummaries(reviewed, objectives),
         gaps: gapsFor(reviewed, data.objectives, input.objectiveID) };
     }, readOnly);
   }
@@ -466,14 +473,32 @@ export class TutorService {
       if (trace && plan && revisionID) this.diagnostics.observe(row, {
         revisionID, lesson, decisions: trace, phase: arc.phase, plan,
       });
-      return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated, settings, objective,
+      const transcript = boundedHistory(row.finished ? reviewHistory(history) : history, current.prompt.version);
+      // This is a read of the saved conversation, separate from observations,
+      // the teaching brief, assessment and future practice selection.
+      const spoken = row.finished && !outdated && !awaitingProblem && lesson.lastLiveVersion &&
+        !arc.summary && !contributions.length && !recognitions.length && !applications.length && !progressReceipt?.pending
+        ? await voiceRecap(tx, userID, row.subjectId, id, lesson, transcript,
+          practice?.sessionID === id ? practice.criterionID : undefined,
+          guided?.approved?.filter(step =>
+            guided.goals?.some(g => g.sessionID === step.sessionID && g.kind === "unassessed"))) : undefined;
+      // The unassessed fallback can be the marking rubric itself. Preserve
+      // the routing IDs without suggesting that text as the next exercise.
+      if (spoken && practice?.sessionID === id &&
+          objective.criteria.some(c => c.id === practice.criterionID && c.meaning === practice.suggestion)) {
+        practice.suggestion = null;
+        delete arc.next;
+      }
+      return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated,
+        settings: { ...settings, ...voiceProtocol(settings.voiceVersion) }, objective,
+        ...(spoken && { voiceRecap: spoken }),
         sessionArc: arc, guidedTopic: guided ? { title: guided.title, steps: guided.steps, earlier: guided.earlier } : null,
-        history: boundedHistory(row.finished ? reviewHistory(history) : history, current.prompt.version)
-          .map(({ copiedFrom: _origin, live, ...message }) =>
+        history: transcript.map(({ copiedFrom: _origin, live, ...message }) =>
           live ? { ...message, phraseID: live.phraseID, phraseRevision: live.revision,
             ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) } : message),
         liveProgress: progressReceipt, naturalVoice, liveGoal: confirmedClose ? null : liveGoal,
         liveQuestionRetired,
+        notebookPage: display && !current.wrapped ? notebookPage(lesson, display) : null,
         liveQuestion: liveAvailable && !current.wrapped && !current.board.progression && !liveQuestionRetired && display?.question
           ? { version: display.version, ...display.question } : null,
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
@@ -1324,7 +1349,7 @@ export class TutorService {
 
   async voice(userID: string, id: string, version: number, sdp: string, signal: AbortSignal, greet = false, natural = false,
     dcid?: number, planMode?: "staged" | "focused" | "local", illustrations = false, resume = false,
-    voiceOptions?: TutorVoiceOptions, recording?: RecordingHandshake) {
+    voiceOptions?: TutorVoiceOptions, recording?: RecordingHandshake, sketchControls = false) {
     signal.throwIfAborted();
     if (dcid !== undefined && (!natural || dcid !== liveChannelID)) {
       throw new DomainError("INVALID_TUTOR_OFFER", "The voice channel changed. Reopen this session.");
@@ -1384,6 +1409,10 @@ export class TutorService {
     const receiptToken = natural ? liveReceipt(this.ai.vault, row, lesson) : null;
     const resuming = resume && natural && !opening;
     const heard = liveContext(lesson);
+    // A reconnect can happen after the givens but before the question.
+    // Keep the active presentation separate from assessment history.
+    const display = natural && !opening ? voiceDisplay(lesson) : null;
+    const setup = display?.page?.setupOnly && !display.retired ? display.page.text : null;
     const deferPlan = !!planMode && opening && natural && !("pendingGoal" in lesson);
     // On reconnect the focus goes straight into Live, but only the phone
     // receives the reserved question. Never release it for a thinking pause.
@@ -1406,12 +1435,14 @@ export class TutorService {
       illustrations: illustrations && natural && lesson.selection.funding === "chatgpt" &&
         Boolean(lesson.selection.connectionID) && !("pendingGoal" in lesson),
       workspaceControls: settings.workspaceControls === true && settings.activityControls === true,
+      sketchControls: natural && sketchControls && !settings.sourceIDs.length,
       language: language ?? null,
       topic: lesson.guide?.title ?? null,
       objective: "pendingGoal" in lesson ? "Hear the learner's own problem. They may also show it by camera or photo." : lesson.objective.title,
       mode: settings.mode, scope: settings.scope, practice: settings.practice,
       question: settings.question, feedback: settings.feedback, detour: lesson.detour,
-      board: describeWork(current.board, current.work), currentPrompt: heard.question, instructionActive: !heard.spoken && current.instructionActive !== false,
+      board: describeWork(current.board, current.work), currentPrompt: setup ?? heard.question,
+      instructionActive: !setup && !heard.spoken && current.instructionActive !== false,
       history: heard.history,
     }, signal, dcid, voiceOptions);
     // A recorder failure must never abandon a billable peer or trigger a
@@ -1429,7 +1460,8 @@ export class TutorService {
         model: connection.model, contextBytes: connection.contextBytes,
         routing: reuse ? "local launch plan" : deferPlan ? "deferred plan" : focused ? "focus at connection" : "combined brief" },
     });
-    return { ...connection, opening: opening || resuming, natural, voiceVersion, receiptToken, reusedPlan: reuse, workspaceIncluded: true,
+    return { ...connection, opening: opening || resuming, natural, voiceVersion, ...voiceProtocol(voiceVersion),
+      receiptToken, reusedPlan: reuse, workspaceIncluded: true,
       ...(recording && { recordingAttached }),
       ...(focused && !deferPlan && plan?.practice && { heldPractice: plan.practice, practiceAfterHelp: plan.afterHelp }),
       ...(focused && !deferPlan && plan?.record && { lessonRecord: plan.record }),

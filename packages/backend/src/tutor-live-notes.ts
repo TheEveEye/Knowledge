@@ -11,10 +11,17 @@ import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep }
 import { teachingNeed } from "./tutor-live-focus.js";
 import { requiresTreatmentEvaluation } from "./tutor-material.js";
 import { sessionOutcome } from "./tutor-session-arc.js";
-import { tutor022 } from "./tutor-version.js";
+import { tutor022, tutor023, uses022Teaching } from "./tutor-version.js";
 
 type State = ReturnType<typeof objectiveState>;
 type Offer = { topic: string; question: string } | null;
+
+// A lexical match in earlier speech tells Live to check what it supplied.
+// It cannot settle how much of a later decision the learner made alone.
+function supportNote(lesson: TutorLesson, kinds: string[] | undefined) {
+  return lesson.settings.voiceVersion === tutor023 && kinds?.length === 1 && kinds[0] === "clue"
+    ? { possiblePriorCue: true } : { helpGiven: true };
+}
 
 // An observation describes only the cited opportunity. Keep a later partial
 // alongside an earlier success. No assessor-generated dialogue enters Live.
@@ -30,7 +37,7 @@ function observations(lesson: TutorLesson, checks: Attempt[], sessionID: string)
     if (!latest && !current.assistedCriterionIDs.includes(c.id)) return [];
     return [{
       skill: i + 1,
-      ...(current.assistedCriterionIDs.includes(c.id) && { helpGiven: true }),
+      ...(current.assistedCriterionIDs.includes(c.id) && supportNote(lesson, current.support?.[c.id])),
       ...(success && { shown: success.assisted ? "with help" : "unaided", at: success.version,
         ...(success.originalApplication && { ownApplication: true }) }),
       ...(latest && latest !== success && { laterObservation: latest.part ?? latest.result, atTurn: latest.version }),
@@ -57,7 +64,7 @@ function reservation(lesson: TutorLesson, offer: Offer) {
 export function pinLivePurpose(lesson: TutorLesson) {
   const { guide, settings, guidedNext } = lesson;
   if (process.env.KNOWLEDGE_TUTOR_LIVE_PURPOSE !== "topic-v1" ||
-      settings.voiceVersion !== tutor022 || settings.mode !== "topic" || !settings.guidedTopic ||
+      !uses022Teaching(settings.voiceVersion) || settings.mode !== "topic" || !settings.guidedTopic ||
       settings.sourceIDs.length || settings.scope === "required" || settings.continueFrom || settings.question ||
       !guide?.topicID || !guide.startTopic || guide.steps !== 1 || guide.livePurpose) return;
   const topic = guide.title.trim().replace(/\s+/gu, " ");
@@ -95,14 +102,14 @@ function resourceRecord(items: unknown[], skill: number, role: string, text: str
 // the pinned pool, not today's selection, to keep those quotations stable.
 function activeRecordSpace(lesson: TutorLesson, grounded: Set<number>, remaining: number) {
   const { current, settings, resources, objective } = lesson;
-  if (!resources || settings.voiceVersion !== tutor022 || current.board.kind !== "prompt" || current.board.progression) return 0;
+  if (!resources || !uses022Teaching(settings.voiceVersion) || current.board.kind !== "prompt" || current.board.progression) return 0;
   const study = resources.mode === "study" && settings.mode === "topic";
   let space = 0;
   function consider(id: string, role: string, text: string) {
     if (!text) return;
     const skill = objective.criteria.findIndex(c => c.id === id) + 1;
     if (!grounded.has(skill)) return;
-    let bytes = Buffer.byteLength(resourceRecord([{ skill, helpGiven: true }], skill, role, text));
+    let bytes = Buffer.byteLength(resourceRecord([{ skill, ...supportNote(lesson, ["clue"]) }], skill, role, text));
     if (study && bytes > remaining) bytes = Buffer.byteLength(resourceRecord([], skill, role, text));
     if (bytes <= remaining) space = Math.max(space, bytes);
   }
@@ -187,7 +194,7 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
   const items = observations(lesson, checks, sessionID);
   let record = JSON.stringify(items);
   const observationBytes = Buffer.byteLength(record);
-  const study = resources?.mode === "study" && settings.voiceVersion === tutor022 && settings.mode === "topic";
+  const study = resources?.mode === "study" && uses022Teaching(settings.voiceVersion) && settings.mode === "topic";
   // The initial focus can stay on the phone for the whole task. Reserve
   // the same room even when there were no related excerpts or the first
   // record did not need a case yet.
@@ -195,7 +202,7 @@ export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Atte
   const recordSpace = study ? reserved ?? activeRecordSpace(lesson, grounded, recordBudget) : 0;
   const fits = (skill: number, role: string, text: string) =>
     Buffer.byteLength(resourceRecord(items, skill, role, text)) <= recordBudget;
-  if (resources && settings.voiceVersion === tutor022) remaining = Math.max(0, remaining - observationBytes);
+  if (resources && uses022Teaching(settings.voiceVersion)) remaining = Math.max(0, remaining - observationBytes);
   const choice = resources && chooseResource(lesson, resources, sessionID, checks, grounded,
     state?.nextCriterionID ?? null, closing, study ? fits : undefined);
   if (resources && choice) {

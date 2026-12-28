@@ -1,11 +1,12 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type WebSocket from "ws";
 import { z } from "zod";
 import type { AIService } from "./ai.js";
 import type { Database } from "./database.js";
-import { tutorRecordings as recordings, tutorRecordingCalls as calls, tutorRecordingParts as parts } from "./schema.js";
+import { tutorRecordings as recordings, tutorRecordingCalls as calls } from "./schema.js";
+import { idleMediaMs, recordingBuffer } from "./tutor-recording-buffer.js";
 import { uuid } from "./structured.js";
-import { CallClock, emptyPart, recordingBinding, type Recording } from "./tutor-recording-media.js";
+import { bytesPerMs, CallClock, emptyPart, recordingBinding, type Recording } from "./tutor-recording-media.js";
 
 export const recordingHandshake = z.strictObject({ recordingID: uuid, streamID: uuid });
 export type RecordingHandshake = z.output<typeof recordingHandshake>;
@@ -17,6 +18,8 @@ export const recordingMarkers = recordingHandshake.extend({
 });
 const ms = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 43_200_000 ? n : undefined;
 const callKey = (id: string, stream: string) => and(eq(calls.recordingId, id), eq(calls.streamId, stream));
+// The observer takes two full mono tracks, including silent gaps.
+const reviewDurationMs = Math.floor(64 * 1024 * 1024 / (2 * bytesPerMs));
 
 // A fresh WebRTC admission gets a fresh stream. Never reattach blindly to a
 // broken socket: Live replays three seconds of unnumbered microphone audio.
@@ -24,8 +27,6 @@ class Capture {
   private socket?: WebSocket;
   private clock = new CallClock();
   private buffer = emptyPart();
-  private partStart = Infinity;
-  private partEnd = 0;
   private partSize = 0;
   private index = 0;
   private queued = 0;
@@ -35,6 +36,7 @@ class Capture {
   private closed = false;
   private seen = new Set<string>();
   private readonly started = performance.now();
+  private lastAudio = this.started;
   private timer: NodeJS.Timeout;
   private stopTimer?: NodeJS.Timeout;
 
@@ -42,6 +44,7 @@ class Capture {
     readonly stream: string, private readonly remaining: number, private readonly remove: () => void) {
     this.timer = setInterval(() => {
       if (Date.now() >= row.expiresAt.getTime()) { void this.stop("expired"); return; }
+      if (performance.now() - this.lastAudio >= idleMediaMs) { void this.stop("interrupted"); return; }
       this.flush();
     }, 4000);
     this.timer.unref();
@@ -54,7 +57,7 @@ class Capture {
     socket.on("close", code => {
       void this.stop(this.closed || code === 1000 ? null : "disconnected");
     });
-    if (this.finishing) { socket.terminate(); return; }
+    if (this.finishing) { socket.terminate(); return false; }
     socket.on("message", data => {
       if (this.finishing || this.failed) return;
       try {
@@ -64,17 +67,9 @@ class Capture {
       }
     });
     socket.once("open", () => {
-      if (performance.now() - this.started > 3000) {
-        this.buffer.events.push({ kind: "late attachment", atMs: 0 });
-        void this.fail("lateAttach");
-      }
+      if (performance.now() - this.started > 3000) void this.stop("lateAttach");
     });
-  }
-
-  private async fail(issue: string) {
-    try {
-      await this.db.update(calls).set({ issue }).where(and(callKey(this.row.id, this.stream), isNull(calls.issue)));
-    } catch { void this.stop("storage"); }
+    return true;
   }
 
   private receive(event: Record<string, unknown>) {
@@ -90,12 +85,11 @@ class Capture {
       const input = type === "session.input_audio.append", data = input ? event.audio : event.delta;
       if (data === "") return;
       if (typeof data !== "string") throw new Error("Missing audio");
-      const time = this.clock.append(this.buffer, input ? "learner" : "tutor", data, elapsed, start, end);
-      this.partStart = Math.min(this.partStart, time.startMs);
-      this.partEnd = Math.max(this.partEnd, time.endMs);
+      this.clock.append(this.buffer, input ? "learner" : "tutor", data, elapsed, start, end);
+      this.lastAudio = performance.now();
       this.partSize += data.length;
-      if (this.clock.inputBytes + this.clock.outputBytes > this.remaining) {
-        void this.stop("storageLimit");
+      if (this.clock.durationMs > this.remaining) {
+        void this.stop("oversize");
         return;
       }
     } else if (type === "session.input_transcript.delta" || type === "session.output_transcript.delta") {
@@ -125,14 +119,17 @@ class Capture {
     this.buffer = emptyPart();
     const part = this.index++;
     const { inputBytes, outputBytes, durationMs } = this.clock;
-    const startMs = Number.isFinite(this.partStart) ? this.partStart : durationMs;
-    const endMs = Math.max(startMs, this.partEnd);
-    this.partSize = this.partEnd = 0;
-    this.partStart = Infinity;
+    this.partSize = 0;
     this.queued++;
     this.tail = this.tail.then(async () => {
       if (this.failed) return;
-      const sealed = this.ai.vault.seal(batch, recordingBinding(this.row, this.stream + "/" + part));
+      const key = this.stream + "/" + part;
+      const sealed = this.ai.vault.seal(batch, recordingBinding(this.row, key));
+      if (!recordingBuffer(this.db).put(this.row.id, key, sealed)) {
+        this.failed = true;
+        void this.stop("storageLimit");
+        return;
+      }
       const keep = await this.db.transaction(async tx => {
         const [live] = await tx.select({ id: recordings.id }).from(recordings)
           .where(and(eq(recordings.id, this.row.id), eq(recordings.status, "collecting"), gt(recordings.expiresAt, new Date())))
@@ -141,10 +138,13 @@ class Capture {
         const updated = await tx.update(calls).set({ chunks: part + 1, inputBytes, outputBytes, durationMs, updatedAt: new Date() })
           .where(and(callKey(this.row.id, this.stream), isNull(calls.endedAt))).returning({ id: calls.streamId });
         if (!updated.length) return false;
-        await tx.insert(parts).values({ recordingId: this.row.id, streamId: this.stream, part, startMs, endMs, sealed });
         return true;
       });
-      if (!keep) void this.stop("revoked");
+      if (!keep) {
+        this.failed = true;
+        recordingBuffer(this.db).discard(this.row.id);
+        void this.stop("revoked");
+      }
     }).catch(() => {
       this.failed = true;
       void this.stop("storage");
@@ -161,16 +161,27 @@ class Capture {
     if (this.finishing) return this.finishing;
     clearInterval(this.timer);
     clearTimeout(this.stopTimer);
-    this.flush();
+    if (issue) {
+      this.failed = true;
+      this.buffer = emptyPart();
+      recordingBuffer(this.db).discard(this.row.id);
+    } else this.flush();
     if (this.finishing) return this.finishing;
     this.finishing = this.tail.then(async () => {
       const empty = !this.clock.inputBytes && !this.clock.outputBytes;
-      const reason = this.failed ? "storage" : issue ?? (empty ? "noAudio" : null);
-      await this.db.update(calls).set({ endedAt: new Date(), updatedAt: new Date(),
-        issue: sql<string | null>`coalesce(${calls.issue}, ${reason})` })
-        .where(and(callKey(this.row.id, this.stream), isNull(calls.endedAt)));
+      const reason = issue ?? (this.failed ? "storage" : empty ? "noAudio"
+        : !this.clock.inputBytes || !this.clock.outputBytes ? "missingTrack" : null);
+      if (reason) recordingBuffer(this.db).discard(this.row.id);
+      await this.db.transaction(async tx => {
+        if (reason) await tx.update(recordings).set({ status: reason === "oversize" ? "oversize" : "incomplete",
+          issue: reason, updatedAt: new Date() }).where(and(eq(recordings.id, this.row.id), eq(recordings.status, "collecting")));
+        await tx.update(calls).set({ endedAt: new Date(), updatedAt: new Date(),
+          issue: sql<string | null>`coalesce(${calls.issue}, ${reason})` })
+          .where(and(callKey(this.row.id, this.stream), isNull(calls.endedAt)));
+      });
     }).catch(() => {
       // The worker recovers an abandoned write as incomplete, never retries a call.
+      recordingBuffer(this.db).discard(this.row.id);
       process.stderr.write('{"event":"tutor_recording_close_failed"}\n');
     }).finally(this.remove);
     this.socket?.terminate();
@@ -181,53 +192,88 @@ class Capture {
 export class RecordingCapture {
   private readonly active = new Map<string, Capture>();
   private closing = false;
+  private sweeping = false;
   constructor(private readonly db: Database, private readonly ai: AIService) {}
 
   async connect(userId: string, subjectId: string, root: string, id: string, sessionID: string,
     request: RecordingHandshake | undefined) {
+    const buffer = recordingBuffer(this.db);
     const result = await this.db.transaction(async tx => {
       const [row] = await tx.select().from(recordings).where(and(eq(recordings.userId, userId),
         eq(recordings.subjectId, subjectId), eq(recordings.sessionId, root), eq(recordings.latestId, id),
         eq(recordings.status, "collecting"), gt(recordings.expiresAt, new Date()))).for("update");
       if (!row) return null;
-      if (!request || row.id !== request.recordingID || this.closing) {
-        await tx.update(recordings).set({ issue: "missingCall" }).where(eq(recordings.id, row.id));
-        return null;
-      }
-      const previous = await tx.select({ stream: calls.streamId, input: calls.inputBytes, output: calls.outputBytes })
+      const decline = async (issue: string) => {
+        await tx.update(recordings).set({ issue, updatedAt: new Date(), status: issue === "oversize" ? "oversize" : "incomplete" })
+          .where(eq(recordings.id, row.id));
+        return { revoke: row.id };
+      };
+      if (row.captureOwner !== buffer.owner || this.closing) return decline("interrupted");
+      if (!request || row.id !== request.recordingID) return decline("missingCall");
+      const previous = await tx.select({ stream: calls.streamId, duration: calls.durationMs })
         .from(calls).where(eq(calls.recordingId, row.id));
-      const remaining = 512 * 1024 * 1024 - previous.reduce((total, c) => total + c.input + c.output, 0);
-      if (previous.some(c => c.stream === request.streamID)) {
-        await tx.update(recordings).set({ issue: "missingCall" }).where(eq(recordings.id, row.id));
-        return null;
-      }
-      if (remaining <= 0 || previous.length >= 64) {
-        await tx.update(recordings).set({ issue: "storageLimit" }).where(eq(recordings.id, row.id));
-        return null;
-      }
+      const remaining = reviewDurationMs - previous.reduce((total, c) => total + c.duration, 0);
+      if (previous.some(c => c.stream === request.streamID)) return decline("missingCall");
+      if (remaining <= 0) return decline("oversize");
+      if (previous.length >= 64) return decline("storageLimit");
+      if (previous.length && !buffer.has(row.id)) return decline("interrupted");
       await tx.insert(calls).values({ recordingId: row.id, streamId: request.streamID, ordinal: previous.length + 1 });
       return { row, remaining, stream: request.streamID };
     });
     if (!result) return false;
+    if ("revoke" in result) { await this.revoke(result.revoke); return false; }
     const { row, stream, remaining } = result;
+    buffer.open(row.id);
     const key = row.id + "/" + stream;
     const capture = new Capture(this.db, this.ai, row, stream, remaining, () => { this.active.delete(key); });
     this.active.set(key, capture);
     try {
       if (this.closing) { await capture.stop("shutdown"); return false; }
-      await capture.attach(sessionID);
-      return true;
+      return await capture.attach(sessionID);
     } catch { await capture.stop("disconnected"); return false; }
   }
 
   end(id: string, stream: string) { this.active.get(id + "/" + stream)?.endRequested(); }
 
   async revoke(id: string) {
+    recordingBuffer(this.db).discard(id);
     await Promise.all([...this.active.values()].filter(c => c.row.id === id).map(c => c.stop("revoked")));
+  }
+
+  // Memory expiry is enforced even during a database outage. Subject and
+  // account deletion can also cascade without calling the recording route.
+  async sweep() {
+    const buffer = recordingBuffer(this.db), ids = buffer.ids();
+    if (!ids.length) return;
+    const now = Date.now(), expired = ids.filter(id => buffer.expired(id, now));
+    for (const id of expired) buffer.discard(id);
+    for (const capture of this.active.values()) {
+      if (expired.includes(capture.row.id)) void capture.stop("interrupted");
+    }
+    // A previous database check can still be waiting for a connection.
+    // Only the database portion may wait. Memory disposal must always run.
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try { await this.reconcile(ids, expired, buffer.owner); }
+    finally { this.sweeping = false; }
+  }
+
+  private async reconcile(ids: string[], expired: string[], owner: string) {
+    if (expired.length) await this.db.update(recordings).set({ status: "incomplete", issue: "interrupted", updatedAt: new Date() })
+      .where(and(inArray(recordings.id, expired), eq(recordings.status, "collecting"), eq(recordings.captureOwner, owner)));
+    const rows = await this.db.select({ id: recordings.id }).from(recordings).where(and(inArray(recordings.id, ids),
+      eq(recordings.captureOwner, owner), gt(recordings.expiresAt, new Date()), inArray(recordings.status, ["collecting", "preparing"])));
+    const live = new Set(rows.map(r => r.id));
+    await Promise.all(ids.filter(id => !live.has(id)).map(id => this.revoke(id)));
   }
 
   async close() {
     this.closing = true;
+    const buffer = recordingBuffer(this.db);
+    for (const id of buffer.ids()) buffer.discard(id);
     await Promise.all([...this.active.values()].map(c => c.stop("shutdown")));
+    await this.db.update(recordings).set({ status: "incomplete", issue: "shutdown", updatedAt: new Date() })
+      .where(and(eq(recordings.status, "collecting"), eq(recordings.captureOwner, buffer.owner)))
+      .catch(() => { process.stderr.write('{"event":"tutor_recording_close_failed"}\n'); });
   }
 }

@@ -6,7 +6,8 @@ import { DomainError, expected, hash, jsonObject, mutation, ownedSubject, requir
 import type { Database, Transaction } from "./database.js";
 import { tutorLiveReviews as reviews, tutorSessions, tutorTurns } from "./schema.js";
 import { mutationSchema, uuid } from "./structured.js";
-import { boardSnapshot, boardWorkSchema, validateWork } from "./tutor-board.js";
+import { boardSnapshot, boardWorkSchema, initialWork, validateWork } from "./tutor-board.js";
+import { notebookPage } from "./tutor-notebook.js";
 import { matchGroups, presentsActivity } from "./tutor-activity.js";
 import type { VisibleSheet } from "./tutor-progressive.js";
 import { matchesLine } from "./tutor-plot.js";
@@ -25,6 +26,7 @@ import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
 import { displayedIllustration, prepareIllustration, readIllustration } from "./tutor-illustration.js";
+import { isSketchEditRequest, needsForceChoice } from "./tutor-sketch-edit.js";
 import { conversationRepair, extendsVisualRequest, helpRequest, teachingNeed } from "./tutor-live-focus.js";
 import { checkedVisualInk, graphInk, visualInk } from "./tutor-graph-ink.js";
 import { hasSpokenClose } from "./tutor-closing.js";
@@ -43,6 +45,7 @@ type SpeechContext = {
   supportByCriterion: TutorLesson["current"]["support"];
   timingUncertain: boolean;
   illustration?: VisibleSheet;
+  illustrationQuestionVersion?: number;
   correction?: boolean;
   entry?: boolean;
   clearPrefix?: string;
@@ -80,6 +83,8 @@ export const liveEventSchema = mutationSchema.extend({
   displayedCheckVersion: z.number().int().positive().optional(),
   requestGraph: z.literal(true).optional(),
   requestPrevious: z.literal(true).optional(),
+  sketchControls: z.literal(true).optional(),
+  displayedPage: z.strictObject({ version: z.number().int().positive(), figure: z.boolean() }).optional(),
   stepControls: z.literal(true).optional(),
   visualOutcomes: z.array(z.strictObject({ phraseID: uuid, revision: z.number().int().positive(),
     outcome: z.enum(["shown", "unavailable", "cancelled"]) })).max(8).optional(),
@@ -495,8 +500,14 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
     }
     let illustration: VisibleSheet | undefined;
     let visualExpired = false;
+    // The device acknowledges layout only. Reconstruct the public layer
+    // from server state. Never trust geometry or ink sent as a receipt.
+    const page = sameTask && role === "student" && !input.visual && input.displayedPage
+      ? notebookPage(lesson) : undefined;
+    const matchedPage = page && page.version === input.displayedPage?.version ? page : undefined;
     if (sameTask && role === "student" && !input.visual && input.illustration) {
-      try {
+      if (input.displayedPage && (!matchedPage || input.displayedPage.figure)) visualExpired = true;
+      else try {
         illustration = readIllustration(vault, row, lesson, streamID, input.illustration.reference, input.illustration.work);
       } catch {
         // Never lose the transcript because an auxiliary surface expired.
@@ -624,7 +635,8 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       (input.requestGraph || input.requestPrevious) && !(role === "tutor" && hasSpokenClose(text));
     const visualOnly = !!(request && role === "student" && uncertain &&
       !input.uncertain && !continued && !sessionIntent(text) && text.length <= 420 &&
-      /\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) &&
+      (/\b(?:draw|plot|visuali[sz]e|sketch|show|display|graph|restore|bring back|go back|give me|make|build|create|set up|interactive|draggable|movable|zeig|zeichne)\b/iu.test(text) ||
+       input.sketchControls && isSketchEditRequest({ role, text })) &&
       !/\b(?:never|cancel|don['’]?t|do not|forget|instead|ignore|stop|nicht)\b/iu.test(text));
     const captured = existing && !stale && role === "student" && persisted?.boardID === current.board.id &&
       existing.live?.promptVersion === task && persisted.work ? persisted : undefined;
@@ -769,9 +781,15 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       .map(m => m.version) : [];
     const intervening = correction ? lesson.history.slice(before.length + 1)
       .filter(m => m.role === "tutor" && m.live).slice(-3).map(m => m.version) : [];
-    const shown = original ? original.illustration : illustration;
+    const automatic = !input.illustration && input.displayedPage?.figure && matchedPage?.figure;
+    const shown = original ? original.illustration : illustration ??
+      (automatic ? { board: automatic, work: initialWork(automatic) } : undefined);
+    const illustrationQuestionVersion = original ? original.illustrationQuestionVersion
+      : shown && matchedPage && !crossing && !uncertain && !retired && !invalidated && !visualExpired &&
+        !checkVersion && !active.uncertain && !active.reserved && !active.unattributed &&
+        active.version >= matchedPage.version && String(active.version) === questionID ? active.version : undefined;
     const offered = student && sameTask && !stale && !retired && !invalidated && !input.visual && !visualExpired &&
-      !crossing && !input.illustration && !shown && input.work && !current.draft.trim() &&
+      !crossing && !input.illustration && !illustration && !original?.illustration && input.work && !current.draft.trim() &&
       (input.sharedBoardID === current.board.id || presented || !uncertain && offersWork(text));
     if (offered && !replaces && !continued) {
       next.current.lastShared = boardSnapshot(current.board, answerWork, version);
@@ -786,6 +804,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
         original?.answerVersions ?? answerVersions(before, streamID, task),
       assistedCriterionIDs: assistance, supportByCriterion, timingUncertain: uncertain,
       ...(shown && { illustration: shown }),
+      ...(illustrationQuestionVersion && { illustrationQuestionVersion }),
       ...(entry && { entry: true }), ...((correction || original?.correction) && { correction: true }),
       ...(prefix && { clearPrefix: prefix.answer }), ...(resumed && { resumedAfterOverlap: true }),
       ...(checkVersion && { displayedCheckVersion: checkVersion }),
@@ -808,7 +827,12 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
           taskSample(current.board, presented ? current.board.instructions : question, presented) : null }) });
     await tx.update(tutorSessions).set({ version, state: jsonObject(next), updatedAt: new Date() }).where(sessionKey(userID, id));
     const transfer = !student && !stale && guidedTurn(next, version)?.spoken;
-    const ready = request && input.requestGraph && !input.requestPrevious && !input.illustration &&
+    // A choice about a drawing is a control question, not a new problem.
+    // Only offer sides established by the current, actually displayed sheet.
+    const forceChoice = student && request && input.requestGraph && input.sketchControls && !input.requestPrevious &&
+      !input.uncertain && !continued && !endedWithConnection && (!uncertain || visualOnly) && !live.visualOutcome &&
+      !next.spokenBoundary && matchedPage && shown?.board.sketch && needsForceChoice(message, shown.board.sketch);
+    const ready = !forceChoice && request && input.requestGraph && !input.requestPrevious && !input.illustration &&
       (!uncertain || visualOnly) && !live.visualOutcome && !transfer && !next.spokenBoundary &&
       lesson.selection.funding === "chatgpt" && lesson.selection.connectionID
       ? prepareIllustration(vault, row, next, { ...input, expectedVersion: version, curveControls: true }) : undefined;
@@ -855,6 +879,7 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
           (next.spokenBoundary?.transitionID ? " · move " + next.spokenBoundary.transitionID.slice(0, 10) : "") },
     ]);
     return { sessionID: id, version, ...(ready && { visualReference: ready }),
+      ...(forceChoice && { visualQuestion: "Do you want the line of action for the left force or the right force?" }),
       ...(interruption === "clarify" && { clarifyVisual: true }) };
   });
 }

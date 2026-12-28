@@ -105,7 +105,7 @@ import Observation
         // Respect an explicit comparison choice across upgrades.
         let versionKey = "Knowledge.tutor.voiceVersion.v2.\(originKey).\(userID.uuidString.lowercased())"
         tutorVersionKey = versionKey
-        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .v022
+        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .v023
         let files = FileManager.default
         func accountDirectory(in location: FileManager.SearchPathDirectory) throws -> URL {
             let root = try files.url(for: location, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -736,6 +736,13 @@ import Observation
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return digest(Data((path + ":" + method + ":").utf8) + (try encoder.encode(CloudJSON.object(fields))))
     }
+    // A one-shot optional notebook supplement belongs to the exact Finish
+    // operation. A retry of that turn must use the same idempotency key.
+    func tutorFinishOperationID(sessionID: UUID, fields: [String: CloudJSON]) throws -> UUID {
+        let path = "/api/v1/tutor/sessions/" + sessionID.uuidString.lowercased() + "/turns"
+        return try operationID(for: mutationKey(path, method: "POST", fields: fields))
+    }
+
     func mutate(_ path: String, method: String = "POST", fields: [String: CloudJSON], streaming: Bool = false,
                 jsonTimeout: TimeInterval? = nil, onProgress: ((String) -> Void)? = nil,
                 submission: [String: CloudJSON]? = nil, onSaved: ((Int) -> Void)? = nil) async throws -> CloudJSON {
