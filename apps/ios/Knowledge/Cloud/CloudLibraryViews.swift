@@ -204,7 +204,8 @@ struct CloudLibraryView: View {
                     let departureProgress = horizontalSizeClass == .compact ? min(1, max(0, departure) / max(1, column.width * 0.25)) : 0
                     let visibility = 1 - departureProgress
                     CloudSubjectChatOverlay(subjectID: subject.id, isExpanded: $chatExpanded,
-                                            search: library.conceptIndex.rows.isEmpty && search.isEmpty ? nil : $search)
+                                            search: library.conceptIndex.rows.isEmpty && library.sources.isEmpty &&
+                                                library.conceptIndex.hierarchy.topics.isEmpty && search.isEmpty ? nil : $search)
                         .id(subject.id)
                         .opacity(visibility)
                         .blur(radius: reduceMotion ? 0 : 6 * (1 - visibility))
@@ -237,7 +238,7 @@ struct CloudLibraryView: View {
     }
 }
 private enum SubjectDetail: Hashable {
-    case concept(UUID), source(String), jobs
+    case concept(UUID), topic(UUID), source(String), jobs
 }
 
 struct CloudSubjectView: View {
@@ -256,6 +257,7 @@ struct CloudSubjectView: View {
     @State private var history = false
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
+    @State private var showingRoot = true
     @ScaledMetric(relativeTo: .body) private var searchHeight: CGFloat = 44
     private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subjectID.uuidString.lowercased() }
     var body: some View {
@@ -275,6 +277,8 @@ struct CloudSubjectView: View {
             .scrollDismissesKeyboard(.interactively)
             .ignoresSafeArea(.keyboard, edges: search.isEmpty ? .bottom : [])
             .navigationTitle(subjectName)
+            .onAppear { showingRoot = true }
+            .onDisappear { showingRoot = false }
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -310,6 +314,7 @@ struct CloudSubjectView: View {
                     if let row = library.conceptIndex.byID[id] { CloudEntryView(entity: row.concept) }
                     else { ContentUnavailableView("Concept unavailable", systemImage: "book.closed") }
                 case .source(let id): CloudSourcePassagesView(sourceID: id)
+                case .topic(let id): MaterialTopicView(topicID: id)
                 case .jobs: CloudJobsView()
                 }
             }
@@ -322,7 +327,7 @@ struct CloudSubjectView: View {
         }
         .onChange(of: expandedTopics) { _, ids in UserDefaults.standard.set(ids.map { $0.uuidString.lowercased() }.sorted().joined(separator: ","), forKey: expansionKey) }
         .anchorPreference(key: SubjectChatBoundsKey.self, value: .bounds) {
-            isLoaded ? SubjectChatPlacement(bounds: $0, isSubjectRoot: path.isEmpty) : nil
+            isLoaded ? SubjectChatPlacement(bounds: $0, isSubjectRoot: showingRoot && path.isEmpty) : nil
         }
     }
 
@@ -332,10 +337,21 @@ struct CloudSubjectView: View {
         let hierarchy = index.hierarchy
         let topics = hierarchy.topics
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !concepts.isEmpty && query.isEmpty {
-            CloudDailyStudyView(subjectID: subjectID) { path.append($0) }
-            Section("Material") {
-                NavigationLink(value: MapDestination(subjectID: subjectID)) { CloudConceptMapLabel() }
+        let items = library.subjectMaterials
+        let sources = library.sources.filter { !$0.value("archived").flag && (query.isEmpty || $0.text("title").localizedStandardContains(query)) }
+        if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
+            if !concepts.isEmpty {
+                CloudDailyStudyView(subjectID: subjectID) { path.append($0) }
+            } else {
+                MaterialStudyLinks(items: items)
+            }
+            Section("Materials") {
+                if !items.isEmpty {
+                    NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
+                }
+                if !concepts.isEmpty {
+                    NavigationLink(value: MapDestination(subjectID: subjectID)) { CloudConceptMapLabel() }
+                }
             }
         }
         let drafts = library.drafts.filter { $0.text("status") != "saved" }
@@ -350,16 +366,26 @@ struct CloudSubjectView: View {
             }
         }
         if !query.isEmpty {
-            let matches = index.rows.filter { $0.searchText.localizedCaseInsensitiveContains(query) }
-            Section("Concepts · \(matches.count)") {
-                if matches.isEmpty { ContentUnavailableView.search(text: search) }
-                ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
+            let matches = index.matching(query) { _ in true } related: { $0.concept.text("explanation").localizedStandardContains(query) }
+            let matchingTopics = topics.filter { $0.name.localizedStandardContains(query) }
+            if !matchingTopics.isEmpty {
+                Section("Topics") {
+                    ForEach(matchingTopics) { topic in
+                        NavigationLink(value: SubjectDetail.topic(topic.id)) { Label(topic.name, systemImage: "folder") }
+                    }
+                }
             }
+            if !matches.isEmpty {
+                Section("Concepts") {
+                    ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
+                }
+            }
+            MaterialSearchResults(query: query, showEmpty: matchingTopics.isEmpty && matches.isEmpty && sources.isEmpty)
         } else {
             if !hierarchy.roots.isEmpty {
                 Section("Topics") {
                     ForEach(hierarchy.roots) { node in
-                        CloudTopicBranch(node: node, expandedIDs: $expandedTopics) { tool, topic in
+                        CloudTopicBranch(node: node, expandedIDs: $expandedTopics, openTopic: { path.append(SubjectDetail.topic($0)) }) { tool, topic in
                             path.append(StudyRoute.tool(tool, .init(subjectID: subjectID, topicID: topic.id)))
                         }
                     }
@@ -371,19 +397,59 @@ struct CloudSubjectView: View {
                 }
             }
         }
-        if concepts.isEmpty && topics.isEmpty && query.isEmpty {
-            Section("Concepts") {
+        if concepts.isEmpty && topics.isEmpty && items.isEmpty && query.isEmpty && library.sources.isEmpty {
+            Section {
                 ContentUnavailableView("Add your first notes", systemImage: "doc.badge.plus")
                 Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
             }
         }
-        if query.isEmpty && !library.sources.isEmpty {
+        if !sources.isEmpty {
             Section("Sources") {
-                ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { source in
+                ForEach(sources, id: \.cloudID) { source in
                     NavigationLink(value: SubjectDetail.source(source.text("id"))) { Label(source.text("title"), systemImage: "doc.text") }
+                        .swipeActions(allowsFullSwipe: false) {
+                            if library.supportsMaterials && source.text("status") == "ready" {
+                                SourceArchiveButton(source: source)
+                            }
+                        }
                 }
             }
         }
+        let archived = library.sources.filter { $0.value("archived").flag }
+        if query.isEmpty && !archived.isEmpty {
+            Section {
+                DisclosureGroup("Archived sources") {
+                    ForEach(archived, id: \.cloudID) { source in
+                        HStack {
+                            Text(source.text("title"))
+                            Spacer()
+                            SourceArchiveButton(source: source)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+private struct SourceArchiveButton: View {
+    let source: CloudJSON
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        let restore = source.value("archived").flag
+        let key = "archive-" + source.cloudID
+        Button {
+            guard let id = library.loadedSubjectID, let version = library.displayedSubjectVersion else { return }
+            library.perform(key) {
+                _ = try await library.mutate("/api/v1/subjects/\(id.uuidString)/sources/\(source.cloudID)", method: "PATCH",
+                                             fields: ["expectedVersion": .number(version), "archived": .bool(!restore)])
+                try await library.refresh()
+            }
+        } label: {
+            ActionProgressLabel(title: restore ? "Restore" : "Archive", systemImage: restore ? "arrow.uturn.backward" : "archivebox",
+                                isBusy: library.busyActions.contains(key))
+        }
+        .disabled(library.busyActions.contains(key))
     }
 }
 struct CloudConceptLabel: View {
@@ -461,6 +527,7 @@ struct CloudMoveConceptTopicView: View {
 struct CloudTopicBranch: View {
     let node: TopicLibraryNode
     @Binding var expandedIDs: Set<UUID>
+    let openTopic: (UUID) -> Void
     let study: (StudyTool, TopicRecord) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var renaming = false
@@ -479,14 +546,25 @@ struct CloudTopicBranch: View {
                     .frame(minHeight: 44)
             }
             ForEach(node.children) { child in
-                CloudTopicBranch(node: child, expandedIDs: $expandedIDs, study: study)
+                CloudTopicBranch(node: child, expandedIDs: $expandedIDs, openTopic: openTopic, study: study)
             }
             ForEach(node.conceptIDs.compactMap { library.conceptIndex.byID[$0] }) { row in CloudConceptRow(concept: row.concept) }
-            if node.conceptCount == 0 { Text("No concepts yet").foregroundStyle(.secondary) }
+            if node.children.isEmpty && node.conceptCount == 0 {
+                Button("Open topic") { openTopic(node.id) }
+            }
         } label: {
-            HStack { Label(node.topic.name, systemImage: "folder"); Spacer(); ProficiencyRowLabel(proficiency: library.displayProficiency(node.id, topic: true)); Text(node.conceptCount.formatted()).foregroundStyle(.secondary).monospacedDigit() }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(node.topic.name), \(node.conceptCount) concepts")
+            Button { openTopic(node.id) } label: {
+                HStack {
+                    Label(node.topic.name, systemImage: "folder").foregroundStyle(.primary)
+                    Spacer()
+                    if node.conceptCount > 0 {
+                        ProficiencyRowLabel(proficiency: library.displayProficiency(node.id, topic: true))
+                        Text(node.conceptCount.formatted()).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }.contentShape(.rect)
+            }
+                .buttonStyle(.plain)
+                .accessibilityLabel(node.conceptCount == 1 ? "\(node.topic.name), 1 concept" : "\(node.topic.name), \(node.conceptCount) concepts")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     if node.conceptCount > 0 { actions }
                 }
@@ -525,7 +603,8 @@ struct CloudEntryView: View {
         let studyRequest = study.request(for: saved, in: library)
         List {
             if saved.kind == "concept" {
-                ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases) { evidence = saved.evidencePresentation }
+                ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases,
+                                      hasEvidence: !saved.evidencePresentation.references.isEmpty) { evidence = saved.evidencePresentation }
                 if !saved.isRetired {
                     Section {
                         NavigationLink {
@@ -543,18 +622,12 @@ struct CloudEntryView: View {
                         }
                     }
                 }
+                CloudConceptFacts(concept: saved, evidence: $evidence)
+                LinkedMaterials(conceptID: saved.id)
                 if let studyRequest { CloudStudyResources(loader: study, request: studyRequest, evidence: $evidence) }
                 CloudConceptTopicSection(concept: saved)
                 CloudConceptRecallSection(concept: saved)
                 CloudSavedInterpretationsSection(concept: saved, evidence: $evidence)
-                Section("Facts") {
-                    ForEach(library.entries.filter { $0.kind == "fact" && !$0.isRetired && $0.text("conceptID").lowercased() == saved.id.uuidString.lowercased() }) { fact in
-                        SavedFactRow(kind: fact.text("kind"), origin: fact.text("origin"), backgroundNote: fact.fields["background"]?.text("text"),
-                            statement: fact.text("statement"), qualifications: fact.text("qualifications"),
-                            isUserEdited: !fact.protectedFields.isEmpty, reviewNote: fact.fields["reviewNote"]?.string) { evidence = fact.evidencePresentation }
-                            .contextMenu { NavigationLink("Edit fact") { CloudEntryView(entity: fact) } }
-                    }
-                }
                 let connections = library.entries.filter { $0.kind == "connection" && !$0.isRetired && [$0.text("fromConceptID").lowercased(), $0.text("toConceptID").lowercased()].contains(saved.id.uuidString.lowercased()) }
                 if !connections.isEmpty {
                     Section("Connections") {
@@ -569,13 +642,22 @@ struct CloudEntryView: View {
                                     }
                                 }
                             }, explanation: connection.text("explanation"), isInferred: connection.fields["isInferred"]?.flag ?? false,
-                                isUserEdited: !connection.protectedFields.isEmpty, reviewNote: connection.fields["reviewNote"]?.string) { evidence = connection.evidencePresentation }
+                                isUserEdited: !connection.protectedFields.isEmpty, reviewNote: connection.fields["reviewNote"]?.string,
+                                hasEvidence: !connection.evidencePresentation.references.isEmpty) { evidence = connection.evidencePresentation }
                                 .contextMenu { NavigationLink("Edit connection") { CloudEntryView(entity: connection) } }
                         }
                     }
                 }
             } else {
-                Section { Text(saved.text(field)).textSelection(.enabled); if !saved.text("qualifications").isEmpty { Text(saved.text("qualifications")) }; Button("View source") { evidence = saved.evidencePresentation } }
+                Section {
+                    ChatMathText(source: saved.text(field), literal: true).textSelection(.enabled)
+                    if !saved.text("qualifications").isEmpty {
+                        ChatMathText(source: saved.text("qualifications"), literal: true).textSelection(.enabled)
+                    }
+                    if !saved.evidencePresentation.references.isEmpty {
+                        MaterialSourceButton(title: "View source") { evidence = saved.evidencePresentation }
+                    }
+                }
             }
             if !saved.text("reviewNote").isEmpty { Section("Review note") { Text(saved.text("reviewNote")) } }
             if let original = saved.fields["original"], original != .null { Section("Original wording") { Text(original.text("statement").isEmpty ? original.text("explanation") : original.text("statement")) } }
@@ -589,7 +671,7 @@ struct CloudEntryView: View {
             catch is CancellationError {}
             catch { library.message = error.localizedDescription }
         }
-        .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+        .sheet(item: $evidence) { EvidenceView(presentation: $0.withContext).cloudConnectionGate() }
         .task { await library.refreshForNavigation() }
         .toolbar {
             Button("Edit") {

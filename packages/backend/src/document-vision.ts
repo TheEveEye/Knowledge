@@ -8,6 +8,7 @@ import { z } from "zod";
 import { sourceRoles, type JSONObject, type PhotoPage, type SourcePassage } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonObject, requireValue } from "./core.js";
+import { readingRestrictions } from "./import-context.js";
 import { withImportBatch } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { asJSON, structured } from "./structured.js";
@@ -42,13 +43,13 @@ export function photoManifest(bytes: Buffer, pages: ImageFile[]): PhotoPage[] {
 const run = promisify(execFile);
 
 // Preserve margins, orient by metadata and strip it from the provider copy.
-async function render(bytes: Buffer, page: number, pdf: boolean, signal: AbortSignal) {
+export async function render(bytes: Buffer, page: number, pdf: boolean, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), "knowledge-page-"));
   const file = join(dir, "page"), options = { signal, timeout: 30_000, maxBuffer: 128_000 };
   try {
     await writeFile(file, bytes, { mode: 0o600, signal });
     if (pdf) {
-      await run("pdftoppm", ["-f", String(page), "-l", String(page), "-singlefile", "-scale-to", "2560",
+      await run("pdftoppm", ["-f", String(page), "-l", String(page), "-singlefile", "-cropbox", "-scale-to", "2560",
         "-jpeg", "-jpegopt", "quality=94", file, file], options);
     } else {
       await run("vipsthumbnail", ["--size=2560x2560>", "-o", file + ".jpg[Q=94,strip]", file],
@@ -75,7 +76,7 @@ const readingSchema = z.strictObject({
 });
 type Reading = z.infer<typeof readingSchema>;
 
-const instructions = `Read one foreground page, preserving visible language, notation and mistakes. Give the clockwise turn to read it.
+const originalInstructions = `Read one foreground page, preserving visible language, notation and mistakes. Give the clockwise turn to read it.
 Ignore personal identifiers and background pages. Never solve, correct or invent a caption. Previous context is for continuity only.
 Transcribe complete blocks in reading order. Group wrapped lines. Preserve case, signs, grouped fractions, bounds, exponents, vectors and units.
 Keep a worked calculation in order. Separate instructions, givens, blanks, learner answers, supplied solutions and crossed-out work.
@@ -87,6 +88,14 @@ Give one part per logical equation or calculation step. Mark an unreadable word 
 Give boxes [left,top,right,bottom] in thousandths of the original displayed page before turning.
 Put visible emphasis or corrections in marks. Reserve uncertainty for a specific doubtful reading, naming the affected symbol or cell.
 Use empty strings and arrays when absent.`;
+
+const instructions = originalInstructions + `
+For each distinct drawing, give a figure parent before its labels. For a drawing without words, leave text
+empty and use marks to record what is drawn relative to named points, endpoints, axes and objects after
+turning. Transcribe actual captions and labels separately. Distinguish an arrow's tail from its head, an
+angle's two rays, a crossing from a junction and a marked equality from apparent size. Link each label or callout to the right part. Keep
+separate panels and stages distinct. Do not infer a law, a measurement or an unmarked constraint from the sketch.
+Isolate a doubtful detail in its own part when possible. Keep the rest of the figure or calculation legible.`;
 
 function validateReading(value: Reading) {
   const fail = (message: string) => { throw new DomainError("INVALID_READING", message); };
@@ -107,38 +116,41 @@ export interface Recognition {
   ai: AIService; job: ClaimedJob; queue: JobQueue; signal: AbortSignal;
 }
 
+export const pdfLayoutVersion = 2;
+
 // Resume after a paid page even when later pages fail. Never expose a page
 // in the library until its final IDs and the exact batch plan commit together.
 export async function readVisualPage(ctx: Recognition, bytes: Buffer, pdf: boolean, page: number, total: number,
   previous: SourcePassage[], cache: JSONObject): Promise<SourcePassage[]> {
   const { ai, queue, job, signal } = ctx;
   const prior = previous.slice(-3).map(p => p.text.slice(-240));
-  const signature = hash([instructions, job.input.sourceID, page, prior, job.selection]);
+  const signatureFor = (policy: string) => hash([policy, job.input.sourceID, page, prior, job.selection]);
+  const signature = signatureFor(instructions);
   const saved = jsonObject(cache[String(page)] ?? {});
   let reading: Reading;
-  if (saved.signature === signature) {
+  // The format and validation are unchanged. Keep a checked page from an
+  // interrupted import when only the instructions for future pages changed.
+  if (saved.signature === signature || (saved.signature && saved.signature === signatureFor(originalInstructions))) {
     reading = readingSchema.parse(saved.reading);
     validateReading(reading);
   } else {
     const image = await render(bytes, page, pdf, signal);
     reading = await withImportBatch(page - 1, () => structured(ai, job.userId, requireValue(job.selection), "document_reading",
       instructions, { page, total, prior }, readingSchema, signal, true, 2, undefined, validateReading, image));
-    cache[String(page)] = { signature, reading: asJSON(reading) };
+    cache[String(page)] = { signature, reading: asJSON(reading), ...(pdf && { layoutVersion: pdfLayoutVersion }) };
     await queue.checkpoint(job, { ...job.checkpoint, readings: cache }, { stage: "preparingSource", completed: page, total });
   }
   const id = (i: number) => "p" + page + "-s" + (previous.length + i + 1);
   const ids = new Map(reading.parts.map((part, i) => [part.key, id(i)]));
-  let section: string | null = null;
-  return reading.parts.map((part, i) => {
+  const parts: SourcePassage[] = reading.parts.map((part, i) => {
     const content = [part.text, part.cells.length ? part.cells.join(" | ") : ""].filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
     // A vertex or point may be identified solely by its location. The
     // spatial description is then the reading, not an empty worksheet blank.
     const text = content || part.marks.replace(/\s+/gu, " ").trim() || "[" + part.role + "]";
     const uncertainty = part.uncertainty.trim() || (!content && !part.marks.trim() && !["figure", "table", "blank"].includes(part.role)
       ? "No legible reading. Check the original page." : "");
-    if (part.role === "heading") section = text.slice(0, 240);
     const links = reading.links.filter(link => link.from === part.key).map(link => ({ label: link.label, targetID: ids.get(link.to)! }));
-    return { id: id(i), text, page, section, reading: {
+    return { id: id(i), text, page, section: null, reading: {
       method: "vision", role: part.role, region: part.region, turn: Number(reading.turn),
       parentID: part.parent === null ? null : ids.get(part.parent)!,
       ...(content && part.marks.trim() ? { marks: part.marks.trim() } : {}),
@@ -146,4 +158,13 @@ export async function readVisualPage(ctx: Recognition, bytes: Buffer, pdf: boole
       ...(uncertainty ? { uncertainty } : {}),
     } };
   });
+  // A title from a response or an unreadable heading must not become
+  // the subject of all the following, otherwise independent, passages.
+  const { held } = readingRestrictions(parts);
+  let section: string | null = null;
+  for (const p of parts) {
+    if (p.reading?.role === "heading") section = held.has(p.id) ? null : p.text.slice(0, 240);
+    p.section = section;
+  }
+  return parts;
 }

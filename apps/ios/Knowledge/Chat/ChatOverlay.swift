@@ -65,8 +65,8 @@ struct ChatOverlay: View {
         ChatComposer(
             text: isExpanded ? $message : (searchText ?? $message),
             focus: $isFocused,
-            placeholder: isExpanded ? session.presentation.placeholder : "Find a concept or alias",
-            inputLabel: isExpanded ? session.presentation.inputLabel : "Find a concept or alias",
+            placeholder: isExpanded ? session.presentation.placeholder : "Search subject",
+            inputLabel: isExpanded ? session.presentation.inputLabel : "Search subject",
             mode: isExpanded ? .message : (searchText == nil ? .collapsed : .search)
         ) {
             if !isExpanded || session.supportsVoice || hasMessage || session.isResponding {

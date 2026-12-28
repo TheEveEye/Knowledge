@@ -6,12 +6,13 @@ import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import type { AISelection, JSONObject, PhotoPage, Source, SourcePassage } from "@knowledge/contracts";
 import { maximumSourceBytes, maximumSourceCharacters } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
-import { completedOperation, DomainError, expected, invalidate, mutation, ownedSubject, requireValue } from "./core.js";
+import { completedOperation, DomainError, expected, invalidate, jsonObject, mutation, ownedSubject, requireValue } from "./core.js";
 import { enqueueImport, importSettings, initialExtraction } from "./import-intake.js";
 import { importMetrics, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { photoManifest, type Recognition } from "./document-vision.js";
 import { reconstructDocument } from "./document-layout.js";
+import { textTableRows } from "./document-tables.js";
 import { fileCleanup, imports, jobs, passages, sources } from "./schema.js";
 
 export class FileStore {
@@ -74,16 +75,19 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
   if ([...page].length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
   const result: SourcePassage[] = [];
   let section: string | null = null;
+  const lines = page.replace(/\r\n?/g, "\n").split("\n");
+  const rows = textTableRows(lines);
+  let headerID: string | null = null;
   const parents: { depth: number; id: string }[] = [];
-  for (const line of page.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
-    const heading = line.trim();
+    const heading = line.trim(), row = rows.get(i);
     const prefix = heading.match(/^(#{1,6})\s+/u)?.[1];
-    const isHeading = !!prefix || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading));
+    const isHeading = !row && (!!prefix || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading)));
     if (isHeading) section = heading;
     const depth = isHeading ? (prefix?.length ?? 1) : 7 + line.length - line.trimStart().length;
     while (parents.length && parents.at(-1)!.depth >= depth) parents.pop();
-    const parentID = parents.at(-1)?.id ?? null;
+    const parentID = row && row.role !== "table" ? headerID : parents.at(-1)?.id ?? null;
     const characters = Array.from(line);
     let start = 0;
     while (start < characters.length) {
@@ -93,8 +97,9 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
         if (space > start + 900) end = space + 1;
       }
       const text = characters.slice(start, end).join(""), id = "p1-s" + (result.length + 1);
-      result.push({ id, page: null, section, text, reading: { method: "text", role: isHeading ? "heading" : "body", parentID } });
-      if (!start && (isHeading || /^(?:[-*•]|\d+[.)])\s/u.test(heading))) parents.push({ depth, id });
+      result.push({ id, page: null, section, text, reading: { method: "text", role: isHeading ? "heading" : "body", parentID, ...row } });
+      if (row?.role === "table") headerID = id;
+      if (!start && !row && (isHeading || /^(?:[-*•]|\d+[.)])\s/u.test(heading))) parents.push({ depth, id });
       start = end;
     }
   }
@@ -103,9 +108,9 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
 export class SourceService {
   constructor(readonly db: Database, readonly files: FileStore) {}
   async upload(userId: string, subjectID: string, operationID: string, title: string, kind: Source["kind"], bytes: Buffer,
-               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
+               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; materialsOnly?: boolean | undefined; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
     await ownedSubject(this.db, userId, subjectID);
-    const settings = intent && importSettings(intent.selection, intent.objectiveSelection);
+    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.materialsOnly);
     if (kind !== "images" && intent?.photos) throw new DomainError("INVALID_SOURCE", "Only photo imports have an image list.");
     const photos = kind === "images" ? photoManifest(bytes, intent?.photos ?? []) : null;
     const digest = createHash("sha256").update(bytes).digest("hex");
@@ -127,7 +132,7 @@ export class SourceService {
     });
   }
   async get(userId: string, id: string) {
-    return requireValue((await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, id))))[0]);
+    return requireValue((await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, id), eq(sources.archived, false))))[0]);
   }
   async list(userId: string, subjectID: string) {
     await ownedSubject(this.db, userId, subjectID);
@@ -138,7 +143,8 @@ export class SourceService {
     const rows = await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), cursor ? gt(sources.id, cursor) : undefined)).orderBy(asc(sources.id)).limit(limit + 1);
     return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
   }
-  async readPassages(userId: string, sourceIDs: string[], query: string, segmentIDs: string[], offset: number, limit: number, match: "phrase" | "terms" = "phrase") {
+  async readPassages(userId: string, sourceIDs: string[], query: string, segmentIDs: string[], offset: number, limit: number,
+    match: "phrase" | "terms" = "phrase", approved?: Map<string, string[]>) {
     if (!sourceIDs.length) return { items: [], nextOffset: null };
     if (!Number.isSafeInteger(offset) || offset < 0 || query.length > 500 || segmentIDs.length > 24 || (segmentIDs.length && sourceIDs.length !== 1)) throw new DomainError("INVALID_TOOL", "Use one source for specific passage IDs and a valid search offset.");
     // Conversational questions rarely occur verbatim in lecture notes. Rank
@@ -148,7 +154,10 @@ export class SourceService {
     const literal = sql`${passages.text} ILIKE ${"%" + query.replace(/[\\%_]/g, "\\$&") + "%"}`;
     const matches = terms.map(term => sql`${passages.text} ILIKE ${"%" + term + "%"}`);
     const score = matches.length ? sql`(${sql.join(matches.map(value => sql`CASE WHEN ${value} THEN 1 ELSE 0 END`), sql` + `)})` : sql`0`;
-    const rows = await this.db.select().from(passages).where(and(eq(passages.userId, userId), inArray(passages.sourceId, sourceIDs),
+    const active = this.db.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, userId), eq(sources.archived, false)));
+    const rows = await this.db.select().from(passages).where(and(eq(passages.userId, userId), inArray(passages.sourceId, active),
+      approved ? or(...sourceIDs.map(id => and(eq(passages.sourceId, id), approved.has(id) ? inArray(passages.id, approved.get(id)!) : undefined)))
+        : inArray(passages.sourceId, sourceIDs),
       segmentIDs.length ? inArray(passages.id, segmentIDs) : undefined,
       query.trim() ? (matches.length ? or(literal, ...matches) : literal) : undefined))
       .orderBy(...(matches.length ? [desc(score)] : []), asc(passages.sourceId), asc(passages.ordinal)).offset(offset).limit(limit + 1);
@@ -169,6 +178,24 @@ export async function storePassages(tx: Transaction, userId: string, subjectId: 
   await tx.update(sources).set({ status: "ready", error: null }).where(and(eq(sources.userId, userId), eq(sources.id, sourceId)));
 }
 
+// An empty visual reading has no passage to attach a review flag to.
+// The durable page checkpoints also cover trailing pages and retries.
+// Keep a notice without inventing a quotation or changing later IDs.
+function missingPageNotice(checkpoint: JSONObject, extracted: SourcePassage[]) {
+  const pages = Object.keys(jsonObject(checkpoint.readings ?? {})).map(Number);
+  if (!pages.length) return;
+  const represented = new Set(extracted.map(p => p.page));
+  const missing = pages.filter(n => Number.isSafeInteger(n) && n > 0 && !represented.has(n)).sort((a,b) => a - b);
+  if (!missing.length) return;
+  const ranges: string[] = [];
+  for (let i = 0; i < missing.length; i++) {
+    const first = missing[i]!;
+    while (missing[i + 1] === missing[i]! + 1) i++;
+    ranges.push(first === missing[i] ? String(first) : first + "–" + missing[i]);
+  }
+  return "No passages were read on " + (missing.length === 1 ? "page " : "pages ") + ranges.join(", ") + ". Check the original.";
+}
+
 /** Only jobs created with new bytes own preparation. Existing sources and rechecks keep their passage IDs. */
 export async function prepareImportSource(db: Database, queue: JobQueue, files: FileStore, job: ClaimedJob, signal: AbortSignal, ai: Recognition["ai"]): Promise<ClaimedJob> {
   const sourceID = job.input.sourceID;
@@ -181,7 +208,10 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
     expected(source.version, Number(job.input.inputVersion));
     if (source.status === "ready") throw new DomainError("INVALID_CHECKPOINT", "The saved import plan is unavailable. Your original passages are kept.", 409);
 
-    const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, signal, { job, ai, signal, queue }, source.photos);
+    const bytes = await files.bytes(source.storageKey);
+    const extracted = job.input.materialsOnly && (source.kind === "pdf" || source.kind === "images")
+      ? await reconstructDocument(bytes, source.photos, signal, undefined, true)
+      : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined : { job, ai, signal, queue }, source.photos);
     signal.throwIfAborted();
     const { readings: _readings, ...remaining } = job.checkpoint;
     return { extracted, ...initialExtraction(extracted, remaining) };
@@ -193,9 +223,11 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
     signal.throwIfAborted();
     await storePassages(tx, job.userId, job.subjectId, sourceID, extracted);
     const version = current.version + 1, updatedAt = new Date();
-    await tx.update(jobs).set({ checkpoint, progress, version, updatedAt }).where(eq(jobs.id, job.id));
+    const readingNotice = missingPageNotice(current.checkpoint, extracted);
+    const prepared = readingNotice ? { ...checkpoint, readingNotice } : checkpoint;
+    await tx.update(jobs).set({ checkpoint: prepared, progress, version, updatedAt }).where(eq(jobs.id, job.id));
     await invalidate(tx, job.userId, "sources", job.subjectId, 1);
     await invalidate(tx, job.userId, "importProgress", job.subjectId, version);
-    return { ...job, ...current, leaseId: job.leaseId, checkpoint, progress, version, updatedAt };
+    return { ...job, ...current, leaseId: job.leaseId, checkpoint: prepared, progress, version, updatedAt };
   }, "checkpoint");
 }

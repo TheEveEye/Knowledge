@@ -71,6 +71,9 @@ struct CloudJobRow: View {
         let action: String
     }
     let job: CloudJSON
+    // The import screen already shows the source, progress, funding and error.
+    // Reuse the same versioned actions and funding confirmation in that context.
+    var importControlsOnly = false
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var fundingChange: FundingChange?
@@ -131,6 +134,14 @@ struct CloudJobRow: View {
     private var completed: Int { min(total, max(0, job.value("progress").value("completed").int)) }
 
     var body: some View {
+        if importControlsOnly {
+            controls
+        } else {
+            jobRow
+        }
+    }
+
+    private var jobRow: some View {
         VStack(alignment: .leading) {
             HStack {
                 VStack(alignment: .leading) {
@@ -184,14 +195,18 @@ struct CloudJobRow: View {
     }
 
     private var controls: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let layout = dynamicTypeSize.isAccessibilitySize && !importControlsOnly
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
             if ["queued", "running"].contains(status) {
                 control("Pause", "pause")
             }
             if canRetry {
-                control(status == "paused" ? "Resume" : "Retry", "retry")
+                let paused = status == "paused"
+                control(paused ? "Resume" : "Retry", "retry",
+                        symbol: importControlsOnly ? (paused ? "play" : "arrow.clockwise") : nil)
             }
+            if importControlsOnly { Spacer() }
             jobActions
         }
         .buttonStyle(.borderless)

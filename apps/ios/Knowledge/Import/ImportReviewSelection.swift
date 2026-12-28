@@ -1,5 +1,49 @@
 import Foundation
 
+/// Describe only the other selections that the requested toggle would change.
+/// Recompute before committing so a confirmation cannot apply to different items.
+nonisolated struct RelatedImportSelection: Equatable {
+    let version: Int
+    let include: Bool
+    let ids: Set<UUID>
+    let message: String
+    var actionTitle: String {
+        let total = (ids.count + 1).formatted()
+        return include ? "Include \(total) items" : "Exclude \(total) items"
+    }
+
+    init?(version: Int, toggling itemID: UUID, include: Bool, from before: ImportDraft, to after: ImportDraft) {
+        let concepts = zip(before.concepts, after.concepts).compactMap { old, new in
+            old.id != itemID && old.selected != new.selected ? new : nil
+        }
+        let facts = zip(before.facts, after.facts).compactMap { old, new in
+            old.id != itemID && old.selected != new.selected ? new : nil
+        }
+        let links = zip(before.connections, after.connections).compactMap { old, new in
+            old.id != itemID && old.selected != new.selected ? new : nil
+        }
+        let counts = ImportMaterialCounts(concepts: concepts.count, facts: facts.count, connections: links.count)
+        guard !counts.isEmpty else { return nil }
+        self.version = version
+        self.include = include
+        ids = Set(concepts.map(\.id) + facts.map(\.id) + links.map(\.id))
+        var text: String
+        if include, ids.count == 1, let concept = concepts.first {
+            text = "This also includes the concept “\(concept.name)”."
+        } else {
+            let items = counts.labels.formatted(.list(type: .and))
+            text = include ? "This also includes \(items)." : "This also excludes \(items)."
+        }
+        if include {
+            let warnings = concepts.compactMap(\.reviewReason) + facts.compactMap(\.reviewReason)
+            if let warning = warnings.first {
+                text += warnings.count == 1 && !warning.isEmpty ? "\n\n\(warning)" : "\n\nSome of these items need review."
+            }
+        }
+        message = text
+    }
+}
+
 nonisolated enum ReviewSelection {
     static func concept(_ id: UUID, selected: Bool, draft: inout ImportDraft, explicit: Bool = true) {
         guard let index = draft.concepts.firstIndex(where: { $0.id == id }) else { return }

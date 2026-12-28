@@ -14,6 +14,8 @@ import Observation
     }
     private(set) var conceptIndex = CloudConceptIndex(entries: [])
     private(set) var sources: [CloudJSON] = []
+    private(set) var subjectMaterials: [CloudJSON] = []
+    private(set) var supportsMaterials = false
     private(set) var drafts: [CloudJSON] = []
     private(set) var allDrafts: [CloudJSON] = []
     private(set) var jobs: [CloudJSON] = []
@@ -74,7 +76,7 @@ import Observation
     @ObservationIgnored private var snapshotEpochs: [UUID: UUID] = [:]
     @ObservationIgnored private var subjectReads: [UUID: (id: UUID, reviewingImportID: String?, task: Task<CloudSubjectSnapshot, Error>)] = [:]
     @ObservationIgnored private var snapshotReviewIDs: [UUID: String] = [:]
-    @ObservationIgnored private var importReview: (id: String, subjectID: UUID)?
+    @ObservationIgnored private var importReview: (id: String, subjectID: UUID, readers: Set<UUID?>)?
     @ObservationIgnored private var materialReads: [UUID: (id: UUID, includeQuestions: Bool, task: Task<[CloudJSON], Error>)] = [:]
     @ObservationIgnored private var recallMaterials: [UUID: [CloudJSON]] = [:]
     // Both local mutations and server events invalidate the question sheet's read.
@@ -314,6 +316,7 @@ import Observation
         practiceView = nil
         laterToday = [:]
         UserDefaults.standard.removeObject(forKey: laterKey)
+        subjectMaterials = []
         subjects = []; entries = []; sources = []; drafts = []; allDrafts = []; jobs = []; decisions = []; connections = []; models = []; preferences = .null; recall = .null; operationIDs = [:]; hasLoaded = false; state = .closed
         for directory in [folder, operationFile.deletingLastPathComponent()] where FileManager.default.fileExists(atPath: directory.path) {
             do { try FileManager.default.removeItem(at: directory) }
@@ -475,12 +478,20 @@ import Observation
         guard id != nil, ready, loadSnapshot else { return }
         navigationTask = Task { [weak self] in await self?.refreshForNavigation() }
     }
-    func beginImportReview(_ id: String) {
+    func beginImportReview(_ id: String, reader: UUID? = nil) {
         guard let subjectID = activeSubjectID else { return }
-        importReview = (id, subjectID)
+        // A pushed editor can appear before the previous screen disappears.
+        // The last disappearing screen releases the full draft snapshot.
+        if importReview?.id == id, importReview?.subjectID == subjectID {
+            importReview?.readers.insert(reader)
+        } else {
+            importReview = (id, subjectID, [reader])
+        }
     }
-    func endImportReview(_ id: String) {
-        if importReview?.id == id { importReview = nil }
+    func endImportReview(_ id: String, reader: UUID? = nil) {
+        guard importReview?.id == id else { return }
+        importReview?.readers.remove(reader)
+        if importReview?.readers.isEmpty == true { importReview = nil }
     }
     /// Publish the requested draft before fetching the rest of its subject.
     func loadDraft(_ id: String) async throws {
@@ -539,6 +550,7 @@ import Observation
         connections = configuration.value("items").array
         supportsPhotoImport = configuration.value("photoImportV1").flag
         supportsStudyResources = configuration.value("studyResourcesV1").flag
+        supportsMaterials = configuration.value("materialsV1").flag
         supportsPractice = configuration.value("practiceV1").flag
         supportsFunctionGraphs = configuration.value("functionGraphsV1").flag
         selfHostedEnabled = configuration.value("selfHostedEnabled").flag; apiEnabled = configuration.value("apiEnabled").flag
@@ -559,6 +571,7 @@ import Observation
         loadedSubjectID = nil
         displayedRevisionID = nil
         displayedSubjectVersion = nil
+        subjectMaterials = []
         entries = []; sources = []; drafts = []; jobs = []; decisions = []; recall = .null
     }
     private func display(_ snapshot: CloudSubjectSnapshot) {
@@ -568,6 +581,7 @@ import Observation
         }
         loadedSubjectID = snapshot.subject.id
         displayedSubjectVersion = snapshot.subject.version
+        subjectMaterials = snapshot.materials
         sources = snapshot.sources.sorted { $0.text("createdAt") > $1.text("createdAt") }
         // A direct draft read may have finished after this snapshot started.
         let confirmedDrafts = Dictionary(drafts.filter { UUID(uuidString: $0.text("subjectID")) == snapshot.subject.id }.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
@@ -781,6 +795,7 @@ import Observation
             }
         }
         let sessionOnly = operationPath.hasPrefix("/api/v1/tutor/sessions/") || operationPath.hasSuffix("/tutor/sessions")
+            || operationPath.contains("/materials/sessions")
             || operationPath.contains("/practice/sessions")
             || path.hasPrefix("/api/v1/recall/sessions/") && ["/answer", "/answer/edit", "/assess", "/explain", "/unknown", "/finish"].contains { path.hasSuffix($0) }
         if !sessionOnly, !path.hasPrefix("/api/v1/ai/"), path != "/api/v1/preferences" {
@@ -861,10 +876,15 @@ import Observation
         guard modelRequest == request, !Task.isCancelled else { throw CancellationError() }
         models = items
     }
-    func downloadSource(_ sourceID: String, page: Int?) async throws -> URL {
+    func downloadSource(_ sourceID: String, page: Int?) async throws -> SourcePreviewFile {
         let run = generation
-        guard UUID(uuidString: sourceID) != nil else { throw KnowledgeAccountError.invalidResponse }
+        guard let id = UUID(uuidString: sourceID), let subjectID = activeSubjectID else { throw KnowledgeAccountError.invalidResponse }
         let source = try await client.json("/api/v1/sources/" + sourceID)
+        try Task.checkCancellation()
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
+        guard UUID(uuidString: source.cloudID) == id, UUID(uuidString: source.text("subjectID")) == subjectID else {
+            throw KnowledgeAccountError.invalidResponse
+        }
         let photos = source.value("photos").array
         let path = "/api/v1/sources/" + sourceID + "/download"
         let ext: String
@@ -881,19 +901,21 @@ import Observation
         }
         let bytes = try await client.data(path + (page.map { "?page=\($0)" } ?? ""))
         try Task.checkCancellation()
-        guard generation == run else { throw CancellationError() }
-        let file = try await CloudSourceReader.write(bytes, to: folder.appendingPathComponent(sourceID + "-" + UUID().uuidString + "." + ext))
-        guard generation == run else { try? FileManager.default.removeItem(at: file); throw CancellationError() }
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
+        let file = try await SourcePreviewFile.make(bytes, title: source.text("title"), page: page, ext: ext, in: folder)
+        try Task.checkCancellation()
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
         return file
     }
-    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {
+    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON], materialsOnly: Bool) async throws -> UUID {
         let run = generation
         guard let subject = activeSubject else { throw CloudFailure(code: "SUBJECT_UNAVAILABLE", message: "Choose a subject before importing.") }
         guard !data.isEmpty, data.count <= 25 * 1024 * 1024 else { throw CloudFailure(code: "SOURCE_TOO_LARGE", message: "Choose a nonempty file of at most 25 MiB.") }
         guard title.utf16.count <= 240 else { throw CloudFailure(code: "TITLE_TOO_LONG", message: "Choose a title of at most 240 characters.") }
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
-                                          "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
+                                          "objectiveSelection": prepareObjectives && !materialsOnly ? selection.forTutor.json : .null]
+        if materialsOnly { fields["materialsOnly"] = .bool(true) }
         if !photos.isEmpty {
             guard supportsPhotoImport else {
                 throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import photos.")

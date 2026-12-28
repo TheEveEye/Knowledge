@@ -161,12 +161,20 @@ struct SubjectSettingsView: View {
 nonisolated struct EvidencePresentation: Identifiable {
     let id = UUID()
     let references: [EvidenceReference]
+    var showsContext = false
+
+    var withContext: Self {
+        var result = self
+        result.showsContext = true
+        return result
+    }
 }
 
 struct EvidenceView: View {
     let presentation: EvidencePresentation
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var sources: [UUID: Source] = [:]
     @State private var error: String?
     private struct Source {
@@ -177,36 +185,42 @@ struct EvidenceView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(presentation.references.enumerated()), id: \.offset) { _, reference in
-                    Section {
-                        let segment = sources[reference.sourceID]?.segments.first { $0.id == reference.segmentID }
-                        Text(reference.quote.isEmpty ? segment?.text ?? "" : reference.quote).textSelection(.enabled)
-                        if let segment {
-                            if let parent = sources[reference.sourceID]?.segments.first(where: { $0.id == segment.reading.text("parentID") }) {
-                                Text(parent.text).font(.subheadline).foregroundStyle(.secondary)
+                if presentation.showsContext {
+                    MaterialEvidence(references: presentation.references).id(presentation.id)
+                } else {
+                    ForEach(Array(presentation.references.enumerated()), id: \.offset) { _, reference in
+                        Section {
+                            let segment = sources[reference.sourceID]?.segments.first { $0.id == reference.segmentID }
+                            Text(reference.quote.isEmpty ? segment?.text ?? "" : reference.quote).textSelection(.enabled)
+                            if let segment {
+                                if let parent = sources[reference.sourceID]?.segments.first(where: { $0.id == segment.reading.text("parentID") }) {
+                                    Text(parent.text).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                if !segment.uncertainty.isEmpty { ReviewFlag(text: segment.uncertainty) }
+                                if !reference.quote.isEmpty, reference.quote != segment.text {
+                                    DisclosureGroup("Full passage") { Text(segment.text).textSelection(.enabled) }
+                                }
+                                if let page = segment.page, let source = sources[reference.sourceID] {
+                                    CloudSourceRegion(sourceID: reference.sourceID, page: page, isPhoto: source.isPhoto, segment: segment)
+                                }
+                                NavigationLink("View in source") {
+                                    CloudSourcePassagesView(sourceID: reference.sourceID.uuidString.lowercased(), focus: segment.id)
+                                }
+                                Text(segment.locationLabel).font(.caption).foregroundStyle(.secondary)
+                            } else if sources[reference.sourceID] != nil {
+                                Text("This original passage is unavailable.").foregroundStyle(.secondary)
                             }
-                            if !segment.uncertainty.isEmpty { ReviewFlag(text: segment.uncertainty) }
-                            if !reference.quote.isEmpty, reference.quote != segment.text {
-                                DisclosureGroup("Full passage") { Text(segment.text).textSelection(.enabled) }
-                            }
-                            if let page = segment.page, let source = sources[reference.sourceID] {
-                                CloudSourceRegion(sourceID: reference.sourceID, page: page, isPhoto: source.isPhoto, segment: segment)
-                            }
-                            NavigationLink("View in source") {
-                                CloudSourcePassagesView(sourceID: reference.sourceID.uuidString.lowercased(), focus: segment.id)
-                            }
-                            Text(segment.locationLabel).font(.caption).foregroundStyle(.secondary)
-                        } else if sources[reference.sourceID] != nil {
-                            Text("This original passage is unavailable.").foregroundStyle(.secondary)
-                        }
-                    } header: { Text(sources[reference.sourceID]?.title ?? "Source") }
+                        } header: { Text(sources[reference.sourceID]?.title ?? "Source") }
+                    }
+                    if let error { InlineErrorMessage(message: error) }
                 }
-                if let error { InlineErrorMessage(message: error) }
             }
             .navigationTitle("Supporting passages")
+            .navigationBarTitleDisplayMode(presentation.showsContext && typeSize.isAccessibilitySize ? .inline : .automatic)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
         .task {
+            guard !presentation.showsContext else { return }
             for sourceID in Set(presentation.references.map(\.sourceID)) where sources[sourceID] == nil {
                 do {
                     let path = "/api/v1/sources/" + sourceID.uuidString.lowercased()

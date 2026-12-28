@@ -127,6 +127,20 @@
       "when": 1798319032412,
       "tag": "0017_tutor_recordings",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798406725609,
+      "tag": "0018_temporary_tutor_audio",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798462776854,
+      "tag": "0019_materials",
+      "breakpoints": true
     }
   ]
 }

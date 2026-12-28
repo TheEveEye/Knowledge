@@ -57,6 +57,7 @@ struct CloudConceptIndex {
 /// Server-confirmed data for navigation. Files, history and Recall question banks load separately.
 nonisolated struct CloudSubjectSnapshot: Sendable {
     let subject: CloudSubject
+    let materials: [CloudJSON]
     let entries: [CloudEntity]
     let sources: [CloudJSON]
     let drafts: [CloudJSON]
@@ -96,7 +97,7 @@ extension CloudClient {
             drafts[index] = drafts[index].restoringDraft(from: knownDraft)
             guard drafts[index].value("draft") != .null else { throw KnowledgeAccountError.invalidResponse }
         }
-        return .init(subject: value.subject, entries: entries, sources: value.sources, drafts: drafts, jobs: value.jobs, decisions: value.decisions, recall: value.recall)
+        return .init(subject: value.subject, materials: value.materials ?? [], entries: entries, sources: value.sources, drafts: drafts, jobs: value.jobs, decisions: value.decisions, recall: value.recall)
     }
 }
 
@@ -117,6 +118,7 @@ extension CloudJSON {
 /// Entries and an open draft can each be omitted at a confirmed version.
 private nonisolated struct CloudSubjectSnapshotResponse: Decodable, Sendable {
     let subject: CloudSubject
+    let materials: [CloudJSON]?
     let entries: [CloudEntity]?
     let sources: [CloudJSON]
     let drafts: [CloudJSON]

@@ -255,6 +255,7 @@ struct CloudConceptMapView: View {
     private func details(_ focus: CloudEntity, graph: CloudConceptGraph) -> some View {
         NavigationStack {
             CloudConceptFocus(concept: focus, graph: graph, select: { select($0) }) { evidence in
+                LinkedMaterials(conceptID: focus.id)
                 CloudObjectiveSection(concept: focus, graph: graph, index: currentObjectives, activity: currentActivity,
                                       error: objectiveError, loading: loading, reload: { retry += 1 },
                                       settings: { objectiveSettings = true }, select: { select($0) }, open: { destination in

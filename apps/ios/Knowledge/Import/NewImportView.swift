@@ -9,14 +9,20 @@ struct NewImportView: View {
         case title, notes
     }
 
+    private enum Source: String {
+        case files = "Files", photos = "Photos", text = "Paste text"
+    }
+
     let subjectID: UUID
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
-    @State private var useFile = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var source = Source.files
     @State private var selectedFiles: [URL] = []
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var showFiles = false
     @State private var confirmingDiscard = false
+    @State private var confirmingSource = false
     @State private var titleInput = ImportTextInput()
     @State private var notesInput = ImportTextInput()
     @State private var createdImportID: UUID?
@@ -24,6 +30,7 @@ struct NewImportView: View {
     @State private var isPreparing = false
     @State private var cloudSelection = CloudSelection()
     @State private var prepareObjectives = true
+    @State private var materialsOnly = false
     @State private var didLoadSelection = false
     @FocusState private var focusedField: InputField?
     private var hasUnsavedInput: Bool {
@@ -33,100 +40,155 @@ struct NewImportView: View {
     private var fileTypes: [UTType] {
         [.pdf, .plainText, .text] + (library.supportsPhotoImport ? [.jpeg, .png, .heic, .heif] : [])
     }
+
+    private var hasContent: Bool {
+        switch source {
+        case .files: !selectedFiles.isEmpty
+        case .photos: !selectedPhotos.isEmpty
+        case .text: !notesInput.text.trimmed.isEmpty
+        }
+    }
+
+    private var hasOtherInput: Bool {
+        (source != .files && !selectedFiles.isEmpty) ||
+        (source != .photos && !selectedPhotos.isEmpty) ||
+        (source != .text && !notesInput.text.isEmpty)
+    }
+
+    private var validation: String? {
+        guard library.activeSubjectID == subjectID else { return "Reopen this subject to import your notes." }
+        if titleInput.text.trimmed.utf16.count > 240 { return "Choose a title of at most 240 characters." }
+        guard hasContent, source != .text else { return nil }
+        do {
+            let kind = try CloudSourceReader.sourceKind(files: source == .files ? selectedFiles : [],
+                                                        photoCount: source == .photos ? selectedPhotos.count : 0)
+            if kind == "images", !library.supportsPhotoImport { return "Choose a PDF or text file." }
+        } catch { return error.localizedDescription }
+        return nil
+    }
+
+    private var canStart: Bool {
+        !isPreparing && hasContent && validation == nil && (materialsOnly || TutorStartController.configured(cloudSelection, in: library))
+    }
+
+    private var inputPicker: some View {
+        Picker("Source", selection: $source) {
+            Text(Source.files.rawValue).tag(Source.files)
+            if library.supportsPhotoImport || source == .photos { Text(Source.photos.rawValue).tag(Source.photos) }
+            Text(Source.text.rawValue).tag(Source.text)
+        }
+    }
+
+    @ViewBuilder private var fileInput: some View {
+        Button { showFiles = true } label: {
+            Label {
+                Text(selectedFiles.isEmpty ? "Choose files" : "Change files")
+                    .foregroundStyle(Color(.label))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: { Image(systemName: "doc.badge.plus") }
+        }
+        ImportPageSelection(pages: $selectedFiles) { file, number in
+            HStack {
+                if selectedFiles.count > 1 { Text(number.formatted()).foregroundStyle(.secondary) }
+                Text(file.lastPathComponent)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     var body: some View {
         @Bindable var titleInput = titleInput
         @Bindable var notesInput = notesInput
         NavigationStack {
             let form = Form {
                 Section {
-                    Picker("Input", selection: $useFile) {
-                        Text("File").tag(true); Text("Paste text").tag(false)
-                    }.pickerStyle(.segmented)
-                    if useFile {
-                        Button { showFiles = true } label: {
-                            Label { Text("Choose files").foregroundStyle(.primary) } icon: { Image(systemName: "doc.badge.plus") }
-                        }
-                        if library.supportsPhotoImport {
-                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 32, selectionBehavior: .ordered,
-                                         matching: .images, preferredItemEncoding: .current) {
-                                Label { Text("Choose photos").foregroundStyle(.primary) } icon: { Image(systemName: "photo.on.rectangle") }
-                            }
-                            .onChange(of: selectedPhotos) { _, photos in
-                                if !photos.isEmpty { selectedFiles = []; error = nil }
-                            }
-                            if !selectedPhotos.isEmpty {
-                                LabeledContent("Selected photos", value: selectedPhotos.count.formatted())
-                            }
-                        }
-                        ForEach(Array(selectedFiles.enumerated()), id: \.element) { index, file in
-                            HStack {
-                                Text("\(index + 1)").foregroundStyle(.secondary)
-                                Text(file.lastPathComponent)
-                            }
-                            .contextMenu {
-                                if index > 0 {
-                                    Button("Move up", systemImage: "arrow.up") { selectedFiles.swapAt(index, index - 1) }
-                                }
-                                if index + 1 < selectedFiles.count {
-                                    Button("Move down", systemImage: "arrow.down") { selectedFiles.swapAt(index, index + 1) }
-                                }
-                                Button("Remove", systemImage: "minus.circle", role: .destructive) { selectedFiles.remove(at: index) }
-                            }
-                        }
+                    if let subject = library.subjects.first(where: { $0.id == subjectID }) {
+                        LabeledContent("Subject", value: subject.name)
+                    }
+                    if typeSize.isAccessibilitySize {
+                        inputPicker.pickerStyle(.menu)
                     } else {
+                        inputPicker.pickerStyle(.segmented)
+                    }
+                    if source == .files { fileInput }
+                    if source == .photos { ImportPhotoSelection(selection: $selectedPhotos) }
+                    if source == .text || hasContent || !titleInput.text.isEmpty {
                         TextField("Title (optional)", text: $titleInput.text, selection: $titleInput.selection)
                             .accessibilityLabel("Title (optional)")
                             .focused($focusedField, equals: .title)
+                            .submitLabel(source == .text ? .next : .done)
+                            .onSubmit { focusedField = source == .text ? .notes : nil }
+                    }
+                    if source == .text {
                         TextField("Notes to import", text: $notesInput.text, selection: $notesInput.selection, axis: .vertical)
                             .focused($focusedField, equals: .notes)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
                             .scrollDisabled(true)
-                            .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+                            .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
                             .contentShape(Rectangle())
                             .simultaneousGesture(
                                 TapGesture().onEnded { focusedField = .notes }
                             )
                             .accessibilityLabel("Notes to import")
+                            .id(InputField.notes)
                     }
-                } header: { Text("Your notes") }
-                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
+                    if let validation { InlineErrorMessage(message: validation) }
+                }
+                if library.supportsMaterials {
+                    Section {
+                        Picker("Import", selection: $materialsOnly) {
+                            Text("Materials only").tag(true)
+                            Text("Materials and AI analysis").tag(false)
+                        }
+                    }
+                }
+                if !materialsOnly {
+                    CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives)
+                }
                 if let error { Section { InlineErrorMessage(message: error).id("importError") } }
             }
             ScrollViewReader { reader in
-                form.onChange(of: error) { _, message in
-                    if message != nil { reader.scrollTo("importError") }
-                }
+                form
+                    .onChange(of: focusedField) { _, field in
+                        // Keep the first line above the keyboard's Paste and
+                        // Done controls after advancing from the title.
+                        if field == .notes, notesInput.text.isEmpty {
+                            reader.scrollTo(InputField.notes, anchor: .center)
+                        }
+                    }
+                    .onChange(of: error) { _, message in
+                        if message != nil { reader.scrollTo("importError") }
+                    }
             }
             .disabled(isPreparing)
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 if focusedField != nil {
                     HStack {
                         Button("Paste", systemImage: "doc.on.clipboard") {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.paste(_:)), to: nil, from: nil, for: nil
-                            )
+                            UIApplication.shared.sendAction(#selector(UIResponder.paste(_:)), to: nil, from: nil, for: nil)
                         }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.glass)
-                            .controlSize(.large)
+                        .labelStyle(.iconOnly)
                         Spacer()
                         Button("Done") { focusedField = nil }
-                            .buttonStyle(.glass)
-                            .controlSize(.large)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .controlSize(.large)
+                    .buttonStyle(.glass)
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
                 }
             }
             .navigationTitle("Import notes")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         if hasUnsavedInput { confirmingDiscard = true }
                         else { dismiss() }
                     }
+                    .keyboardShortcut(.cancelAction)
                     .disabled(isPreparing)
                     .alert("Discard this import?", isPresented: $confirmingDiscard) {
                         Button("Discard", role: .destructive) { dismiss() }
@@ -134,14 +196,18 @@ struct NewImportView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: prepare) {
-                        ActionProgressLabel(title: "Extract concepts", systemImage: "sparkles", isBusy: isPreparing, style: .toolbar)
+                    ImportConfirmationButton(title: "Import", busyTitle: "Importing…", isBusy: isPreparing) {
+                        if hasOtherInput { confirmingSource = true }
+                        else { prepare() }
                     }
-                        .accessibilityLabel("Extract concepts")
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isPreparing || !TutorStartController.configured(cloudSelection, in: library)
-                                  || (useFile ? selectedFiles.isEmpty && selectedPhotos.isEmpty : notesInput.text.trimmed.isEmpty))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canStart)
+                    .alert("Import only the selected source?", isPresented: $confirmingSource) {
+                        Button("Import") { prepare() }
+                        Button("Keep editing", role: .cancel) {}
+                    } message: {
+                        Text("Input in the other tabs will be discarded after a successful import.")
+                    }
                 }
             }
             .fileImporter(isPresented: $showFiles, allowedContentTypes: fileTypes,
@@ -150,11 +216,13 @@ struct NewImportView: View {
                     let files = try result.get()
                     guard !files.isEmpty else { return }
                     selectedFiles = files
-                    selectedPhotos = []
                     error = nil
                 }
                 catch { if (error as? CocoaError)?.code != .userCancelled { self.error = error.localizedDescription } }
             }
+            .onChange(of: source) { focusedField = nil; error = nil }
+            .onChange(of: selectedFiles) { error = nil }
+            .onChange(of: selectedPhotos) { error = nil }
             .navigationDestination(item: $createdImportID) { id in
                 CloudImportReviewView(importID: id.uuidString.lowercased())
             }
@@ -169,6 +237,7 @@ struct NewImportView: View {
         .onAppear {
             if !didLoadSelection {
                 cloudSelection = library.selection(for: "import")
+                materialsOnly = library.supportsMaterials && !TutorStartController.configured(cloudSelection, in: library)
                 prepareObjectives = cloudSelection.funding == "chatgpt"
                 didLoadSelection = true
             }
@@ -180,25 +249,33 @@ struct NewImportView: View {
         .onChange(of: cloudSelection.funding) { _, funding in prepareObjectives = funding == "chatgpt" }
     }
     private func prepare() {
-        guard !isPreparing else { return }
+        guard canStart else { return }
         isPreparing = true
         focusedField = nil
         error = nil
         let selection = cloudSelection, includeObjectives = prepareObjectives
+        let files = source == .files ? selectedFiles : []
+        let photos = source == .photos ? selectedPhotos : []
+        let title = titleInput.text.trimmed
+        let notes = source == .text ? notesInput.text : nil
         Task {
             defer { isPreparing = false }
             do {
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
                 let upload: CloudSourceReader.Upload
-                if useFile {
-                    upload = try await CloudSourceReader.collect(files: selectedFiles, photos: selectedPhotos)
+                if let notes {
+                    upload = .init(data: Data(notes.utf8), title: "Pasted notes", kind: "text")
                 } else {
-                    upload = .init(data: Data(notesInput.text.utf8), title: titleInput.text.trimmed.isEmpty ? "Pasted notes" : titleInput.text, kind: "text")
+                    upload = try await CloudSourceReader.collect(files: files, photos: photos)
                 }
                 try Task.checkCancellation()
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
-                createdImportID = try await library.upload(data: upload.data, title: upload.title, kind: upload.kind,
-                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos)
+                guard cloudSelection == selection, includeObjectives == prepareObjectives,
+                      materialsOnly || TutorStartController.configured(selection, in: library) else {
+                    throw CloudFailure(code: "SELECTION_CHANGED", message: "AI settings changed. Check them before importing.")
+                }
+                createdImportID = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
+                                                           selection: selection, prepareObjectives: includeObjectives, photos: upload.photos, materialsOnly: materialsOnly)
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }

@@ -4,7 +4,9 @@ export const maximumSourceCharacters = 300_000;
 export type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };
 export type JSONObject = { [key: string]: JSONValue };
 export const entityKinds = ["concept", "fact", "connection", "topic", "placement", "contribution"] as const;
-export type EntityKind = typeof entityKinds[number];
+// Material records share the revision manifest. Legacy entry clients only
+// see the original kinds. Item reads always go through the visibility filter.
+export type EntityKind = typeof entityKinds[number] | "material";
 export type Funding = "chatgpt" | "api";
 export interface AISelection { funding: Funding; connectionID: string | null; model: string; reasoning: string }
 export interface Evidence { sourceID: string; segmentID: string; quote: string }
@@ -35,6 +37,39 @@ export interface SourceReading {
   turn?: number;
 }
 export interface SourcePassage { id: string; page: number | null; section: string | null; text: string; reading?: SourceReading }
+export const materialRoles = ["reading", "account", "reference", "table", "figure", "example", "question", "assignment",
+  "context", "hint", "solution", "rubric", "work", "commentary", "original", "notice"] as const;
+export type MaterialRole = typeof materialRoles[number];
+export const materialRelations = ["topic", "illustrates", "supports", "disputes", "requires", "assesses", "related", "compares", "uses", "continues", "possibleMatch"] as const;
+export type MaterialLink = { relation: typeof materialRelations[number]; targetID: string; targetVersion?: string; origin: "source" | "inferred" | "learner" };
+export interface MaterialPart {
+  addition?: "generated" | "authored";
+  contextTitle?: string; contextAuthor?: string;
+  sourceID: string; segmentID: string; role: MaterialRole; visibility: "open" | "hint" | "answer" | "private";
+  text: string; page: number | null; reading?: SourceReading; correction?: string; context?: boolean;
+}
+export interface MaterialDraft {
+  priorVersion?: string;
+  id: string; title: string; role: MaterialRole; author: string | null; order: number;
+  selected: boolean; issue: string | null; parts: MaterialPart[]; links: MaterialLink[];
+  protectedFields: string[]; collection: string | null;
+}
+export interface MaterialSummary {
+  editable: boolean;
+  id: string; version: string; title: string; role: MaterialRole; author: string | null;
+  sourceIDs: string[]; collection: string | null; order: number; issue: string | null;
+  links: MaterialLink[]; origin: "source" | "learner" | "generated" | "authored";
+  objectives: { id: string; version: string; title: string }[];
+  task: { id: string; version: string } | null; canDiscuss: boolean;
+}
+export interface MaterialChoice { id: string; version: string; taskVersion?: string | undefined; segmentID?: string | undefined }
+export interface MaterialScope {
+  items: MaterialChoice[]; sourceIDs: string[]; topicID?: string | undefined; conceptID?: string | undefined;
+  intent: "study" | "tutor" | "practice";
+}
+export interface MaterialDelivery {
+  item: MaterialSummary; parts: MaterialPart[]; help: ("hint" | "answer")[];
+}
 export interface Source {
   id: string; subjectID: string; title: string; kind: "pdf" | "text" | "markdown" | "images";
   photos?: PhotoPage[];
@@ -217,11 +252,12 @@ export interface DailyStudy {
 export interface LibraryBootstrap {
   study: DailyStudy;
   subjects: Subject[]; drafts: ImportDraftSummary[]; preferences: AccountPreferences;
-  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean; recallChatGPTSwitchV1?: boolean; photoImportV1?: boolean; studyResourcesV1?: boolean; practiceV1?: boolean; functionGraphsV1?: boolean };
+  configuration: { items: AIConnection[]; selfHostedEnabled: boolean; apiEnabled: boolean; recallChatGPTSwitchV1?: boolean; photoImportV1?: boolean; studyResourcesV1?: boolean; practiceV1?: boolean; functionGraphsV1?: boolean; materialsV1?: boolean };
 }
 /** Navigation includes a draft body only for the import currently under review. */
 export interface SubjectImport extends Omit<ImportDraft, "draft"> { draft: JSONObject | null }
 export interface SubjectSnapshot {
+  materials?: MaterialSummary[];
   subject: Subject; entries: LibraryEntity[] | null; sources: Source[];
   drafts: SubjectImport[]; jobs: Job[]; decisions: PendingDecision[]; recall: RecallDashboard;
 }

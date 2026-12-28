@@ -5,7 +5,7 @@ import { batchPlan, extractionProgress, sourceBatches } from "./import-batches.j
 import { imports, jobs, type subjects } from "./schema.js";
 import { tutorSelection } from "./tutor-model.js";
 
-type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection };
+type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection; materialsOnly?: true };
 
 export function sameImportSelection(a: AISelection, b: AISelection) {
   return a.funding === b.funding && a.connectionID?.toLowerCase() === b.connectionID?.toLowerCase()
@@ -13,7 +13,11 @@ export function sameImportSelection(a: AISelection, b: AISelection) {
 }
 
 /** Preserve the original operation fingerprint when a client has not requested objectives. */
-export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null): ImportSettings {
+export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null, materialsOnly = false): ImportSettings {
+  if (materialsOnly) {
+    if (objectiveSelection) throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Choose analysis to prepare objectives.");
+    return { selection, materialsOnly: true };
+  }
   if (!objectiveSelection) return { selection };
   if (!sameImportSelection(selection, objectiveSelection) && !sameImportSelection(tutorSelection(selection), objectiveSelection)) {
     throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Use the import connection and Tutor model for learning objectives.");
@@ -40,6 +44,7 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   // revokes it. The separate Tutor job applies its own model at enqueue.
   const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...selection } : null };
   if (!segments) input.sourceID = sourceID;
+  if (settings.materialsOnly) input.materialsOnly = true;
   const job = requireValue((await tx.insert(jobs).values({ userId, subjectId, importId: draft.id, kind: "import", input, ...initial,
     selection, aiConnectionId: selection.connectionID }).returning({ id: jobs.id }))[0]);
   await invalidate(tx, userId, "imports", subjectId, draft.version);

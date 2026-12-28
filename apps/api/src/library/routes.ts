@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
 import { readImportBatch, subjects as jobSubjects } from "@knowledge/backend";
+import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope } from "@knowledge/backend";
 import { importBatchPreview } from "./import-batch.js";
 import type { ImportSaveRequest } from "@knowledge/contracts";
 import type pg from "pg";
@@ -54,6 +55,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
   const objectives = new ObjectiveService(db, ai, queue);
   const tutor = new TutorService(db, ai);
   const practice = new PracticeService(db, ai, recall);
+  const materials = new MaterialService(db, ai);
   const pruneTutorDiagnostics = () => { void Promise.all([tutor.diagnostics.prune(), tutor.recordings.prune()]).catch(() => {
     parent.log.warn("Unable to prune expired Tutor diagnostics");
   }); };
@@ -104,7 +106,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         recall.dailyStudy(owner),
       ]);
       return { subjects, drafts, study, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
-        configuration: { items: connections, recallChatGPTSwitchV1: true, photoImportV1: true, studyResourcesV1: true, practiceV1: true, functionGraphsV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
+        configuration: { items: connections, recallChatGPTSwitchV1: true, photoImportV1: true, studyResourcesV1: true, practiceV1: true, functionGraphsV1: true, materialsV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
       const owner = userID(r), id = parseID(r, "subjectID");
@@ -117,7 +119,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         const subject = await ownedSubject(tx, owner, id);
         // Contributions duplicate original wording/evidence already on display
         // entities. They remain in storage and in the explicit entry/history APIs.
-        const entries = subject.revisionId === knownRevisionID ? undefined : (await tx.select({ record: entities.record }).from(entities).where(and(eq(entities.userId, owner), eq(entities.subjectId, id), ne(entities.kind, "contribution"))).orderBy(asc(entities.id))).map(row => row.record);
+        const entries = subject.revisionId === knownRevisionID ? undefined : (await tx.select({ record: entities.record }).from(entities).where(and(eq(entities.userId, owner), eq(entities.subjectId, id), ne(entities.kind, "contribution"), ne(entities.kind, "material"))).orderBy(asc(entities.id))).map(row => row.record);
         const sourceValues = await tx.select().from(sourceRows).where(and(eq(sourceRows.userId, owner), eq(sourceRows.subjectId, id))).orderBy(asc(sourceRows.id));
         // Project display fields in SQL: historical drafts and worker checkpoints
         // must not even travel from PostgreSQL to the API during navigation.
@@ -131,6 +133,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         const dashboard = await recall.dashboard(owner, id, null, tx, entries, subject);
         return { subject: { id: subject.id, name: subject.name, version: subject.version, revisionID: subject.revisionId, createdAt: subject.createdAt.toISOString(), updatedAt: subject.updatedAt.toISOString() },
           entries: entries ?? null, sources: sourceValues.map(sourceDTO),
+          materials: (await materialCatalog(tx, owner, id)).summaries,
           drafts: draftValues.map(draft => ({ ...draft, status: draft.status as ImportDraft["status"], createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString() })),
           jobs: jobValues.map(jobDTO), decisions: decisionValues, recall: dashboard };
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
@@ -151,7 +154,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.post("/subjects/:subjectID/history/:revisionID/undo", r => { const b = mutationSchema.extend({ choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}) }).parse(r.body); return library.undo(userID(r), parseID(r, "subjectID"), parseID(r, "revisionID"), b.operationID, b.expectedVersion, b.choices); });
     app.get("/subjects/:subjectID/sources", async r => { const q = pageSchema.parse(r.query), page = await sources.page(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); return { ...page, items: page.items.map(sourceDTO) }; });
     const uploadFields = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) });
-    const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish() };
+    const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish(), materialsOnly: z.boolean().optional() };
     const uploadImport = uploadFields.extend({ ...importSettings, kind: z.enum(["pdf", "text", "markdown", "images"]),
       photos: z.array(z.strictObject({ name: z.string().min(1).max(160), byteCount: z.number().int().positive() })).min(1).max(32).optional() });
     app.post("/subjects/:subjectID/sources", { bodyLimit: 25 * 1024 * 1024 }, async r => {
@@ -168,7 +171,11 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       catch { throw new DomainError("INVALID_REQUEST", "The import settings could not be read."); }
       const b = uploadImport.parse(metadata);
       return sources.upload(userID(r), parseID(r, "subjectID"), b.operationID, b.title, b.kind, r.body,
-        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos });
+        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos, materialsOnly: b.materialsOnly });
+    });
+    app.patch("/subjects/:subjectID/sources/:sourceID", r => {
+      const b = mutationSchema.extend({ archived: z.boolean() }).parse(r.body);
+      return materials.archive(userID(r), parseID(r, "subjectID"), parseID(r, "sourceID"), b.operationID, b.expectedVersion, b.archived);
     });
     app.get("/sources/:sourceID", async r => {
       const source = await sources.get(userID(r), parseID(r, "sourceID"));
@@ -189,8 +196,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.get("/subjects/:subjectID/imports", r => { const q = pageSchema.parse(r.query); return importer.list(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.post("/subjects/:subjectID/imports", r => {
-      const b = z.strictObject({ operationID: uuid, sourceID: uuid, ...importSettings }).parse(r.body);
-      return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID, b.objectiveSelection ?? undefined);
+      const b = z.strictObject({ operationID: uuid, sourceID: uuid, rereadOriginal: z.boolean().optional(), ...importSettings }).parse(r.body);
+      return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID, b.objectiveSelection ?? undefined, b.materialsOnly, b.rereadOriginal);
     });
     app.get("/imports", r => { const q = pageSchema.parse(r.query); return importer.allDrafts(userID(r), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.get("/imports/:importID", r => importer.display(userID(r), parseID(r, "importID")));
@@ -221,6 +228,30 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
     app.patch("/imports/:importID", r => { const b = mutationSchema.extend({ changes: z.array(z.strictObject({ id: uuid, selected: z.boolean().optional(), name: z.string().min(1).max(240).optional(), fields: object.optional(), acceptMerge: z.boolean().optional(), resolutionAction: z.enum(["apply", "undo", "dismiss", "restore"]).optional() })).max(2000) }).parse(r.body); return importer.edit(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.changes); });
+    app.patch("/imports/:importID/materials", r => {
+      const b = mutationSchema.extend({ edit: materialEdit }).parse(r.body);
+      return importer.editMaterial(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.edit);
+    });
+    app.get("/subjects/:subjectID/materials", r => {
+      const q = z.object({ search: z.string().max(500).default("") }).parse(r.query);
+      return materials.search(userID(r), parseID(r, "subjectID"), q.search);
+    });
+    app.patch("/subjects/:subjectID/materials", r => {
+      const b = mutationSchema.extend({ edit: materialEdit }).parse(r.body);
+      return materials.edit(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion, b.edit);
+    });
+    app.post("/subjects/:subjectID/materials/open", r =>
+      materials.read(userID(r), parseID(r, "subjectID"), materialScope.parse(r.body)));
+    app.post("/subjects/:subjectID/materials/sessions", r => {
+      const b = z.strictObject({ operationID: uuid, scope: materialScope }).parse(r.body);
+      return materials.start(userID(r), parseID(r, "subjectID"), b.operationID, b.scope);
+    });
+    app.get("/subjects/:subjectID/materials/sessions/:sessionID", r =>
+      materials.session(userID(r), parseID(r, "subjectID"), parseID(r, "sessionID")));
+    app.post("/subjects/:subjectID/materials/sessions/:sessionID", (r, reply) => {
+      const b = materialAction.parse(r.body);
+      return studyCommand(r, reply, signal => materials.turn(userID(r), parseID(r, "subjectID"), parseID(r, "sessionID"), b, signal), null);
+    });
     app.post("/imports/:importID/save", r => {
       const b: ImportSaveRequest = mutationSchema.extend({
         choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}),

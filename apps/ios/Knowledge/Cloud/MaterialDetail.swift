@@ -1,0 +1,364 @@
+import SwiftUI
+
+struct MaterialDetail: View {
+    let items: [CloudJSON]
+    var topicID: UUID?
+    var conceptID: UUID?
+    var intent = "study"
+    var segmentID: String?
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var presentation = CloudJSON.null
+    @State private var failure: String?
+    @State private var retry = 0
+    @State private var working: String?
+    @State private var message = ""
+    @State private var editing = false
+    @State private var comparing = false
+    @State private var comparison: CloudJSON?
+    @State private var sessionIntent: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var path: String { "/api/v1/subjects/" + (library.loadedSubjectID?.uuidString.lowercased() ?? "") + "/materials" }
+    private var state: CloudJSON { presentation.value("state") }
+    private var delivered: [CloudJSON] { presentation.value("items").array }
+    private var scopeName: String {
+        if let topicID { return TopicTree.path(for: topicID, topics: library.conceptIndex.hierarchy.topics) }
+        if let conceptID, let concept = library.conceptIndex.byID[conceptID] { return concept.concept.title }
+        return library.activeSubject?.name ?? ""
+    }
+
+    private var available: [CloudJSON] {
+        let all = library.subjectMaterials
+        if let conceptID { return all.filter { $0.illustrates(conceptID) } }
+        guard let topicID else { return all }
+        var branch = Set([topicID])
+        for _ in 0..<3 {
+            for topic in library.conceptIndex.hierarchy.topics {
+                if let parent = topic.parentTopicID, branch.contains(parent) { branch.insert(topic.id) }
+            }
+        }
+        let keys = Set(branch.map { $0.uuidString.lowercased() })
+        return all.filter { !keys.isDisjoint(with: $0.materialTopics) }
+    }
+    private var active: Bool {
+        let selection = delivered.isEmpty ? items : delivered.map { $0.value("item") }
+        let choices = available
+        return selection.allSatisfy { item in choices.contains { $0.cloudID == item.cloudID && $0.text("version") == item.text("version") } }
+    }
+    private var scope: CloudJSON {
+        let choices = items.map { item -> CloudJSON in
+            var value = ["id": item.value("id"), "version": item.value("version")]
+            if let segmentID { value["segmentID"] = .string(segmentID) }
+            if item.value("task") != .null { value["taskVersion"] = item.value("task").value("version") }
+            return .object(value)
+        }
+        let sources = Set(items.flatMap(\.materialSources)).sorted()
+        var values: [String: CloudJSON] = ["items": .array(choices), "sourceIDs": .array(sources.map(CloudJSON.string)), "intent": .string(intent)]
+        if let topicID { values["topicID"] = .string(topicID.uuidString.lowercased()) }
+        if let conceptID { values["conceptID"] = .string(conceptID.uuidString.lowercased()) }
+        return .object(values)
+    }
+
+    var body: some View {
+        Group {
+            if !active {
+                ContentUnavailableView("Selection changed", systemImage: "doc.badge.clock", description: Text("Reopen the item to see its current version."))
+            } else if presentation == .null {
+                if let failure {
+                    ContentUnavailableView {
+                        Label("Cannot open selection", systemImage: "doc.questionmark")
+                    } description: { Text(failure) } actions: { Button("Try again") { retry += 1 } }
+                } else { ProgressView("Opening…") }
+            } else {
+                List {
+                    if intent == "study" { launches }
+                    if delivered.count == 2 && regular {
+                        Section {
+                            HStack(alignment: .top, spacing: 20) {
+                                ForEach(delivered, id: \.self) { entry in
+                                    VStack(alignment: .leading) {
+                                        MaterialReading(entry: entry, intent: intent, focus: focus(entry))
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }.buttonStyle(.borderless)
+                        }
+                    } else {
+                        ForEach(delivered, id: \.self) { entry in
+                            Section {
+                                MaterialReading(entry: entry, intent: intent, focus: focus(entry))
+                            } header: {
+                                let item = entry.value("item")
+                                Text([item.text("role").capitalized, item.text("collection")].filter { !$0.isEmpty }.joined(separator: " · ")).textCase(nil)
+                            }
+                        }
+                    }
+                    if intent == "practice" { attempt }
+                    if intent == "tutor" { conversation }
+                    if intent != "tutor", delivered.count == 1 { help }
+                    if let failure { InlineErrorMessage(message: failure) }
+                    if intent == "study", items.count == 1, let first = items.first { connections(first) }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .modifier(ImportReadingWidth())
+            }
+        }
+        .navigationTitle(items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
+        .navigationSubtitle(scopeName)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: retry) {
+            guard presentation == .null, active else { return }
+            failure = nil
+            do {
+                let value: CloudJSON
+                if intent == "study" {
+                    value = try await library.client.json(path + "/open", method: "POST", body: scope)
+                } else {
+                    value = try await library.mutate(path + "/sessions", fields: ["scope": scope])
+                }
+                try Task.checkCancellation()
+                presentation = value
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }
+        .toolbar {
+            if intent == "study", let item = items.first, items.count == 1, let first = delivered.first,
+               item.value("editable").flag, active {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { editing = true }
+                        .sheet(isPresented: $editing) {
+                            MaterialEditor(item: item, parts: first.value("parts").array.filter { !$0.value("context").flag },
+                                           version: library.displayedSubjectVersion ?? 0) {
+                                editing = false
+                                dismiss()
+                            }
+                        }
+                }
+            }
+        }
+        .sheet(isPresented: $comparing) {
+            NavigationStack {
+                List(available.filter { $0.cloudID != items.first?.cloudID }, id: \.cloudID) { item in
+                    Button { comparison = item; comparing = false } label: { MaterialLabel(item: item) }.buttonStyle(.plain)
+                }
+                .navigationTitle("Compare with")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { comparing = false } } }
+            }
+        }
+        .navigationDestination(isPresented: Binding(get: { comparison != nil && !comparing }, set: { if !$0 { comparison = nil } })) {
+            if let comparison { MaterialDetail(items: items + [comparison], topicID: topicID, conceptID: conceptID) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { sessionIntent != nil }, set: { if !$0 { sessionIntent = nil } })) {
+            NavigationStack {
+                MaterialDetail(items: items, topicID: topicID, conceptID: conceptID, intent: sessionIntent ?? "tutor", segmentID: selectedPart)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sessionIntent = nil } } }
+            }.cloudConnectionGate()
+        }
+    }
+
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var selectedPart: String?
+    private var regular: Bool { width == .regular }
+    private func focus(_ entry: CloudJSON) -> String? {
+        entry.value("item").cloudID == items.first?.cloudID ? segmentID : nil
+    }
+
+    private var related: [CloudJSON] {
+        let selected = delivered.map { $0.value("item") }
+        guard selected.count < 8 else { return [] }
+        let allowed = Set(items.flatMap(\.materialSources))
+        let links = selected.flatMap { $0.value("links").array }
+        let direct = Set(links.filter { ["compares", "related", "continues", "uses"].contains($0.text("relation")) }.map { $0.text("targetID") })
+        let ideas = Set(links.filter { ["illustrates", "requires"].contains($0.text("relation")) }.map { $0.text("targetID") })
+        return available.filter { candidate in
+            guard candidate.value("canDiscuss").flag, !selected.contains(where: { $0.cloudID == candidate.cloudID }),
+                  Set(candidate.materialSources).isSubset(of: allowed) else { return false }
+            return direct.contains(candidate.cloudID) || candidate.value("links").array.contains {
+                $0.text("relation") == "illustrates" && ideas.contains($0.text("targetID"))
+            }
+        }
+    }
+
+    @ViewBuilder private var launches: some View {
+        Section {
+            if items.allSatisfy({ $0.value("canDiscuss").flag }) {
+                Button("Ask Tutor", systemImage: StudyTool.tutor.icon) { selectedPart = nil; sessionIntent = "tutor" }
+                if items.count == 1, let parts = delivered.first?.value("parts").array.filter({ !$0.value("context").flag && $0.text("visibility") == "open" }),
+                   parts.count > 1 {
+                    Menu("Ask about a passage", systemImage: "text.quote") {
+                        ForEach(parts, id: \.self) { p in
+                            Button(String(p.text("text").prefix(100))) { selectedPart = p.text("segmentID"); sessionIntent = "tutor" }
+                        }
+                    }
+                }
+            }
+            if items.count == 1, let first = items.first {
+                if first.value("task") != .null { Button("Practice", systemImage: StudyTool.practice.icon) { sessionIntent = "practice" } }
+                if available.count > 1 { Button("Compare", systemImage: "rectangle.split.2x1") { comparing = true } }
+            }
+        }
+    }
+
+    @ViewBuilder private var attempt: some View {
+        Section("Your response") {
+            if !state.text("response").isEmpty { Text(state.text("response")).textSelection(.enabled) }
+            TextField("Response", text: $message, axis: .vertical).lineLimit(3...12)
+            action("respond", "Save response", "square.and.arrow.down").disabled(message.trimmed.isEmpty)
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
+        let selection = library.selection(for: "tutor").forTutor
+        let messages = state.value("messages").array
+        let options = related
+        if !options.isEmpty {
+            DisclosureGroup("Related materials") {
+                ForEach(options, id: \.cloudID) { item in
+                    action("include", item.text("title"), "plus.circle", item: item)
+                }
+            }
+        }
+        ForEach(messages.indices, id: \.self) { index in
+            Section(messages[index].text("role") == "user" ? "You" : "Tutor") {
+                Text(messages[index].text("content")).textSelection(.enabled)
+            }
+        }
+        Section {
+            TextField("Ask about this selection", text: $message, axis: .vertical)
+            action("ask", "Send", "arrow.up.circle").disabled(message.trimmed.isEmpty || !TutorStartController.configured(selection, in: library))
+        }
+        Section {
+            LabeledContent("Funding", value: library.aiSelectionSummary(selection.json))
+            if !TutorStartController.configured(selection, in: library) { Text("Connect AI in Account to send a question.").foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var help: some View {
+        let offered = delivered.first?.value("help").array ?? []
+        let unopened = offered.filter { !state.value("opened").array.contains($0) }
+        if !unopened.isEmpty {
+            Section {
+                if unopened.contains(.string("hint")) { action("hint", "Show hint", "lightbulb") }
+                if unopened.contains(.string("answer")) { action("answer", "Reveal answer", "eye") }
+            }
+        }
+    }
+
+    private func action(_ kind: String, _ label: String, _ icon: String, item: CloudJSON? = nil) -> some View {
+        let key = item?.cloudID ?? kind
+        return Button {
+            working = key
+            failure = nil
+            let sent = message
+            Task {
+                defer { working = nil }
+                do {
+                    if presentation.cloudID.isEmpty {
+                        presentation = try await library.mutate(path + "/sessions", fields: ["scope": scope])
+                    }
+                    var input: [String: CloudJSON] = ["expectedVersion": presentation.value("version"), "action": .string(kind)]
+                    if let item { input["item"] = .object(["id": item.value("id"), "version": item.value("version")]) }
+                    if kind == "ask" || kind == "respond" { input["text"] = .string(sent) }
+                    if kind == "ask" { input["selection"] = library.selection(for: "tutor").forTutor.json }
+                    let result = try await library.mutate(path + "/sessions/" + presentation.cloudID, fields: input, streaming: kind == "ask")
+                    presentation = result
+                    if message == sent && (kind == "ask" || kind == "respond") { message = "" }
+                } catch { failure = error.localizedDescription }
+            }
+        } label: { ActionProgressLabel(title: label, systemImage: icon, isBusy: working == key) }
+        .disabled(working != nil || !active)
+    }
+
+    @ViewBuilder private func connections(_ item: CloudJSON) -> some View {
+        let links = item.value("links").array.filter { $0.text("relation") != "assesses" }
+        let skills = item.value("objectives").array
+        if !skills.isEmpty {
+            Section("Skills") { ForEach(skills, id: \.cloudID) { Text($0.text("title")) } }
+        }
+        if !links.isEmpty {
+            Section("Connections") {
+                ForEach(links, id: \.self) { link in
+                    let id = link.text("targetID")
+                    if let related = library.subjectMaterials.first(where: { $0.cloudID == id }) {
+                        NavigationLink { MaterialDetail(items: [related]) } label: {
+                            VStack(alignment: .leading) {
+                                Text(link.text("relation") == "possibleMatch" ? "Possible match" : link.text("relation").capitalized)
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Text(related.text("title"))
+                            }
+                        }
+                    } else if let entity = library.entries.first(where: { $0.id == UUID(uuidString: id) }) {
+                        NavigationLink {
+                            if entity.kind == "topic" { MaterialTopicView(topicID: entity.id) } else { CloudEntryView(entity: entity) }
+                        } label: { LabeledContent(entity.title, value: link.text("relation").capitalized) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MaterialReading: View {
+    let entry: CloudJSON
+    let intent: String
+    let focus: String?
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        let item = entry.value("item")
+        let parts = entry.value("parts").array
+        let byline = item.text("author")
+        if !byline.isEmpty { Text(byline).font(.headline) }
+        if let first = parts.first(where: { !$0.value("context").flag }), !first.text("text").hasPrefix(item.text("title")) {
+            if item.text("role") != "table" { Text(item.text("title")).font(.headline) }
+        }
+        if let issue = item.value("issue").string { Text(issue).foregroundStyle(.secondary) }
+        if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
+        ForEach(parts, id: \.self) { p in
+            if let author = p.value("contextAuthor").string, !p.text("text").hasPrefix(author) {
+                Text(author).font(.headline)
+            }
+            if !p.text("correction").isEmpty { Text("Corrected reading").font(.caption).foregroundStyle(.secondary) }
+            if p.text("visibility") != "open" {
+                Text(p.text("visibility") == "answer" ? "Answer" : p.text("visibility") == "private" ? "Learner work" : "Hint").font(.headline)
+            }
+            if p.text("segmentID") == focus { Label("Selected passage", systemImage: "text.quote").font(.subheadline) }
+            let cells = p.value("reading").value("cells").array
+            if !cells.isEmpty && p.text("correction").isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    ForEach(cells.indices, id: \.self) { i in
+                        Text(cells[i].string ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .fontWeight(p.value("reading").text("role") == "table" ? .semibold : .regular)
+                .textSelection(.enabled)
+            } else {
+                let literal = p.value("correction").string ?? p.text("text")
+                if !byline.isEmpty && !p.value("context").flag && literal.hasPrefix(byline + ": ") {
+                    Text(String(literal.dropFirst(byline.count + 2))).textSelection(.enabled)
+                } else {
+                    Text(literal).textSelection(.enabled)
+                }
+            }
+            if intent == "study", let id = UUID(uuidString: p.text("sourceID")),
+               let source = library.sources.first(where: { $0.cloudID == p.text("sourceID") }) {
+                if let page = p["page"], page.int > 0, ["figure", "original"].contains(p.text("role")) {
+                    CloudSourceRegion(sourceID: id, page: page.int, isPhoto: source.text("kind") == "images", segment: SourceSegment(p))
+                }
+            }
+        }
+        if intent == "study" {
+            DisclosureGroup("Source passages") {
+                ForEach(parts.filter { $0.value("addition") == .null }, id: \.self) { p in
+                    let source = library.sources.first { $0.cloudID == p.text("sourceID") }
+                    NavigationLink {
+                        CloudSourcePassagesView(sourceID: p.text("sourceID"), focus: p.text("segmentID"), quote: p.text("text"))
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(source?.text("title") ?? "Source").font(.subheadline)
+                            Text(p.text("text")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

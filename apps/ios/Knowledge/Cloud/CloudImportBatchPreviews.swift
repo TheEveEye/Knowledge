@@ -1,78 +1,45 @@
+import Observation
 import SwiftUI
 
-/// Checked batches can be read independently while the final draft is still being prepared.
-struct CloudImportBatchPreviews: View {
-    let importID: String
-    let batches: [ImportBatchActivity]
-    @Environment(CloudLibraryStore.self) private var library
-    @State private var loadingIndex: Int?
-    @State private var preview: ImportBatchPreview?
-    @State private var failure: (index: Int, message: String)?
+/// Keep a single request above the list. One source section can span several
+/// batches, and a batch may appear under several headings.
+@MainActor @Observable final class ImportBatchReader {
+    struct Request: Equatable {
+        let sectionID: String
+        let index: Int
+    }
+    private(set) var request: Request?
+    private(set) var failure: (request: Request, message: String)?
+    var preview: ImportBatchPreview?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Provisional results").font(.headline).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 8) {
-                if let first = batches.first { previewButton(first) }
-                if batches.count > 1 {
-                    Divider()
-                    DisclosureGroup(batches.count == 2 ? "1 more batch" : "\(batches.count - 1) more batches") {
-                        ForEach(batches.dropFirst()) { batch in previewButton(batch) }
-                    }
-                    .frame(minHeight: 44)
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        }
-        .task(id: loadingIndex) {
-            guard let index = loadingIndex else { return }
-            await load(index)
-        }
-        .sheet(item: $preview) { value in
-            ImportBatchPreviewView(batch: value).cloudConnectionGate()
-        }
+    func open(_ item: Request) {
+        guard request == nil else { return }
+        failure = nil
+        request = item
     }
 
-    @ViewBuilder private func previewButton(_ batch: ImportBatchActivity) -> some View {
-        Button {
-            failure = nil
-            loadingIndex = batch.index
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                ActionProgressLabel(title: "View batch \(batch.index + 1)", systemImage: "doc.text.magnifyingglass",
-                                    isBusy: loadingIndex == batch.index, busyTitle: "Opening batch \(batch.index + 1)…")
-                if let location = batch.location, !location.isEmpty {
-                    Text(location).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-        }
-        .disabled(loadingIndex != nil)
-        if let failure, failure.index == batch.index { InlineErrorMessage(message: failure.message) }
-    }
-
-    private func load(_ index: Int) async {
-        let subjectID = library.activeSubjectID
-        defer { if loadingIndex == index { loadingIndex = nil } }
+    func load(importID: String, in library: CloudLibraryStore) async {
+        guard let item = request else { return }
+        defer { if request == item { request = nil } }
         do {
-            guard let id = UUID(uuidString: importID), index >= 0 else { throw KnowledgeAccountError.invalidResponse }
-            let path = "/api/v1/imports/\(id.uuidString.lowercased())/batches/\(index)"
+            guard let id = UUID(uuidString: importID), item.index >= 0,
+                  let subjectID = library.activeSubjectID else { throw KnowledgeAccountError.invalidResponse }
+            let path = "/api/v1/imports/\(id.uuidString.lowercased())/batches/\(item.index)"
             let result = try await library.client.decoded(ImportBatchPreview.self, path: path)
             try Task.checkCancellation()
-            guard library.isForeground, library.activeSubjectID == subjectID, loadingIndex == index else { return }
-            guard result.index == index, result.provisional else { throw KnowledgeAccountError.invalidResponse }
+            guard library.isForeground, library.activeSubjectID == subjectID, request == item else { return }
+            guard result.index == item.index, result.provisional else { throw KnowledgeAccountError.invalidResponse }
             preview = result
-        } catch is CancellationError { }
-        catch {
-            guard !Task.isCancelled else { return }
-            failure = (index, error.localizedDescription)
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled, request == item else { return }
+            failure = (item, error.localizedDescription)
             if (error as? CloudFailure)?.code == "NOT_FOUND" { library.scheduleRefresh() }
         }
     }
 }
 
-private nonisolated struct ImportBatchPreview: Decodable, Identifiable, Sendable {
+nonisolated struct ImportBatchPreview: Decodable, Identifiable, Sendable {
     enum Kind: String, Decodable, CaseIterable, Sendable {
         case concept, fact, connection
         var title: String {
@@ -143,28 +110,25 @@ private nonisolated struct ImportBatchPreview: Decodable, Identifiable, Sendable
     }
 }
 
-private struct ImportBatchPreviewView: View {
+struct ImportBatchPreviewView: View {
     let batch: ImportBatchPreview
+    let reviewReady: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                NavigationLink {
-                    List(batch.passages) { passage in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(passage.location).font(.headline)
-                            Text(passage.status).font(.subheadline).foregroundStyle(.secondary)
-                            Text(passage.text).textSelection(.enabled)
+                Section {
+                    NavigationLink(value: Passages()) {
+                        VStack(alignment: .leading) {
+                            Label("Source coverage", systemImage: "doc.text")
+                            Text(batch.coverage).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                    .navigationTitle("Source coverage")
-                    .navigationBarTitleDisplayMode(.inline)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Source coverage", systemImage: "doc.text")
-                        Text(batch.coverage).font(.subheadline).foregroundStyle(.secondary)
-                    }
+                    .disabled(batch.passages.isEmpty)
+                }
+                if batch.items.isEmpty {
+                    ContentUnavailableView("No items extracted", systemImage: "text.magnifyingglass")
                 }
                 ForEach(ImportBatchPreview.Kind.allCases, id: \.self) { kind in
                     let items = batch.items.filter { $0.kind == kind }
@@ -175,34 +139,62 @@ private struct ImportBatchPreviewView: View {
                     }
                 }
             }
-            .navigationTitle("Provisional batch \(batch.index + 1)")
+            .navigationTitle("Provisional results")
+            .navigationSubtitle("Batch \(batch.index + 1)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
+                if reviewReady {
+                    ToolbarItem(placement: .confirmationAction) { Button("Review") { dismiss() } }
+                }
+            }
+            .navigationDestination(for: Passages.self) { target in
+                List(batch.passages.filter { target.number == nil || $0.number == target.number }) { passage in
+                    VStack(alignment: .leading) {
+                        Text(passage.location).font(.headline).accessibilityAddTraits(.isHeader)
+                        Text(passage.status).font(.subheadline).foregroundStyle(.secondary)
+                        SourcePassageText(text: passage.text, quote: target.quote)
+                    }
+                }
+                .navigationTitle(target.number == nil ? "Source coverage" : "Source passage")
+                .navigationBarTitleDisplayMode(.inline)
+            }
         }
     }
 
-    private func itemRow(_ item: ImportBatchPreview.Item) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).font(.headline)
+    private struct Passages: Hashable {
+        var number: Int?
+        var quote = ""
+    }
+
+    @ViewBuilder private func itemRow(_ item: ImportBatchPreview.Item) -> some View {
+        VStack(alignment: .leading) {
+            Text(item.title).font(.headline).accessibilityAddTraits(.isHeader)
             if !item.aliases.isEmpty {
                 Text(item.aliases.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
             }
             Text(item.wording).textSelection(.enabled)
-            if !item.qualifications.isEmpty { Text(item.qualifications).font(.callout).textSelection(.enabled) }
-            if item.needsReview { Label("Needs review", systemImage: "exclamationmark.circle").font(.callout) }
-            if !item.evidence.isEmpty {
-                DisclosureGroup("Evidence") {
-                    ForEach(item.evidence.indices, id: \.self) { index in
-                        let source = item.evidence[index]
-                        let passage = batch.passages.first { $0.number == source.passage }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(passage?.location ?? "Passage \(source.passage)").font(.caption).foregroundStyle(.secondary)
-                            Text("“\(source.quote)”").font(.callout).textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+            if !item.qualifications.isEmpty {
+                Text(item.qualifications).font(.callout).textSelection(.enabled)
+            }
+            if item.needsReview {
+                Label("Needs review", systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(Color(.label))
+            }
+        }
+        ForEach(item.evidence.indices, id: \.self) { index in
+            let citation = item.evidence[index]
+            let passage = batch.passages.first { $0.number == citation.passage }
+            NavigationLink(value: Passages(number: citation.passage, quote: citation.quote)) {
+                VStack(alignment: .leading) {
+                    Label(passage?.location ?? "Passage \(citation.passage)", systemImage: "text.quote")
+                        .font(.subheadline)
+                    if !citation.quote.isEmpty && citation.quote != item.wording {
+                        Text("“\(citation.quote)”").font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
-        }.padding(.vertical, 4)
+            .disabled(passage == nil)
+        }
     }
 }

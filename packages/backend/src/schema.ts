@@ -29,7 +29,14 @@ export const entities = k.table("library_entities", {
   id: uuid("id").notNull(), userId: owner(), subjectId: uuid("subject_id").notNull(), kind: text("kind").notNull(), record: jsonb("record").$type<LibraryEntity>().notNull(), updatedAt: date("updated_at"),
 }, t => [primaryKey({ columns: [t.userId, t.subjectId, t.id] }),
   foreignKey({ columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"), index("entities_kind").on(t.userId, t.subjectId, t.kind),
-  check("entity_kind", sql`${t.kind} IN ('concept','fact','connection','topic','placement','contribution')`)]);
+  check("entity_kind", sql`${t.kind} IN ('concept','fact','connection','topic','placement','contribution','material')`)]);
+// Direct, ungraded use of an item is independent of Recall and objective sessions.
+export const materialSessions = k.table("material_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
+  revisionId: uuid("revision_id").notNull(), version: integer("version").default(1).notNull(),
+  state: jsonb("state").$type<JSONObject>().notNull(), createdAt: date("created_at"), updatedAt: date("updated_at"),
+}, t => [foreignKey({ columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"),
+  index("material_sessions_owner").on(t.userId, t.subjectId, t.updatedAt)]);
 export const entityLinks = k.table("library_entity_links", {
   userId: owner(), subjectId: uuid("subject_id").notNull(), fromId: uuid("from_id").notNull(), toId: uuid("to_id").notNull(), field: text("field").notNull(),
 }, t => [primaryKey({ columns: [t.userId, t.subjectId, t.fromId, t.toId, t.field] }),
@@ -168,6 +175,8 @@ export const tutorRecordings = k.table("tutor_recordings", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
   sessionId: uuid("session_id").notNull(), latestId: uuid("latest_id").notNull(),
   status: text("status").default("collecting").notNull(), issue: text("issue"),
+  // Null only for legacy reviews with database-backed recording parts.
+  captureOwner: uuid("capture_owner"),
   revision: integer("revision").default(1).notNull(),
   leaseId: uuid("lease_id"), leaseUntil: timestamp("lease_until", { withTimezone: true }),
   frozen: text("frozen"), runs: jsonb("runs").$type<string[]>().default([]).notNull(),

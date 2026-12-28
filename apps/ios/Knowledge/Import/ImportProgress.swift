@@ -8,7 +8,7 @@ nonisolated enum ImportActivity: Sendable, Equatable {
         case .processing: "Processing this batch…"
         case .receiving: "Receiving concepts and facts…"
         case .validating: "Checking evidence and references…"
-        case .saved: "Batch checked and saved"
+        case .saved: "Batch checked"
         }
     }
 }
@@ -27,6 +27,19 @@ nonisolated struct ExtractionProgress: Sendable {
     var stageTotal = 0
     var sourceSections: [ImportSourceSection] = []
     var activeWorkerCount: Int { batches.filter { $0.state == .active }.count }
+
+    // Count each checked batch once, including when it spans several headings.
+    // Legacy progress may contain examples only, which aren't totals.
+    var provisionalCounts: ImportMaterialCounts? {
+        var result = ImportMaterialCounts()
+        for batch in batches where batch.state == .checked {
+            guard let counts = batch.counts else { return nil }
+            result.concepts += counts.concepts
+            result.facts += counts.facts
+            result.connections += counts.connections
+        }
+        return result
+    }
 }
 
 nonisolated struct ImportBatchActivity: Sendable, Identifiable {
@@ -37,7 +50,26 @@ nonisolated struct ImportBatchActivity: Sendable, Identifiable {
     var location: String?
     var error: String?
     var isChecking = false
+    var counts: ImportMaterialCounts?
     // Older saved progress has no complete warning list.
     var reviewSegmentIDs: Set<String>?
     var id: Int { index }
+}
+
+nonisolated struct ImportMaterialCounts: Sendable {
+    var concepts = 0
+    var facts = 0
+    var connections = 0
+
+    var isEmpty: Bool { concepts == 0 && facts == 0 && connections == 0 }
+
+    var labels: [String] {
+        var parts: [String] = []
+        if concepts > 0 { parts.append(concepts == 1 ? "1 concept" : "\(concepts.formatted()) concepts") }
+        if facts > 0 { parts.append(facts == 1 ? "1 fact" : "\(facts.formatted()) facts") }
+        if connections > 0 { parts.append(connections == 1 ? "1 connection" : "\(connections.formatted()) connections") }
+        return parts
+    }
+
+    var summary: String { isEmpty ? "No items extracted" : labels.joined(separator: " · ") }
 }

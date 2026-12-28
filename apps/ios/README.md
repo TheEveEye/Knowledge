@@ -28,6 +28,12 @@ Sign-out cancels URLSession requests and event streams, clears displayed account
 
 ## Native flows
 
+With the `materialsV1` server capability, **Materials only** imports text and retains original pages without using a model. **Materials and AI analysis** uses the configured connection and existing preparation choices. Review each proposed item against its original, correct wording or attribution, split or join parts, change links, or exclude the item. A learner can save a collection before it has a concept. **Review materials** reuses stored readings. For an original-only page, **Read original with AI** asks for confirmation before processing a separate copy.
+
+**Browse materials** filters by kind, topic, origin and source. Subject search also finds original wording, labels, authors, topics, source names and concept aliases. Tap a topic title to open its contents or use its disclosure control to expand the outline. Source and concept screens link to the same items. Swipe a ready source to archive it. Restore it from **Archived sources**.
+
+**Study** shows the selection, its context and original citations. **Compare** keeps the two accounts separate. **Ask Tutor** can focus on one passage. Sending a question uses the displayed funding source. **Practice** on an eligible item saves an ungraded attempt and records requested hints or answers. An annotated or ambiguous task can remain available in Study. See the [material and session contract](../../docs/Import-Architecture.md#finding-and-opening-material).
+
 The library and subject screens put **Tutor** and **Practice** together above **Recall**. **Sessions** opens unfinished and recent work across all three tools. With one subject, a launch button opens that subject directly. With several, it opens a subject picker. The optional **Today** row offers one continuation or next step. **Why this?** links to earlier work, and **Later** hides the suggestion on this device for the day. Opening the library never creates an exercise or starts voice.
 
 The optional `study` summary in `GET /api/v1/library` supplies due counts, including reserved items. Recall keeps the full schedule, preparation, new items, history and text or voice starts. When the server omits `configuration.practiceV1`, Practice explains its availability and Sessions can still show active Recall sessions.
