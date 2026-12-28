@@ -21,7 +21,7 @@ Sharing applies to the whole selected page. Only **This page and new pages** may
 
 ## Verification
 
-With Node 24, run `npm run build` then `node --test packages/backend/test/tutor-canvas.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
+On macOS, `npm run test:tutor-live` runs the [local voice sessions](../tests/tutor-live/README.md) with a disposable database, synthetic speech and a real iPad simulator. To run just the compiler checks with Node 24, use `npm run build` then `node --test packages/backend/test/tutor-canvas.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
 
 - Ask for a comparison, leave a prediction blank, then highlight one cell. Verify the spoken reference matches the visible row and column.
 - Add a guide while writing. Undo Tutor’s edit. The handwriting should remain fixed. Open another page and return to check both pages.

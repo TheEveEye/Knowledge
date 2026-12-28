@@ -13,7 +13,11 @@ struct KnowledgeApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+            TutorRehearsalView(account: account)
+            #else
             CloudAuthenticationRootView().environment(account)
+            #endif
         }
     }
 }

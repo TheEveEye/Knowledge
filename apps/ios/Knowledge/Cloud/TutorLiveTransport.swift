@@ -138,8 +138,13 @@ import UIKit
 @MainActor final class TutorLiveTransport: NSObject {
     fileprivate static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        return RTCPeerConnectionFactory(encoderFactory: RTCVideoEncoderFactoryH264(),
+                                        decoderFactory: RTCVideoDecoderFactoryH264(), audioDevice: TutorRehearsalAudio())
+        #else
         return RTCPeerConnectionFactory(encoderFactory: RTCVideoEncoderFactoryH264(),
                                         decoderFactory: RTCVideoDecoderFactoryH264())
+        #endif
     }()
 
     private enum Phase { case idle, connecting, active, closing, closed }
@@ -216,6 +221,9 @@ import UIKit
         self.preparation = pending
         connection = Task { [weak self] in
             guard !Task.isCancelled, self?.phase == .connecting else { return }
+            #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+            guard let self, !Task.isCancelled, phase == .connecting else { return }
+            #else
             let allowed: Bool
             switch AVAudioApplication.shared.recordPermission {
             case .granted: allowed = true
@@ -231,6 +239,7 @@ import UIKit
                 fail("Allow microphone access for Knowledge in Settings to use Tutor.", cause: "Microphone permission denied")
                 return
             }
+            #endif
             deadline = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 guard let self, !Task.isCancelled,
@@ -238,6 +247,9 @@ import UIKit
                 fail("Tutor took too long to connect. Try again.", cause: "Timeout waiting for " + setupStep)
             }
             do {
+                #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+                pending.gatherIfNeeded()
+                #else
                 observeAudioInterruptions()
                 // First permission or an expired launch can leave us without
                 // an offer. Gather empty sender slots during audio setup too.
@@ -249,6 +261,7 @@ import UIKit
                 guard UIApplication.shared.applicationState != .background else { enteredBackground(); return }
                 RTCAudioSession.sharedInstance().add(self)
                 diagnostic("Audio session configured")
+                #endif
                 try await negotiate(pending)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -318,8 +331,10 @@ import UIKit
                 guard let self, phase == .active, !audioRunning, receiverEpoch == epoch,
                       disconnected == nil, self.peer?.connectionState == .connected,
                       audio?.receiver.track?.isEnabled == true, muted || sending else { return }
+                #if !TUTOR_REHEARSAL || !DEBUG || !targetEnvironment(simulator)
                 let session = RTCAudioSession.sharedInstance()
                 guard session.isActive, session.isAudioEnabled else { return }
+                #endif
                 audioStarted("WebRTC audio startup confirmed from active media")
             }
         }
@@ -734,7 +749,9 @@ import UIKit
             keepAwake(true)
             setMuted(muted)
             audio?.receiver.track?.isEnabled = true
+            #if !TUTOR_REHEARSAL || !DEBUG || !targetEnvironment(simulator)
             RTCAudioSession.sharedInstance().isAudioEnabled = true
+            #endif
             checkAudioStartup()
             guard phase == .active else { return }
         case "session.closed":

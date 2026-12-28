@@ -74,6 +74,9 @@ struct TutorSessionView: View {
         Group {
             if let controller {
                 TutorLessonView(model: controller, reviewingEarlierGoal: reviewingEarlierGoal)
+                    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+                    .task { await TutorRehearsalView.retryIfRequested(controller) }
+                    #endif
             } else if let error {
                 tutorOpeningFailure("Couldn’t open Tutor", error: error, loading: loading) { retry += 1 }
             } else { ProgressView("Opening Tutor…") }
