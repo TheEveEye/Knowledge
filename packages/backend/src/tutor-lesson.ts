@@ -131,7 +131,7 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     // A revision displaced a spoken task. Keep the end of its verbatim
     // prefix for context, or null if the question itself was removed.
     displacedQuestionEnd?: number | null;
-    visualAnchor?: { version: number; revision: number; length: number };
+    visualAnchor?: { length: number; receipts: { version: number; revision: number }[] };
     visualOutcome?: "shown" | "unavailable" | "cancelled";
     visualOnly?: boolean;
     // Hash of the exact arrangement the learner presented for feedback.

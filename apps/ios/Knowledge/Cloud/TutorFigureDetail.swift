@@ -49,11 +49,11 @@ struct TutorFigureDetail: Identifiable, View {
                     if !board.instructions.isEmpty, board.title != board.instructions {
                         TutorBoardText(board.instructions)
                     }
-                    let labels = sketch.marks.filter { !$0.label.isEmpty }
+                    let labels = sketch.scene?.labels.map(\.text) ?? sketch.marks.map(\.label).filter { !$0.isEmpty }
                     if !labels.isEmpty {
                         Text("Labels").font(.headline).accessibilityAddTraits(.isHeader)
                         ForEach(labels.indices, id: \.self) { i in
-                            Text(verbatim: labels[i].label)
+                            Text(verbatim: labels[i])
                         }
                     }
                 }

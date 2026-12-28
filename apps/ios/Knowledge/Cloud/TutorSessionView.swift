@@ -484,6 +484,14 @@ private struct TutorLessonView: View {
                 }
             }
             .onChange(of: verticalSize) { revealFigure(reader) }
+            .onPreferenceChange(TutorInstalledDrawing.self) { drawing in
+                guard let drawing, drawing == model.notebookFigure?.sketch, model.illustration != nil,
+                      model.usesNotebook, inCall, !model.interacting, !showingPanel,
+                      voice.visibleCheck == nil, model.questionChoice == nil else { return }
+                // An unchanged or already visible drawing leaves the scroll
+                // position alone. Only bring the new drawing into view.
+                reader.scrollTo(drawing)
+            }
             .onPreferenceChange(TutorDiagramAnnotation.self) { id in
                 if let id { reader.scrollTo(TutorFigureScrollTarget(boardID: id), anchor: .top) }
             }
@@ -764,6 +772,23 @@ private struct TutorLessonView: View {
                     notebookText = TutorNotebookText(title: "Original exercise", text: original)
                 }
             }
+            if model.canDrawSetup {
+                Button("Draw current setup", systemImage: "pencil.and.outline") {
+                    if stillDisplayed() { model.drawSetup() }
+                }
+            }
+            if model.usesNotebook && model.canDrawSetup {
+                Button("New notebook page", systemImage: "doc.badge.plus") {
+                    if stillDisplayed() { model.newNotebookPage() }
+                }
+            }
+            if let prior = model.undoDrawing {
+                Button("Undo Tutor edit", systemImage: "arrow.uturn.backward.circle") {
+                    if stillDisplayed(), prior.board.id == model.undoDrawing?.board.id {
+                        model.restoreIllustration(prior.board.id)
+                    }
+                }
+            }
             if model.canRevealStep {
                 Button("Show the next step", systemImage: "list.number") { model.revealStep() }
                     .disabled(!model.canAct || model.unsaved || model.saving || !model.draft.isEmpty || model.preparingIllustration)
@@ -1013,7 +1038,10 @@ private struct TutorLessonView: View {
                 guard sketch == model.notebookFigure?.sketch else { return }
                 model.submitBoardFrame(image, surface: surface)
             },
-            sketchVisibility: { model.notebookDiagramVisibility(surface, shown: $0) },
+            sketchVisibility: { shown in
+                guard sketch == model.notebookFigure?.sketch else { return }
+                model.notebookDiagramVisibility(surface, shown: shown)
+            },
             settled: { count, image in
                 guard sketch == model.notebookFigure?.sketch else { return }
                 model.settledNotebook(count, image: image, surface: surface)

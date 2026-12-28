@@ -335,7 +335,7 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
   const added = marks.length > board.sketch.marks.length;
   const instructions = added ? board.instructions + " " + description : board.instructions;
   if (instructions.length > 360 || marks.length > 32) unavailable();
-  const next = { ...board, id: randomUUID(), instructions, sketch: { marks } };
+  const next = { ...board, id: randomUUID(), instructions, sketch: { marks, baseID: board.sketch.baseID ?? board.id } };
   validateGeneratedBoard({ ...next, showSlopes: false, plot: null });
   const result = { ...parent, board: next, work: initialWork(next) };
   // Highlighting a given only redirects attention. A supplied

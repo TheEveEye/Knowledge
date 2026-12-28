@@ -19,7 +19,8 @@ import { localizedAssessment, localizedRecognition, reviewLanguage, reviewLangua
 import { isSpokenTask } from "./tutor-live-question.js";
 import { helpRequest } from "./tutor-live-focus.js";
 import { requestsExample, type textHelp } from "./tutor-resource-selection.js";
-import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
+import { canvasInstructions, canvasPlan, teachingDrawing } from "./tutor-canvas.js";
+import { readTutorMaterial, recommendsCare, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
 import { practicePriority, type objectiveState } from "./tutor-progress.js";
 import { proposesTask } from "./tutor-session-intent.js";
@@ -257,6 +258,15 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
     moves.some(m => ["understood", "moveOn", "teachAndApply"].includes(m)));
   const boardTargets = newTargets && (create && surface !== "canvas" ||
     moves.includes("step") && !!board && !["prompt", "canvas"].includes(board.kind));
+  // A direct text question can use the same renderer in its ordinary
+  // teaching response, without starting a call or requesting a second model.
+  const drawing = create && action === "ask" && board?.kind === "prompt" && !context.restricted &&
+    !context.detour && !context.sessionIntent && !submitted.practiceRequest && !context.work?.strokes.length &&
+    !requiresTreatmentEvaluation(candidates[0]!.goal) && !recommendsCare(context.message, board.instructions, candidates[0]!.goal) &&
+    (surface === "diagram" || !surface && /\b(?:draw|sketch|illustrate|visuali[sz]e|zeichne\w*)\b/iu.test(context.message));
+  const native = boardDraft(!!context.activityControls, false, surface, !!context.workspaceControls);
+  const drawingBoard = z.strictObject({ kind: z.literal("drawing"), plan: canvasPlan.extend({ mode: z.literal("create") }) });
+  const display = drawing ? z.union([drawingBoard, native]) : native;
   const fields = draftSchema.shape;
   const recognition = z.strictObject({
     criterionIndices: z.array(z.number()).min(1), summary: z.string().max(240),
@@ -284,20 +294,30 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
     ...(moves.includes("probe") && { probeIndex: fields.probeIndex }),
     ...(newTargets && { targetIndices: fields.targetIndices.max(3) }),
     ...(boardTargets && { boardEvidenceIndices: fields.boardEvidenceIndices.max(3), partialBoardIndices: fields.partialBoardIndices.max(3) }),
-    ...(create && { board: boardDraft(!!context.activityControls, false, surface, !!context.workspaceControls).nullable() }),
+    ...(create && { board: display.nullable() }),
     ...(create && visual && { visualRequest: fields.visualRequest }),
     ...(pointer && { pointer: pointer.nullable() }),
     ...(edits.length && { edit: boardEditSchema.extend({ kind: z.enum(edits) }).nullable() }),
     ...(classify && { caseKind: fields.caseKind }),
     text: z.string().max(action === "voice" ? 400 : 1000),
     helpedIndices: fields.helpedIndices, citationIndices: fields.citationIndices, supplemental: fields.supplemental,
-  }).transform(proposal => draftSchema.parse({
-    objectiveIndex: 0, move: moves[0]!, requestedPractice: null, suggestion: null, recognition: null,
-    probeIndex: null, targetIndices: [], boardEvidenceIndices: [], partialBoardIndices: [],
-    board: null, pointer: null, edit: null, visualRequest: "", caseKind: "practice", assessments: [],
-    ...proposal,
-  }));
-  return { schema, moves, offer, recognize, conversation, startingGraph, create, visual, edits, newTargets, boardTargets, classify, surface };
+  }).transform(proposal => {
+    const plan = drawing ? drawingBoard.safeParse(proposal.board).data?.plan : undefined;
+    const draft = draftSchema.parse({
+      objectiveIndex: 0, move: moves[0]!, requestedPractice: null, suggestion: null, recognition: null,
+      probeIndex: null, targetIndices: [], boardEvidenceIndices: [], partialBoardIndices: [],
+      board: null, pointer: null, edit: null, visualRequest: "", caseKind: "practice", assessments: [],
+      ...proposal, ...(plan && { board: null }),
+    });
+    if (plan) {
+      if (!drawing || !board || draft.move !== "stay" || draft.edit || draft.pointer ||
+          draft.assessments.length || draft.recognition) invalid("Keep this drawing on the same task without a judgment.");
+      if (plan.help !== "givens" && targets.length && !draft.helpedIndices.length) invalid("Record the helped criterion.");
+      draft.board = teachingDrawing(plan, context.currentPrompt || board.instructions, context.message, candidates[0]!.goal).board;
+    }
+    return draft;
+  });
+  return { schema, moves, offer, recognize, conversation, startingGraph, create, visual, edits, newTargets, boardTargets, classify, surface, drawing };
 }
 
 // A short answer to a verbal task doesn't need the model to emit a lesson
@@ -1511,6 +1531,8 @@ export async function teach(ai: AIService, userID: string, requestedSelection: A
       ? "Supply the new board." : context.detour ? "Keep the original board on return."
       : "Supply a board for a new case. Preserve the current board on step or wrap. A visual can support a verbal task."),
     options.visual && options.create && "Use visualRequest only for the exact quoted request to show this task. Never overwrite edited work.",
+    options.drawing && canvasInstructions,
+    options.drawing && "For this request prefer board.kind=drawing with plan.mode=create and move=stay. No reference image, hidden solution or assessment. Record hints in helpedIndices. If unclear use board=null and ask for the missing fact.",
     options.create ? boardInstructions(!!context.activityControls, { edits: options.edits, surface: options.surface, workspaces: !!context.workspaceControls })
       : options.edits.length ? "Use only an available edit on the current board." : "",
   ].filter(Boolean).join("\n");

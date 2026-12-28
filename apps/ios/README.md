@@ -164,7 +164,9 @@ On iPad, the [notebook](Knowledge/Cloud/TutorNotebook.swift) places the question
 
 A complete new case can start its own page. Page changes wait for a stroke to finish. Adding a guide, hiding a diagram or resizing the window keeps existing marks aligned with their drawing. **Notebook pages** shows earlier work in this open lesson, including the last page after voice ends. The app keeps these pages in memory.
 
-The notebook can draw supported shapes, relative positions, directed flows and force diagrams from the stated givens. An unknown stays symbolic. A diagram marked **Not to scale** illustrates the setup without revealing the missing value. An incomplete question stays in captions. On iPhone, a supporting diagram can appear below the question. Use **Enlarge diagram** to zoom or read the labels, or **Annotate** to mark it.
+Choose **Draw current setup** or ask Tutor to sketch, compare, annotate or change part of a drawing. **Undo Tutor edit** returns to the preceding drawing on this sheet. Pencil undo affects your writing separately. **New notebook page** opens fresh paper for the current exercise. **Earlier visuals** restores a recent teaching aid.
+
+The [drawing layer](../../docs/Tutor-Notebook.md) combines paths, shapes, connections, tables, symbols and eligible figures from the active lesson. An unknown stays symbolic. A diagram marked **Not to scale** illustrates the setup without revealing the missing value. An incomplete question stays in captions. On iPhone, a supporting diagram can appear below the question. Use **Enlarge diagram** to zoom or read the labels, or **Annotate** to mark it.
 
 **Share full page** sends the entire paper, including earlier ink on that page. The printed question, controls, captions and hidden diagrams stay outside the shared image. The notebook requires an explicit choice even if automatic board sharing is on.
 

@@ -259,12 +259,20 @@ export class TutorService {
     };
     const lesson = check(row);
     await checkObjective(this.db, userID, subjectID, lesson);
+    // Never seal image bytes into a client receipt or include them in the
+    // assessment history. Re-resolve the pinned, visibility-filtered crop
+    // on a retry and bind it to the same digest as the document.
+    let crop: Promise<Buffer | undefined> | undefined;
+    const loadCrop = (active: AbortSignal) => crop ??= lesson.sourcePin && !lesson.suspended && !lesson.detour
+      ? lessonSources(this.db, userID, subjectID, lesson.objective, lesson.settings.sourceIDs, active,
+        lesson.sourcePin, lesson.current.targetCriterionIDs).then(s => s.image)
+      : Promise.resolve(undefined);
     const receipt = await this.run(userID, subjectID, input.operationID, { resource: "tutorIllustration", subjectID, id, input },
       signal, async active => {
         const notes = requestsOverview(lesson, illustrationAnchor(lesson, input)) && lesson.selection.funding === "chatgpt" &&
           lesson.selection.connectionID ? await this.db.transaction(tx => overviewNotes(tx, row, lesson), readOnly) : undefined;
         const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes,
-          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly));
+          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly), () => loadCrop(active));
         const proposal = sealIllustration(this.ai.vault, row, lesson, input.streamID, sheet);
         return async tx => {
           const saved = await this.session(userID, id, tx);
@@ -287,9 +295,15 @@ export class TutorService {
       });
     const reference = stringValue(receipt.proposal);
     const { board, work } = readIllustration(this.ai.vault, row, lesson, input.streamID, reference);
+    const scene = board.sketch?.scene;
+    const referenceImage = scene?.shapes.some(s => s.kind === "reference") ? (await loadCrop(signal))?.toString("base64") : undefined;
+    if (scene?.shapes.some(s => s.kind === "reference") && (!referenceImage || hash(referenceImage) !== scene.sourceHash)) {
+      throw new DomainError("TUTOR_VISUAL_CHANGED", "The course figure is unavailable.", 409);
+    }
+    const display = referenceImage ? { ...board, sketch: { ...board.sketch!, referenceImage } } : board;
     return { sessionID: id, version: input.expectedVersion, streamID: input.streamID, boardID: input.boardID,
       promptVersion: input.promptVersion, phraseID: input.phraseID, revision: input.revision,
-      reference, board: presentedBoard(board), work };
+      reference, board: presentedBoard(display), work };
   }
 
   async correctSpeech(userID: string, id: string, input: z.output<typeof reviseLiveSchema>) {

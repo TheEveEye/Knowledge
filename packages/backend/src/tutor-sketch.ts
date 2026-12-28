@@ -5,21 +5,27 @@ import type { TutorBoard } from "./tutor-board.js";
 import { beamLoads, quantities, unit, type Beam } from "./tutor-beam.js";
 import { balanceSetup, type Balance } from "./tutor-statics.js";
 import { diagramNumbers, inexactMeasure } from "./tutor-sketch-values.js";
-import { draftLayoutIssue, halfWidth, labelFits, mark } from "./tutor-sketch-layout.js";
+import { halfWidth, labelFits, mark } from "./tutor-sketch-layout.js";
 
 // The renderer draws these marks on a fixed 600 × 400 page, origin at the
 // top left. No markup, executable paths, screen coordinates or learner ink.
 const kind = z.enum(["line", "bar", "arrow", "measure", "angle", "point", "circle", "dashed", "text"]);
 type Point = { x: number; y: number };
 type Mark = { kind: z.output<typeof kind>; a: Point; b: Point; c: Point; label: string; at: Point };
-export type TutorSketch = { marks: Mark[] };
+export type TutorSketch = { marks: Mark[]; baseID?: string; scene?: import("./tutor-canvas.js").CanvasScene };
 
 function invalid(message: string): never { throw new DomainError("INVALID_TUTOR_BOARD", message); }
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const fits = ({ x, y }: Point, margin = 0) => x >= margin && x <= 600 - margin && y >= margin && y <= 400 - margin;
 export const textArt = /[\u2500-\u257f]|[-_=|]{3,}|[.·]{5,}/u;
 
-export function checkSketch({ marks }: TutorSketch) {
+export function checkSketch({ marks, scene }: TutorSketch) {
+  // Scenes can only come from the server compiler. Keep the two rendering
+  // formats disjoint, including on an authenticated replay.
+  if (scene) {
+    if (marks.length || !scene.revision || !scene.shapes.length && !scene.labels.length) invalid("Invalid notebook revision.");
+    return;
+  }
   if (!marks.length || marks.length > 32 || !marks.some(m => m.kind !== "text")) {
     invalid("Draw 1–32 marks including geometry.");
   }
@@ -40,47 +46,8 @@ export function checkSketch({ marks }: TutorSketch) {
   }
 }
 
-// Use one list of coordinates per mark in generation. Expand only verified
-// combinations to the concrete rendering contract. A diagram without a
-// sketch retains its existing relational/flowchart semantics.
-const coords = z.array(z.number());
-export const sketchDraft = z.strictObject({
-  kind: z.literal("sketch"), title: z.string().min(1).max(100), description: z.string().min(1).max(360),
-  marks: z.array(z.strictObject({ kind, xy: coords.max(6), label: z.string().max(40), at: coords.max(2) })).min(1).max(32),
-}).transform(({ title, description, marks }) => {
-  if ([title, description, ...marks.map(m => m.label)].some(t => textArt.test(t) ||
-      /[<>]|https?:\/\/|\b(?:tap|drag|click|swipe) (?:on |the )/iu.test(t))) {
-    invalid("Use a plain description of the setup. Omit text art, gestures and links.");
-  }
-  const sketch = { marks: marks.map(({ kind, xy, label, at }) => {
-    const n = kind === "text" ? 0 : kind === "point" ? 2 : kind === "angle" ? 6 : 4;
-    if (xy.length !== n || at.length !== (label ? 2 : 0)) {
-      invalid("Use the number of coordinates for this mark and exactly one label position for each nonempty label.");
-    }
-    const p = (i: number) => ({ x: xy[i]!, y: xy[i + 1]! });
-    const pos = at.length ? { x: at[0]!, y: at[1]! } : undefined;
-    const a = n ? p(0) : pos;
-    if (!a) invalid("A text mark requires a label and its position.");
-    return mark(kind, a, n >= 4 ? p(2) : undefined, label, pos, n === 6 ? p(4) : undefined);
-  }) };
-  checkSketch(sketch);
-  const issue = draftLayoutIssue(sketch.marks);
-  if (issue) invalid(issue);
-  return { kind: "diagram" as const, title, instructions: description, sketch, items: [{ label: title, detail: description }],
-    points: [], edges: [], rows: [], columns: [], axes: null, plot: null, showSlopes: false };
-});
-
-export const sketchInstructions = [
-  "For physical or spatial relationships choose sketch, never a sequence of labels or text art. Draw the actual arrangement, not a solution. Description is concise alternative text. No taps, pointer, gestures or editing commands.",
-  "Page 600×400, origin top left, y down. xy = [x1,y1,x2,y2] for line, bar, arrow (tail to head), dashed guide, measure (two ticks), circle (center then rim). Angle xy=[vx,vy,x1,y1,x2,y2] draws the smaller arc between rays from the vertex, draw its sides separately. Point xy=[x,y]. Text xy=[].",
-  "Attach arrows to exact points. A dimension parallels its object with witness lines to both ends. Center each short label at=[x,y] near its own mark, leaving a clear box 40 high and about 18 per letter. Otherwise label is empty and at=[]. Leave a 12 unit margin for strokes and arrowheads. Match degree labels to the actual rays.",
-  "Attach degree labels to angle marks. Give all dimensions one scale and all force magnitudes their own scale. If ratios would not fit legibly, identify a schematic with a visible Not to scale text mark.",
-  "Do not choose a side or orientation that determines a requested sign or direction. For a known line through a pivot with no application point, show only the dashed line, pivot and a centered direction arrow if its direction is given.",
-  "Use reference figures only if they match this specific question. Page regions in thousandths locate the source, not points to draw. Preserve the current spoken values over any source example. Omit uncertain content, hints and answers.",
-].join("\n");
-
 export function diagram(id: string, title: string, marks: Mark[], items: TutorBoard["items"]): TutorBoard {
-  const sketch = { marks };
+  const sketch = { marks, baseID: id };
   checkSketch(sketch);
   return { id, kind: "diagram", title, instructions: items.map(i => i.detail).filter(Boolean).join(" "),
     items, sketch, points: [], edges: [], rows: [], columns: [], axes: null, plot: null, showSlopes: false };

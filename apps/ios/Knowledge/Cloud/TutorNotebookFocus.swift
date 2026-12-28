@@ -10,6 +10,7 @@ enum TutorNotebookInkFocus {
               let diagram = page.diagram, let stroke = page.completedInk.strokes.last,
               let loop = loop(stroke, in: diagram, page: page.size(hasGraph: false)) else { return nil }
 
+        if let scene = diagram.sketch.scene { return describe(scene, in: loop) }
         let marks = diagram.sketch.marks
         let bounds = loop.boundingBoxOfPath
         var result: String?
@@ -55,6 +56,38 @@ enum TutorNotebookInkFocus {
             result = "Latest stroke surrounds \(subject)."
         }
         return result
+    }
+
+    // Use the same resolved coordinates as the renderer. Avoid guessing
+    // when the learner circles several items or only part of a word.
+    private static func describe(_ scene: TutorCanvasScene, in loop: CGPath) -> String? {
+        let bounds = loop.boundingBoxOfPath
+        var hits = [String]()
+        for label in scene.labels {
+            let rect = label.rect
+            guard loop.contains(CGPoint(x: rect.midX, y: rect.midY)) else { continue }
+            guard bounds.contains(rect), bounds.width <= max(110, rect.width * 2.5), bounds.height <= 120,
+                  loop.contains(CGPoint(x: rect.minX, y: rect.midY)), loop.contains(CGPoint(x: rect.maxX, y: rect.midY)),
+                  loop.contains(CGPoint(x: rect.midX, y: rect.minY)), loop.contains(CGPoint(x: rect.midX, y: rect.maxY))
+            else { return nil }
+            hits.append(label.text)
+        }
+        for item in scene.shapes where [.point, .arrow, .ray].contains(item.kind) {
+            let point = item.point(item.kind == .point ? 0 : 1)
+            guard loop.contains(point) else { continue }
+            let labels = scene.labels.filter { $0.id == item.id }
+            guard max(bounds.width, bounds.height) <= 110, labels.count == 1,
+                  (0..<8).allSatisfy({ i in
+                      let t = Double(i) * .pi / 4
+                      return loop.contains(CGPoint(x: point.x + 8*cos(t), y: point.y + 8*sin(t)))
+                  }) else { return nil }
+            hits.append(labels[0].text)
+        }
+        guard hits.count == 1, let hit = hits.first, !hit.isEmpty, hit.utf16.count <= 32,
+              hit.unicodeScalars.allSatisfy({ safeCharacters.contains($0) }),
+              scene.labels.filter({ $0.text.caseInsensitiveCompare(hit) == .orderedSame }).count == 1
+        else { return nil }
+        return "Latest stroke surrounds the item labeled “\(hit)”."
     }
 
     private static let safeCharacters = CharacterSet.alphanumerics

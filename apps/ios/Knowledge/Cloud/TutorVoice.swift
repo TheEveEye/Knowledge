@@ -137,6 +137,7 @@ final class TutorVoice {
     @ObservationIgnored var canCoach: ((_ typed: Bool) -> Bool)?
     @ObservationIgnored var checksGrouping: (() -> Bool)?
     @ObservationIgnored var supportsIllustration: (() -> Bool)?
+    @ObservationIgnored var delegateNotebook: ((_ role: String, _ lastSpeech: Double) -> Bool)?
     @ObservationIgnored var canExtendStep: (() -> Bool)?
     @ObservationIgnored var onNewTurn: (() -> Void)?
     @ObservationIgnored var onBoardReference: (() -> Void)?
@@ -198,7 +199,7 @@ final class TutorVoice {
     private(set) var sharesNewPages = false
     // Bound to exactly one upcoming sheet in this peer. Any stop,
     // coverage change, media switch or reconnect revokes the transfer.
-    @ObservationIgnored private var nextPaper: (id: String, call: UUID, deadline: ContinuousClock.Instant, includeNew: Bool, same: Bool)?
+    @ObservationIgnored private var nextPaper: (id: String, call: UUID, includeNew: Bool, same: Bool)?
     private(set) var boardTransmitting = false
     private(set) var boardIdle = false
     @ObservationIgnored private var boardIdleTask: Task<Void, Never>?
@@ -669,7 +670,7 @@ final class TutorVoice {
         // Stop the encoder immediately so it cannot repeat an old frame
         // under the next question. Only a new layout receipt may restart it.
         stopSharing(notify: false, userInitiated: false)
-        nextPaper = (id, connection, .now.advanced(by: .seconds(4)), includeNew, samePage)
+        nextPaper = (id, connection, includeNew, samePage)
         sendGuidance("Silent. The notebook is changing. Discard all earlier frames and ink locations. Wait for fresh video before referring to marks.",
                      label: "Waiting for a fresh notebook page.")
     }
@@ -680,8 +681,10 @@ final class TutorVoice {
         guard let next = nextPaper else { return }
         nextPaper = nil
         guard safe, next.same || (pristine && next.includeNew), next.id == id, next.call == connection,
-              ContinuousClock.now < next.deadline,
-              active, natural, !sharingAnything, !media.isLoading, !automaticSharingPaused else { return }
+              active, natural, !sharingAnything, !media.isLoading, !automaticSharingPaused else {
+            diagnostics?.record("sharing", "Notebook transfer paused. The call, page or consent changed.", stream: connection)
+            return
+        }
         beginBoard(surface: surface, automatic: false, includeNewPages: next.includeNew)
         diagnostics?.record("sharing", "Resumed explicit sharing on the visible notebook page.", stream: connection)
     }
@@ -1865,14 +1868,18 @@ final class TutorVoice {
                 diagnostics?.record("cue", "Held a workspace announcement for lesson confirmation.", stream: connection)
                 return
             }
-            if natural, !studentSpeakingLast, lastOutput > lastInput, supportsIllustration?() == true,
-               TutorSpeechRouting.workspaceAction(tutorCaption, tutor: true) != nil ||
-                (canExtendStep?() == true && TutorSpeechRouting.requestsNextLine(tutorCaption, tutor: true)) {
+            if finishSpokenTransition(id: id, offset: offset) { return }
+            // Live delegates to the client without function arguments. A
+            // notebook action is grounded by the saved turn, not by requiring
+            // Tutor to utter special words. Lesson transitions take priority.
+            if natural, !studentSpeakingLast, lastOutput > lastInput, offset >= lastInput,
+               supportsIllustration?() == true, !displayInFlight, media.source == nil,
+               !canAcceptPractice, !awaitingAction, !muted {
                 offerDisplay(id, board: boardID)
                 transcript.publishWorkspaceCue()
-                return
+                if delegateNotebook?("tutor", lastOutput) == true { return }
+                if case .offered = display?.phase { cancelIllustration() }
             }
-            if finishSpokenTransition(id: id, offset: offset) { return }
             closePreviousExchange(before: offset)
             pending = Delegation(id: id, offset: offset, boardID: boardID, promptVersion: sharedPromptVersion)
             dispatchDelegation(buffered: true)
@@ -2135,6 +2142,20 @@ final class TutorVoice {
               !studentCaption.isEmpty else { return }
         // Local privacy commands bypass any pending save, edit or panel.
         if handleLocalCommand(delegation.id) { return }
+        // Unclassified phrases may be direct visual requests in any
+        // language. Only a client delegation can take this optional route.
+        if natural, studentSpeakingLast, !displayInFlight, supportsIllustration?() == true,
+           needsTool?(studentCaption) != true, !canAcceptPractice, !awaitingAction, !muted,
+           !TutorSpeechRouting.isConversationControl(studentCaption),
+           !TutorSpeechRouting.acceptsGoal(studentCaption), !TutorSpeechRouting.skipsGoal(studentCaption),
+           !TutorSpeechRouting.discussingSketch(studentCaption), hasUnresolvedTransition?() != true {
+            offerDisplay(delegation.id, board: delegation.boardID)
+            if delegateNotebook?("student", lastInput) == true {
+                consumeSpeech(through: delegation.offset)
+                return
+            }
+            if case .offered = display?.phase { cancelIllustration() }
+        }
         if leaveToLive(delegation) { return }
         clearReplyWatch()
         dispatched = RequestState(delegation: delegation, stamp: stamp)
@@ -2196,7 +2217,9 @@ final class TutorVoice {
         if tail.isEmpty || TutorSpeechRouting.visualTail(tail) { return true }
         // The reason can be split inside a word. Keep the matching
         // prefix only until the next fragment disambiguates it.
-        if tail.count < 12, ["because", "since", "'cause", "so that i can", "so that we can",
+        if tail.count <= 40, ["screen", "page", "board", "notebook", "notebook screen", "on the notebook screen",
+                             "and put it on the notebook screen", "on the screen", "on the board", "on the page",
+                             "in the notebook", "comparing the two", "comparing these two", "comparing those two", "because", "since", "'cause", "so that i can", "so that we can",
                             "so i can", "so we can", "weil", "please", "thanks", "thank you"].contains(where: {
             $0.hasPrefix(tail)
         }) { return true }

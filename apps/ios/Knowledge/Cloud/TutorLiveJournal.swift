@@ -52,6 +52,19 @@ final class TutorLiveJournal {
         var notebookVersion: Int? { TutorNotebook.enabled ? sourcePage?.version : nil }
         var displayedFigure: Bool?
         var workspace: TutorSpeechRouting.WorkspaceAction?
+        var delegated = false
+        // A short overlap at the very end of an explicit display request
+        // stays uncertain for all academic, consent and control purposes.
+        var displayOnly: Bool {
+            guard phrase.uncertain, phrase.role == "student", !typed, !visual, !handoff,
+                  let prefix = phrase.clearPrefix, phrase.text.utf16.count <= 420,
+                  prefix.length > 0, prefix.length < phrase.text.utf16.count else { return false }
+            let words = String(decoding: phrase.text.utf16.prefix(prefix.length), as: UTF16.self)
+            let ending = String(decoding: phrase.text.utf16.dropFirst(prefix.length), as: UTF16.self).lowercased()
+            guard ending.contains(/^[\s,.!?:…]*(?:(?:on |in )?(?:the |my )?(?:screen|notebook|board|page|please|diagram|drawing|table|graph|thanks))?[\s,.!?…]*$/) else { return false }
+            return TutorSpeechRouting.workspaceAction(words, tutor: false, hasPaper: true) == .illustrate &&
+                TutorSpeechRouting.workspaceAction(phrase.text, tutor: false, hasPaper: true) == .illustrate
+        }
         var advanceLine = false
         var topicOverview = false
         var handoff = false
@@ -85,7 +98,7 @@ final class TutorLiveJournal {
             if !handoff, !visual, !phrase.uncertain, workspace == .restore {
                 event["requestPrevious"] = .bool(true)
             }
-            if !handoff, !visual, !phrase.uncertain, workspace == .illustrate {
+            if !handoff, !visual, !phrase.uncertain || displayOnly, workspace == .illustrate {
                 event["requestGraph"] = .bool(true)
                 event["stepControls"] = .bool(true)
                 // Both devices render requested drawings. Only the notebook
@@ -205,7 +218,7 @@ final class TutorLiveJournal {
 
     func enqueue(_ phrase: Phrase, typed: Bool, lesson: TutorSession, voice: TutorVoice,
                  work: TutorBoardWork, helped: Bool, interacting: Bool, illustration: TutorIllustration.Sample?,
-                 displayedFigure: Bool? = nil) {
+                 displayedFigure: Bool? = nil, explicitDrawing: Bool = false) {
         guard let token = voice.receiptToken, phrase.streamID == voice.streamID,
               let current = lesson.current, !lesson.restricted, !lesson.finished else { return }
         let visual = voice.media.source != nil || voice.media.isLoading
@@ -232,13 +245,14 @@ final class TutorLiveJournal {
                 entry.sharedBoardID = lesson.board.id
             }
         }
-        if lesson.liveIllustrations == true, !visual, !interacting, !phrase.uncertain, next == nil,
+        if lesson.liveIllustrations == true, !visual, !interacting || TutorNotebook.enabled, !phrase.uncertain || entry.displayOnly, next == nil,
            lesson.suggestion == nil {
             let paper = TutorNotebook.enabled || illustration != nil || lesson.board.kind == "graph" ||
                 lesson.board.kind == "canvas" || !work.strokes.isEmpty
             entry.advanceLine = advanceLine
-            entry.workspace = advanceLine ? .illustrate : TutorSpeechRouting.workspaceAction(
-                phrase.text, tutor: !student, hasPaper: paper, topicOverviews: lesson.supportsTopicOverview)
+            entry.workspace = advanceLine || explicitDrawing || entry.displayOnly ? .illustrate : TutorSpeechRouting.workspaceAction(
+                phrase.text, tutor: !student, hasPaper: paper, hasDiagram: displayedFigure == true || illustration?.isDiagram == true,
+                topicOverviews: lesson.supportsTopicOverview)
             entry.topicOverview = student && lesson.supportsTopicOverview && entry.workspace == .illustrate &&
                 TutorSpeechRouting.requestsOverview(phrase.text)
             if !paper, lesson.canRestore, entry.workspace == nil,
