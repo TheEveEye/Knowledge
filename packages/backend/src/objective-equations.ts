@@ -1,4 +1,4 @@
-// Check a reviewer's explicit algebraic step, never a learner's answer.
+// Check explicit algebra in prepared material, never a learner's answer.
 // Coefficients are exact, with a common denominator for each polynomial.
 type Polynomial = [constant: bigint, linear: bigint, quadratic: bigint, denominator: bigint];
 
@@ -11,11 +11,11 @@ function multiply([a, b, c, d]: Polynomial, [e, f, g, h]: Polynomial): Polynomia
   return [a * e, a * f + b * e, a * g + b * f + c * e, d * h];
 }
 
-// Accept a complete equation in one variable with integer literals and
+// Accept a complete equation in at most one variable with integer literals and
 // simple fractions. Bound the work even for nested powers of constants.
 function equation(text: string) {
-  const variable = text.match(/[A-Za-z][₀-₉]*/u)?.[0];
-  if (!variable || /\d\s+\d|[A-Za-z]\s*[A-Za-z]/u.test(text)) return;
+  const variable = text.match(/[A-Za-z][₀-₉]*/u)?.[0] ?? "";
+  if (/\d\s+\d|[A-Za-z]\s*[A-Za-z]/u.test(text)) return;
   const raw = text.replace(/−/gu, "-").replace(/×/gu, "*").replace(/\s/gu, "");
   const tokens = raw.match(/[A-Za-z][₀-₉]*|\d+|\^2|[-+=()*/²]/gu);
   if (!tokens || tokens.join("") !== raw || tokens.length > 80 ||
@@ -33,7 +33,7 @@ function equation(text: string) {
     if (take("(")) {
       value = sum();
       if (!value || !take(")")) return;
-    } else if (take(variable!)) {
+    } else if (variable && take(variable)) {
       value = [0n, 1n, 0n, 1n];
     } else {
       const n = integer();
@@ -74,6 +74,18 @@ function equation(text: string) {
   if (!right || i !== tokens.length) return;
   const [constant, linear, quadratic] = add(left, right, -1n);
   return { variable, constant, linear, quadratic };
+}
+
+// Only inspect solution steps. The question can deliberately present a
+// mistaken claim. Approximate, unit-bearing or ambiguous calculations stay
+// with the independent reviewer. Never repair an equation by guessing.
+export function contradictoryWorkedSteps(steps: string[]) {
+  return steps.some((step, i) => {
+    const literal = equation(step.trim().replace(/\.$/u, ""));
+    if (literal && !literal.variable && literal.constant !== 0n) return true;
+    return contradictoryRewrite(step) ||
+      i > 0 && contradictoryRewrite(steps[i - 1]!.replace(/[.;]$/u, "") + ". " + step);
+  });
 }
 
 export function contradictoryRewrite(reasoning: string) {

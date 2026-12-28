@@ -12,15 +12,24 @@ nonisolated enum CloudSourceReader {
         var photos: [CloudJSON] = []
     }
 
-    @concurrent static func collect(files: [URL], photos: [PhotosPickerItem]) async throws -> Upload {
-        if files.count == 1, let file = files.first,
+    static func sourceKind(files: [URL], photoCount: Int) throws -> String {
+        if photoCount == 0, files.count == 1, let file = files.first,
            let kind = ["pdf": "pdf", "txt": "text", "text": "text", "md": "markdown", "markdown": "markdown"][file.pathExtension.lowercased()] {
+            return kind
+        }
+        guard (1...32).contains(files.count + photoCount),
+              files.allSatisfy({ ["heic", "heif", "png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }) else {
+            throw CloudFailure(code: "SOURCE_UNSUPPORTED", message: "Choose one PDF or text file, or up to 32 HEIC, JPEG or PNG images.")
+        }
+        return "images"
+    }
+
+    @concurrent static func collect(files: [URL], photos: [PhotosPickerItem]) async throws -> Upload {
+        let kind = try sourceKind(files: files, photoCount: photos.count)
+        if kind != "images", let file = files.first {
             return Upload(data: try await read(file), title: file.deletingPathExtension().lastPathComponent, kind: kind)
         }
         let count = files.count + photos.count
-        guard (1...32).contains(count), files.allSatisfy({ ["heic", "heif", "png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }) else {
-            throw CloudFailure(code: "SOURCE_UNSUPPORTED", message: "Choose one PDF or text file, or up to 32 HEIC, JPEG or PNG images.")
-        }
         var data = Data(), manifest: [CloudJSON] = []
         func append(_ page: Data, name: String) throws {
             guard name.utf16.count <= 160 else {
@@ -47,7 +56,6 @@ nonisolated enum CloudSourceReader {
                       kind: "images", photos: manifest)
     }
     @concurrent static func digest(_ data: Data) async -> String { Data(SHA256.hash(data: data)).base64EncodedString() }
-    @concurrent static func write(_ data: Data, to url: URL) async throws -> URL { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]); return url }
     @concurrent static func read(_ url: URL) async throws -> Data {
         let accessed = url.startAccessingSecurityScopedResource(); defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -61,29 +69,27 @@ struct CloudImportModelPicker: View {
     @Binding var selection: CloudSelection
     @Binding var prepareObjectives: Bool
     @Environment(CloudLibraryStore.self) private var library
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingKey: String?
     @State private var error: String?
     @State private var showAccount = false
     private var key: String { selection.funding + (selection.connectionID?.uuidString ?? "") }
     private var connected: Bool { TutorStartController.configured(selection, in: library) }
     var body: some View {
-        Section(selection.funding == "chatgpt" ? "ChatGPT model" : "AI model") {
+        Section("AI settings") {
             if connected {
-                ModelPicker(title: "Model", selection: $selection.model)
-                let efforts = RecallPreparationReasoning.options(for: selection.model)
-                if efforts.count > 1 {
-                    Picker("Reasoning", selection: $selection.reasoning) {
-                        ForEach(efforts, id: \.self) { Text($0.title).tag($0.rawValue) }
-                    }
-                }
+                LabeledContent("Funding", value: library.aiSelectionSummary(selection.json, includeModel: false))
+                if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
+                else { options }
                 ReloadModelsButton(isLoading: loadingKey == key) { await reload() }
+                    .foregroundStyle(Color(.label))
                 Toggle("Prepare learning objectives", isOn: $prepareObjectives)
                 if prepareObjectives {
                     LabeledContent("Tutor", value: library.aiSelectionSummary(selection.forTutor.json))
                 }
             } else {
                 Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
-                Button("Account settings") { showAccount = true }
+                Button("Account settings") { showAccount = true }.foregroundStyle(Color(.label))
             }
             if let error { InlineErrorMessage(message: error) }
         }
@@ -95,6 +101,17 @@ struct CloudImportModelPicker: View {
         }
         .sheet(isPresented: $showAccount) { KnowledgeAccountView() }
     }
+
+    @ViewBuilder private var options: some View {
+        ModelPicker(title: "Model", selection: $selection.model)
+        let efforts = RecallPreparationReasoning.options(for: selection.model)
+        if efforts.count > 1 {
+            Picker("Reasoning", selection: $selection.reasoning) {
+                ForEach(efforts, id: \.self) { Text($0.title).tag($0.rawValue) }
+            }
+        }
+    }
+
     private func reload() async {
         let requestedKey = key
         guard loadingKey != requestedKey else { return }
@@ -109,66 +126,104 @@ struct CloudImportModelPicker: View {
 struct CloudSourcePassagesView: View {
     let sourceID: String
     var focus: String? = nil
+    var quote = ""
     @Environment(CloudLibraryStore.self) private var library
-    @State private var source = CloudJSON.null
-    @State private var segments: [SourceSegment] = []
-    @State private var error: String?
-    @State private var original: URL?
+    @State private var reader = SourcePassageReader()
+    private var source: CloudJSON { reader.source }
+    @State private var original: SourcePreviewFile?
     @State private var downloadError: String?
     @State private var openingPage: Int?
     @State private var prepareObjectives = false
     @State private var importError: String?
+    @State private var confirmation: SourceImport?
+
+    private struct SourceImport {
+        let selection: CloudSelection
+        let includeObjectives: Bool
+        let subject: CloudSubject
+    }
+
+    private var canStartImport: Bool {
+        source.text("status") == "ready" && !library.drafts.contains {
+            $0.text("sourceID") == sourceID && $0.text("status") != "saved"
+        }
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            SourceDetailContent(title: source.value("title").string ?? library.sources.first { $0.text("id") == sourceID }?.text("title") ?? "Source", importedAt: CloudDates.date(source.text("createdAt")), segments: segments,
-                reviewNotes: source.value("reviewNotes").array.compactMap(\.string), error: error, isReady: source != .null, openingPage: openingPage,
-                photos: source.value("photos").array.map { $0.text("name") }) { page in
-                openingPage = page ?? 0; downloadError = nil
-                Task {
-                    defer { openingPage = nil }
-                    do { original = try await library.downloadSource(sourceID, page: page) }
-                    catch is CancellationError { }
-                    catch { downloadError = error.localizedDescription }
-                }
-            }
-            .task {
-                do {
-                    source = try await library.client.json("/api/v1/sources/" + sourceID)
-                    error = source.value("error").string
-                    let values = try await library.client.pages(CloudJSON.self, path: "/api/v1/sources/\(sourceID)/passages")
-                    if let focus, !values.contains(where: { $0.text("id") == focus }) { throw CloudFailure(code: "PASSAGE_UNAVAILABLE", message: "This source passage is unavailable.") }
-                    segments = values.map(SourceSegment.init)
-                }
-                catch { self.error = error.localizedDescription }
-            }
-            .onChange(of: segments.count) { if let focus { proxy.scrollTo(focus) } }
-            .toolbar {
-                if source.text("status") == "ready", !library.drafts.contains(where: { $0.text("sourceID") == sourceID && $0.text("status") != "saved" }) {
-                    let selection = library.selection(for: "import")
-                    let key = "import-source-" + sourceID
-                    Menu {
+        let title = source.value("title").string ?? library.sources.first { $0.text("id") == sourceID }?.text("title") ?? "Source"
+        SourceDetailContent(title: title, reader: reader, focus: focus, quote: quote, openingPage: openingPage) { page in
+            openingPage = page ?? 0
+            downloadError = nil
+        }
+        .id(sourceID)
+        .loadPassages(sourceID, into: reader)
+        .task(id: openingPage) {
+            guard let page = openingPage else { return }
+            defer { openingPage = nil }
+            do {
+                let file = try await library.downloadSource(sourceID, page: page == 0 ? nil : page)
+                try Task.checkCancellation()
+                guard library.activeSubjectID == UUID(uuidString: source.text("subjectID")) else { return }
+                original = file
+            } catch is CancellationError { }
+            catch { if !Task.isCancelled { downloadError = error.localizedDescription } }
+        }
+        .toolbar {
+            if canStartImport, let subject = library.activeSubject {
+                let selection = library.selection(for: "import")
+                let key = "import-source-" + sourceID
+                Menu {
+                    Section(library.aiSelectionSummary(selection.json)) {
                         Toggle("Prepare objectives with GPT-6.1 Terra", isOn: $prepareObjectives)
                             .menuActionDismissBehavior(.disabled)
                         Button("Import notes", systemImage: "square.and.arrow.down") {
-                            let includeObjectives = prepareObjectives
-                            library.perform(key, reportError: { importError = $0 }) {
-                                guard let subject = library.activeSubject, subject.id == UUID(uuidString: source.text("subjectID")) else {
-                                    throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.")
-                                }
-                                var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
-                                if includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
-                                _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
-                            }
+                            confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject)
                         }
-                    } label: {
-                        ActionProgressLabel(title: "Import notes", systemImage: "square.and.arrow.down", isBusy: library.busyActions.contains(key))
                     }
-                    .disabled(library.busyActions.contains(key))
-                    .onChange(of: selection.funding, initial: true) { _, funding in prepareObjectives = funding == "chatgpt" }
+                } label: {
+                    ActionProgressLabel(title: "Import notes", systemImage: "square.and.arrow.down", isBusy: library.busyActions.contains(key))
+                }
+                .disabled(library.busyActions.contains(key))
+                .onChange(of: selection.funding, initial: true) { _, funding in prepareObjectives = funding == "chatgpt" }
+                .confirmationDialog("Import notes into \(subject.name)?", isPresented: Binding(
+                    get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
+                ), titleVisibility: .visible, presenting: confirmation) { approved in
+                    Button("Import notes") {
+                        library.perform(key, reportError: { importError = $0 }) {
+                            try await startImport(approved)
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { approved in
+                    let funding = library.aiSelectionSummary(approved.selection.json)
+                    Text(approved.includeObjectives ? "\(funding) · Prepare objectives with GPT-6.1 Terra" : funding)
                 }
             }
-            .errorAlert("Knowledge", message: $importError)
-            .errorAlert("Open original", message: $downloadError)
-        }.quickLookPreview($original)
+        }
+        .errorAlert("Knowledge", message: $importError)
+        .errorAlert("Open original", message: $downloadError)
+        .quickLookPreview(Binding(
+            get: { original?.url },
+            set: { url in
+                if url == nil {
+                    original?.remove()
+                    original = nil
+                }
+            }
+        ))
+    }
+
+    private func startImport(_ approved: SourceImport) async throws {
+        let selection = approved.selection
+        guard canStartImport, let subject = library.activeSubject, subject.id == approved.subject.id,
+              subject.id == UUID(uuidString: source.text("subjectID")), source.cloudID == sourceID else {
+            throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this source before importing your notes.")
+        }
+        guard selection == library.selection(for: "import"), TutorStartController.configured(selection, in: library) else {
+            throw CloudFailure(code: "SELECTION_CHANGED", message: "Check your import settings before trying again.")
+        }
+        var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
+        if approved.includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
+        _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
     }
 }

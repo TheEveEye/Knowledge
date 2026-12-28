@@ -37,8 +37,8 @@ import Foundation
             if checked {
                 state = .checked
                 switch reviewSegmentIDs?.count {
-                case nil: label = "Saved"
-                case 0: label = "Checked and saved"
+                case nil: label = "Preview ready"
+                case 0: label = "Checked"
                 case 1: label = "1 passage needs review"
                 case let count?: label = "\(count) passages need review"
                 }
@@ -46,9 +46,13 @@ import Foundation
             else if status == "paused" { state = .paused; label = "Paused" }
             else if active, status == "running" { state = .active; label = batchActivity.label }
             else { state = .queued; label = "Queued" }
+            let counts = batch.value("counts")
             return ImportBatchActivity(index: batch.value("index").int, state: state, label: label, location: batch.value("location").string,
                 error: state == .failed ? batch.value("error").string ?? job.value("error").string : nil,
-                isChecking: batchActivity == .validating, reviewSegmentIDs: reviewSegmentIDs)
+                isChecking: batchActivity == .validating,
+                counts: checked && counts != .null ? .init(concepts: counts.value("concepts").int,
+                    facts: counts.value("facts").int, connections: counts.value("connections").int) : nil,
+                reviewSegmentIDs: reviewSegmentIDs)
         }
         result.sourceSections = value.value("sourceSections").array.map { section in
             .init(id: section.text("id"), title: section.text("title"), segmentIDs: Set(section.value("segmentIDs").array.compactMap(\.string)), batchIndices: Set(section.value("batchIndices").array.map(\.int)))

@@ -115,6 +115,11 @@ nonisolated struct ImportDraft: Sendable {
     /// User acknowledgements preserve the model's coverage decision and original reason.
     var reviewedPassageIDs: [String] = []
 
+    var includedCounts: ImportMaterialCounts {
+        ImportMaterialCounts(concepts: concepts.count(where: \.selected), facts: facts.count(where: \.selected),
+                             connections: connections.count(where: \.selected))
+    }
+
     var passagesNeedingReview: [CoverageDecision] {
         let reviewed = Set(reviewedPassageIDs)
         return coverage.filter { $0.disposition == .uncertain && !reviewed.contains($0.segmentID) }

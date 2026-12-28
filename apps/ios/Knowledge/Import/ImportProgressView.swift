@@ -1,52 +1,82 @@
 import SwiftUI
 
-struct ImportProgressView: View {
-    let progress: ExtractionProgress
-    let model: String
-    let importID: String
+struct ImportConfirmationButton: View {
     let title: String
-    let isRunning: Bool
-    let error: String?
-    let serverStatus: String
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var showDetails = false
+    var busyTitle: String?
+    var isBusy = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if typeSize.isAccessibilitySize { summaryContent }
-                if let error {
-                    InlineErrorMessage(message: error)
-                } else if progress.batches.contains(where: { $0.state == .failed }) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Some notes need another attempt. Finished work is saved.", systemImage: "exclamationmark.circle")
-                            .font(.callout)
-                        Button("View details") { showDetails = true }
-                    }
+        Button(action: action) {
+            ActionProgressLabel(title: title, isBusy: isBusy, busyTitle: busyTitle)
+                .foregroundStyle(Color(uiColor: enabled && !isBusy ? .darkText : .secondaryLabel))
+                .fixedSize()
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(isBusy)
+    }
+}
+
+struct ImportReadingWidth: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 760
+
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: width)
+            .frame(maxWidth: .infinity)
+            .background(Color(.systemGroupedBackground))
+    }
+}
+
+struct ImportCountText: View {
+    let counts: ImportMaterialCounts
+    var provisional = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize && !counts.isEmpty {
+            let labels = (provisional ? ["Provisional"] : []) + counts.labels
+            Text(labels.joined(separator: "\n"))
+        } else {
+            Text(provisional ? "Provisional · \(counts.summary)" : counts.summary)
+        }
+    }
+}
+
+struct ImportProgressView: View {
+    let progress: ExtractionProgress
+    let job: CloudJSON
+    let title: String
+    let reader: ImportBatchReader
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var showDetails = false
+    private var model: String { library.aiSelectionSummary(job.value("selection")) }
+    private var error: String? { job.value("error").string }
+    private var serverStatus: String { job.text("status") }
+    private var isRunning: Bool { ["queued", "running"].contains(serverStatus) }
+
+    var body: some View {
+        let sections = ImportSourceSummary.make(progress: progress, isRunning: isRunning)
+        List {
+            Section {
+                summaryContent
+                if let error, !error.isEmpty { InlineErrorMessage(message: error) }
+                if ["paused", "blocked", "failed"].contains(serverStatus) {
+                    CloudJobRow(job: job, importControlsOnly: true)
+                        .foregroundStyle(Color(.label))
+                        .disabled(library.busyActions.contains("deleteDraft-" + job.text("importID")))
                 }
-                let accepted = progress.batches.filter { $0.state == .checked }
-                if !accepted.isEmpty {
-                    CloudImportBatchPreviews(importID: importID, batches: accepted)
-                        .id(importID)
-                }
-                if !progress.sourceSections.isEmpty { sourceOverview }
-                else if !isRunning {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Your draft is kept").font(.headline)
-                        Text(serverStatus == "cancelled" ? "Retry to continue from your saved progress." : "Resume when you’re ready. Your completed work is saved.")
-                            .font(.callout).foregroundStyle(.secondary)
+            }
+            if !sections.isEmpty {
+                Section("Source sections") {
+                    ForEach(sections) { section in
+                        ImportSectionRow(section: section, reader: reader)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     }
                 }
             }
-            .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !typeSize.isAccessibilitySize {
-                summaryContent.padding(.horizontal, 20).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity).background(.bar)
-            }
-        }
+        .modifier(ImportReadingWidth())
         .sheet(isPresented: $showDetails) {
             ImportProgressDetailsView(progress: progress, model: model, title: title, stage: stageTitle, isRunning: isRunning, error: error)
                 .presentationDetents([.medium, .large])
@@ -54,31 +84,13 @@ struct ImportProgressView: View {
         }
     }
 
-    private var sourceOverview: some View {
-        let sections = ImportSourceSummary.make(progress: progress, isRunning: isRunning)
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("Your notes").font(.headline).accessibilityAddTraits(.isHeader)
-            ForEach(sections.prefix(6)) { section in ImportSourceSectionCard(section: section) }
-            if sections.count > 6 {
-                DisclosureGroup("\(sections.count - 6) more sections") {
-                    VStack(alignment: .leading, spacing: 16) {
-                        ForEach(sections.dropFirst(6)) { section in ImportSourceSectionCard(section: section) }
-                    }.padding(.top, 12)
-                }
-            }
-        }
-    }
-
     private var summaryContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(displayTitle).font(.subheadline.weight(.semibold))
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading) {
+                    Text(displayTitle).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     ActionProgressLabel(title: stageTitle, isBusy: isRunning && error == nil, style: .status)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    if !isRunning { Text(model).font(.caption).foregroundStyle(.secondary) }
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button { showDetails = true } label: {
@@ -87,12 +99,18 @@ struct ImportProgressView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(.borderless)
                 .accessibilityHint("Shows the model and processing activity")
             }
-            if isRunning, error == nil, !progress.isRepairing { stageProgress }
+            stageProgress
+            if let counts = progress.provisionalCounts, !counts.isEmpty {
+                ImportCountText(counts: counts, provisional: true)
+                    .font(.subheadline)
+            }
+            if !isRunning {
+                Text(model).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
-        .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
     }
 
     private var displayTitle: String {
@@ -103,10 +121,13 @@ struct ImportProgressView: View {
 
     private var stageTitle: String {
         if serverStatus == "cancelled" { return "Import cancelled" }
+        if serverStatus == "paused" { return "Import paused" }
+        if job.text("kind") == "extract", isRunning { return "Preparing your notes…" }
         if serverStatus == "failed" || serverStatus == "blocked" { return "Import needs attention" }
         if serverStatus == "queued" { return "Import queued" }
         if error != nil { return "Import needs attention" }
         if !isRunning { return "Import paused" }
+        if job.value("isRecheck").flag { return "Rechecking your notes…" }
         switch progress.stage {
         case .preparingSource: return "Preparing your notes…"
         case .reviewing: return "Checking source support…"
@@ -118,58 +139,115 @@ struct ImportProgressView: View {
     }
 
     @ViewBuilder private var stageProgress: some View {
-        let completed = progress.stage == .extracting ? progress.completed : progress.stageCompleted
-        let total = progress.stage == .extracting ? progress.total : progress.stageTotal
+        let reading = progress.stage == .extracting
+        let total = reading ? progress.total : progress.stageTotal
+        let completed = min(total, max(0, reading ? progress.completed : progress.stageCompleted))
         if total > 0, progress.stage != .connecting, progress.stage != .preparingSource {
-            VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: Double(completed), total: Double(total))
-                    .accessibilityLabel(stageTitle)
-                Group {
-                    switch progress.stage {
-                    case .reviewing: Text("\(completed) of \(total) issues checked")
-                    case .naming: Text("\(completed) of \(total) concepts considered")
-                    case .organizing: Text("\(completed) of \(total) concepts organized")
-                    default: EmptyView()
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
+            let count = "\(completed.formatted()) of \(total.formatted())"
+            let label = switch progress.stage {
+            case .extracting: total == 1 ? "\(count) batch checked" : "\(count) batches checked"
+            case .reviewing: "\(count) issues checked"
+            case .naming: "\(count) concepts considered"
+            case .organizing: "\(count) concepts organized"
+            default: "\(count) concepts checked"
             }
+            ProgressView(value: Double(completed), total: Double(total))
+                .accessibilityHidden(true)
+            Text(label).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
 }
 
-private struct ImportSourceSectionCard: View {
+private struct ImportSectionRow: View {
     let section: ImportSourceSummary
+    let reader: ImportBatchReader
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if typeSize.isAccessibilitySize {
-                Text(section.title).font(.headline)
-                status
-            } else {
-                HStack(alignment: .center, spacing: 12) {
-                    Text(section.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                    status.fixedSize()
+        if section.batches.count > 1 {
+            DisclosureGroup {
+                ForEach(section.batches) { batch in
+                    if batch.state == .checked {
+                        previewButton(batch) { batchLabel(batch) }
+                    } else {
+                        batchLabel(batch)
+                    }
                 }
+            } label: { sectionLabel }
+        } else if let batch = section.batches.first, batch.state == .checked {
+            previewButton(batch) { sectionLabel }
+        } else {
+            sectionLabel
+        }
+    }
+
+    private var sectionLabel: some View {
+        VStack(alignment: .leading) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout(alignment: .center))
+            layout {
+                Text(section.title).font(.headline)
+                if !typeSize.isAccessibilitySize { Spacer() }
+                status
             }
             if !section.examples.isEmpty {
-                Text(section.examples.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(section.examples.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if section.batches.count > 1 {
+                let ready = section.batches.count { $0.state == .checked }
+                if ready > 0 {
+                    Label(ready == 1 ? "1 preview available" : "\(ready.formatted()) previews available",
+                          systemImage: "doc.text.magnifyingglass")
+                        .font(.subheadline)
+                }
+                if section.hasReviewFlags && section.status != .needsReview {
+                    Label("Needs review", systemImage: "exclamationmark.circle").font(.subheadline)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var status: some View {
-        if section.status == .reading || section.status == .checking {
-            ActionProgressLabel(title: section.status.rawValue, isBusy: true, style: .status)
-                .font(.caption).foregroundStyle(.secondary)
-        } else {
-            Label(section.status.rawValue, systemImage: section.status.symbol)
-                .font(.caption).foregroundStyle(.secondary)
+    private func batchLabel(_ batch: ImportBatchActivity) -> some View {
+        VStack(alignment: .leading) {
+            Text(batch.location ?? "Batch \(batch.index + 1)")
+            Text(batch.label).font(.subheadline).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private func previewButton(_ batch: ImportBatchActivity, @ViewBuilder label: () -> some View) -> some View {
+        let request = ImportBatchReader.Request(sectionID: section.id, index: batch.index)
+        let opening = reader.request == request
+        let failed = reader.failure?.request == request
+        Button { reader.open(request) } label: {
+            VStack(alignment: .leading) {
+                label().foregroundStyle(Color(.label))
+                if failed, let failure = reader.failure {
+                    InlineErrorMessage(message: failure.message)
+                }
+                ActionProgressLabel(title: failed ? "Retry preview" : "Preview batch \(batch.index + 1)", systemImage: "doc.text.magnifyingglass",
+                                    isBusy: opening, busyTitle: "Opening preview…")
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.label))
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .disabled(reader.request != nil)
+        .accessibilityHint("Opens provisional results and their source passages")
+    }
+
+    private var status: some View {
+        Group {
+            if section.status == .reading || section.status == .checking {
+                ActionProgressLabel(title: section.status.rawValue, isBusy: true, style: .status)
+            } else {
+                Label(section.status.rawValue, systemImage: section.status.symbol)
+            }
+        }
+        .font(.subheadline).foregroundStyle(.secondary)
     }
 }
 
@@ -224,6 +302,9 @@ private struct ImportProgressDetailsView: View {
                                 ActionProgressLabel(title: "Batch \(batch.index + 1) · \(batch.label)", isBusy: isRunning && error == nil && batch.state == .active, style: .status)
                                     .font(.subheadline)
                                 if let location = batch.location { Text(location).font(.caption).foregroundStyle(.secondary) }
+                                if let counts = batch.counts {
+                                    ImportCountText(counts: counts).font(.caption).foregroundStyle(.secondary)
+                                }
                                 if let error = batch.error { InlineErrorMessage(message: error) }
                             }.padding(.vertical, 4).accessibilityElement(children: .combine)
                         }
@@ -231,7 +312,7 @@ private struct ImportProgressDetailsView: View {
                 }
             }
             .navigationTitle("Import details").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
         }
     }
 

@@ -24,51 +24,69 @@ struct CloudSourceRegion: View {
         return CGRect(x: edges[0], y: edges[1], width: edges[2] - edges[0], height: edges[3] - edges[1])
     }
 
+    var controlsFirst = false
+
     var body: some View {
         if let region {
-            VStack(alignment: .leading, spacing: 8) {
-                if let preview {
-                    Image(decorative: preview, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                        .overlay {
-                            GeometryReader { proxy in
-                                let size = proxy.size
-                                Rectangle()
-                                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                                    .background(Color.accentColor.opacity(0.12))
-                                    .frame(width: size.width * region.width, height: size.height * region.height)
-                                    .position(x: size.width * region.midX, y: size.height * region.midY)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                }
-                Button {
-                    if preview != nil { preview = nil }
-                    else { error = nil; request = UUID() }
-                } label: {
-                    ActionProgressLabel(title: request != nil ? "Opening page…" : preview == nil ? "Locate on page \(page)" : "Hide page",
-                                        systemImage: "doc.viewfinder", isBusy: request != nil)
-                }
-                .buttonStyle(.borderless)
-                .disabled(request != nil)
+            if controlsFirst {
+                control
                 if let error { InlineErrorMessage(message: error) }
-            }
-            .task(id: request) {
-                guard let token = request else { return }
-                defer { if token == request { request = nil } }
-                do {
-                    let path = "/api/v1/sources/" + sourceID.uuidString.lowercased() + "/download"
-                    let data = try await library.client.data(path + (isPhoto ? "?page=\(page)" : ""))
-                    try Task.checkCancellation()
-                    let image = await Self.render(data: data, page: page, isPhoto: isPhoto)
-                    try Task.checkCancellation()
-                    guard let image else { throw KnowledgeAccountError.invalidResponse }
-                    preview = image
-                } catch is CancellationError {
-                } catch {
-                    if !Task.isCancelled { self.error = "Couldn’t locate this passage. Open the original file to check it." }
+                pageImage(region)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    pageImage(region)
+                    control
+                    if let error { InlineErrorMessage(message: error) }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func pageImage(_ region: CGRect) -> some View {
+        if let preview {
+            Image(decorative: preview, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        Rectangle()
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .background(Color.accentColor.opacity(0.12))
+                            .frame(width: size.width * region.width, height: size.height * region.height)
+                            .position(x: size.width * region.midX, y: size.height * region.midY)
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var control: some View {
+        Button {
+            if preview != nil { preview = nil }
+            else { error = nil; request = UUID() }
+        } label: {
+            ActionProgressLabel(title: request != nil ? "Opening page…" : preview == nil ? "Locate on page \(page)" : "Hide page",
+                                systemImage: "doc.viewfinder", isBusy: request != nil)
+                .frame(maxWidth: controlsFirst ? .infinity : nil, minHeight: controlsFirst ? 44 : nil, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .disabled(request != nil)
+        .task(id: request) {
+            guard let token = request else { return }
+            defer { if token == request { request = nil } }
+            do {
+                let path = "/api/v1/sources/" + sourceID.uuidString.lowercased() + "/download"
+                let data = try await library.client.data(path + (isPhoto ? "?page=\(page)" : ""))
+                try Task.checkCancellation()
+                let image = await Self.render(data: data, page: page, isPhoto: isPhoto)
+                try Task.checkCancellation()
+                guard let image else { throw KnowledgeAccountError.invalidResponse }
+                preview = image
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { self.error = "Couldn’t locate this passage. Open the original file to check it." }
             }
         }
     }
@@ -93,7 +111,13 @@ struct CloudSourceRegion: View {
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(canvas)
-        context.concatenate(sheet.getDrawingTransform(.cropBox, rect: canvas, rotate: 0, preserveAspectRatio: true))
+        // getDrawingTransform can shrink a page but won't enlarge it. Apply
+        // point-to-pixel scaling separately so the whole page and its normalized
+        // evidence box stay aligned, including on rotated or small PDFs.
+        let pageSize = rotated ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
+        context.scaleBy(x: canvas.width / pageSize.width, y: canvas.height / pageSize.height)
+        context.concatenate(sheet.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: pageSize),
+                                                      rotate: 0, preserveAspectRatio: true))
         context.drawPDFPage(sheet)
         return context.makeImage()
     }

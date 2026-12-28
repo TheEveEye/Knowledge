@@ -3,6 +3,7 @@ import type { JSONObject, SourcePassage } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonArray, jsonObject, requireValue, stringValue } from "./core.js";
 import type { DraftEntry, DraftState } from "./imports.js";
+import { readingDetails, readingIndex, readingInstructions, readingText as normalized } from "./import-context.js";
 import { recordImportReuse, withImportBatch } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { asJSON, structured } from "./structured.js";
@@ -47,15 +48,18 @@ const end = z.enum(["A", "B", "unclear"]);
 const decision = z.strictObject({ notes: end, wording: end, cited: z.array(z.string()), reason: z.string().trim().min(1).max(500) });
 type Verdict = z.infer<typeof decision>;
 const uncertain = (reason: string): Verdict => ({ notes: "unclear", wording: "unclear", cited: [], reason });
-const normalized = (s: string) => s.normalize("NFC").replace(/\u00ad/g, "").replace(/\s+/gu, " ").trim();
+const withReadings = instructions + readingInstructions + `
+The readings are keyed by passage ID. Read the arrow or list in the indicated direction. Ignore responses,
+deleted work and blank spaces as proof. A doubtful reading cannot establish the disputed relationship.`;
 type Pair = {
-  entry: DraftEntry; a: string; b: string; input: JSONObject; signature: string;
+  entry: DraftEntry; a: string; b: string; input: JSONObject; signature: string; previousSignature: string;
   names: [string, string]; supports: string[][]; passages: string[]; answer?: Verdict;
 };
 
 function pairsFor(draft: DraftState, source: SourcePassage[], sourceID: string) {
   const entries = new Map(draft.entries.map(e => [e.record.id, e]));
   const positions = new Map(source.map((p, index) => [p.id, index]));
+  const readings = readingIndex(source);
   const pairs: Pair[] = [];
   for (const entry of draft.entries) {
     const f = entry.record.fields;
@@ -90,14 +94,22 @@ function pairsFor(draft: DraftState, source: SourcePassage[], sourceID: string) 
       return { citationKey: "f" + (index + 1), statement: stringValue(fields?.statement), qualifications: stringValue(fields?.qualifications),
         kind: stringValue(fields?.kind), passages: [...ids] };
     });
-    const passages = [...available].sort((x, y) => x - y).map(i => source[i]!);
+    const nearby = [...available].sort((x, y) => x - y).map(i => source[i]!);
+    const cited = new Set(facts.flatMap(f => f.passages));
+    const passages = readings.expand(nearby.filter(p => cited.has(p.id)), nearby, 16_000);
     const left = concept(a), right = concept(b);
     if (!left.name.trim() || !right.name.trim() || normalized(left.name).toLowerCase() === normalized(right.name).toLowerCase()) intact = false;
     const input = { endpoints: [left, right], kind, role: roles[kind], explanation: stringValue(f.explanation),
       alternatives: [[left.name, relation[kind], right.name].join(" "), [right.name, relation[kind], left.name].join(" ")],
       facts, context: passages.map(p => p.id) };
-    const signature = hash([instructions, sourceID, a, b, input, passages, intact]);
-    const pair: Pair = { entry, a, b, input, signature, names: [left.name, right.name], supports: facts.map(r => r.passages), passages: input.context };
+    // Earlier checks fingerprinted complete readings even though they only
+    // displayed the text. Match against the full current window, so a newly
+    // included parent or arrow endpoint still requires a fresh judgment.
+    const proof = [sourceID, a, b, input, passages, intact];
+    const previousSignature = hash([instructions, ...proof]);
+    const signature = passages.some(p => p.reading) ? hash([withReadings, ...proof]) : previousSignature;
+    const pair: Pair = { entry, a, b, input, signature, previousSignature, names: [left.name, right.name],
+      supports: facts.map(r => r.passages), passages: input.context };
     if (!intact || !facts.length) pair.answer = uncertain("The original passages could not establish the direction of this connection.");
     pairs.push(pair);
   }
@@ -151,14 +163,20 @@ export async function reviewDirections(ai: AIService, queue: JobQueue, job: Clai
   let reused = 0, pending: Pair[] = [], size = 0;
   for (const pair of pairs) {
     const fields = pair.entry.record.fields, review = jsonObject(fields.directionReview ?? {});
-    if (!pair.answer && review.from === fields.fromConceptID && review.to === fields.toConceptID &&
-        ((mode === "changed" && review.signature === pair.signature) ||
+    const unchanged = review.from === fields.fromConceptID && review.to === fields.toConceptID;
+    if (!pair.answer && unchanged &&
+        ((mode === "changed" && (review.signature === pair.signature || review.signature === pair.previousSignature)) ||
          (mode === "unresolved" && (review.status === "confirmed" || review.status === "corrected")))) {
       reused++; continue;
     }
     if (pair.answer) continue;
-    const cached = decision.safeParse(answers[pair.signature]);
-    if (cached.success && hasCitations(pair, cached.data)) { pair.answer = cached.data; reused++; continue; }
+    const key = !answers[pair.signature] && (!review.signature || unchanged) ? pair.previousSignature : pair.signature;
+    const cached = decision.safeParse(answers[key]);
+    if (cached.success && hasCitations(pair, cached.data)) {
+      pair.answer = cached.data;
+      pair.signature = key;
+      reused++; continue;
+    }
     const cost = Buffer.byteLength(JSON.stringify(pair.input)) + pair.passages.reduce((n, id) => n + passageBytes.get(id)!, 0);
     if (cost > 120_000) { pair.answer = uncertain("This connection requires more source material than can be checked together."); continue; }
     const extra = cost - pair.passages.reduce((n, id) => n + (included.has(id) ? passageBytes.get(id)! : 0), 0);
@@ -185,13 +203,15 @@ export async function reviewDirections(ai: AIService, queue: JobQueue, job: Clai
           if (!remaining.length) break;
           const keys = remaining.map((_, i) => "r" + (i + 1));
           const passages = [...new Set(remaining.flatMap(p => p.passages))].map(id => originals.get(id)!).sort((x, y) => x.index - y.index);
+          const structuredReading = passages.some(p => p.reading);
           const input = { pairs: Object.fromEntries(remaining.map((pair, i) => [keys[i]!, pair.input])),
             passages: passages.map((p, i) => (i && passages[i - 1]!.index + 1 !== p.index ? "…\n" : "") + "[" + p.id + "] " + p.text).join("\n"),
+            ...(structuredReading && { readings: Object.fromEntries(passages.map(p => [p.id, readingDetails(p)])) }),
             validationIssues: attempt > 1 ? ["For each clear reading cite every fact. Use null if evidence is missing."] : [] };
           const schema = z.strictObject({ decisions: z.strictObject(Object.fromEntries(remaining.map((pair, i) => [keys[i]!, pairSchema(pair)]))) });
           try {
             const result = await withImportBatch(index, () => structured(ai, job.userId, requireValue(job.selection), "direction_review",
-              instructions, asJSON(input) as JSONObject, schema, signal, true, 1), attempt);
+              structuredReading ? withReadings : instructions, asJSON(input) as JSONObject, schema, signal, true, 1), attempt);
             remaining.forEach((pair, i) => {
               const answer = result.decisions[keys[i]!]!;
               if (hasCitations(pair, answer)) pair.answer = answer;

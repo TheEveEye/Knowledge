@@ -74,7 +74,7 @@ import Observation
     @ObservationIgnored private var snapshotEpochs: [UUID: UUID] = [:]
     @ObservationIgnored private var subjectReads: [UUID: (id: UUID, reviewingImportID: String?, task: Task<CloudSubjectSnapshot, Error>)] = [:]
     @ObservationIgnored private var snapshotReviewIDs: [UUID: String] = [:]
-    @ObservationIgnored private var importReview: (id: String, subjectID: UUID)?
+    @ObservationIgnored private var importReview: (id: String, subjectID: UUID, readers: Set<UUID?>)?
     @ObservationIgnored private var materialReads: [UUID: (id: UUID, includeQuestions: Bool, task: Task<[CloudJSON], Error>)] = [:]
     @ObservationIgnored private var recallMaterials: [UUID: [CloudJSON]] = [:]
     // Both local mutations and server events invalidate the question sheet's read.
@@ -475,12 +475,20 @@ import Observation
         guard id != nil, ready, loadSnapshot else { return }
         navigationTask = Task { [weak self] in await self?.refreshForNavigation() }
     }
-    func beginImportReview(_ id: String) {
+    func beginImportReview(_ id: String, reader: UUID? = nil) {
         guard let subjectID = activeSubjectID else { return }
-        importReview = (id, subjectID)
+        // A pushed editor can appear before the previous screen disappears.
+        // The last disappearing screen releases the full draft snapshot.
+        if importReview?.id == id, importReview?.subjectID == subjectID {
+            importReview?.readers.insert(reader)
+        } else {
+            importReview = (id, subjectID, [reader])
+        }
     }
-    func endImportReview(_ id: String) {
-        if importReview?.id == id { importReview = nil }
+    func endImportReview(_ id: String, reader: UUID? = nil) {
+        guard importReview?.id == id else { return }
+        importReview?.readers.remove(reader)
+        if importReview?.readers.isEmpty == true { importReview = nil }
     }
     /// Publish the requested draft before fetching the rest of its subject.
     func loadDraft(_ id: String) async throws {
@@ -861,10 +869,15 @@ import Observation
         guard modelRequest == request, !Task.isCancelled else { throw CancellationError() }
         models = items
     }
-    func downloadSource(_ sourceID: String, page: Int?) async throws -> URL {
+    func downloadSource(_ sourceID: String, page: Int?) async throws -> SourcePreviewFile {
         let run = generation
-        guard UUID(uuidString: sourceID) != nil else { throw KnowledgeAccountError.invalidResponse }
+        guard let id = UUID(uuidString: sourceID), let subjectID = activeSubjectID else { throw KnowledgeAccountError.invalidResponse }
         let source = try await client.json("/api/v1/sources/" + sourceID)
+        try Task.checkCancellation()
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
+        guard UUID(uuidString: source.cloudID) == id, UUID(uuidString: source.text("subjectID")) == subjectID else {
+            throw KnowledgeAccountError.invalidResponse
+        }
         let photos = source.value("photos").array
         let path = "/api/v1/sources/" + sourceID + "/download"
         let ext: String
@@ -881,9 +894,10 @@ import Observation
         }
         let bytes = try await client.data(path + (page.map { "?page=\($0)" } ?? ""))
         try Task.checkCancellation()
-        guard generation == run else { throw CancellationError() }
-        let file = try await CloudSourceReader.write(bytes, to: folder.appendingPathComponent(sourceID + "-" + UUID().uuidString + "." + ext))
-        guard generation == run else { try? FileManager.default.removeItem(at: file); throw CancellationError() }
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
+        let file = try await SourcePreviewFile.make(bytes, title: source.text("title"), page: page, ext: ext, in: folder)
+        try Task.checkCancellation()
+        guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
         return file
     }
     func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {

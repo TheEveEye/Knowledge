@@ -6,6 +6,7 @@ import { asJSON, factKinds, structured } from "./structured.js";
 import { canonical, hash, DomainError, jsonArray, jsonObject, normalizeName, requireValue, stringValue } from "./core.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import type { DraftEntry, DraftState } from "./imports.js";
+import { hasStructuredReading, readingIndex, readingInstructions, readingText } from "./import-context.js";
 import { recordImportRetry, recordImportReuse, withImportBatch } from "./import-work.js";
 import { policies } from "./policies.js";
 
@@ -29,12 +30,11 @@ function unresolved(reason: string, needsMoreContext = false): SourceReviewVerdi
   return { disposition: "needsReview", reason, evidence: [], repairs: {}, missingFacts: [], passageAssessment: null, needsMoreContext };
 }
 const refKey = (value: unknown) => { const ref = jsonObject(value); return ref.sourceID + "/" + ref.segmentID; };
-const normalize = (s: string) => s.normalize("NFKC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
 function validQuote(value: unknown, originals?: Map<string, string>) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const ref = jsonObject(value), quote = normalize(stringValue(ref.quote));
+  const ref = jsonObject(value), quote = readingText(stringValue(ref.quote));
   return !!quote && !!stringValue(ref.sourceID) && !!stringValue(ref.segmentID) &&
-    (!originals || normalize(originals.get(refKey(ref)) ?? "").includes(quote));
+    (!originals || readingText(originals.get(refKey(ref)) ?? "").includes(quote));
 }
 export const sourceIssueKey = (issue: SourceReviewIssue) => issue.inferred ? "inferred:" + issue.entryID : issue.entryID ?? issue.passageID ?? issue.id;
 export function affectedEntries(issue: SourceReviewIssue, entries: DraftEntry[], sourceID: string) {
@@ -220,7 +220,8 @@ export function sourceIssueInput(issue: SourceReviewIssue, entries: DraftEntry[]
 }
 
 type ReviewAttempt = { radius: number; results: Map<string, SourceReviewVerdict> };
-async function sourceReviewBatch(ai: AIService, job: ClaimedJob, sourceID: string, issues: SourceReviewIssue[], entries: DraftEntry[], saved: LibraryEntity[], passages: ReviewPassage[], signal: AbortSignal, attempt: ReviewAttempt) {
+async function sourceReviewBatch(ai: AIService, job: ClaimedJob, sourceID: string, issues: SourceReviewIssue[], entries: DraftEntry[], saved: LibraryEntity[],
+  passages: ReviewPassage[], readings: ReturnType<typeof readingIndex<ReviewPassage>>, signal: AbortSignal, attempt: ReviewAttempt) {
   const { results } = attempt;
   const originals = new Map(passages.map(p => [p.sourceID + "/" + p.id, p.text]));
   if (issues.some(i => i.inferred)) {
@@ -266,6 +267,7 @@ async function sourceReviewBatch(ai: AIService, job: ClaimedJob, sourceID: strin
   const draftConcepts = new Map(entries.filter(e => e.record.kind === "concept" && !e.record.isRetired).map(e => [e.record.id, e.record]));
   const expanded = new Map<string, Set<string>>();
   let lastWindowSize = -1;
+  let lastSupplied = new Set<string>();
   for (const radius of [3, 6, 18]) {
     if (radius < attempt.radius) continue;
     signal.throwIfAborted();
@@ -295,16 +297,24 @@ async function sourceReviewBatch(ai: AIService, job: ClaimedJob, sourceID: strin
         const refs = new Set(concepts.filter(r => requested.has(r.id)).flatMap(r => jsonArray(r.fields.evidence).map(refKey)));
         passages.forEach((p, i) => { if (refs.has(p.sourceID + "/" + p.id)) wanted.add(i); });
       }
-      const window = [...wanted].sort((a, b) => a - b).map(i => passages[i]!);
-      const supplied = new Set(window.map(p => p.sourceID + "/" + p.id));
+      const nearby = [...wanted].sort((a, b) => a - b).map(i => passages[i]!);
       const base = { importSourceID: sourceID, issues: asJSON(pending.map(issue => ({ ...issue, dependents: byIssue.get(issue.id)!.map(e => ({
         id: e.record.id, kind: e.record.kind, ...(e.matchingWarning ? { hasMatchingWarning: true } : {}) })) }))),
         facts: asJSON(facts.map(reviewRecord)), connections: asJSON(affected.filter(e => e.record.kind === "connection").map(e => connectionView(e.record))),
         existingConnections: asJSON(existing.map(connectionView)), mergeDecisions,
-        protectedEntryIDs: affected.filter(e => e.record.protectedFields.length).map(e => e.record.id), passages: asJSON(window), hasEarlierSource: window.length < passages.length, hasLaterSource: window.length < passages.length, validationFeedback: [] };
+        protectedEntryIDs: affected.filter(e => e.record.protectedFields.length).map(e => e.record.id), passages: asJSON(nearby), hasEarlierSource: nearby.length < passages.length, hasLaterSource: nearby.length < passages.length, validationFeedback: [] };
       const required = new Set([...affectedIDs, ...endpointIDs, ...requested]);
-      const context = conceptContext(concepts, required, window, reviewBudget - bytes(base), open);
+      const context = conceptContext(concepts, required, nearby, reviewBudget - bytes(base), open);
       const requestInput = { ...base, ...context.input };
+      // Optional context cannot displace the issue, witnesses or directory.
+      const window = readings.expand(positions.map(i => passages[i]!), nearby, reviewBudget - bytes(requestInput) - 2);
+      const supplied = new Set(window.map(p => p.sourceID + "/" + p.id));
+      // Linked passages can already fill the next radius. Skip that
+      // identical reading, but still try a wider one if it can add context.
+      if (open && !requested.size && [...supplied].every(key => lastSupplied.has(key))) break;
+      lastSupplied = supplied;
+      requestInput.passages = asJSON(window);
+      requestInput.hasEarlierSource = requestInput.hasLaterSource = window.length < passages.length;
       if (bytes(requestInput) > reviewBudget) throw new DomainError("INVALID_REVIEW_CONTEXT", "Source review needs a smaller group of entries. Unverified suggestions remain unselected.");
       const decisionSchema = z.strictObject(Object.fromEntries(pending.map(i => [i.id, decisions[i.id]!])));
       const schema = context.lookup.size ? z.strictObject({ decisions: decisionSchema,
@@ -319,7 +329,8 @@ async function sourceReviewBatch(ai: AIService, job: ClaimedJob, sourceID: strin
         return context.complete.has(id) && refs.length > 0 && refs.every(ref => validQuote(ref, originals));
       };
       if (radius > 3 || !open) recordImportRetry("source_review", "context");
-      const result = await structured(ai, job.userId, requireValue(job.selection), "source_review", policies.review_instructions.replace("\\(ImportSchemas.sourceFidelityPolicy)", policies.import_sourceFidelityPolicy) + inferredInstructions,
+      const structuredReading = window.some(hasStructuredReading);
+      const result = await structured(ai, job.userId, requireValue(job.selection), "source_review", policies.review_instructions.replace("\\(ImportSchemas.sourceFidelityPolicy)", policies.import_sourceFidelityPolicy) + inferredInstructions + (structuredReading ? readingInstructions : ""),
         requestInput as JSONObject, schema, signal, true, 3, undefined, value => {
           for (const issue of pending) {
             const verdict = verdictSchema.parse(value.decisions[issue.id]);
@@ -441,6 +452,7 @@ function independentGroups(issues: SourceReviewIssue[], cached: Map<string, Revi
 // existing lease-fenced checkpoint and rollback boundary.
 export function sourceReviewRunner(ai: AIService, job: ClaimedJob, sourceID: string, issues: SourceReviewIssue[], saved: LibraryEntity[], passages: ReviewPassage[], signal: AbortSignal, existingFactReviews?: JSONValue[], prior: JSONObject = {}) {
   const cached = new Map<string, ReviewResult>();
+  const readings = readingIndex(passages);
   const early = new Set<string>();
   for (const issue of issues) if (issue.passageID && prior[issue.passageID]) {
     const entry = jsonObject(prior[issue.passageID]), parsed = verdictSchema.safeParse(entry.verdict);
@@ -482,7 +494,7 @@ export function sourceReviewRunner(ai: AIService, job: ClaimedJob, sourceID: str
         const attempt: ReviewAttempt = { radius, results: new Map() };
         let failure: DomainError | undefined;
         try {
-          await withImportBatch(batchIndex++, () => sourceReviewBatch(ai, job, sourceID, group, entries, saved, passages, combined, attempt));
+          await withImportBatch(batchIndex++, () => sourceReviewBatch(ai, job, sourceID, group, entries, saved, passages, readings, combined, attempt));
         } catch (error) {
           if (error instanceof DomainError && ["INVALID_AI_RESPONSE", "INVALID_REVIEW", "INVALID_REVIEW_CONTEXT"].includes(error.code)) failure = error;
           else stopper.abort(error);

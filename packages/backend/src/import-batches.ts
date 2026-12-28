@@ -1,5 +1,6 @@
 import type { JSONObject, JSONValue, SourcePassage } from "@knowledge/contracts";
 import { DomainError, jsonArray, jsonObject, stringValue } from "./core.js";
+import { readingIndex } from "./import-context.js";
 
 interface SourceBatch { index: number; required: SourcePassage[]; segments: SourcePassage[] }
 
@@ -93,7 +94,7 @@ function batchLocation(batch: SourceBatch) {
   return parts.join(" · ").slice(0, 240) || null;
 }
 
-export function batchContext(batch: SourceBatch, passages: SourcePassage[], charactersPerSide: number): SourcePassage[] {
+export function batchContext(batch: SourceBatch, passages: SourcePassage[], charactersPerSide: number, index = readingIndex(passages)): SourcePassage[] {
   let lower = passages.findIndex(p => p.id === batch.segments[0]!.id), upper = passages.findIndex(p => p.id === batch.required.at(-1)!.id) + 1;
   let before = 0, after = 0, bytes = Buffer.byteLength(JSON.stringify(passages.slice(lower, upper)));
   let left = true, right = true;
@@ -107,29 +108,23 @@ export function batchContext(batch: SourceBatch, passages: SourcePassage[], char
       if (p && after < charactersPerSide && bytes + cost <= 128_000) { upper++; after += Array.from(p.text).length; bytes += cost; } else right = false;
     }
   }
-  const window = passages.slice(lower, upper);
-  const known = new Set(window.map(p => p.id));
-  const index = new Map(passages.map(p => [p.id, p]));
-  const outside: SourcePassage[] = [];
-  for (const p of batch.required) {
-    for (let ancestor = p.reading?.parentID; ancestor && !known.has(ancestor);) {
-      const row = index.get(ancestor);
-      if (!row || outside.length >= 16) break;
-      known.add(row.id);
-      outside.push(row);
-      ancestor = row.reading?.parentID;
-    }
-  }
-  return outside.length ? passages.filter(p => known.has(p.id)) : window;
+  return index.expand(batch.required, passages.slice(lower, upper), 128_000 - bytes);
 }
 
 function sourceSections(passages: SourcePassage[], batches: SourceBatch[]): JSONValue[] {
   const headings = passages.some(p => p.section?.trim()), pages = [...new Set(passages.flatMap(p => p.page === null ? [] : [p.page]))].sort((a, b) => a - b);
   const sections = new Map<string, { id: string; title: string; segmentIDs: string[]; batchIndices: number[] }>();
   const owners = new Map(batches.flatMap(b => b.required.map(p => [p.id, b.index] as const)));
+  let headingStart = 0;
   passages.forEach((p, index) => {
     let key: string, title: string;
-    if (headings) { title = p.section?.replace(/^#+\s*/, "").trim() || "Opening notes"; key = "heading:" + title; }
+    if (headings) {
+      // The same subheading can introduce different material in every chapter.
+      // Keep consecutive runs in source order instead of grouping by spelling.
+      if (p.reading?.role === "heading" || p.section !== passages[index - 1]?.section) headingStart = index;
+      title = p.section?.replace(/^#+\s*/, "").trim() || "Opening notes";
+      key = "heading:" + headingStart;
+    }
     else if (p.page !== null) {
       const bucket = Math.floor(pages.indexOf(p.page) * Math.min(6, pages.length) / pages.length);
       const group = pages.filter((_, i) => Math.floor(i * Math.min(6, pages.length) / pages.length) === bucket);

@@ -5,6 +5,7 @@ import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonArray, jsonObject, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
 import type { Database } from "./database.js";
 import type { DraftEntry, DraftState } from "./imports.js";
+import { readingIndex, readingRestrictions } from "./import-context.js";
 import { recordImportReuse, withImportBatch } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { policies } from "./policies.js";
@@ -123,6 +124,21 @@ export async function organizeImport(ctx: OrganizationContext): Promise<DraftSta
     facts.get(id)!.push(e);
   }
   const passages = new Map(ctx.passages.map(p => [p.id, p]));
+  const { parent } = readingIndex(ctx.passages);
+  const { held } = readingRestrictions(ctx.passages);
+  // An isolated "Examples" heading is ambiguous across chapters. Use only
+  // actual heading ancestors, never a neighboring claim or a learner reply.
+  const headingPath = (id: string) => {
+    const p = passages.get(id);
+    if (!p || held.has(p.id)) return;
+    const path: string[] = [];
+    for (let part: SourcePassage | undefined = p, depth = 0; part && depth < 16 && path.length < 3; part = parent(part), depth++) {
+      if (part.reading?.role !== "heading" || held.has(part.id)) continue;
+      const title = part.section || part.text;
+      if (title.length <= 240 && title !== path[0]) path.unshift(title);
+    }
+    return path.length ? path.join(" › ") : p.section;
+  };
   const evidence = (e: DraftEntry) => jsonArray(e.record.fields.evidence).map(jsonObject)
     .filter(ref => ref.sourceID === row.sourceId && passages.has(stringValue(ref.segmentID)));
   const passageIDs = new Map<string, string[]>();
@@ -139,7 +155,7 @@ export async function organizeImport(ctx: OrganizationContext): Promise<DraftSta
     const references = evidence(concept);
     const ids = [...new Set([...references, ...related.flatMap(evidence)].map(ref => stringValue(ref.segmentID)))];
     passageIDs.set(id, ids);
-    const headings = [...new Set(ids.map(key => passages.get(key)?.section).filter(Boolean))];
+    const headings = [...new Set(ids.map(headingPath).filter(Boolean))];
     const name = stringValue(record.fields.name), explanation = stringValue(record.fields.explanation);
     const quotes = [...new Set(references.map(ref => stringValue(ref.quote)).filter(q => q && q !== name && q !== explanation))];
     return { id, name, aliases: jsonArray(record.fields.aliases), explanation,

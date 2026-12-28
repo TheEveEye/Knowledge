@@ -11,7 +11,7 @@ struct CloudImportFundingLabel: View {
 }
 
 /// Display data that changes only when the server publishes new material.
-private struct ImportReviewSource {
+struct ImportReviewSource {
     let existingWarnings: [CloudJSON]
     let changedIDs: Set<UUID>
     let previousTargets: [UUID: CloudJSON]
@@ -21,6 +21,8 @@ private struct ImportReviewSource {
     var savedFacts: [UUID: CloudEntity] = [:]
     var savedPlacements: [UUID: ConceptPlacementRecord] = [:]
     var proposals: [ConceptPlacementRecord] = []
+    var savedTopicIDs: Set<UUID> = []
+    var draftTopicIDs: Set<UUID> = []
 
     init(saved: CloudJSON, entries: [CloudEntity]) {
         existingWarnings = saved.value("existingFactReviews").array
@@ -37,6 +39,7 @@ private struct ImportReviewSource {
             guard !entry.isRetired else { continue }
             if entry.kind == "topic" {
                 byID[entry.id] = Self.topic(entry.id, .object(entry.fields))
+                savedTopicIDs.insert(entry.id)
             } else if entry.kind == "placement", let placement = Self.placement(.object(entry.fields)) {
                 savedPlacements[placement.conceptID] = placement
             }
@@ -47,6 +50,7 @@ private struct ImportReviewSource {
             case "topic":
                 if let id = UUID(uuidString: record.text("id")), byID[id] == nil {
                     byID[id] = Self.topic(id, record.value("fields"))
+                    if entry.value("selected").flag, !record.value("isRetired").flag { draftTopicIDs.insert(id) }
                 }
             case "placement":
                 if let placement = Self.placement(record.value("fields")) { proposals.append(placement) }
@@ -66,13 +70,16 @@ private struct ImportReviewSource {
 
     private static func placement(_ fields: CloudJSON) -> ConceptPlacementRecord? {
         guard let id = UUID(uuidString: fields.text("conceptID")) else { return nil }
-        return .init(conceptID: id, topicID: UUID(uuidString: fields.text("topicID")), reason: fields.value("reason").string)
+        // A locked placement can retain the original suggestion's rationale.
+        // Do not attribute that rationale to the student's chosen destination.
+        return .init(conceptID: id, topicID: UUID(uuidString: fields.text("topicID")),
+                     reason: fields.value("isLocked").flag ? nil : fields.value("reason").string)
     }
 }
 
 /// Resolves only the presentation. The editor keeps the student's direct
 /// decision, including any explicit lock on that decision.
-private struct ImportReviewIndex {
+struct ImportReviewIndex {
     private enum Destination {
         case target(UUID), excluded, cycle
     }
@@ -84,6 +91,7 @@ private struct ImportReviewIndex {
     let placements: [UUID: ConceptPlacementRecord]
     let topics: [ImportTopicSummary]
     let flagCounts: [UUID?: Int]
+    let movable: Set<UUID>
 
     init(draft: ImportDraft, source: ImportReviewSource) {
         self.source = source
@@ -106,13 +114,19 @@ private struct ImportReviewIndex {
             if proposed[id] == nil { proposed[id] = placement }
         }
         var placements: [UUID: ConceptPlacementRecord] = [:]
+        var movable: Set<UUID> = []
         for concept in draft.concepts {
             let id = destination(concept.id)
+            if concept.selected, !concept.acceptMerge, source.savedPlacements[id] == nil,
+               proposed[id] == nil || proposed[id]?.conceptID == concept.id {
+                movable.insert(concept.id)
+            }
             if let placement = source.savedPlacements[id] ?? proposed[id] {
                 placements[concept.id] = .init(conceptID: concept.id, topicID: placement.topicID, reason: placement.reason)
             }
         }
         self.placements = placements
+        self.movable = movable
         let summaries = ImportTopicSummary.make(topics: source.topics, placements: placements,
                                                  concepts: draft.concepts.map { ($0.id, $0.name) })
         var counts: [UUID?: Int] = [:]
@@ -152,6 +166,10 @@ private struct ImportReviewIndex {
 
     func path(for conceptID: UUID) -> String {
         placements[conceptID]?.topicID.flatMap { source.paths[$0] } ?? "Unsorted"
+    }
+
+    func connectionTitle(_ link: DraftConnection) -> String {
+        "\(conceptName(link.fromConceptID)) \(link.kind.label) \(conceptName(link.toConceptID))"
     }
 
     func conceptName(_ id: UUID, identifyDraft: Bool = false) -> String {
@@ -199,13 +217,14 @@ struct CloudImportReviewSections: View {
     let onRecheck: (CloudJSON) -> Void
     var isRechecking = false
     @Binding var evidence: EvidencePresentation?
+    var query = ""
     @Environment(CloudLibraryStore.self) private var library
     var body: some View {
         // Only the child reads editor.draft, so typing does not re-index the
         // saved subject and the server's copy of every draft entry.
         let row = library.drafts.first { $0.text("id") == editor.importID } ?? .null
         ImportReviewContent(editor: editor, title: title, onRecheck: onRecheck, isRechecking: isRechecking,
-                            evidence: $evidence, selection: row.value("selection"),
+                            evidence: $evidence, query: query.trimmed, selection: row.value("selection"),
                             source: ImportReviewSource(saved: row.value("draft"), entries: library.entries))
     }
 }
@@ -216,6 +235,7 @@ private struct ImportReviewContent: View {
     let onRecheck: (CloudJSON) -> Void
     let isRechecking: Bool
     @Binding var evidence: EvidencePresentation?
+    let query: String
     let selection: CloudJSON
     let source: ImportReviewSource
     @Environment(CloudLibraryStore.self) private var library
@@ -224,141 +244,104 @@ private struct ImportReviewContent: View {
     var body: some View {
         let draft = editor.draft
         let index = ImportReviewIndex(draft: draft, source: source)
-        let flaggedConcepts = draft.concepts.filter { $0.reviewReason != nil }
-        let flaggedFacts = draft.facts.filter { $0.reviewReason != nil }
-        let flaggedConnections = draft.connections.filter { $0.reviewReason != nil }
-        let flaggedEntries = flaggedConcepts.count + flaggedFacts.count + flaggedConnections.count
-        let uncertain = draft.passagesNeedingReview.count
-        let issues = flaggedEntries + uncertain + source.existingWarnings.count { !$0.value("reviewed").flag }
-        Group {
-            Section {
-                Text(title).font(.headline)
-                let concepts = draft.concepts.count(where: \.selected)
-                let facts = draft.facts.count(where: \.selected)
-                let connections = draft.connections.count(where: \.selected)
-                Text([concepts == 1 ? "1 concept" : "\(concepts) concepts",
-                      facts == 1 ? "1 fact" : "\(facts) facts",
-                      connections == 1 ? "1 connection" : "\(connections) connections"].joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                if issues > 0 { ReviewFlag(text: issues == 1 ? "1 issue needs review." : "\(issues) issues need review.") }
-                CloudImportFundingLabel(selection: selection)
-                Button {
-                    if selection.text("funding") == "api" || selection != library.selection(for: "import").json {
-                        recheckSelection = selection
-                    } else { onRecheck(selection) }
-                } label: {
-                    ActionProgressLabel(
-                        title: isRechecking ? "Rechecking source…" : "Recheck with source",
-                        systemImage: "text.magnifyingglass",
-                        isBusy: isRechecking
-                    )
-                }
-                .disabled(editor.requiresReview || selection == .null)
-                .confirmationDialog("Recheck with source?", isPresented: Binding(
-                    get: { recheckSelection != nil }, set: { if !$0 { recheckSelection = nil } }
-                ), titleVisibility: .visible, presenting: recheckSelection) { approved in
-                    Button("Recheck with source") { onRecheck(approved) }
-                    Button("Cancel", role: .cancel) {}
-                } message: { approved in
-                    Text("This recheck will use \(library.aiSelectionSummary(approved)).")
-                }
-            }
+        if query.isEmpty {
+            overview(draft)
             reviewNotes(index)
-            if flaggedEntries > 0 {
-                Section("Needs review") {
-                    ForEach(flaggedConcepts) { concept in
-                        NavigationLink { Form { conceptFields(concept, index) } } label: { issueLabel(concept.name, reason: concept.reviewReason ?? "") }
+            ImportReviewIssues(editor: editor, source: source, index: index, evidence: $evidence)
+            topics(index)
+            suggestions(draft)
+            connections(draft, index)
+            ImportCoverageSection(editor: editor, source: source, evidence: $evidence)
+        } else {
+            search(draft, index)
+        }
+    }
+
+    private func overview(_ draft: ImportDraft) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                if let subject = library.activeSubject {
+                    Label(subject.name, systemImage: "book.closed").foregroundStyle(.secondary)
+                }
+                let counts = draft.includedCounts
+                if counts.isEmpty {
+                    Text(draft.concepts.isEmpty && draft.facts.isEmpty && draft.connections.isEmpty
+                         ? "No study material extracted" : "Select material to save")
+                } else {
+                    LabeledContent("Included") {
+                        ImportCountText(counts: counts).foregroundStyle(Color(.label))
                     }
-                    ForEach(flaggedFacts) { fact in
-                        NavigationLink { Form { factFields(fact) } } label: { issueLabel(fact.statement, reason: fact.reviewReason ?? "") }
-                    }
-                    ForEach(flaggedConnections) { connection in
-                        NavigationLink { Form { connectionFields(connection, index) } } label: { issueLabel(connection.explanation, reason: connection.reviewReason ?? "") }
-                    }
+                    .font(.subheadline)
                 }
             }
-            let suggestions = draft.concepts.filter { $0.resolutionSuggestion?.status == .pending || index.placements[$0.id]?.reason != nil }
-            if !suggestions.isEmpty {
-                Section("Optional suggestions") {
-                    ForEach(suggestions) { concept in
-                        NavigationLink { Form { conceptFields(concept, index) } } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(concept.name)
-                                let pending = concept.resolutionSuggestion.flatMap { $0.status == .pending ? $0.rationale : nil }
-                                Text(pending ?? index.placements[concept.id]?.reason ?? "Topic suggestion")
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                    }
-                }
+            CloudImportFundingLabel(selection: selection)
+            Button {
+                if selection.text("funding") == "api" || selection != library.selection(for: "import").json {
+                    recheckSelection = selection
+                } else { onRecheck(selection) }
+            } label: {
+                ActionProgressLabel(title: "Recheck with source", systemImage: "text.magnifyingglass",
+                                    isBusy: isRechecking, busyTitle: "Rechecking source…")
+                    .foregroundStyle(Color(.label))
             }
-            if !source.existingWarnings.isEmpty {
-                Section("Existing facts to revisit") {
-                    ForEach(Array(source.existingWarnings.enumerated()), id: \.offset) { _, warning in
-                        let fact = UUID(uuidString: warning.text("factID")).flatMap { source.savedFacts[$0] }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(fact?.text("statement") ?? "Saved fact unavailable").font(.headline)
-                            ReviewFlag(text: warning.text("reason"))
-                            if let fact { Button("View source") { evidence = fact.evidencePresentation }.buttonStyle(.borderless) }
-                            let review = CloudImportEditor.Review.fact(warning.text("factID"))
-                            let reviewed = warning.value("reviewed").flag
-                            CloudActionButton(reviewed ? "Reopen review" : "Mark as reviewed", key: review.actionKey(for: editor.importID)) {
-                                try await editor.acknowledge(review, reviewed: !reviewed)
-                            }.buttonStyle(.borderless).disabled(editor.requiresReview)
-                        }
-                    }
-                }
+            .disabled(editor.requiresReview || selection == .null)
+            .confirmationDialog("Recheck with source?", isPresented: Binding(
+                get: { recheckSelection != nil }, set: { if !$0 { recheckSelection = nil } }
+            ), titleVisibility: .visible, presenting: recheckSelection) { approved in
+                Button("Recheck with source") { onRecheck(approved) }
+                Button("Cancel", role: .cancel) {}
+            } message: { approved in
+                Text("This recheck will use \(library.aiSelectionSummary(approved)).")
             }
-            Section("Review by topic") {
+        }
+    }
+
+    @ViewBuilder private func topics(_ index: ImportReviewIndex) -> some View {
+        if !index.topics.isEmpty {
+            Section("By topic") {
                 ForEach(index.topics) { topic in
+                    let concepts = topic.conceptIDs.compactMap { index.concepts[$0] }
                     DisclosureGroup {
-                        ForEach(topic.conceptIDs.compactMap { index.concepts[$0] }) { concept in
-                            DisclosureGroup {
-                                conceptFields(concept, index)
-                                ForEach(index.facts[concept.id] ?? []) { fact in factFields(fact) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Label(concept.name, systemImage: concept.selected ? "checkmark.circle.fill" : "circle")
-                                    Text(concept.explanation).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                    Label(index.path(for: concept.id), systemImage: "folder").font(.caption).foregroundStyle(.secondary)
-                                    if let reason = concept.reviewReason { ReviewFlag(text: reason) }
-                                    if concept.mergeTargetID != nil { Text(index.mergeSummary(concept)).font(.caption).foregroundStyle(.secondary) }
-                                }
-                            }
-                        }
+                        ForEach(concepts) { concept in conceptLink(concept, index) }
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading) {
                             Text(topic.name).font(.headline)
-                            Text(topic.examples.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            if let flags = index.flagCounts[topic.id], flags > 0 {
-                                ReviewFlag(text: flags == 1 ? "1 entry needs review" : "\(flags) entries need review")
-                            }
-                        }.padding(.vertical, 4)
-                    }.accessibilityHint("Shows the concepts and facts in this topic")
-                }
-            }
-            if !editor.draft.connections.isEmpty {
-                Section("Connections") {
-                    DisclosureGroup(draft.connections.count == 1 ? "Review 1 connection" : "Review \(draft.connections.count) connections") {
-                        if editor.draft.connections.contains(where: \.isInferred) { Button("Include suggested connections") { ReviewSelection.includeSuggested(draft: &editor.draft); editor.edited() } }
-                        ForEach(draft.connections) { connection in connectionFields(connection, index) }
+                            Text(topic.examples.joined(separator: " · ")).font(.subheadline)
+                                .foregroundStyle(.secondary).lineLimit(2)
+                            let included = concepts.count(where: \.selected)
+                            let flags = index.flagCounts[topic.id, default: 0]
+                            Text(flags == 0 ? "\(included) of \(concepts.count) included"
+                                 : "\(included) of \(concepts.count) included · \(flags) flagged")
+                                .font(.subheadline)
+                        }
                     }
+                    .accessibilityHint("Shows the concepts and facts in this topic")
                 }
             }
-            Section("Passage coverage") {
-                Text("\(draft.coverage.count { $0.disposition == .extracted }) extracted · \(draft.coverage.count { $0.disposition == .excluded }) excluded · \(uncertain) need review").font(.callout)
-                DisclosureGroup("Inspect excluded and uncertain passages") {
-                    ForEach(editor.draft.coverage.filter { $0.disposition != .extracted }, id: \.segmentID) { decision in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(decision.reason).foregroundStyle(.secondary)
-                            Button("View source") { evidence = .init(references: [.init(sourceID: editor.draft.sourceID, segmentID: decision.segmentID, quote: "")]) }
-                            if decision.disposition == .uncertain {
-                                let review = CloudImportEditor.Review.passage(decision.segmentID)
-                                let reviewed = draft.reviewedPassageIDs.contains(decision.segmentID)
-                                CloudActionButton(reviewed ? "Reopen review" : "Mark as reviewed", key: review.actionKey(for: editor.importID),
-                                                  systemImage: reviewed ? "arrow.uturn.backward" : "checkmark.circle") {
-                                    try await editor.acknowledge(review, reviewed: !reviewed)
-                                }.buttonStyle(.borderless).disabled(editor.requiresReview)
+        }
+    }
+
+    private func conceptLink(_ concept: DraftConcept, _ index: ImportReviewIndex) -> some View {
+        NavigationLink {
+            entry(.concept(concept.id))
+        } label: {
+            ImportReviewLabel(title: concept.name, selected: concept.selected, subtitle: index.path(for: concept.id),
+                              detail: concept.mergeTargetID == nil ? concept.explanation : index.mergeSummary(concept),
+                              flagged: concept.reviewReason != nil)
+        }
+    }
+
+    @ViewBuilder private func suggestions(_ draft: ImportDraft) -> some View {
+        let pending = draft.concepts.filter { $0.resolutionSuggestion?.status == .pending }
+        if !pending.isEmpty {
+            Section("Suggested wording") {
+                ForEach(pending) { concept in
+                    NavigationLink { entry(.concept(concept.id)) } label: {
+                        VStack(alignment: .leading) {
+                            Text(concept.name).font(.headline)
+                            if let suggestion = concept.resolutionSuggestion {
+                                Text(suggestion.rationale).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                             }
                         }
                     }
@@ -366,6 +349,66 @@ private struct ImportReviewContent: View {
             }
         }
     }
+
+    @ViewBuilder private func connections(_ draft: ImportDraft, _ index: ImportReviewIndex) -> some View {
+        if !draft.connections.isEmpty {
+            Section {
+                DisclosureGroup("\(draft.connections.count(where: \.selected)) of \(draft.connections.count) connections included") {
+                    if draft.connections.contains(where: { $0.isInferred && !$0.selected }) {
+                        Button("Include suggested connections") {
+                            ReviewSelection.includeSuggested(draft: &editor.draft)
+                            editor.edited()
+                        }
+                    }
+                    ForEach(draft.connections) { link in connectionLink(link, index) }
+                }
+            }
+        }
+    }
+
+    private func connectionLink(_ link: DraftConnection, _ index: ImportReviewIndex) -> some View {
+        NavigationLink { entry(.connection(link.id)) } label: {
+            ImportReviewLabel(title: index.connectionTitle(link), selected: link.selected,
+                              subtitle: link.isInferred ? "Inferred connection" : "Connection",
+                              detail: link.explanation, flagged: link.reviewReason != nil)
+        }
+    }
+
+    @ViewBuilder private func search(_ draft: ImportDraft, _ index: ImportReviewIndex) -> some View {
+        let concepts = draft.concepts.filter { concept in
+            matches([concept.name, concept.explanation, index.path(for: concept.id)] + concept.aliases)
+        }
+        let facts = draft.facts.filter { matches([$0.statement, $0.qualifications, index.conceptName($0.conceptID)]) }
+        let links = draft.connections.filter { matches([index.connectionTitle($0), $0.explanation]) }
+        if concepts.isEmpty && facts.isEmpty && links.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+        if !concepts.isEmpty {
+            Section("Concepts") { ForEach(concepts) { concept in conceptLink(concept, index) } }
+        }
+        if !facts.isEmpty {
+            Section("Facts") {
+                ForEach(facts) { fact in
+                    NavigationLink { entry(.fact(fact.id)) } label: {
+                        ImportReviewLabel(title: fact.statement, selected: fact.selected, subtitle: index.conceptName(fact.conceptID),
+                                          detail: fact.qualifications, flagged: fact.reviewReason != nil)
+                    }
+                }
+            }
+        }
+        if !links.isEmpty {
+            Section("Connections") { ForEach(links) { link in connectionLink(link, index) } }
+        }
+    }
+
+    private func matches(_ fields: [String]) -> Bool {
+        fields.contains { $0.localizedStandardContains(query) }
+    }
+
+    private func entry(_ item: ImportReviewItem) -> some View {
+        ImportReviewDetail(item: item, editor: editor)
+    }
+
     @ViewBuilder private func reviewNotes(_ index: ImportReviewIndex) -> some View {
         let changed = source.changedIDs
         let notes = editor.draft.processingNotes
@@ -373,7 +416,7 @@ private struct ImportReviewContent: View {
             Section(changed.isEmpty ? "Import notes" : "Changes to review") {
                 ForEach(notes.indices, id: \.self) { index in Text(notes[index]).font(.callout) }
                 ForEach(editor.draft.concepts.filter { changed.contains($0.id) }) { concept in
-                    NavigationLink { Form { conceptFields(concept, index) } } label: {
+                    NavigationLink { entry(.concept(concept.id)) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Label(concept.name, systemImage: concept.selected ? "checkmark.circle.fill" : "circle")
                             if let previous = index.previousMergeSummary(concept) {
@@ -386,37 +429,16 @@ private struct ImportReviewContent: View {
                     }
                 }
                 ForEach(editor.draft.facts.filter { changed.contains($0.id) }) { fact in
-                    NavigationLink { Form { factFields(fact) } } label: {
+                    NavigationLink { entry(.fact(fact.id)) } label: {
                         Label(fact.statement, systemImage: fact.selected ? "checkmark.circle.fill" : "circle")
                     }
                 }
                 ForEach(editor.draft.connections.filter { changed.contains($0.id) }) { connection in
-                    NavigationLink { Form { connectionFields(connection, index) } } label: {
-                        let label = "\(index.conceptName(connection.fromConceptID)) \(connection.kind.label) \(index.conceptName(connection.toConceptID))"
-                        Label(label, systemImage: connection.selected ? "checkmark.circle.fill" : "circle")
+                    NavigationLink { entry(.connection(connection.id)) } label: {
+                        Label(index.connectionTitle(connection), systemImage: connection.selected ? "checkmark.circle.fill" : "circle")
                     }
                 }
             }
         }
-    }
-    private func issueLabel(_ title: String, reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) { ReviewFlag(text: "Needs review"); Text(title).foregroundStyle(.primary); Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2) }.padding(.vertical, 4)
-    }
-    private func conceptFields(_ fallback: DraftConcept, _ index: ImportReviewIndex) -> some View {
-        ConceptReviewFields(value: Binding(get: { editor.draft.concepts.first { $0.id == fallback.id } ?? fallback }, set: { value in
-            guard let index = editor.draft.concepts.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.concepts[index] = value; editor.edited()
-        }), target: index.proposedTargetName(fallback), onSelect: {
-            ReviewSelection.concept(fallback.id, selected: $0, draft: &editor.draft); editor.edited()
-        }, onEvidence: { evidence = .init(references: fallback.evidence) }, onResolutionEvidence: { evidence = .init(references: $0) })
-    }
-    private func factFields(_ fallback: DraftFact) -> some View {
-        FactReviewFields(value: Binding(get: { editor.draft.facts.first { $0.id == fallback.id } ?? fallback }, set: { value in
-            guard let index = editor.draft.facts.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.facts[index] = value; editor.edited()
-        }), onSelect: { ReviewSelection.fact(fallback.id, selected: $0, draft: &editor.draft); editor.edited() }, onEvidence: { evidence = .init(references: fallback.evidence) })
-    }
-    private func connectionFields(_ fallback: DraftConnection, _ index: ImportReviewIndex) -> some View {
-        return ConnectionReviewFields(value: Binding(get: { editor.draft.connections.first { $0.id == fallback.id } ?? fallback }, set: { value in
-            guard let index = editor.draft.connections.firstIndex(where: { $0.id == fallback.id }) else { return }; editor.draft.connections[index] = value; editor.edited()
-        }), from: index.conceptName(fallback.fromConceptID), to: index.conceptName(fallback.toConceptID), onSelect: { ReviewSelection.connection(fallback.id, selected: $0, draft: &editor.draft); editor.edited() }, onEvidence: { evidence = .init(references: fallback.evidence) })
     }
 }

@@ -19,17 +19,28 @@ Use c-keys only for indispensable prerequisites. Hints and labels cannot add req
 Revisit unresolved claims. Use contextKeys for incidental or already covered examples. Do not turn
 labels, isolated anecdotes or doubtful premises into required knowledge. When only examples are
 supported, stay within them. Use a passage board only for words you can copy from a statement.
+sourceForms, when present, describes how a claim was presented. It supplies no additional givens.
+Preserve the decision behind a diagram, table or calculation. Name the relevant reference points,
+directions, quantities or column meanings. Distinguish interpreting the setup from doing the arithmetic.
+If the arrangement matters, give a case that can be reconstructed from its own words. Do not require
+the learner to remember an unseen figure or treat an illustrated special case as a universal rule.
 
 Give openingActivity one decision with complete facts. Where the arrangement matters, specify
 what acts where and relative to what. Leave the inference or construction to the learner.
-Teach the method on a separate worked example. Assume the learner has seen both solutions.
+Teach the method on a separate worked example. Give its setup and question before the steps.
+Check the arithmetic, signs and units. Do not copy the opening with substituted values. Assume
+the learner has seen both solutions. Reserve a decision neither solution gives away.
 For application, expose a tempting shortcut. When one condition changes the reasoning, keep
 the other givens and the question fixed. Restate the complete setup with that condition changed.
 Otherwise give a fresh case, such as a plausible claim or attempt to judge. Keep the verdict open.
+Check the proposed shortcut against the actual givens. If copying the worked steps or just
+renaming the objects suffices, replace the case. A learner might instead need to decide which
+model applies, find a missing constraint, or explain why two accounts predict different results.
 In alternative, assume they got help with application too. Test the SAME skill from a new
 direction. Recover a missing input, construct a counterexample or give new evidence and ask
 how it changes a specific judgment. Supply the evidence instead of asking the learner to
-name it. Use role application at the same level, evaluation only for stretch.
+name it. Prefer a second independent case at the same level when the evidence allows it.
+Use role application at the same level, evaluation only for stretch.
 When the material supports multiple representations, use a different one in the worked example
 or alternative. Keep each case understandable aloud. A renamed example or a new calculation
 with the same steps is repetitive. Use null if no fair alternative.

@@ -1,11 +1,13 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { JSONObject, LearningObjective, LibraryEntity } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
+import { divider } from "./document-tables.js";
 import { hash, invalidate, jsonArray, jsonObject, ownedSubject, requireValue, stringValue } from "./core.js";
 import { importMetrics, recordImportReuse, withImportBatch, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { designObjectives, objectiveInputs, objectivePolicy, objectiveText, recordObjectives, sourceKey, visibleObjectives, type ObjectiveGroup, type ObjectiveHistory, type ObjectiveInput } from "./objectives-design.js";
+import { attachReadings, type ReadingContext } from "./objective-readings.js";
 import { entities, jobs, objectiveGroups, passages, recallMaterials, sources } from "./schema.js";
 import { asJSON } from "./structured.js";
 import { publishResources, type ResourceDraft } from "./study-resources.js";
@@ -41,20 +43,11 @@ export async function objectiveTopicConcepts(tx: Transaction, userId: string, su
   return members;
 }
 
-// For short, independently stored bullets, prefer a nearby heading over
-// an unrelated sibling. Never assert a parent relationship from position.
-function readingContext(original: string, section: string | null, previous: string[]) {
-  const lines = previous.map(objectiveText);
-  const nearby = lines.find(line => /^[^:：]{1,90}[:：](?:\s|$)/u.test(line)) ?? lines[0];
-  return [...new Set([objectiveText(section ?? ""), nearby ?? ""])]
-    .filter(line => line && line.length <= 180 && line !== original);
-}
-
 // The joins enforce both owner and subject even for IDs from stored JSON.
-// Only exact, cited passages go into the proof map. Generation can also
-// read a bounded window in the same section and page for short fragments.
+// Only exact, cited passages go into the proof map. Keep optional context
+// separate, and never borrow a learner response, doubtful mark or answer key.
 export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string[],
-  scope: { revisionID: string } | { sourceIDs: string[] }) {
+  scope: { revisionID: string; prepareTables?: boolean } | { sourceIDs: string[] }) {
   const rows = await tx.select({ entry: entities.record }).from(entities).where(and(active(job), inArray(entities.kind, ["fact", "connection"]),
     or(inArray(sql<string>`coalesce(${entities.record}->'fields'->>'conceptID', ${entities.record}->'fields'->>'fromConceptID')`, ids),
       sql`${entities.record}->'fields'->'curriculumConceptIDs' ?| ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`)));
@@ -79,15 +72,26 @@ export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string
       references.set(sourceKey(source, segment), { source, segment });
     }
   }
-  const originals = new Map<string, string>(), context = new Map<string, string[]>();
+  const originals = new Map<string, string>(), context = new Map<string, ReadingContext>();
   if (references.size) {
+    const preparing = "revisionID" in scope;
     const cited = await tx.select({ source: passages.sourceId, segment: passages.id, text: passages.text,
-      section: "revisionID" in scope ? passages.section : sql<null>`null`,
-      previous: "revisionID" in scope ? sql<string[] | null>`CASE WHEN length(${passages.text}) <= 240 THEN ARRAY(
+      page: passages.page, section: preparing ? passages.section : sql<null>`null`,
+      reading: preparing ? passages.reading : sql<null>`null`,
+      parent: preparing ? sql<string | null>`(SELECT p.text FROM ${passages} AS p
+          WHERE p.user_id = ${passages.userId} AND p.subject_id = ${passages.subjectId} AND p.source_id = ${passages.sourceId}
+            AND p.id = ${passages.reading}->>'parentID' AND p.ordinal < ${passages.ordinal} AND length(p.text) <= 480
+            AND p.reading->>'role' IN ('heading','body','table','figure','equation','step','given')
+            AND p.reading->>'uncertainty' IS NULL)` : sql<null>`null`,
+      // An unparented fragment must not borrow a nested body line from a
+      // different figure, question, answer key or response as its subject.
+      previous: preparing ? sql<string[] | null>`CASE WHEN length(${passages.text}) <= 240 AND ${passages.reading}->>'parentID' IS NULL THEN ARRAY(
           SELECT CASE WHEN length(p.text) <= 180 THEN p.text ELSE '' END
           FROM ${passages} AS p WHERE p.user_id = ${passages.userId} AND p.subject_id = ${passages.subjectId}
             AND p.source_id = ${passages.sourceId} AND p.ordinal BETWEEN ${passages.ordinal} - 8 AND ${passages.ordinal} - 1
             AND p.section IS NOT DISTINCT FROM ${passages.section} AND p.page IS NOT DISTINCT FROM ${passages.page}
+            AND (p.reading IS NULL OR p.reading->>'role' IN ('heading','body')) AND p.reading->>'uncertainty' IS NULL
+            AND (p.reading->>'method' IS DISTINCT FROM 'vision' OR p.reading->>'parentID' IS NULL)
           ORDER BY p.ordinal DESC LIMIT 8) END` : sql<null>`null`,
     }).from(passages)
       .innerJoin(sources, and(eq(sources.userId, passages.userId), eq(sources.subjectId, passages.subjectId), eq(sources.id, passages.sourceId)))
@@ -97,10 +101,20 @@ export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string
     for (const p of cited) {
       const key = sourceKey(p.source, p.segment), original = objectiveText(p.text);
       originals.set(key, original);
-      if (p.previous) {
-        const lines = readingContext(original, p.section, p.previous);
-        if (lines.length) context.set(key, lines);
-      }
+      if (preparing) context.set(key, { original, page: p.page, reading: p.reading, section: p.section, parent: p.parent, previous: p.previous });
+    }
+    // Check completeness in one owner-scoped pass. Only fetch identifiers,
+    // never the contents of an uncited row. A missing child blocks the aid.
+    const headers = preparing && scope.prepareTables ? cited.flatMap(p => p.reading?.role === "table" && p.reading.cells?.length
+      ? [{ source: p.source, segment: p.segment }] : []) : [];
+    if (headers.length) {
+      const parent = sql<string>`${passages.reading}->>'parentID'`;
+      const children = await tx.select({ source: passages.sourceId, id: passages.id, parent }).from(passages)
+        .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId),
+          sql`(${passages.sourceId}::text, ${parent}) IN (SELECT source, segment FROM jsonb_to_recordset(${JSON.stringify(headers)}::jsonb) AS refs(source text, segment text))`,
+          sql`NOT (${passages.reading} @> ${JSON.stringify(divider)}::jsonb)`))
+        .orderBy(asc(passages.ordinal));
+      for (const child of children) (context.get(sourceKey(child.source, child.parent))!.children ??= []).push(child.id);
     }
   }
   // Verified Recall plans, if available, are compact planning hints only.
@@ -138,29 +152,17 @@ async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
       ids.push(row.conceptId);
     }
     if (!ids.length) return { ids, previous, records: [], originals: new Map<string, string>(), hints: new Map<string, string[]>(),
-      context: new Map<string, string[]>(), issues, current };
+      context: new Map<string, ReadingContext>(), issues, current };
     const topic = stringValue(job.input.topicID);
     const high = topic ? await objectiveTopicConcepts(tx, job.userId, job.subjectId, topic) : null;
     ids.sort((a,b) => Number(high?.has(b) ?? false) - Number(high?.has(a) ?? false) || a.localeCompare(b));
-    return { ids, previous, ...await objectiveMaterial(tx, job, ids, { revisionID: subject.revisionId }), issues, current };
+    return { ids, previous, ...await objectiveMaterial(tx, job, ids, { revisionID: subject.revisionId, prepareTables: job.input.design === "criteria" }), issues, current };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
   // Release the database connection before hashing and packing the evidence.
   const groups = objectiveInputs(ids, records, originals, previous);
   // Optional context cannot displace evidence, affect eligibility or change
   // signatures. Charge it to the same part and batch limits as the quotes.
-  if (context.size) for (const group of groups) for (const input of group.parts) {
-    const referenceOnly: Record<string, string[]> = {};
-    let budget = Math.min(3_000, 48_000 - Buffer.byteLength(JSON.stringify({ ...input.data, referenceOnly })));
-    for (const [key, { ref }] of input.proofs) {
-      const lines = context.get(sourceKey(ref.sourceID, ref.segmentID));
-      if (!lines) continue;
-      const cost = Buffer.byteLength(JSON.stringify({ [key]: lines }));
-      if (cost > budget) continue;
-      referenceOnly[key] = lines;
-      budget -= cost;
-    }
-    if (Object.keys(referenceOnly).length) input.data.referenceOnly = referenceOnly;
-  }
+  if (context.size) for (const group of groups) for (const input of group.parts) attachReadings(input, context);
   const prepared = new Map(groups.map(({ conceptID }) => {
     const prior = previous.get(conceptID);
     return [conceptID, { openings: prior?.openings ?? {}, teaching: prior?.teaching ?? {} }] as const;

@@ -17,6 +17,7 @@ import Observation
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var request: Task<Void, Error>?
     private var pending: Pending?
+    private var lastMove: (conceptID: UUID, changeID: UUID, version: Int)?
     private struct Pending {
         let version: Int
         let draft: ImportDraft
@@ -37,9 +38,10 @@ import Observation
     // through the refresh. Passage IDs can recur in other imports.
     var acknowledging: Bool {
         !closed && library.busyActions.contains {
-            $0.hasPrefix("review-fact-\(importID)-") || $0.hasPrefix("review-passage-\(importID)-")
+            $0.hasPrefix("review-fact-\(importID)-") || $0.hasPrefix("review-passage-\(importID)-") || $0 == moveKey
         }
     }
+    var moveKey: String { "review-move-" + importID }
 
     init(importID: String, library: CloudLibraryStore) throws {
         self.importID = importID; self.library = library
@@ -81,6 +83,60 @@ import Observation
 
     func acknowledge(_ item: Review, reviewed: Bool) async throws {
         try await submit(review: (item, reviewed))
+    }
+
+    enum PlacementChange {
+        case move(to: UUID?)
+        case undo(UUID)
+    }
+
+    func undoID(for conceptID: UUID) -> UUID? {
+        guard let lastMove, lastMove.conceptID == conceptID, lastMove.version == version,
+              !dirty, !saving, !requiresReview else { return nil }
+        return lastMove.changeID
+    }
+
+    /// Placements use the versioned draft commands, separate from field
+    /// patches. Serialize them with typing and never undo a later edit.
+    func changePlacement(of conceptID: UUID, change: PlacementChange, expectedVersion: Int) async throws {
+        let changed = CloudFailure(code: "VERSION_CONFLICT", message: "This draft changed. Check its current topic and try again.")
+        guard !closed, !chatEditing, !requiresReview, version == expectedVersion else { throw changed }
+        try await flush()
+        guard !closed, !dirty, !saving, !chatEditing, !requiresReview, library.ready, library.isForeground,
+              let subjectID = library.activeSubjectID, library.loadedSubjectID == subjectID,
+              let row = library.drafts.first(where: { $0.text("id") == importID }),
+              UUID(uuidString: row.text("subjectID")) == subjectID, row.text("status") == "review",
+              row.value("version").int <= version,
+              let concept = draft.concepts.first(where: { $0.id == conceptID }), concept.selected, !concept.acceptMerge
+        else { throw changed }
+        let sentVersion = version
+        var path = "/api/v1/imports/\(importID)/changes"
+        var body: [String: CloudJSON] = ["expectedVersion": .number(sentVersion)]
+        switch change {
+        case .move(let topicID):
+            body["changes"] = .array([.object([
+                "operation": .string("move_concept"), "entryID": .string(conceptID.uuidString.lowercased()),
+                "topicID": topicID.map { .string($0.uuidString.lowercased()) } ?? .null, "value": .null
+            ])])
+        case .undo(let id):
+            guard undoID(for: conceptID) == id else { throw changed }
+            path += "/\(id.uuidString.lowercased())/undo"
+        }
+        let result = try await library.mutate(path, fields: body)
+        guard !closed, library.activeSubjectID == subjectID else { throw CancellationError() }
+        let confirmed = result.value("version").int
+        guard confirmed == sentVersion + 1 || confirmed == sentVersion else { throw KnowledgeAccountError.invalidResponse }
+        version = max(version, confirmed)
+        lastMove = UUID(uuidString: result.text("undoID")).map { (conceptID, $0, confirmed) }
+        // The editor doesn't duplicate the server's placement graph. Refresh it
+        // before closing the picker, even if a background snapshot is in flight.
+        do {
+            try await library.loadDraft(importID)
+            try synchronize()
+        } catch {
+            library.scheduleRefresh()
+            throw error
+        }
     }
 
     private func submit(review: (item: Review, reviewed: Bool)? = nil) async throws {
@@ -164,7 +220,7 @@ import Observation
         pending = nil; dirty = false; requiresReview = false; error = nil
     }
     func close() {
-        closed = true; debounce?.cancel(); request?.cancel(); debounce = nil; request = nil; pending = nil
+        closed = true; debounce?.cancel(); request?.cancel(); debounce = nil; request = nil; pending = nil; lastMove = nil
         draft = .init(sourceID: draft.sourceID, concepts: [], facts: [], connections: [], coverage: [])
         baseline = draft; dirty = false; error = nil
     }

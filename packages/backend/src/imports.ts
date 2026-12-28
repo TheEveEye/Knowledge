@@ -13,6 +13,8 @@ import { policies } from "./policies.js";
 import { semanticUpdates } from "./semantic.js";
 import { asJSON, connectionKinds, extractionSchema, factKinds, selectionSchema, structured, type Extraction } from "./structured.js";
 import { batchContext, batchPlan, extractionProgress, plannedBatches, streamedConcepts } from "./import-batches.js";
+import { hasStructuredReading, readingDetails, readingIndex, readingInstructions, readingRestrictions, readingText } from "./import-context.js";
+import { isColumnDivider } from "./document-tables.js";
 import { enqueueImport, importSettings, sameImportSelection } from "./import-intake.js";
 import { acceptBatch, finishBatches, restoreBatches } from "./import-results.js";
 import { changedDecisions, effectiveTargets, matchImport, matchingPolicy, resolveMerges, reviewedDecisions, updateSignature } from "./import-matching.js";
@@ -56,6 +58,14 @@ const importDisplayColumns = { id: imports.id, subjectId: imports.subjectId, sou
 export const importDTO = (row: Pick<typeof imports.$inferSelect, keyof typeof importDisplayColumns>): ImportDraft => ({ id: row.id, subjectID: row.subjectId, sourceID: row.sourceId, baseRevisionID: row.baseRevisionId, version: row.version, status: row.status as ImportDraft["status"], draft: row.status === "saved" ? {} : row.draft, selection: row.selection, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 const entry = (subjectID: string, kind: LibraryEntity["kind"], id: string, fields: JSONObject, reviewReason: string | null = null): DraftEntry => ({ record: { id, subjectID, kind, fields, protectedFields: [], isRetired: false, redirectID: null }, selected: !reviewReason, reviewReason, mergeTargetID: null, acceptMerge: false, original: structuredClone(fields) });
 function unique(ids: string[], label: string) { if (new Set(ids).size !== ids.length) throw new DomainError("INVALID_EXTRACTION", `Duplicate ${label} IDs.`); }
+
+// Save and recheck must see the same evidence as initial review, including
+// the reading used in the signature of a directional decision.
+async function sourcePassages(tx: Database | Transaction, userId: string, subjectID: string, sourceID: string): Promise<SourcePassage[]> {
+  const rows = await tx.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text, reading: passages.reading })
+    .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
+  return rows.map(({ reading, ...p }) => reading ? { ...p, reading } : p);
+}
 // Reconciliation/review can exclude a prerequisite after extraction selected its
 // dependents. Preserve that exclusion and cascade it through facts and connections.
 const collapsedLink = "Both ends of this connection now refer to the same concept. Keep the concepts separate to include the connection.";
@@ -119,21 +129,9 @@ function excludeDuplicateInferences(draft: DraftState, saved: LibraryEntity[]) {
   }
 }
 
-function sourceHolds(parts: SourcePassage[]) {
-  const held = new Map<string, string>();
-  for (const { id, reading } of parts) {
-    if (!reading) continue;
-    if (["response", "deleted", "blank"].includes(reading.role)) {
-      held.set(id, "The original contains a response, crossed-out work or an answer space.");
-    } else if (reading.uncertainty && !["row", "table", "figure"].includes(reading.role)) held.set(id, reading.uncertainty);
-  }
-  return held;
-}
-
 /** Recheck the whole source partition after joining out-of-order results.
  * The UI must see a warning if a substantive passage is still unrepresented. */
-function finalizeCoverage(draft: DraftState, source: SourcePassage[], sourceID: string) {
-  const held = sourceHolds(source);
+function finalizeCoverage(draft: DraftState, source: SourcePassage[], sourceID: string, { held, excluded }: ReturnType<typeof readingRestrictions>) {
   for (const e of draft.entries) {
     const issue = jsonArray(e.record.fields.evidence).map(jsonObject).find(r => r.sourceID === sourceID && held.has(stringValue(r.segmentID)));
     if (!issue) continue;
@@ -150,7 +148,8 @@ function finalizeCoverage(draft: DraftState, source: SourcePassage[], sourceID: 
   }
   draft.coverage = source.map(p => {
     const item = coverage.get(p.id)!;
-    if (p.reading?.uncertainty) return { ...item, disposition: "uncertain", reason: p.reading.uncertainty,
+    const uncertainty = p.reading?.uncertainty || (p.reading?.role === "row" && !excluded.has(p.id) && held.get(p.id));
+    if (uncertainty) return { ...item, disposition: "uncertain", reason: uncertainty,
       localReading: !held.has(p.id) && (item.disposition !== "uncertain" || item.localReading === true) };
     if (item.disposition !== "uncertain" && (item.contextRequest || (item.contentKind === "substantive" && !cited.has(p.id)))) {
       return { ...item, disposition: "uncertain", reason: stringValue(item.contextRequest) || "This substantive passage still needs a supporting fact." };
@@ -158,37 +157,44 @@ function finalizeCoverage(draft: DraftState, source: SourcePassage[], sourceID: 
     return item;
   });
 }
-function convertExtraction(value: Extraction, subjectID: string, sourceID: string, required: SourcePassage[], context: SourcePassage[]): DraftState {
+function convertExtraction(value: Extraction, subjectID: string, sourceID: string, required: SourcePassage[], context: SourcePassage[],
+  { held, excluded }: ReturnType<typeof readingRestrictions>): DraftState {
   unique(value.concepts.map(c => c.id), "concept");
   unique(value.facts.map(c => c.id), "fact");
   unique(value.connections.map(c => c.id), "connection");
   const concepts = new Map(value.concepts.map(c => [c.id, randomUUID()])), facts = new Map(value.facts.map(c => [c.id, randomUUID()]));
   const segments = new Map(context.map(p => [p.id, p])), owned = new Set(required.map(p => p.id));
-  const evidence = (ids: string[]): JSONValue[] => [...new Set(ids)].map(segmentID => {
-    const p = segments.get(segmentID);
-    if (!p) throw new DomainError("INVALID_EVIDENCE", "Use an available passage ID instead of " + segmentID.slice(0, 60));
-    return { sourceID, segmentID, quote: p.text };
-  });
+  const evidence = (ids: string[]) => {
+    // Keep Markdown alignment lines in the source, never as proof of a claim.
+    const refs = [...new Set(ids)].flatMap(segmentID => {
+      const p = segments.get(segmentID);
+      if (!p) throw new DomainError("INVALID_EVIDENCE", "Use an available passage ID instead of " + segmentID.slice(0, 60));
+      return isColumnDivider(p.reading) ? [] : [{ sourceID, segmentID, quote: p.text }];
+    });
+    if (!refs.length) throw new DomainError("INVALID_EVIDENCE", "A column alignment line cannot support a claim. Cite the source text or table cells.");
+    return refs;
+  };
   const entries = value.concepts.map(c => {
     const wording = { name: c.name, aliases: c.aliases, explanation: c.explanation };
     return entry(subjectID, "concept", concepts.get(c.id)!, { ...wording, evidence: evidence(c.citations), sourceIDs: [sourceID],
       wordings: [{ sourceID, original: wording, edited: null }], ...(c.concern ? { concern: c.concern } : {}) }, c.concern);
   });
-  const cited = new Set<string>(), held = sourceHolds(context);
+  const cited = new Set<string>();
   const claims = new Map<string, DraftEntry[]>();
   for (const fact of value.facts) {
     const conceptID = concepts.get(fact.conceptID);
     if (!conceptID) throw new DomainError("INVALID_EXTRACTION", "A fact references an unknown concept.");
-    if (!fact.citations.some(id => owned.has(id))) throw new DomainError("INVALID_EXTRACTION", "Fact " + fact.id + " needs a required passage. Omit context-only claims.");
+    const refs = evidence(fact.citations);
+    if (!refs.some(ref => owned.has(ref.segmentID))) throw new DomainError("INVALID_EXTRACTION", "Fact " + fact.id + " needs a required passage. Omit context-only claims.");
     const original = { statement: fact.statement, kind: fact.kind, qualifications: fact.qualifications };
-    const concern = fact.concern ?? fact.citations.map(id => held.get(id)).find(Boolean) ?? null;
+    const concern = fact.concern ?? refs.map(ref => held.get(ref.segmentID)).find(Boolean) ?? null;
     const claim = entry(subjectID, "fact", facts.get(fact.id)!, { conceptID, sourceID, ...original, original, origin: fact.origin,
-      evidence: evidence(fact.citations), ...(concern ? { concern } : {}),
+      evidence: refs, ...(concern ? { concern } : {}),
       ...(fact.background.trim() ? { background: { origin: "inference", text: fact.background.trim() } } : {}) }, concern);
     entries.push(claim);
     if (!claims.has(conceptID)) claims.set(conceptID, []);
     claims.get(conceptID)!.push(claim);
-    for (const id of fact.citations) cited.add(id);
+    for (const ref of refs) cited.add(ref.segmentID);
   }
   // A concept summarizes several claims. A doubtful one must neither veto
   // its siblings nor survive as an assessable concept-only paraphrase.
@@ -229,8 +235,9 @@ function convertExtraction(value: Extraction, subjectID: string, sourceID: strin
   // review rather than triggering another complete generation of the batch.
   const remaining = new Map(value.remaining.map(r => [r.segmentID, r]));
   const coverage = required.map(({ id: segmentID, reading }) => {
-    const item = remaining.get(segmentID);
-    const structural = reading && ["heading", "blank", "response", "deleted"].includes(reading.role);
+    const divider = isColumnDivider(reading);
+    const item = divider ? undefined : remaining.get(segmentID);
+    const structural = divider || reading?.role === "heading" || excluded.has(segmentID);
     const extracted = cited.has(segmentID);
     const unresolved = item?.role === "review" || (!extracted && !structural && !item);
     return { segmentID, disposition: unresolved ? "uncertain" : extracted ? "extracted" : "excluded",
@@ -302,9 +309,8 @@ export class ImportService {
         eq(imports.sourceId, sourceID), ne(imports.status, "saved"))).limit(1);
       if (existing) throw new DomainError("DRAFT_EXISTS", "This source already has a draft. Open that draft to continue.", 409);
       if (source.status !== "ready") throw new DomainError("SOURCE_NOT_READY", source.error ?? "Source preparation has not completed.", 409);
-      const segments = await tx.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text, reading: passages.reading })
-        .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
-      return enqueueImport(tx, subject, sourceID, settings, segments.map(({ reading, ...p }) => reading ? { ...p, reading } : p));
+      const segments = await sourcePassages(tx, userId, subjectID, sourceID);
+      return enqueueImport(tx, subject, sourceID, settings, segments);
     });
   }
   async recheck(userId: string, id: string, operationID: string, version: number, selection: AISelection, expectedSelection?: AISelection | null,
@@ -504,9 +510,8 @@ export class ImportService {
   async process(job: ClaimedJob, signal: AbortSignal) {
     const row = await this.get(job.userId, requireValue(job.importId)), selection = requireValue(job.selection);
     if (row.status === "saved") { await this.queue.complete(job, async () => {}); return; }
-    const allPassages = (await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId),
-      eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal))).map(({ id, page, section, text, reading }) =>
-      ({ id, page, section, text, ...(reading ? { reading } : {}) }));
+    const allPassages = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
+    const restrictions = readingRestrictions(allPassages);
     if (job.input.recheck === true) {
       const checkpoint = structuredClone(job.checkpoint), original = state(row.draft);
       const unresolved = job.input.scope === "unresolvedDirections";
@@ -514,7 +519,7 @@ export class ImportService {
       const reviewed = onlyDirections ? structuredClone(original) :
         await this.reviewSource(job, row, structuredClone(original), allPassages, signal, checkpoint);
       const directions = await reviewDirections(this.ai, this.queue, job, reviewed, allPassages, row.sourceId, checkpoint, signal, unresolved ? "unresolved" : "all");
-      if (!onlyDirections) finalizeCoverage(reviewed, allPassages, row.sourceId);
+      if (!onlyDirections) finalizeCoverage(reviewed, allPassages, row.sourceId, restrictions);
       const before = new Map(original.entries.map(e => [e.record.id, e]));
       const changed = new Set(changedDecisions(original, reviewed));
       const visible = (e?: DraftEntry) => {
@@ -577,24 +582,30 @@ export class ImportService {
       reportedAt = Date.now(); previewPending = true;
       void publish().catch(error => controller.abort(error)).finally(() => { previewPending = false; });
     };
+    const readings = readingIndex(allPassages);
     const results = await Promise.allSettled(pending.map(async batch => {
       const i = batch.index;
       try {
         extractionSignal.throwIfAborted();
         const required = batch.required;
         let converted: DraftState | null = null, issue = "";
-        const window = batchContext(batch, allPassages, 2_000);
+        const window = batchContext(batch, allPassages, 2_000, readings);
+        const instructions = policies.import_extractionInstructions + (window.some(hasStructuredReading)
+          ? readingInstructions + `
+When a diagram or table establishes a relationship, state the specific observation and the conditions visible
+in that case. Cite the figure, relevant parts of the relationship or row and header together. A direction,
+exception or counterexample may be the point of the example. Separate it from any general rule. A label
+alone is structure, not a new concept. Preserve ambiguous details for review separately from clear ones.` : "");
         for (let attempt = 0; attempt < 3; attempt++) {
           converted = null;
           live.set(i, { state: "active", activity: "processing", attempt: attempt + 1, receivedCharacters: 0, previewConcepts: [] });
           if (attempt) await publish();
           let streamed = "", parsedAt = 0;
           try {
-            const extracted = await withImportBatch(i, () => structured(this.ai, job.userId, selection, "extraction", policies.import_extractionInstructions, {
-              requiredSegmentIDs: required.map(p => p.id), segments: asJSON(window.map(({ reading, ...p }) =>
-                reading ? { ...p, role: reading.role, parent: reading.parentID, links: reading.links,
-                  marks: reading.marks, uncertainty: reading.uncertainty } : p)),
-              hasEarlierSource: window[0]?.id !== allPassages[0]?.id, hasLaterSource: window.at(-1)?.id !== allPassages.at(-1)?.id,
+            const extracted = await withImportBatch(i, () => structured(this.ai, job.userId, selection, "extraction", instructions, {
+              requiredSegmentIDs: required.map(p => p.id), segments: asJSON(window.map(p => ({
+                id: p.id, page: p.page, section: p.section, text: p.text, ...readingDetails(p) }))),
+              ...readings.omissions(required[0]!, window),
               validationIssues: [issue]
             }, extractionSchema, extractionSignal, true, 1, async piece => {
               streamed += piece;
@@ -602,14 +613,15 @@ export class ImportService {
               if (Date.now() - parsedAt >= 2000) {
                 parsedAt = Date.now();
                 const previewConcepts = streamedConcepts(streamed).map(c => ({ id: stringValue(c.id).slice(0, 200), name: stringValue(c.name).slice(0, 200),
-                  segmentIDs: jsonArray(c.citations).map(stringValue).filter(id => window.some(p => p.id === id)), checked: false, reviewReason: null }));
+                  segmentIDs: jsonArray(c.citations).map(stringValue).filter(id => window.some(p => p.id === id && !isColumnDivider(p.reading))),
+                  checked: false, reviewReason: null }));
                 live.set(i, { ...live.get(i), previewConcepts });
               }
               preview();
             }), attempt + 1);
             extractionSignal.throwIfAborted();
             live.set(i, { ...live.get(i), activity: "validating" });
-            converted = convertExtraction(extracted, row.subjectId, row.sourceId, required, window);
+            converted = convertExtraction(extracted, row.subjectId, row.sourceId, required, window, restrictions);
             break;
           }
           catch (error) {
@@ -725,7 +737,9 @@ export class ImportService {
       }
       draft = { ...verified, updates: organized.updates };
     }
-    finalizeCoverage(draft, allPassages, row.sourceId);
+    finalizeCoverage(draft, allPassages, row.sourceId, restrictions);
+    const notice = stringValue(checkpoint.readingNotice);
+    if (notice && !draft.reviewNotes.includes(notice)) draft.reviewNotes.push(notice);
     await this.queue.complete(job, async tx => {
       const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]);
       expected(latest.version, Number(job.input.inputVersion));
@@ -783,8 +797,7 @@ export class ImportService {
       // per-link signatures skip unaffected and already checked evidence.
       if (prepared.entries.some(e => e.record.protectedFields.length && ["concept", "fact", "connection"].includes(e.record.kind)) &&
           prepared.entries.some(e => e.selected && e.record.kind === "connection" && !e.record.fields.isInferred)) {
-        const source = await this.db.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text }).from(passages)
-          .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal));
+        const source = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
         await reviewDirections(this.ai, this.queue, job, prepared, source, row.sourceId, checkpoint, signal);
       }
       // Old interrupted commits can retain their previously completed prefix.
@@ -815,8 +828,7 @@ export class ImportService {
     const changedLinks = selectedLinks.filter(e => jsonObject(e.record.fields.inferenceReview ?? {}).inputSignature !== inferenceInput(e, prepared.entries, current, prepared.existingFactReviews));
     recordImportReuse("inference", selectedLinks.length - changedLinks.length);
     if (changedLinks.length) {
-      const originals = await this.db.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text }).from(passages)
-        .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), eq(passages.sourceId, row.sourceId))).orderBy(asc(passages.ordinal));
+      const originals = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
       prepared = await this.reviewSource(job, row, prepared, originals, signal, checkpoint, "changedInferences", current);
     }
     excludeUnavailableDependents(prepared, current);
@@ -1128,7 +1140,10 @@ export class ImportService {
     // and subject. A saved paraphrase alone cannot certify an inference.
     const extraSources = [...new Set(saved.filter(r => supportIDs.has(r.id)).flatMap(r => jsonArray(r.fields.evidence).map(raw => stringValue(jsonObject(raw).sourceID))))].filter(id => id && id !== row.sourceId);
     const originals: ReviewPassage[] = source.map(p => ({ ...p, sourceID: row.sourceId }));
-    if (extraSources.length) originals.push(...(await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), inArray(passages.sourceId, extraSources))).orderBy(asc(passages.sourceId), asc(passages.ordinal))).map(p => ({ id: p.id, sourceID: p.sourceId, text: p.text, page: p.page, section: p.section })));
+    if (extraSources.length) originals.push(...(await this.db.select().from(passages)
+      .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, row.subjectId), inArray(passages.sourceId, extraSources)))
+      .orderBy(asc(passages.sourceId), asc(passages.ordinal))).map(p => ({ id: p.id, sourceID: p.sourceId, text: p.text,
+        page: p.page, section: p.section, ...(p.reading && { reading: p.reading }) })));
     const positions = new Map(source.map((p, index) => [p.id, index]));
     const firstPassage = new Map<string, number>();
     for (const issue of issues) {
@@ -1146,8 +1161,8 @@ export class ImportService {
     const total = completed.size + issues.length;
     const passageMap = new Map(source.map(p => [p.id, p.text]));
     const references = (values: { sourceID: string; segmentID: string; quote: string }[]) => values.map(e => {
-      const original = passageMap.get(e.segmentID), normalize = (s: string) => s.normalize("NFKC").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
-      if (e.sourceID !== row.sourceId || !original || !normalize(e.quote) || !normalize(original).includes(normalize(e.quote))) throw new DomainError("INVALID_REVIEW", "Source review returned an invalid quotation.");
+      const original = passageMap.get(e.segmentID), quote = readingText(e.quote);
+      if (e.sourceID !== row.sourceId || !original || !quote || !readingText(original).includes(quote)) throw new DomainError("INVALID_REVIEW", "Source review returned an invalid quotation.");
       return { ...e, sourceID: row.sourceId };
     });
     const savedByID = new Map(saved.map(r => [r.id, r]));

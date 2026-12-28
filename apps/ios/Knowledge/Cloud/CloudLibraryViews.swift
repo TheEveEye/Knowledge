@@ -525,7 +525,8 @@ struct CloudEntryView: View {
         let studyRequest = study.request(for: saved, in: library)
         List {
             if saved.kind == "concept" {
-                ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases) { evidence = saved.evidencePresentation }
+                ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases,
+                                      hasEvidence: !saved.evidencePresentation.references.isEmpty) { evidence = saved.evidencePresentation }
                 if !saved.isRetired {
                     Section {
                         NavigationLink {
@@ -543,18 +544,11 @@ struct CloudEntryView: View {
                         }
                     }
                 }
+                CloudConceptFacts(concept: saved, evidence: $evidence)
                 if let studyRequest { CloudStudyResources(loader: study, request: studyRequest, evidence: $evidence) }
                 CloudConceptTopicSection(concept: saved)
                 CloudConceptRecallSection(concept: saved)
                 CloudSavedInterpretationsSection(concept: saved, evidence: $evidence)
-                Section("Facts") {
-                    ForEach(library.entries.filter { $0.kind == "fact" && !$0.isRetired && $0.text("conceptID").lowercased() == saved.id.uuidString.lowercased() }) { fact in
-                        SavedFactRow(kind: fact.text("kind"), origin: fact.text("origin"), backgroundNote: fact.fields["background"]?.text("text"),
-                            statement: fact.text("statement"), qualifications: fact.text("qualifications"),
-                            isUserEdited: !fact.protectedFields.isEmpty, reviewNote: fact.fields["reviewNote"]?.string) { evidence = fact.evidencePresentation }
-                            .contextMenu { NavigationLink("Edit fact") { CloudEntryView(entity: fact) } }
-                    }
-                }
                 let connections = library.entries.filter { $0.kind == "connection" && !$0.isRetired && [$0.text("fromConceptID").lowercased(), $0.text("toConceptID").lowercased()].contains(saved.id.uuidString.lowercased()) }
                 if !connections.isEmpty {
                     Section("Connections") {
@@ -569,13 +563,22 @@ struct CloudEntryView: View {
                                     }
                                 }
                             }, explanation: connection.text("explanation"), isInferred: connection.fields["isInferred"]?.flag ?? false,
-                                isUserEdited: !connection.protectedFields.isEmpty, reviewNote: connection.fields["reviewNote"]?.string) { evidence = connection.evidencePresentation }
+                                isUserEdited: !connection.protectedFields.isEmpty, reviewNote: connection.fields["reviewNote"]?.string,
+                                hasEvidence: !connection.evidencePresentation.references.isEmpty) { evidence = connection.evidencePresentation }
                                 .contextMenu { NavigationLink("Edit connection") { CloudEntryView(entity: connection) } }
                         }
                     }
                 }
             } else {
-                Section { Text(saved.text(field)).textSelection(.enabled); if !saved.text("qualifications").isEmpty { Text(saved.text("qualifications")) }; Button("View source") { evidence = saved.evidencePresentation } }
+                Section {
+                    ChatMathText(source: saved.text(field), literal: true).textSelection(.enabled)
+                    if !saved.text("qualifications").isEmpty {
+                        ChatMathText(source: saved.text("qualifications"), literal: true).textSelection(.enabled)
+                    }
+                    if !saved.evidencePresentation.references.isEmpty {
+                        MaterialSourceButton(title: "View source") { evidence = saved.evidencePresentation }
+                    }
+                }
             }
             if !saved.text("reviewNote").isEmpty { Section("Review note") { Text(saved.text("reviewNote")) } }
             if let original = saved.fields["original"], original != .null { Section("Original wording") { Text(original.text("statement").isEmpty ? original.text("explanation") : original.text("statement")) } }
@@ -589,7 +592,7 @@ struct CloudEntryView: View {
             catch is CancellationError {}
             catch { library.message = error.localizedDescription }
         }
-        .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+        .sheet(item: $evidence) { EvidenceView(presentation: $0.withContext).cloudConnectionGate() }
         .task { await library.refreshForNavigation() }
         .toolbar {
             Button("Edit") {

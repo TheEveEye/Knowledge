@@ -125,31 +125,25 @@ private struct StudyResourceSection: View {
             if !resource.explanation.isEmpty { ChatMathText(source: resource.explanation, literal: true).textSelection(.enabled) }
             if let table = resource.table {
                 DisclosureGroup(table.title) {
-                    ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(zip(table.headings, row).enumerated()), id: \.offset) { _, pair in
-                                Text(pair.0).font(.subheadline.weight(.medium))
-                                Text(pair.1).textSelection(.enabled)
-                            }
-                        }
-                    }
+                    ReadingTable(headings: table.headings, rows: table.rows)
                 }
             }
             if !resource.workedSteps.isEmpty {
                 DisclosureGroup("Worked example") {
                     ForEach(Array(resource.workedSteps.enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline) {
-                            Text("\(index + 1)").foregroundStyle(.secondary)
+                            Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
+                                .accessibilityLabel("Step \(index + 1)")
                             ChatMathText(source: step, literal: true).textSelection(.enabled)
                         }
                     }
                 }
             }
             if !resource.connection.isEmpty, !guides.contains(where: { $0.connection == resource.connection }) {
-                Text(resource.connection)
+                ChatMathText(source: resource.connection, literal: true).textSelection(.enabled)
             }
             if !resource.contrast.isEmpty, !guides.contains(where: { $0.contrast == resource.contrast }) {
-                DisclosureGroup("Compare") { Text(resource.contrast) }
+                DisclosureGroup("Compare") { ChatMathText(source: resource.contrast, literal: true).textSelection(.enabled) }
             }
             let prompts = resource.tasks.filter { $0.representations.contains("prompt") }
             if !prompts.isEmpty {
@@ -164,10 +158,11 @@ private struct StudyResourceSection: View {
                         if let guide = guides.first(where: { $0.criterionID == criterion.id }) {
                             studyGuide(guide)
                         }
-                        Button("View evidence") {
-                            evidence = EvidencePresentation(references: criterion.evidence)
+                        if !criterion.evidence.isEmpty {
+                            MaterialSourceButton(title: "View evidence") {
+                                evidence = EvidencePresentation(references: criterion.evidence, showsContext: true)
+                            }
                         }
-                        .buttonStyle(.borderless)
                     }
                 }
                 if !resource.alternatives.isEmpty { Text(resource.alternatives) }
@@ -197,5 +192,63 @@ private struct StudyResourceSection: View {
             Text("What would still be missing").font(.subheadline.weight(.medium))
             ChatMathText(source: guide.insufficient, literal: true).textSelection(.enabled)
         }
+    }
+}
+
+struct ReadingTable: View {
+    let headings: [String]
+    let rows: [[String]]
+
+    private var columns: Range<Int> {
+        0..<max(headings.count, rows.map(\.count).max() ?? 0)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
+                GridRow {
+                    ForEach(columns, id: \.self) { i in
+                        Text(heading(i)).font(.subheadline.weight(.medium))
+                    }
+                }
+                .accessibilityHidden(true)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(rows.indices, id: \.self) { row in
+                    GridRow {
+                        ForEach(columns, id: \.self) { column in
+                            let value = cell(row, column)
+                            Text(value).accessibilityLabel("\(heading(column)), \(value)")
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows.indices, id: \.self) { row in
+                    if row > 0 { Divider() }
+                    ForEach(columns, id: \.self) { column in
+                        VStack(alignment: .leading) {
+                            Text(heading(column)).font(.subheadline.weight(.medium))
+                            Text(cell(row, column))
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .padding(.vertical, 4)
+    }
+
+    private func heading(_ index: Int) -> String {
+        guard headings.indices.contains(index), !headings[index].isEmpty else { return "Column \(index + 1)" }
+        return headings[index]
+    }
+
+    private func cell(_ row: Int, _ column: Int) -> String {
+        let values = rows[row]
+        guard values.indices.contains(column), !values[column].isEmpty else { return "Blank" }
+        return values[column]
     }
 }
