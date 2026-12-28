@@ -94,6 +94,10 @@ export async function structured<T extends z.ZodType>(ai: AIService, userId: str
   if (tutor) {
     throw new DomainError("INVALID_AI_RESPONSE", "Tutor couldn’t verify the next step. Your work is still here. Try again.");
   }
+  if (kind === "reconciliation" || kind === "commit_reconciliation")
+    throw new DomainError("INVALID_AI_RESPONSE", "Some concept matches couldn’t be verified. Retry to check the remaining matches. Completed groups are saved.");
+  if (kind === "document_reading" || kind === "extraction")
+    throw new DomainError("INVALID_AI_RESPONSE", "Part of the source couldn’t be read reliably. Retry to continue from the last checked section.");
   throw new DomainError("INVALID_AI_RESPONSE", `The AI response failed ${kind} validation. Accepted results were kept. Details were saved for diagnosis; retry this step.`);
 }
 export const factKinds = ["definition", "claim", "theory", "example"] as const;

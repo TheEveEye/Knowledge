@@ -130,7 +130,10 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
   const original = (page: number): SourcePassage => ({ id: "original-" + page, page, section: null, text: "Page " + page,
     reading: { method: "layout", role: "figure", parentID: null, region: [0,0,1000,1000], uncertainty: "Open the original page to inspect it." } });
   const cache = jsonObject(ctx?.job.checkpoint.readings ?? {});
-  let checked = 0, length = 0;
+  const progress = async (completed: number, total: number) => {
+    if (ctx) await ctx.queue.report(ctx.job, { stage: "preparingSource", completed, total });
+  };
+  let checked = 0, length = 0, pageCount = photos?.length ?? 0;
   function checkSize() {
     while (checked < result.length) length += Array.from(result[checked++]!.text).length;
     if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
@@ -141,6 +144,7 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
     let offset = 0;
     for (const [i, photo] of photos.entries()) {
       ctx.signal.throwIfAborted();
+      await progress(i, photos.length);
       const page = bytes.subarray(offset, offset + photo.byteCount);
       offset += photo.byteCount;
       const read = await readVisualPage(ctx, page, false, i + 1, photos.length, result, cache);
@@ -156,6 +160,7 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
       const pdf = await task.promise.catch(() => {
         throw new DomainError("UNREADABLE_PDF", "This PDF is unreadable or password protected. Choose an unlocked PDF.");
       });
+      pageCount = pdf.numPages;
       // Earlier layout pages determine the prior text and IDs of every
       // checkpointed page. Keep their routing through the last paid reading.
       let legacyThrough = 0;
@@ -164,6 +169,7 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
       }
       for (let n = 1; n <= pdf.numPages; n++) {
         signal?.throwIfAborted();
+        if (n === 1 || n % 5 === 0) await progress(n - 1, pdf.numPages);
         let readable: boolean;
         try {
           const page = await pdf.getPage(n);
@@ -181,6 +187,7 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
         }
         if (!readable && ctx) {
           ancestors.length = 0;
+          if (n !== 1 && n % 5 !== 0) await progress(n - 1, pdf.numPages);
           const read = await readVisualPage(ctx, bytes, true, n, pdf.numPages, result, cache);
           result.push(...(read.length ? read : [original(n)]));
         }
@@ -189,5 +196,6 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
     } finally { await task.destroy(); }
   }
   if (!result.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable content.");
+  await progress(pageCount, pageCount);
   return result;
 }

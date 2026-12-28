@@ -111,7 +111,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         recall.dailyStudy(owner),
       ]);
       return { subjects, drafts, study, preferences: { version: prefs[0]?.version ?? 0, values: prefs[0]?.values ?? {} },
-        configuration: { items: connections, recallChatGPTSwitchV1: true, photoImportV1: true, studyResourcesV1: true, practiceV1: true, functionGraphsV1: true, materialsV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
+        configuration: { items: connections, recallChatGPTSwitchV1: true, photoImportV1: true, studyResourcesV1: true, practiceV1: true, functionGraphsV1: true, materialsV1: true, materialRegroupV1: true, selfHostedEnabled: process.env.CHATGPT_SELF_HOSTED_ENABLED === "true", apiEnabled: !!process.env.OPENAI_API_KEY_FILE || !!process.env.OPENAI_API_KEY } };
     });
     app.get("/subjects/:subjectID/snapshot", async (r): Promise<SubjectSnapshot> => {
       const owner = userID(r), id = parseID(r, "subjectID");
@@ -233,6 +233,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       finally { if (!reply.raw.destroyed) reply.raw.end(); }
     });
     app.patch("/imports/:importID", r => { const b = mutationSchema.extend({ changes: z.array(z.strictObject({ id: uuid, selected: z.boolean().optional(), name: z.string().min(1).max(240).optional(), fields: object.optional(), acceptMerge: z.boolean().optional(), resolutionAction: z.enum(["apply", "undo", "dismiss", "restore"]).optional() })).max(2000) }).parse(r.body); return importer.edit(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.changes); });
+    app.post("/imports/:importID/materials/regroup", r => {
+      const b = mutationSchema.parse(r.body);
+      return importer.regroup(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion);
+    });
     app.patch("/imports/:importID/materials", r => {
       const b = mutationSchema.extend({ edit: materialEdit }).parse(r.body);
       return importer.editMaterial(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.edit);
