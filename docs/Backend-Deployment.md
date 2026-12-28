@@ -132,4 +132,4 @@ This tunnel reaches the deployed Pi. Run it from the Mac with local port 8088 fr
 ssh -N -L 8088:127.0.0.1:8088 knowledge-pi
 ```
 
-Open `http://127.0.0.1:8088/api/status` in a browser. This reads the deployed service through SSH. For isolated verification, follow the [project rules](../AGENTS.md#verification) and use the [local stack](../apps/api/README.md#development).
+Open `http://127.0.0.1:8088/api/status` in a browser. This reads the deployed service through SSH. For isolated verification, use the [local stack](../apps/api/README.md#development).

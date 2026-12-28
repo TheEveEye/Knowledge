@@ -11,7 +11,7 @@ Fastify 5, TypeScript, Better Auth, Drizzle ORM, and PostgreSQL. Node.js 24 is t
 
 Readiness returns `503`, `{"status":"unavailable"}` if those conditions fail. Neither route exposes credentials, database errors, hostnames, or connection strings. Replies are not cached. There is no `/health` route.
 
-These endpoints report service health. Follow the [verification rules in AGENTS.md](../../AGENTS.md#verification) for local checks and work that requires authorization.
+These endpoints report service health.
 
 ## Knowledge accounts
 

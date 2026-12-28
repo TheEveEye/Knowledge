@@ -210,6 +210,4 @@ Deploy both app and API. Voice needs the existing server OpenAI secret, access t
 
 For local development, start the [development stack](../api/README.md#development) and select the shared **Knowledge Local** scheme on an iOS Simulator. Its Debug launch sets `KNOWLEDGE_LOCAL_API=1` to use `http://127.0.0.1:8088`. The sign-in screen identifies the local server. It requires a verified local account and stores that session in a separate Keychain entry. The default **Knowledge** scheme, physical devices and Release builds use the normal service.
 
-Follow the [verification rules in AGENTS.md](../../AGENTS.md#verification) for local checks and work that requires authorization.
-
 See [cloud library](../../docs/Cloud-Library.md), [backend deployment](../../docs/Backend-Deployment.md), [Recall question design](../../docs/Recall-Question-System.md), and [grading policy](../../docs/Recall-Grading-Instructions.md). A successful build establishes compilation; it does not establish runtime behavior or provider approval.

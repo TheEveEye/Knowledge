@@ -42,7 +42,7 @@ Follow-ups are optional. A substantive partial answer or a genuine ambiguity can
 
 The server saves the assessment with its policy version and time. A reconsideration records the dispute and its scope. For voice evidence and the limits of playback measurements, see [Voice Recall](Voice-Recall.md#lifecycle-and-diagnostics).
 
-Follow the [verification rules in AGENTS.md](../AGENTS.md#verification). Compilation alone cannot establish grading accuracy.
+Compilation alone cannot establish grading accuracy.
 
 ## Question quality and repair
 

@@ -1,6 +1,6 @@
 # Knowledge documentation
 
-For local setup, see the [API and worker](../apps/api/README.md#development) and [iOS app](../apps/ios/README.md#build-and-review). The [verification rules](../AGENTS.md#verification) apply across the repository.
+For local setup, see the [API and worker](../apps/api/README.md#development) and [iOS app](../apps/ios/README.md#build-and-review).
 
 ## Learning
 
@@ -8,7 +8,7 @@ For local setup, see the [API and worker](../apps/api/README.md#development) and
 | --- | --- | --- |
 | Import | [From an upload to a subject](Import-Architecture.md) | [Preparing and selecting teaching material](Tutor-Educational-Resources.md) |
 | Tutor | [What a lesson should feel like](Tutor-Experience.md) | [First-session design and examples](Tutor-First-Session.md) · [Teaching instructions and voice versions](Tutor-Instructions.md) |
-| Voice Tutor review | [Material selection and delivery](Tutor-Material-Diagnostics.md) | [Post-lesson audio review](Tutor-Audio-Review.md) · [Trial review instructions](../AGENTS.md#voice-tutor-trial-reviews) |
+| Voice Tutor review | [Material selection and delivery](Tutor-Material-Diagnostics.md) | [Post-lesson audio review](Tutor-Audio-Review.md) |
 | Practice | [Independent problems and the home screen](Independent-Practice.md) | [Practice API](../apps/api/README.md#independent-practice) |
 | Recall | [Questions and scheduling](Recall-Question-System.md) | [Grading and credit](Recall-Grading-Instructions.md) · [Voice Recall](Voice-Recall.md) |
 

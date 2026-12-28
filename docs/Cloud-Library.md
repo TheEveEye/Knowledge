@@ -147,6 +147,6 @@ Authenticated `/operations/status` reports account-filtered queue counts/oldest 
 
 ## Verification boundary
 
-Follow the [verification rules in AGENTS.md](../AGENTS.md#verification). For local API, worker and database setup, see the [development stack](../apps/api/README.md#development). Check ownership, transaction boundaries, leases and recovery against the affected commands.
+For local API, worker and database setup, see the [development stack](../apps/api/README.md#development). Check ownership, transaction boundaries, leases and recovery against the affected commands.
 
 Compilation alone cannot establish account isolation, recovery after reinstall or job interruption, or provider interoperability. The app has no device-side processing fallback.
