@@ -12,6 +12,9 @@ struct CloudImportFundingLabel: View {
 
 /// Display data that changes only when the server publishes new material.
 struct ImportReviewSource {
+    let materials: [CloudJSON]
+    var excludedPassages = Set<String>()
+    var passageTitles: [String: String] = [:]
     let existingWarnings: [CloudJSON]
     let changedIDs: Set<UUID>
     let previousTargets: [UUID: CloudJSON]
@@ -25,6 +28,16 @@ struct ImportReviewSource {
     var draftTopicIDs: Set<UUID> = []
 
     init(saved: CloudJSON, entries: [CloudEntity]) {
+        materials = saved.value("materials").array
+        for item in materials {
+            for part in item.value("parts").array {
+                let key = part.text("segmentID")
+                let page = part.value("page").int
+                let title = part.text("visibility") == "open" ? String(item.text("title").prefix(80)) : materialKind(part.text("role"))
+                passageTitles[key] = page > 0 ? "Page \(page) · \(title)" : title
+                if !item.value("selected").flag || part.text("visibility") == "private" { excludedPassages.insert(key) }
+            }
+        }
         existingWarnings = saved.value("existingFactReviews").array
         let warningIDs = Set(existingWarnings.compactMap { UUID(uuidString: $0.text("factID")) })
         changedIDs = Set(saved.value("changedDecisionIDs").array.compactMap { $0.string.flatMap(UUID.init(uuidString:)) })
@@ -46,6 +59,11 @@ struct ImportReviewSource {
         }
         for entry in saved.value("entries").array {
             let record = entry.value("record")
+            if entry.value("selected").flag {
+                for ref in record.value("fields").value("evidence").array {
+                    excludedPassages.remove(ref.text("segmentID"))
+                }
+            }
             switch record.text("kind") {
             case "topic":
                 if let id = UUID(uuidString: record.text("id")), byID[id] == nil {
@@ -218,6 +236,7 @@ struct CloudImportReviewSections: View {
     var isRechecking = false
     @Binding var evidence: EvidencePresentation?
     var query = ""
+    let onMaterial: (CloudJSON) -> Void
     @Environment(CloudLibraryStore.self) private var library
     var body: some View {
         // Only the child reads editor.draft, so typing does not re-index the
@@ -225,7 +244,7 @@ struct CloudImportReviewSections: View {
         let row = library.drafts.first { $0.text("id") == editor.importID } ?? .null
         ImportReviewContent(editor: editor, title: title, onRecheck: onRecheck, isRechecking: isRechecking,
                             evidence: $evidence, query: query.trimmed, selection: row.value("selection"),
-                            source: ImportReviewSource(saved: row.value("draft"), entries: library.entries))
+                            source: ImportReviewSource(saved: row.value("draft"), entries: library.entries), onMaterial: onMaterial)
     }
 }
 
@@ -238,6 +257,7 @@ private struct ImportReviewContent: View {
     let query: String
     let selection: CloudJSON
     let source: ImportReviewSource
+    let onMaterial: (CloudJSON) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var recheckSelection: CloudJSON?
 
@@ -248,6 +268,9 @@ private struct ImportReviewContent: View {
             overview(draft)
             reviewNotes(index)
             ImportReviewIssues(editor: editor, source: source, index: index, evidence: $evidence)
+        }
+        MaterialReviewSection(items: source.materials, query: query, select: onMaterial)
+        if query.isEmpty {
             topics(index)
             suggestions(draft)
             connections(draft, index)
@@ -266,8 +289,10 @@ private struct ImportReviewContent: View {
                 }
                 let counts = draft.includedCounts
                 if counts.isEmpty {
-                    Text(draft.concepts.isEmpty && draft.facts.isEmpty && draft.connections.isEmpty
-                         ? "No study material extracted" : "Select material to save")
+                    if source.materials.isEmpty {
+                        Text(draft.concepts.isEmpty && draft.facts.isEmpty && draft.connections.isEmpty
+                             ? "No study material found" : "Select material to save")
+                    }
                 } else {
                     LabeledContent("Included") {
                         ImportCountText(counts: counts).foregroundStyle(Color(.label))
@@ -380,7 +405,7 @@ private struct ImportReviewContent: View {
         }
         let facts = draft.facts.filter { matches([$0.statement, $0.qualifications, index.conceptName($0.conceptID)]) }
         let links = draft.connections.filter { matches([index.connectionTitle($0), $0.explanation]) }
-        if concepts.isEmpty && facts.isEmpty && links.isEmpty {
+        if concepts.isEmpty && facts.isEmpty && links.isEmpty && !source.materials.contains(where: { MaterialReviewSection.matches($0, query: query) }) {
             ContentUnavailableView.search(text: query)
         }
         if !concepts.isEmpty {

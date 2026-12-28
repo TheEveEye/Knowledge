@@ -127,30 +127,15 @@ struct ImportProgressView: View {
         if serverStatus == "queued" { return "Import queued" }
         if error != nil { return "Import needs attention" }
         if !isRunning { return "Import paused" }
-        if job.value("isRecheck").flag { return "Rechecking your notes…" }
-        switch progress.stage {
-        case .preparingSource: return "Preparing your notes…"
-        case .reviewing: return "Checking source support…"
-        case .naming: return "Considering names and classifications…"
-        case .organizing: return "Organizing topics…"
-        case .connecting, .reconciling: return "Connecting ideas…"
-        case .extracting: return progress.isRepairing ? "Checking your notes…" : "Reading your notes…"
-        }
+        if progress.isRepairing { return "Checking your notes…" }
+        return progress.stage.title(phase: progress.phase) + "…"
     }
 
     @ViewBuilder private var stageProgress: some View {
         let reading = progress.stage == .extracting
         let total = reading ? progress.total : progress.stageTotal
         let completed = min(total, max(0, reading ? progress.completed : progress.stageCompleted))
-        if total > 0, progress.stage != .connecting, progress.stage != .preparingSource {
-            let count = "\(completed.formatted()) of \(total.formatted())"
-            let label = switch progress.stage {
-            case .extracting: total == 1 ? "\(count) batch checked" : "\(count) batches checked"
-            case .reviewing: "\(count) issues checked"
-            case .naming: "\(count) concepts considered"
-            case .organizing: "\(count) concepts organized"
-            default: "\(count) concepts checked"
-            }
+        if let label = progress.stage.countLabel(completed: completed, total: total) {
             ProgressView(value: Double(completed), total: Double(total))
                 .accessibilityHidden(true)
             Text(label).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
@@ -291,7 +276,8 @@ private struct ImportProgressDetailsView: View {
                         ActionProgressLabel(title: "Organizing concepts into topics", isBusy: isRunning && error == nil, style: .status)
                             .font(.callout).foregroundStyle(.secondary)
                     case .naming: LabeledContent("Concepts considered", value: counts)
-                    case .reviewing: LabeledContent("Source issues checked", value: counts)
+                    case .reviewing where progress.stageTotal > 0: LabeledContent("Checks in this step", value: counts)
+                    case .preparingSource where progress.stageTotal > 0: LabeledContent("Pages read", value: counts)
                     default: EmptyView()
                     }
                 }

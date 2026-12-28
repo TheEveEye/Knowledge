@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
-import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
+import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, draftProgress, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
 import { readImportBatch, subjects as jobSubjects } from "@knowledge/backend";
 import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope } from "@knowledge/backend";
@@ -269,7 +269,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.get("/subjects/:subjectID/decisions", async (r): Promise<Page<PendingDecision>> => { const subjectID = parseID(r, "subjectID"), q = pageSchema.parse(r.query); await ownedSubject(db, userID(r), subjectID); const rows = await db.select().from(pendingDecisions).where(and(eq(pendingDecisions.userId, userID(r)), eq(pendingDecisions.subjectId, subjectID), q.cursor ? gt(pendingDecisions.id, uuid.parse(q.cursor)) : undefined)).orderBy(asc(pendingDecisions.id)).limit(q.limit + 1); return { items: rows.slice(0, q.limit).map(d => ({ id: d.id, subjectID: d.subjectId, importID: d.importId, state: d.state, version: d.version })), nextCursor: rows.length > q.limit ? rows[q.limit - 1]!.id : null }; });
     app.get("/jobs/:jobID", async r => jobDTO(requireValue((await db.select(jobDisplayColumns).from(jobs).where(and(eq(jobs.userId, userID(r)), eq(jobs.id, parseID(r, "jobID")))))[0])));
     app.get("/jobs/progress", async r => {
-      // The global draft list needs just the stage. Only send batch previews for
+      // The global draft list needs the current step and counts. Only send batch previews for
       // the selected subject. Lifecycle changes use ordinary job invalidations.
       const { subjectID, knownPlanID, allBatchesChecked } = z.strictObject({
         subjectID: uuid.optional(), knownPlanID: uuid.optional(), allBatchesChecked: z.literal("true").optional(),
@@ -281,7 +281,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         id: jobs.id, subjectID: jobs.subjectId, revisionID: jobSubjects.revisionId, importID: jobs.importId,
         kind: jobs.kind, status: jobs.status, version: jobs.version, updatedAt: jobs.updatedAt,
         progress: sql<JSONObject>`CASE WHEN ${jobs.subjectId} IS DISTINCT FROM ${subjectID ?? null}::uuid
-          THEN jsonb_build_object('stage', ${jobs.progress}->'stage')
+          THEN ${draftProgress}
           WHEN ${jobs.kind} = 'import' AND ${jobs.id} = ${knownPlanID ?? null}::uuid THEN ${delta}
           ELSE ${jobs.progress} END`,
       }).from(jobs).innerJoin(jobSubjects, and(eq(jobSubjects.userId, jobs.userId), eq(jobSubjects.id, jobs.subjectId)))

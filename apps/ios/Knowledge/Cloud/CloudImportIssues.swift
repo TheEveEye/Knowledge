@@ -31,8 +31,7 @@ struct ImportReviewLabel: View {
     }
 }
 
-/// Keep each outstanding review in the same list. Inclusion and passage
-/// acknowledgment are independent decisions.
+/// Keep excluded proposals accessible without treating them as blockers.
 struct ImportReviewIssues: View {
     let editor: CloudImportEditor
     let source: ImportReviewSource
@@ -44,35 +43,58 @@ struct ImportReviewIssues: View {
         let concepts = draft.concepts.filter { $0.reviewReason != nil }
         let facts = draft.facts.filter { $0.reviewReason != nil }
         let links = draft.connections.filter { $0.reviewReason != nil }
-        let unreviewed = Set(draft.passagesNeedingReview.map(\.segmentID))
+        let pending = Set(draft.passagesNeedingReview.map(\.segmentID))
+        let unreviewed = pending.subtracting(source.excludedPassages)
+        let other = pending.intersection(source.excludedPassages)
         let warnings = source.existingWarnings.filter { !$0.value("reviewed").flag }
-        let count = concepts.count + facts.count + links.count + unreviewed.count + warnings.count
-        if count > 0 {
-            Section("Needs review (\(count))") {
-                ForEach(concepts) { concept in
-                    NavigationLink { detail(.concept(concept.id)) } label: {
-                        ImportReviewLabel(title: concept.name, selected: concept.selected, subtitle: "Concept",
-                                          detail: concept.reviewReason ?? "")
-                    }
-                }
-                ForEach(facts) { fact in
-                    NavigationLink { detail(.fact(fact.id)) } label: {
-                        ImportReviewLabel(title: fact.statement, selected: fact.selected, subtitle: "Fact",
-                                          detail: fact.reviewReason ?? "")
-                    }
-                }
-                ForEach(links) { link in
-                    NavigationLink { detail(.connection(link.id)) } label: {
-                        ImportReviewLabel(title: index.connectionTitle(link), selected: link.selected,
-                                          subtitle: "Connection", detail: link.reviewReason ?? "")
-                    }
-                }
-                ForEach(draft.coverage.indices.filter { unreviewed.contains(draft.coverage[$0].segmentID) }, id: \.self) { i in
-                    PassageReviewRow(editor: editor, evidence: $evidence, decision: draft.coverage[i], number: i + 1)
-                }
+        let flagged = concepts.count + facts.count + links.count
+        let excluded = concepts.count { !$0.selected } + facts.count { !$0.selected } + links.count { !$0.selected }
+        let count = flagged - excluded + unreviewed.count + warnings.count
+        if count > 0 || excluded > 0 || !other.isEmpty {
+            Section(count == 0 ? "Review decisions" : "Needs review (\(count))") {
+                entries(included: true)
                 ForEach(warnings.indices, id: \.self) { i in
                     ExistingFactReviewRow(editor: editor, evidence: $evidence, source: source, warning: warnings[i])
                 }
+                if !unreviewed.isEmpty {
+                    passages(unreviewed, title: "Source passages")
+                }
+                if !other.isEmpty {
+                    passages(other, title: "Excluded or private passages")
+                }
+                if excluded > 0 {
+                    DisclosureGroup("Excluded suggestions (\(excluded))") { entries(included: false) }
+                }
+            }
+        }
+    }
+
+    private func passages(_ ids: Set<String>, title: String) -> some View {
+        let coverage = editor.draft.coverage
+        return DisclosureGroup("\(title) (\(ids.count))") {
+            ForEach(coverage.indices.filter { ids.contains(coverage[$0].segmentID) }, id: \.self) { i in
+                PassageReviewRow(editor: editor, evidence: $evidence, decision: coverage[i], number: i + 1,
+                                 title: source.passageTitles[coverage[i].segmentID])
+            }
+        }
+    }
+
+    @ViewBuilder private func entries(included: Bool) -> some View {
+        let draft = editor.draft
+        ForEach(draft.concepts.filter { $0.selected == included && $0.reviewReason != nil }) { concept in
+            NavigationLink { detail(.concept(concept.id)) } label: {
+                ImportReviewLabel(title: concept.name, selected: included, subtitle: "Concept", detail: concept.reviewReason ?? "")
+            }
+        }
+        ForEach(draft.facts.filter { $0.selected == included && $0.reviewReason != nil }) { fact in
+            NavigationLink { detail(.fact(fact.id)) } label: {
+                ImportReviewLabel(title: fact.statement, selected: included, subtitle: "Fact", detail: fact.reviewReason ?? "")
+            }
+        }
+        ForEach(draft.connections.filter { $0.selected == included && $0.reviewReason != nil }) { link in
+            NavigationLink { detail(.connection(link.id)) } label: {
+                ImportReviewLabel(title: index.connectionTitle(link), selected: included, subtitle: "Connection",
+                                  detail: link.reviewReason ?? "")
             }
         }
     }
@@ -102,12 +124,12 @@ struct ImportCoverageSection: View {
                     VStack(alignment: .leading) {
                         Label("Read source", systemImage: "doc.text")
                         let extracted = coverage.count { $0.disposition == .extracted }
-                        Text("\(extracted) extracted · \(excluded.count) excluded · \(coverage.count - extracted - excluded.count) uncertain")
+                        Text("\(extracted) used for concepts · \(excluded.count) other passages · \(coverage.count - extracted - excluded.count) uncertain")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 if !excluded.isEmpty {
-                    DisclosureGroup("Excluded passages") {
+                    DisclosureGroup("Other passages") {
                         ForEach(excluded, id: \.self) { i in
                             PassageReviewRow(editor: editor, evidence: $evidence, decision: coverage[i], number: i + 1)
                         }
@@ -135,6 +157,7 @@ private struct PassageReviewRow: View {
     @Binding var evidence: EvidencePresentation?
     let decision: CoverageDecision
     let number: Int
+    var title: String? = nil
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -143,7 +166,7 @@ private struct PassageReviewRow: View {
                 evidence = .init(references: [ref], showsContext: true)
             } label: {
                 VStack(alignment: .leading) {
-                    Label("View passage \(number)", systemImage: "text.quote").font(.headline)
+                    Label(title ?? "View passage \(number)", systemImage: "text.quote").font(.headline).lineLimit(2)
                     if !decision.reason.isEmpty { Text(decision.reason).font(.subheadline).foregroundStyle(.secondary) }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

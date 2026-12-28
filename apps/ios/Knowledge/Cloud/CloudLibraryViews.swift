@@ -73,6 +73,24 @@ private struct CloudConnectionGate: ViewModifier {
     @Environment(CloudLibraryStore.self) private var library
     func body(content: Content) -> some View { content.allowsHitTesting(library.ready).accessibilityHidden(!library.ready).overlay { CloudConnectionOverlay() } }
 }
+struct LibraryEmptyAction: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .frame(minWidth: 152, minHeight: 24)
+                // The mint fill stays bright in both appearances.
+                .foregroundStyle(Color.primary)
+                .environment(\.colorScheme, .light)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+    }
+}
+
 struct CloudLibraryView: View {
     @Environment(CloudLibraryStore.self) private var library
     @State private var newSubject = false
@@ -151,7 +169,7 @@ struct CloudLibraryView: View {
                 }
                 Section("Subjects") {
                     if library.subjects.isEmpty {
-                        Button("Create a subject", systemImage: "plus") { newSubject = true }
+                        LibraryEmptyAction(title: "Create a subject", systemImage: "plus") { newSubject = true }
                     }
                     ForEach(library.subjects) { subject in
                         NavigationLink(value: Selection.subject(subject.id)) {
@@ -381,9 +399,8 @@ struct CloudSubjectView: View {
                 ContentUnavailableView {
                     Label("No notes yet", systemImage: "doc.text")
                 } actions: {
-                    Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                    LibraryEmptyAction(title: "Import notes", systemImage: "square.and.arrow.down") { importing = true }
+                        .accessibilityIdentifier("subject.import")
                 }
             }
         }
@@ -467,11 +484,7 @@ struct CloudSubjectView: View {
                 ContentUnavailableView("Concept unavailable", systemImage: "book.closed")
             }
         case .source(let id):
-            if usesInspector {
-                CloudSourcePassagesView(sourceID: id, onImportCreated: { draftID in openImport(draftID) })
-            } else {
-                CloudSourcePassagesView(sourceID: id)
-            }
+            CloudSourcePassagesView(sourceID: id)
         case .topic(let id):
             MaterialTopicView(topicID: id)
         case .chat:

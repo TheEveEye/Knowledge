@@ -22,6 +22,15 @@ nonisolated struct CloudPage<T: Decodable & Sendable>: Decodable, Sendable {
     let nextCursor: String?
 }
 nonisolated struct CloudSelection: Decodable, Sendable, Equatable {
+    static let defaultImportModel = "gpt-6.1-terra"
+    static func modelName(_ id: String) -> String {
+        switch id {
+        case "gpt-6.1-terra": "GPT-6.1 Terra"
+        case "gpt-6-luna": "GPT-6 Luna"
+        default: id
+        }
+    }
+
     var funding = "chatgpt"
     var connectionID: UUID?
     var model = "gpt-6-luna"

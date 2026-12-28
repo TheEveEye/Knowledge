@@ -36,8 +36,7 @@ struct PadLibraryView: View {
                     ContentUnavailableView {
                         Label("No subjects", systemImage: "books.vertical")
                     } actions: {
-                        Button("Create a subject", systemImage: "plus") { newSubject = true }
-                            .buttonStyle(.borderedProminent)
+                        LibraryEmptyAction(title: "Create a subject", systemImage: "plus") { newSubject = true }
                     }
                 }
             }
@@ -109,45 +108,48 @@ struct PadLibraryView: View {
     }
 
     private var subjectGrid: some View {
-        // A List promotes a lone button to a full-row accessibility target.
-        // Match the tile to that target while there is only one subject.
-        let singleColumn = typeSize.isAccessibilitySize || library.subjects.count == 1
+        let singleColumn = typeSize.isAccessibilitySize
         let size: GridItem.Size = singleColumn ? .flexible() : .adaptive(minimum: columnWidth)
         return LazyVGrid(columns: [GridItem(size, spacing: 16, alignment: .top)], spacing: 16) {
             ForEach(library.subjects) { subject in
                 let due = library.study?.subjects.first { $0.subjectID == subject.id }?.due ?? 0
-                Button {
-                    path.append(Destination.subject(subject.id))
-                    library.select(subject.id)
-                } label: {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 28) {
-                            HStack {
-                                Image(systemName: "book.closed.fill")
-                                    .font(.title)
-                                    .foregroundStyle(.tint)
-                                    .accessibilityHidden(true)
-                                Spacer()
-                                if due > 0 {
-                                    Text("\(due) due").font(.subheadline).foregroundStyle(.secondary)
+                // Keep a lone button's accessibility frame inside its grid cell.
+                VStack {
+                    Button {
+                        path.append(Destination.subject(subject.id))
+                        library.select(subject.id)
+                    } label: {
+                        GroupBox {
+                            VStack(alignment: .leading, spacing: 28) {
+                                HStack {
+                                    Image(systemName: "book.closed.fill")
+                                        .font(.title)
+                                        .foregroundStyle(.tint)
+                                        .accessibilityHidden(true)
+                                    Spacer()
+                                    if due > 0 {
+                                        Text("\(due) due").font(.subheadline).foregroundStyle(.secondary)
+                                    }
                                 }
+                                Text(subject.name)
+                                    .font(.title2.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Text(subject.name)
-                                .font(.title2.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(6)
+                        .backgroundStyle(Color(uiColor: .secondarySystemGroupedBackground))
+                        .clipShape(.rect(cornerRadius: 26))
+                        .contentShape(.rect)
                     }
-                    .backgroundStyle(Color(uiColor: .secondarySystemGroupedBackground))
-                    .clipShape(.rect(cornerRadius: 26))
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(subject.name)
+                    .accessibilityIdentifier("subject.\(subject.id)")
+                    .accessibilityValue(due > 0 ? "\(due) due for recall" : "")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(subject.name)
-                .accessibilityValue(due > 0 ? "\(due) due for recall" : "")
+                .accessibilityElement(children: .contain)
             }
         }
         .listRowInsets(EdgeInsets())

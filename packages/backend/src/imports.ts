@@ -9,7 +9,7 @@ import type { Database, Transaction } from "./database.js";
 import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
 import { loadGraphEvidence, revisionSnapshot, snapshot, validateGraph, writeRevision } from "./library.js";
-import { JobQueue, type ClaimedJob } from "./jobs.js";
+import { draftProgress, JobQueue, type ClaimedJob } from "./jobs.js";
 import { imports, jobs, operations, passages, pendingDecisions, preferences, sources } from "./schema.js";
 import { removeUnusedImportSource } from "./source-lifecycle.js";
 import { policies } from "./policies.js";
@@ -70,6 +70,13 @@ async function sourcePassages(tx: Database | Transaction, userId: string, subjec
   const rows = await tx.select({ id: passages.id, page: passages.page, section: passages.section, text: passages.text, reading: passages.reading })
     .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
   return rows.map(({ reading, ...p }) => reading ? { ...p, reading } : p);
+}
+async function previousMaterials(tx: Transaction, row: typeof imports.$inferSelect) {
+  const [previous] = await tx.select({ materials:sql<MaterialDraft[]>`${imports.draft}->'materials'` }).from(imports)
+    .where(and(eq(imports.userId,row.userId),eq(imports.subjectId,row.subjectId),eq(imports.sourceId,row.sourceId),
+      eq(imports.status,"saved"),sql`jsonb_typeof(${imports.draft}->'materials') = 'array'`))
+    .orderBy(desc(imports.updatedAt),desc(imports.id)).limit(1);
+  return previous?.materials;
 }
 // Reconciliation/review can exclude a prerequisite after extraction selected its
 // dependents. Preserve that exclusion and cascade it through facts and connections.
@@ -302,11 +309,12 @@ export class ImportService {
       .innerJoin(sources, and(eq(sources.userId, imports.userId), eq(sources.subjectId, imports.subjectId), eq(sources.id, imports.sourceId)))
       .where(and(eq(imports.userId, userId), ne(imports.status, "saved"), cursor ? gt(imports.id, cursor) : undefined)).orderBy(asc(imports.id)).limit(limit + 1);
     const page = rows.slice(0, limit), ids = page.map(r => r.draft.id);
-    const work = ids.length ? await this.db.select({ importId: jobs.importId, status: jobs.status, progress: jobs.progress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
+    const work = ids.length ? await this.db.select({ id: jobs.id, importId: jobs.importId, status: jobs.status, progress: draftProgress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
     return { items: page.map(({ draft, title }) => {
       const job = work.find(j => j.importId === draft.id && j.status !== "completed" && (j.status !== "cancelled" || draft.status === "processing"));
       return { id: draft.id, subjectID: draft.subjectId, sourceID: draft.sourceId, version: draft.version, status: draft.status, updatedAt: draft.updatedAt.toISOString(), sourceTitle: title,
-        processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null, activity: job ? stringValue(job.progress.stage) || job.status : draft.status };
+        processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null,
+        jobID: job?.id ?? null, progress: job?.progress ?? {} };
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
   }
   async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string, objectiveSelection?: AISelection, materialsOnly = false, rereadOriginal = false) {
@@ -326,16 +334,21 @@ export class ImportService {
       if (rereadOriginal) {
         if (materialsOnly || !["images","pdf"].includes(source.kind))
           throw new DomainError("INVALID_SOURCE", "Select an import model to read the original pages.");
+        const [copyInReview] = await tx.select({ id:imports.id }).from(imports)
+          .innerJoin(jobs,and(eq(jobs.userId,userId),eq(jobs.subjectId,subjectID),eq(jobs.importId,imports.id)))
+          .where(and(eq(imports.userId,userId),eq(imports.subjectId,subjectID),ne(imports.status,"saved"),
+            sql`${jobs.input}->>'rereadOf' = ${sourceID}`)).limit(1);
+        if (copyInReview) throw new DomainError("DRAFT_EXISTS","A new reading is already in your drafts.",409);
         // Never replace passage IDs underneath a saved citation. A fresh copy
         // follows the same storage, checkpoint and discard rules as an upload.
         const files = new FileStore();
         const stored = await files.put(await files.bytes(source.storageKey));
         if (stored.digest !== source.digest) throw new DomainError("SOURCE_CHANGED", "Check the original before importing.", 409);
-        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title,
+        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title.slice(0,218) + " (new reading)",
           photos: source.photos, kind: source.kind, digest: stored.digest, storageKey: stored.key, byteCount: stored.byteCount }).returning();
         const id = requireValue(copy).id;
         await invalidate(tx, userId, "sources", subjectID, 1);
-        return { sourceID: id, ...await enqueueImport(tx, subject, id, settings) };
+        return { sourceID: id, ...await enqueueImport(tx, subject, id, settings, undefined, sourceID) };
       }
       const segments = await sourcePassages(tx, userId, subjectID, sourceID);
       return enqueueImport(tx, subject, sourceID, settings, segments);
@@ -568,7 +581,7 @@ export class ImportService {
         const saved = await snapshot(tx, job.userId, row.subjectId);
         proposeLinks(materials, saved);
         await tx.update(imports).set({ status: "review", version: row.version + 1, updatedAt: new Date(),
-          draft: draftJSON({ materials: preserveMaterial(materials, saved, row.sourceId), coverage, entries: [], updates: [], reviewNotes: [] }), checkpoint: {} }).where(eq(imports.id, row.id));
+          draft: draftJSON({ materials: preserveMaterial(materials, saved, row.sourceId, await previousMaterials(tx,row)), coverage, entries: [], updates: [], reviewNotes: [] }), checkpoint: {} }).where(eq(imports.id, row.id));
         await invalidate(tx, job.userId, "imports", row.subjectId, row.version + 1);
       });
       return;
@@ -653,6 +666,11 @@ export class ImportService {
         const window = batchContext(batch, allPassages, 2_000, readings);
         const instructions = policies.import_extractionInstructions + `
 For material, identify each required segment's use in context. Keep competing or conditional accounts separate.
+Treat a numbered explanation and its nested points as a unit across pages. Keep the givens, labels,
+diagram and ordered steps of one worked example together. Start a new example at a change of case.
+Use context for a diagram label, work only for learner marks. A request to derive, calculate or show
+something is a task even when written as an instruction. Distinguish the following solution from its givens.
+Do not flag a partial preview as a source defect. Flag a genuinely ambiguous reading on its own segment.
 Use author only for a literal attribution. Mark shared givens and instructions context. Identify prompts,
 commentary, examples, learner work, rubric, hints and keys separately, including annotations and options.
 Use continues for a definite continuation of a previous segment and references for explicit dependencies
@@ -754,7 +772,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           delete checkpoint.reconciliationOffset;
           delete checkpoint.matchWork;
           checkpoint.reconciled = draftJSON(draft);
-          await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+          await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "source", completed: 0 });
         }
         if (checkpoint.beforeFollowup) draft = state(structuredClone(jsonObject(checkpoint.beforeFollowup)));
         else {
@@ -770,7 +788,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           checkpoint.reviewedDecisions = reviewedDecisions(current, draft, row.baseRevisionId, checkpoint);
           if (verified.addedWarnings) {
             checkpoint.beforeFollowup = draftJSON(draft);
-            await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+            await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "sourceFollowup", completed: 0 });
           }
         }
         if (checkpoint.beforeFollowup) {
@@ -781,7 +799,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
         for (const key of ["reconciled", "beforeFollowup", "earlyPassages", "reviewProgress", "reviewCompleted", "reviewSignatures", "sourceFollowupProgress",
           "sourceFollowupCompleted", "sourceFollowupSignatures", "matchWork", "matchDependencies", "matchProofs", "directionAnswers"]) delete checkpoint[key];
         checkpoint.verifiedIdentities = draftJSON(draft);
-        await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+        await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "inferences", completed: 0 });
       }
 
       // These stages read one settled draft and have disjoint outputs. Both
@@ -818,7 +836,15 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
       excludeUnavailableDependents(draft, saved);
       excludeDuplicateInferences(draft, saved);
       proposeLinks(draft.materials ?? [], [...saved, ...draft.entries.filter(e => e.selected).map(e => e.record)]);
-      draft.materials = preserveMaterial(draft.materials ?? [], saved, row.sourceId);
+      draft.materials = preserveMaterial(draft.materials ?? [], saved, row.sourceId, await previousMaterials(tx,row));
+      if (job.input.rereadOf) {
+        // A new transcription has new locators. A match by proximity or
+        // wording cannot safely transfer edits, exclusions or permission.
+        for (const m of draft.materials) m.selected = false;
+        for (const e of draft.entries) e.selected = false;
+        draft.updates = [];
+        draft.reviewNotes.unshift("New reading. Choose only the material you want to add. The earlier reading and your edits stay in place.");
+      }
       recordDraftCounts("review", draft);
       const metadata: JSONObject = { objectiveSelection: objectiveGrant(job.input.objectiveSelection, selection) };
       if (checkpoint.reviewedDecisions) metadata.reviewedDecisions = checkpoint.reviewedDecisions;
@@ -1135,7 +1161,10 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
             if (l.relation === "assesses") return [l];
             const targetID = resolveID(l.targetID);
             if (targetID !== m.id && (chosen.has(targetID) || map.has(targetID) && !map.get(targetID)?.isRetired)) return [{ ...l, targetID }];
-            if (l.relation === "uses" || l.relation === "continues") item.issue = "Required context was excluded.";
+            if (l.relation === "uses" || l.relation === "continues") {
+              item.missingContext = true;
+              item.issue = "Required context was excluded.";
+            }
             if (l.origin === "learner" && !draft.materials?.some(x => x.id === targetID))
               throw new DomainError("INVALID_REFERENCE", "Choose a link in this subject.");
             return [];
@@ -1267,6 +1296,9 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
     const obtain = sourceReviewRunner(this.ai, job, row.sourceId, issues, saved, originals, signal, draft.existingFactReviews,
       phase === "source" ? jsonObject(checkpoint.earlyPassages ?? {}) : {});
     const total = completed.size + issues.length;
+    const reviewProgress = () => ({ stage: phase === "changedInferences" ? "preparingCommit" : "reviewing",
+      phase, completed: completed.size, total });
+    if (issues.length) await this.queue.report(job, reviewProgress());
     const passageMap = new Map(source.map(p => [p.id, p.text]));
     const references = (values: { sourceID: string; segmentID: string; quote: string }[]) => values.map(e => {
       const original = passageMap.get(e.segmentID), quote = readingText(e.quote);
@@ -1325,7 +1357,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           entries: draft.entries.filter((e,i) => i >= originalCount || changedEntries.has(e.record.id)),
           coverage: draft.coverage.filter(c => changedPassages.has(stringValue(jsonObject(c).segmentID))),
           reviewNotes: draft.reviewNotes });
-        await this.queue.checkpoint(job, checkpoint, { stage: phase === "changedInferences" ? "preparingCommit" : "reviewing", completed: completed.size, total });
+        await this.queue.checkpoint(job, checkpoint, reviewProgress());
       };
       signal.throwIfAborted();
       const affected = affectedEntries(issue, draft.entries, row.sourceId);

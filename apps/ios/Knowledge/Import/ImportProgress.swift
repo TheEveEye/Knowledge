@@ -14,7 +14,38 @@ nonisolated enum ImportActivity: Sendable, Equatable {
 }
 
 nonisolated struct ExtractionProgress: Sendable {
-    enum Stage: String, Sendable { case preparingSource, extracting, connecting, reviewing, naming, organizing, reconciling }
+    enum Stage: String, Sendable {
+        case preparingSource, extracting, connecting, reviewing, naming, organizing, reconciling, preparingCommit
+
+        func title(phase: String) -> String {
+            switch self {
+            case .preparingSource: "Preparing your notes"
+            case .extracting: "Reading your notes"
+            case .reviewing:
+                switch phase {
+                case "directions": "Checking connection directions"
+                case "sourceFollowup": "Rechecking changed passages"
+                case "inferences": "Verifying inferred connections"
+                default: "Checking against your notes"
+                }
+            case .naming: "Naming concepts"
+            case .organizing: "Organizing topics"
+            case .connecting, .reconciling: phase == "verify" ? "Verifying possible matches" : "Matching concepts"
+            case .preparingCommit: phase == "changedInferences" ? "Verifying changed connections" : "Updating your subject"
+            }
+        }
+
+        func countLabel(completed: Int, total: Int) -> String? {
+            guard total > 0, self != .connecting else { return nil }
+            let count = "\(min(total, max(0, completed)).formatted()) of \(total.formatted())"
+            return switch self {
+            case .preparingSource: total == 1 ? "\(count) page read" : "\(count) pages read"
+            case .extracting: total == 1 ? "\(count) batch checked" : "\(count) batches checked"
+            case .reviewing, .preparingCommit: total == 1 ? "\(count) check complete" : "\(count) checks complete"
+            case .naming, .organizing, .connecting, .reconciling: total == 1 ? "\(count) concept" : "\(count) concepts"
+            }
+        }
+    }
     let stage: Stage
     var completed: Int
     let total: Int
@@ -25,6 +56,7 @@ nonisolated struct ExtractionProgress: Sendable {
     var feed: [ImportConceptFeedEntry] = []
     var stageCompleted = 0
     var stageTotal = 0
+    var phase = ""
     var sourceSections: [ImportSourceSection] = []
     var activeWorkerCount: Int { batches.filter { $0.state == .active }.count }
 

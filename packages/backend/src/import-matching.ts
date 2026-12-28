@@ -183,7 +183,8 @@ export function changedDecisions(before: DraftState, after: DraftState) {
     const old = originals.get(e.record.id);
     return !old || previous.get(e.record.id) !== current.get(e.record.id) || e.mergeTargetID !== old.mergeTargetID ||
       old.record.fields.fromConceptID !== e.record.fields.fromConceptID || old.record.fields.toConceptID !== e.record.fields.toConceptID ||
-      e.acceptMerge !== old.acceptMerge || e.reviewReason !== old.reviewReason || e.selected !== old.selected;
+      e.acceptMerge !== old.acceptMerge || e.selected !== old.selected ||
+      (e.selected && e.reviewReason !== old.reviewReason);
   }).map(e => e.record.id);
 }
 
@@ -327,35 +328,52 @@ export async function matchImport(ctx: Context, phase: Phase, options: { previou
   const context = hash([policy, phase, revisionID, draftDigest(draft), targets.map(e => e.record.id)]);
   const prior = signatureMap(checkpoint.matchWork);
   const answers: JSONObject = prior.context === context ? signatureMap(prior.answers) : {};
-  checkpoint.matchWork = { context, answers };
-  const batches: DraftEntry[][] = [], resolved: Cached[] = [];
-  for (let i=0; i<targets.length; i+=25) batches.push(targets.slice(i,i+25));
-  let completed = 0, cursor = 0, failed: unknown;
+  const split = prior.context === context ? signatureMap(prior.split) : {};
+  checkpoint.matchWork = { context, answers, split };
+  const batches: { entries: DraftEntry[]; key: string; result?: Cached }[] = [];
+  let completed = 0;
+  // Keep the accepted siblings at their original checkpoint keys. Only
+  // subdivide the failed comparison on a subsequent retry. Validation and
+  // the existing per-request attempt limit still apply to every subgroup.
+  const append = (batch: DraftEntry[], key: string) => {
+    if (split[key] && !answers[key] && batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2);
+      append(batch.slice(0,mid), key + "a");
+      append(batch.slice(mid), key + "b");
+      return;
+    }
+    const cached = cachedResult.safeParse(answers[key]);
+    if (cached.success) {
+      reconciliationReferences(cached.data.value, batch, current, draft.entries, false);
+      completed += batch.length;
+      recordImportReuse("reconciliation", batch.length);
+      batches.push({ entries: batch, key, result: cached.data });
+    } else {
+      batches.push({ entries: batch, key });
+    }
+  };
+  for (let i=0; i<targets.length; i+=25) append(targets.slice(i,i+25), String(i/25));
+  let cursor = 0, failed: unknown;
   const progress = () => ({ stage: step(phase), phase, completed, total: targets.length });
   const stopping = new AbortController(), combined = AbortSignal.any([signal, stopping.signal]);
   let writes = Promise.resolve();
   await queue.report(job, progress());
   const worker = async () => {
     while (!failed && cursor < batches.length) {
-      const i = cursor++, batch = batches[i]!, key = String(i);
+      const i = cursor++, group = batches[i]!;
+      if (group.result) continue;
+      const { entries: batch, key } = group;
       try {
         combined.throwIfAborted();
         const validate = (v: Match, subset = batch, singleResponse = false) => reconciliationReferences(v, subset, current, draft.entries, singleResponse);
-        const cached = cachedResult.safeParse(answers[key]);
-        if (cached.success) {
-          validate(cached.data.value);
-          resolved[i] = cached.data;
-          completed += batch.length; recordImportReuse("reconciliation", batch.length);
-          continue;
-        }
         const extra = new Set(batch.flatMap(e => jsonArray(dependencies[e.record.id]).map(stringValue)));
         const result = await withImportBatch(i, () => index.resolve(ai, job, batch, combined, phase, validate, extra));
         combined.throwIfAborted();
         validate(result);
-        resolved[i] = { value: result, dependencies: [...extra] };
+        group.result = { value: result, dependencies: [...extra] };
         const write = writes.then(async () => {
           combined.throwIfAborted();
-          answers[key] = asJSON(resolved[i]);
+          answers[key] = asJSON(group.result);
           completed += batch.length;
           await queue.checkpoint(job, checkpoint, progress());
         });
@@ -363,6 +381,14 @@ export async function matchImport(ctx: Context, phase: Phase, options: { previou
         await write;
       } catch (error) {
         failed ??= error;
+        if (batch.length > 1 && error instanceof DomainError &&
+            ["INVALID_AI_RESPONSE","INVALID_RECONCILIATION"].includes(error.code) && !combined.aborted) {
+          split[key] = true;
+          delete answers[key];
+          const write = writes.then(() => queue.checkpoint(job, checkpoint, progress()));
+          writes = write.catch(() => {});
+          await write.catch(error => { failed = error; });
+        }
         if (error instanceof DomainError && ["LEASE_LOST","AI_LIMIT","AI_UNAUTHORIZED","AI_DISCONNECTED","NOT_FOUND"].includes(error.code)) {
           if (!stopping.signal.aborted) { failed = error; stopping.abort(error); }
         }
@@ -376,8 +402,8 @@ export async function matchImport(ctx: Context, phase: Phase, options: { previou
   const targetsChecked = new Set(targets.map(e => e.record.id));
   // Discard suggestions made on stale inputs, including withdrawn proposals.
   draft.updates = draft.updates.filter(raw => !jsonArray(jsonObject(raw).matchingFocus).some(id => targetsChecked.has(stringValue(id))));
-  for (const [i, batch] of batches.entries()) {
-    const { value: result, dependencies: extra } = requireValue(resolved[i]);
+  for (const { entries: batch, result: answer } of batches) {
+    const { value: result, dependencies: extra } = requireValue(answer);
     rememberContext(dependencies, batch, extra);
     for (const d of result.decisions) {
       const e = requireValue(batch.find(candidate => candidate.record.id === d.conceptID));

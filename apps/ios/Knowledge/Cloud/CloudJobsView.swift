@@ -15,7 +15,7 @@ extension CloudLibraryStore {
         }
         guard includeModel else { return funding }
         let model = selection.text("model")
-        var details = [funding, model == "gpt-6.1-terra" ? "GPT-6.1 Terra" : model]
+        var details = [funding, CloudSelection.modelName(model)]
         if let reasoning = RecallPreparationReasoning(rawValue: selection.text("reasoning")), reasoning != .automatic {
             details.append(reasoning.title + " reasoning")
         }
@@ -120,6 +120,9 @@ struct CloudJobRow: View {
         if isCancelling { return "Cancelling…" }
         if isChangingFunding { return "Changing AI settings…" }
         if isDiscarding { return "Discarding draft…" }
+        if status == "running", ["import", "prepareCommit"].contains(job.text("kind")) {
+            return CloudImportProgress.summary(job.value("progress"))
+        }
         return status.capitalized
     }
     private var newSelection: CloudJSON? {
