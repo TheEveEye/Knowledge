@@ -117,7 +117,10 @@ export interface ImportSaveRequest extends Mutation {
   decisionID?: string | null | undefined;
   expectedSelection?: AISelection | undefined;
 }
-export interface ImportDraftSummary { id: string; subjectID: string; sourceID: string; version: number; status: string; updatedAt: string; sourceTitle: string; processing: boolean; jobStatus: JobStatus | null; activity: string }
+export interface ImportDraftSummary {
+  id: string; subjectID: string; sourceID: string; version: number; status: string; updatedAt: string; sourceTitle: string;
+  processing: boolean; jobStatus: JobStatus | null; jobID: string | null; progress: JSONObject;
+}
 export interface PendingDecision { id: string; subjectID: string; importID: string | null; state: JSONObject; version: number }
 export const objectiveDimensions = ["comprehension", "explanation", "application", "analysis", "evaluation", "creation"] as const;
 export type ObjectiveDimension = typeof objectiveDimensions[number];

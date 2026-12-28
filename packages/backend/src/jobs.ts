@@ -96,6 +96,22 @@ type DisplayJob = Pick<typeof jobs.$inferSelect, keyof typeof jobDisplayColumns>
 export const jobDTO = (j: DisplayJob): Job => ({ id: j.id, subjectID: j.subjectId, importID: j.importId, sourceID: typeof j.input.sourceID === "string" ? j.input.sourceID : null,
   isRecheck: j.kind === "import" && j.input.recheck === true, kind: j.kind as Job["kind"], status: j.status as Job["status"],
   version: j.version, progress: j.progress, error: j.error, selection: j.selection, createdAt: j.createdAt.toISOString(), updatedAt: j.updatedAt.toISOString() });
+// The library can show every active draft without fetching source text or batch previews.
+export const draftProgress = sql<JSONObject>`jsonb_strip_nulls(jsonb_build_object(
+  'stage', ${jobs.progress}->'stage', 'phase', ${jobs.progress}->'phase',
+  'completed', ${jobs.progress}->'completed', 'total', ${jobs.progress}->'total'))`;
+
+// A count is meaningful only within one stage and phase. Carry the
+// accepted extraction previews, never the previous phase's denominator.
+function progressUpdate(job: JobRow, update: JSONObject) {
+  const previous = job.progress;
+  if ((job.kind === "import" || job.kind === "prepareCommit") && update.stage &&
+      (update.stage !== previous.stage || update.phase !== previous.phase)) {
+    const { phase: _phase, completed: _done, total: _total, ...rest } = previous;
+    return { ...rest, ...update };
+  }
+  return { ...previous, ...update };
+}
 export class JobQueue {
   constructor(readonly db: Database, readonly limit = 2) {}
   async claim(): Promise<ClaimedJob | null> {
@@ -143,14 +159,14 @@ export class JobQueue {
   }
   async checkpoint(job: ClaimedJob, checkpoint: JSONObject, progress: JSONObject) {
     await this.fenced(job, async (tx, current) => {
-      await tx.update(jobs).set({ checkpoint, progress: { ...current.progress, ...progress, ...importMetrics() }, updatedAt: new Date(), version: current.version + 1 }).where(eq(jobs.id, job.id));
+      await tx.update(jobs).set({ checkpoint, progress: { ...progressUpdate(current,progress), ...importMetrics() }, updatedAt: new Date(), version: current.version + 1 }).where(eq(jobs.id, job.id));
       await invalidate(tx, job.userId, progressResource(job), job.subjectId, current.version + 1);
     }, "checkpoint");
   }
   async report(job: ClaimedJob, progress: JSONObject) {
     await this.fenced(job, async (tx, current) => {
       // Display-only stream updates do not invalidate a user's Pause/Resume version.
-      await tx.update(jobs).set({ progress: { ...current.progress, ...progress }, updatedAt: new Date() }).where(eq(jobs.id, job.id));
+      await tx.update(jobs).set({ progress: progressUpdate(current,progress), updatedAt: new Date() }).where(eq(jobs.id, job.id));
       await invalidate(tx, job.userId, progressResource(job), job.subjectId, current.version);
     }, "report");
   }

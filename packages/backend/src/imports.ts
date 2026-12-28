@@ -9,7 +9,7 @@ import type { Database, Transaction } from "./database.js";
 import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
 import { loadGraphEvidence, revisionSnapshot, snapshot, validateGraph, writeRevision } from "./library.js";
-import { JobQueue, type ClaimedJob } from "./jobs.js";
+import { draftProgress, JobQueue, type ClaimedJob } from "./jobs.js";
 import { imports, jobs, operations, passages, pendingDecisions, preferences, sources } from "./schema.js";
 import { removeUnusedImportSource } from "./source-lifecycle.js";
 import { policies } from "./policies.js";
@@ -302,11 +302,12 @@ export class ImportService {
       .innerJoin(sources, and(eq(sources.userId, imports.userId), eq(sources.subjectId, imports.subjectId), eq(sources.id, imports.sourceId)))
       .where(and(eq(imports.userId, userId), ne(imports.status, "saved"), cursor ? gt(imports.id, cursor) : undefined)).orderBy(asc(imports.id)).limit(limit + 1);
     const page = rows.slice(0, limit), ids = page.map(r => r.draft.id);
-    const work = ids.length ? await this.db.select({ importId: jobs.importId, status: jobs.status, progress: jobs.progress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
+    const work = ids.length ? await this.db.select({ id: jobs.id, importId: jobs.importId, status: jobs.status, progress: draftProgress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
     return { items: page.map(({ draft, title }) => {
       const job = work.find(j => j.importId === draft.id && j.status !== "completed" && (j.status !== "cancelled" || draft.status === "processing"));
       return { id: draft.id, subjectID: draft.subjectId, sourceID: draft.sourceId, version: draft.version, status: draft.status, updatedAt: draft.updatedAt.toISOString(), sourceTitle: title,
-        processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null, activity: job ? stringValue(job.progress.stage) || job.status : draft.status };
+        processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null,
+        jobID: job?.id ?? null, progress: job?.progress ?? {} };
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
   }
   async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string, objectiveSelection?: AISelection, materialsOnly = false, rereadOriginal = false) {
@@ -754,7 +755,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           delete checkpoint.reconciliationOffset;
           delete checkpoint.matchWork;
           checkpoint.reconciled = draftJSON(draft);
-          await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+          await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "source", completed: 0 });
         }
         if (checkpoint.beforeFollowup) draft = state(structuredClone(jsonObject(checkpoint.beforeFollowup)));
         else {
@@ -770,7 +771,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           checkpoint.reviewedDecisions = reviewedDecisions(current, draft, row.baseRevisionId, checkpoint);
           if (verified.addedWarnings) {
             checkpoint.beforeFollowup = draftJSON(draft);
-            await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+            await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "sourceFollowup", completed: 0 });
           }
         }
         if (checkpoint.beforeFollowup) {
@@ -781,7 +782,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
         for (const key of ["reconciled", "beforeFollowup", "earlyPassages", "reviewProgress", "reviewCompleted", "reviewSignatures", "sourceFollowupProgress",
           "sourceFollowupCompleted", "sourceFollowupSignatures", "matchWork", "matchDependencies", "matchProofs", "directionAnswers"]) delete checkpoint[key];
         checkpoint.verifiedIdentities = draftJSON(draft);
-        await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", completed: 0 });
+        await this.queue.checkpoint(job, checkpoint, { stage: "reviewing", phase: "inferences", completed: 0 });
       }
 
       // These stages read one settled draft and have disjoint outputs. Both
@@ -1267,6 +1268,9 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
     const obtain = sourceReviewRunner(this.ai, job, row.sourceId, issues, saved, originals, signal, draft.existingFactReviews,
       phase === "source" ? jsonObject(checkpoint.earlyPassages ?? {}) : {});
     const total = completed.size + issues.length;
+    const reviewProgress = () => ({ stage: phase === "changedInferences" ? "preparingCommit" : "reviewing",
+      phase, completed: completed.size, total });
+    if (issues.length) await this.queue.report(job, reviewProgress());
     const passageMap = new Map(source.map(p => [p.id, p.text]));
     const references = (values: { sourceID: string; segmentID: string; quote: string }[]) => values.map(e => {
       const original = passageMap.get(e.segmentID), quote = readingText(e.quote);
@@ -1325,7 +1329,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
           entries: draft.entries.filter((e,i) => i >= originalCount || changedEntries.has(e.record.id)),
           coverage: draft.coverage.filter(c => changedPassages.has(stringValue(jsonObject(c).segmentID))),
           reviewNotes: draft.reviewNotes });
-        await this.queue.checkpoint(job, checkpoint, { stage: phase === "changedInferences" ? "preparingCommit" : "reviewing", completed: completed.size, total });
+        await this.queue.checkpoint(job, checkpoint, reviewProgress());
       };
       signal.throwIfAborted();
       const affected = affectedEntries(issue, draft.entries, row.sourceId);
