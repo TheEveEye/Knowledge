@@ -391,11 +391,15 @@ import Observation
             return
         }
         for row in rows where ["import", "prepareCommit"].contains(row.text("kind")) {
-            let stage = row.value("progress").text("stage")
-            guard !stage.isEmpty, let index = allDrafts.firstIndex(where: { $0.text("id") == row.text("importID") }),
-                  allDrafts[index].text("jobStatus") == "running", allDrafts[index].text("activity") != stage else { continue }
+            guard let index = allDrafts.firstIndex(where: { $0.text("jobID") == row.cloudID }),
+                  allDrafts[index].text("jobStatus") == "running" else { continue }
+            // The selected subject also gets previews. Keep only the counters in the library.
+            let progress = CloudJSON.object(row.value("progress").object.filter {
+                ["stage", "phase", "completed", "total"].contains($0.key)
+            })
+            guard progress != allDrafts[index].value("progress") else { continue }
             var draft = allDrafts[index].object
-            draft["activity"] = .string(stage)
+            draft["progress"] = progress
             allDrafts[index] = .object(draft)
         }
         guard let selected else { return }
@@ -914,15 +918,14 @@ import Observation
         guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
         return file
     }
-    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON], materialsOnly: Bool) async throws -> UUID {
+    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {
         let run = generation
         guard let subject = activeSubject else { throw CloudFailure(code: "SUBJECT_UNAVAILABLE", message: "Choose a subject before importing.") }
         guard !data.isEmpty, data.count <= 25 * 1024 * 1024 else { throw CloudFailure(code: "SOURCE_TOO_LARGE", message: "Choose a nonempty file of at most 25 MiB.") }
         guard title.utf16.count <= 240 else { throw CloudFailure(code: "TITLE_TOO_LONG", message: "Choose a title of at most 240 characters.") }
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
-                                          "objectiveSelection": prepareObjectives && !materialsOnly ? selection.forTutor.json : .null]
-        if materialsOnly { fields["materialsOnly"] = .bool(true) }
+                                          "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
         if !photos.isEmpty {
             guard supportsPhotoImport else {
                 throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import photos.")
@@ -983,9 +986,20 @@ import Observation
     }
 
     func selection(for role: String) -> CloudSelection {
-        if let data = try? JSONEncoder().encode(preferences.value("values").value(role + "Selection")), let configured = try? JSONDecoder().decode(CloudSelection.self, from: data) { return configured }
+        let values = preferences.value("values")
+        if let data = try? JSONEncoder().encode(values.value(role + "Selection")),
+           var configured = try? JSONDecoder().decode(CloudSelection.self, from: data) {
+            if role == "import", values.value("useDefaultModels").flag {
+                configured.model = CloudSelection.defaultImportModel
+                configured.reasoning = "automatic"
+            }
+            return configured
+        }
         var value = CloudSelection()
-        if let data = try? JSONEncoder().encode(preferences.value("values").value("aiSelection")), let saved = try? JSONDecoder().decode(CloudSelection.self, from: data) { value = saved }
+        if let data = try? JSONEncoder().encode(values.value("aiSelection")), let saved = try? JSONDecoder().decode(CloudSelection.self, from: data) { value = saved }
+        if role == "import" {
+            return CloudSelection(funding: value.funding, connectionID: value.connectionID, model: CloudSelection.defaultImportModel)
+        }
         if role == "assessment" && value.model == "gpt-6-luna" { value.model = "gpt-6.1-terra" }
         if ["preparation", "assessment"].contains(role) { value.reasoning = "medium" }
         return value

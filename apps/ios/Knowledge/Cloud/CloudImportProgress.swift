@@ -1,6 +1,13 @@
 import Foundation
 
 @MainActor enum CloudImportProgress {
+    static func summary(_ value: CloudJSON) -> String {
+        let stage = ExtractionProgress.Stage(rawValue: value.text("stage"))
+        let title = stage?.title(phase: value.text("phase")) ?? "Processing"
+        guard let label = stage?.countLabel(completed: value.value("completed").int, total: value.value("total").int) else { return title }
+        return "\(title) · \(label)"
+    }
+
     static func make(_ job: CloudJSON) -> ExtractionProgress {
         let value = job.value("progress"), stage = value.text("stage"), status = job.text("status")
         let extracting = stage.isEmpty || stage == "extracting"
@@ -69,6 +76,7 @@ import Foundation
             }
         }
         result.stageCompleted = value.value("completed").int
+        result.phase = value.text("phase")
         result.stageTotal = value.value("total").int
         return result
     }

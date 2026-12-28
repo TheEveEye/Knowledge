@@ -9,17 +9,10 @@ struct CloudImportLabel: View {
     private var status: String {
         if summary.text("jobStatus") == "cancelled" { return "Import cancelled" }
         if ["failed", "blocked"].contains(summary.text("jobStatus")) { return "Needs attention" }
+        if summary.text("jobStatus") == "queued" { return "Import queued" }
+        if summary.text("jobStatus") == "paused" { return "Import paused" }
         if summary.value("processing").flag {
-            return switch summary.text("activity") {
-            case "preparingSource": "Preparing your notes"
-            case "extracting": "Extracting concepts and facts"
-            case "reconciling": "Connecting ideas"
-            case "reviewing": "Checking remaining issues against your notes"
-            case "naming": "Considering names and classifications"
-            case "organizing": "Organizing concepts into topics"
-            case "preparingCommit": "Updating your subject…"
-            default: "Processing…"
-            }
+            return CloudImportProgress.summary(summary.value("progress"))
         } else {
             return switch summary.text("status") {
             case "review": "Ready to review"

@@ -68,11 +68,11 @@ nonisolated enum CloudSourceReader {
 struct CloudImportModelPicker: View {
     @Binding var selection: CloudSelection
     @Binding var prepareObjectives: Bool
+    @Binding var showAccount: Bool
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingKey: String?
     @State private var error: String?
-    @State private var showAccount = false
     private var key: String { selection.funding + (selection.connectionID?.uuidString ?? "") }
     private var connected: Bool { TutorStartController.configured(selection, in: library) }
     var body: some View {
@@ -82,24 +82,29 @@ struct CloudImportModelPicker: View {
                 if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
                 else { options }
                 ReloadModelsButton(isLoading: loadingKey == key) { await reload() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                     .foregroundStyle(Color(.label))
+                if let error { InlineErrorMessage(message: error) }
                 Toggle("Prepare learning objectives", isOn: $prepareObjectives)
                 if prepareObjectives {
                     LabeledContent("Tutor", value: library.aiSelectionSummary(selection.forTutor.json))
                 }
             } else {
-                Text("Choose an AI connection or API allowance in Account before importing.").foregroundStyle(.secondary)
-                Button("Account settings") { showAccount = true }.foregroundStyle(Color(.label))
+                Text(library.apiEnabled ? "Choose how to fund analysis before importing." : "Connect ChatGPT before importing.")
+                    .foregroundStyle(.secondary)
+                Button("Set up AI") { showAccount = true }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .foregroundStyle(Color(.label))
             }
-            if let error { InlineErrorMessage(message: error) }
         }
-        .task(id: key) { if connected { await reload() } }
+        .onChange(of: key) { error = nil }
         .onChange(of: selection.model) {
             if !RecallPreparationReasoning.options(for: selection.model).contains(where: { $0.rawValue == selection.reasoning }) {
                 selection.reasoning = "automatic"
             }
         }
-        .sheet(isPresented: $showAccount) { KnowledgeAccountView() }
     }
 
     @ViewBuilder private var options: some View {
@@ -127,31 +132,12 @@ struct CloudSourcePassagesView: View {
     let sourceID: String
     var focus: String? = nil
     var quote = ""
-    var onImportCreated: ((UUID) -> Void)? = nil
     @Environment(CloudLibraryStore.self) private var library
     @State private var reader = SourcePassageReader()
     private var source: CloudJSON { reader.source }
     @State private var original: SourcePreviewFile?
     @State private var downloadError: String?
     @State private var openingPage: Int?
-    @State private var prepareObjectives = false
-    @State private var importError: String?
-    @State private var visible = false
-    @State private var confirmation: SourceImport?
-
-    private struct SourceImport {
-        let selection: CloudSelection
-        let includeObjectives: Bool
-        let subject: CloudSubject
-        var materialsOnly = false
-        var rereadOriginal = false
-    }
-
-    private var canStartImport: Bool {
-        source.text("status") == "ready" && !library.drafts.contains {
-            $0.text("sourceID") == sourceID && $0.text("status") != "saved"
-        }
-    }
 
     var body: some View {
         let title = source.value("title").string ?? library.sources.first { $0.text("id") == sourceID }?.text("title") ?? "Source"
@@ -172,47 +158,6 @@ struct CloudSourcePassagesView: View {
             } catch is CancellationError { }
             catch { if !Task.isCancelled { downloadError = error.localizedDescription } }
         }
-        .toolbar {
-            if canStartImport, let subject = library.activeSubject {
-                let selection = library.selection(for: "import")
-                let key = "import-source-" + sourceID
-                Menu {
-                    if library.supportsMaterials {
-                        Button("Review materials", systemImage: "books.vertical") {
-                            library.perform(key, reportError: { importError = $0 }) {
-                                try await startImport(SourceImport(selection: selection, includeObjectives: false, subject: subject, materialsOnly: true))
-                            }
-                        }
-                    }
-                    Section(library.aiSelectionSummary(selection.json)) {
-                        Toggle("Prepare objectives with GPT-6.1 Terra", isOn: $prepareObjectives)
-                            .menuActionDismissBehavior(.disabled)
-                        let reread = library.supportsMaterials && reader.readings?.passages.contains { $0.id.hasPrefix("original-") } == true
-                        Button(reread ? "Read original with AI" : "Import notes", systemImage: "square.and.arrow.down") {
-                            confirmation = SourceImport(selection: selection, includeObjectives: prepareObjectives, subject: subject, rereadOriginal: reread)
-                        }
-                    }
-                } label: {
-                    ActionProgressLabel(title: "Import notes", systemImage: "square.and.arrow.down", isBusy: library.busyActions.contains(key))
-                }
-                .disabled(library.busyActions.contains(key))
-                .onChange(of: selection.funding, initial: true) { _, funding in prepareObjectives = funding == "chatgpt" }
-                .confirmationDialog("Import notes into \(subject.name)?", isPresented: Binding(
-                    get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
-                ), titleVisibility: .visible, presenting: confirmation) { approved in
-                    Button(approved.rereadOriginal ? "Read a new copy with AI" : "Import notes") {
-                        library.perform(key, reportError: { importError = $0 }) {
-                            try await startImport(approved)
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: { approved in
-                    let funding = library.aiSelectionSummary(approved.selection.json)
-                    Text(approved.includeObjectives ? "\(funding) · Prepare objectives with GPT-6.1 Terra" : funding)
-                }
-            }
-        }
-        .errorAlert("Knowledge", message: $importError)
         .errorAlert("Open original", message: $downloadError)
         .quickLookPreview(Binding(
             get: { original?.url },
@@ -223,27 +168,5 @@ struct CloudSourcePassagesView: View {
                 }
             }
         ))
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
-    }
-
-    private func startImport(_ approved: SourceImport) async throws {
-        let selection = approved.selection
-        guard canStartImport, let subject = library.activeSubject, subject.id == approved.subject.id,
-              subject.id == UUID(uuidString: source.text("subjectID")), source.cloudID == sourceID else {
-            throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this source before importing your notes.")
-        }
-        guard approved.materialsOnly || (selection == library.selection(for: "import") && TutorStartController.configured(selection, in: library)) else {
-            throw CloudFailure(code: "SELECTION_CHANGED", message: "Check your import settings before trying again.")
-        }
-        var fields: [String: CloudJSON] = ["sourceID": .string(sourceID), "selection": selection.json]
-        if approved.materialsOnly { fields["materialsOnly"] = .bool(true) }
-        if approved.rereadOriginal { fields["rereadOriginal"] = .bool(true) }
-        if approved.includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
-        let receipt = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
-        if let onImportCreated, visible, library.activeSubjectID == subject.id,
-           let id = UUID(uuidString: receipt.text("importID")) {
-            onImportCreated(id)
-        }
     }
 }
