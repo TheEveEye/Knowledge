@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { DomainError } from "./core.js";
-import { initialWork, validateGeneratedBoard } from "./tutor-board.js";
+import { initialWork, validateGeneratedBoard, validatePointer } from "./tutor-board.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { notebookPage } from "./tutor-notebook.js";
 import { withVisualHelp, type StepSheet } from "./tutor-progressive.js";
 import type { TutorSketch } from "./tutor-sketch.js";
+import { distanceToSegment, legibleLabels, underline, witnessedSpan } from "./tutor-sketch-layout.js";
+import { diagramLabelKey, diagramNumbers, dimensionValue } from "./tutor-sketch-values.js";
 
 type Mark = TutorSketch["marks"][number];
 type Point = Mark["a"];
@@ -21,13 +23,6 @@ function unavailable(): never {
 
 const nearLabel = (p: Point, m: Mark, x: number, y: number) => m.label &&
   Math.abs(p.x - m.at.x) < x + 7 * m.label.length + 4 && Math.abs(p.y - m.at.y) < y + 16;
-
-function distanceToSegment(p: Point, a: Point, b: Point) {
-  const delta = { x: b.x - a.x, y: b.y - a.y };
-  const t = Math.max(0, Math.min(1, dot(p, a, delta) / (delta.x ** 2 + delta.y ** 2)));
-  const q = offset(a, delta, t);
-  return Math.hypot(p.x - q.x, p.y - q.y);
-}
 
 // Keep the original value visibly associated with its own dimension.
 function separatesLengths(marks: Mark[], a: Point, b: Point) {
@@ -109,35 +104,58 @@ function outsideDimension(marks: Mark[], p: Point, foot: Point, u: Point) {
 }
 
 type Cue = Pick<TutorLesson["history"][number], "role" | "text">;
+type SketchRequest =
+  | { kind: "circle"; point?: string }
+  | { kind: "dimension"; from: string; to: string }
+  | { kind: "highlight"; label: string; mark: "arrow" | "measure" | undefined }
+  | { kind: "action"; lineFor?: "left" | "right" | number }
+  | { kind: "arm" | "perpendicular" };
 
 // Match the entire request. A tutor assigning work to a learner and a
 // learner announcing their own next step both leave the pencil with them.
-function requestedMark({ role, text }: Cue) {
+function requestedMark({ role, text }: Cue): SketchRequest | undefined {
   if (text.length > 240) return;
-  const cue = text.normalize("NFC").toLowerCase().replace(/’/gu, "'").replace(/[\s,]+/gu, " ").trim()
-    .replace(/[.!?]+$/u, "").replace(/ please$/u, "")
-    .replace(/^(?:(?:okay|ok|yes|sure|now|please|just) )+/u, "")
-    .replace(/ (?:on|in) (?:this|the|that) (?:drawing|sketch|diagram|figure)$/u, "");
+  const cue = text.normalize("NFC").replace(/’/gu, "'").replace(/[\s,]+/gu, " ").trim()
+    .replace(/[.!?]+$/u, "").replace(/ please$/iu, "")
+    .replace(/^(?:(?:okay|ok|yes|sure|now|please|just) )+/iu, "")
+    .replace(/ (?:on|in) (?:this|the|that) (?:drawing|sketch|diagram|figure)$/iu, "");
   const directive = role === "tutor"
-    ? /^(?:i'll|i will|let me|let's) (.+)$/u.exec(cue)?.[1]
-    : cue.replace(/^(?:(?:can|could|will|would) you|can we|i (?:want|need) you to) /u, "");
+    ? /^(?:i'll|i will|let me|let's) (.+)$/iu.exec(cue)?.[1]
+    : cue.replace(/^(?:(?:can|could|will|would) you|can we|i (?:want|need) you to) /iu, "");
   if (!directive) return;
-  const action = directive.replace(/^(?:(?:please|just|also) )+/u, "")
+  const original = directive.replace(/^(?:(?:please|just|also) )+/iu, "");
+  const action = original.toLowerCase()
     .replace(/^show(?: me| us| you)? where (.+) is$/u, "show $1");
-  if (/^(?:circle|highlight|mark|show(?: me| us| you)?) (?:the |this |that )?pivot$/u.test(action)) return "circle";
+  if (/^(?:circle|highlight|mark|show(?: me| us| you)?) (?:the |this |that )?pivot$/u.test(action)) return { kind: "circle" };
+  const named = /^(?:(?:circle|highlight|mark) (?:the )?(?:vertex|point|location) |circle (?:the )?)([\p{L} -]{1,20})$/u.exec(action)?.[1];
+  if (named) return { kind: "circle", point: named };
+  const span = /^highlight (?:(?:the )?(?:length|segment|side|distance)(?: of)? )?([a-z]) ?([a-z])$/u.exec(action) ??
+    /^highlight (?:the )?(?:length|segment|distance|dimension) from (?:the |point )?([\p{L} -]{1,20}) to (?:the |point )?([\p{L} -]{1,20})$/u.exec(action) ??
+    /^highlight (?:the )?(?:length|segment|distance|dimension) between (?:the |point )?([\p{L} -]{1,20}) and (?:the |point )?([\p{L} -]{1,20})$/u.exec(action);
+  // Bare "AB" needs letter case or a spoken space. "Highlight it" is
+  // not a request about the two points I and T.
+  if (span && (!/^highlight [a-z]{2}$/u.test(action) || /\b[A-Z]{2}\b/u.test(text))) {
+    return { kind: "dimension", from: span[1]!, to: span[2]! };
+  }
+  const label = /^highlight (?:the )?(?:label (.{1,40})|(.{1,40}) (label|arrow|dimension))$/iu.exec(original);
+  if (label) {
+    const type = label[3]?.toLowerCase();
+    return { kind: "highlight", label: diagramLabelKey(diagramNumbers(label[1] ?? label[2]!)),
+      mark: type === "arrow" ? "arrow" : type === "dimension" ? "measure" : undefined };
+  }
   const request = /^(?:draw|mark|show|add|sketch)(?: me| us| you)? (?:a |the |this |that )?(.+)$/u.exec(action)?.[1];
   if (!request) return;
-  if (/^(?:force's line of action|line of action(?: (?:of|for) (?:the |that |this )?force)?)$/u.test(request)) return "action";
+  if (/^(?:force's line of action|line of action(?: (?:of|for) (?:the |that |this )?force)?)$/u.test(request)) return { kind: "action" };
   const target = /^line of action (?:of|for) (?:the |that |this )?(.+)$/u.exec(request)?.[1] ??
     /^(.+)'s line of action$/u.exec(request)?.[1];
   if (target) {
     const side = /^(left|right)(?:[- ]hand)? (?:force|weight)$/u.exec(target)?.[1];
-    if (side === "left" || side === "right") return { lineFor: side } as const;
+    if (side === "left" || side === "right") return { kind: "action", lineFor: side };
     const value = /^(\d+(?:\.\d+)?)\s*(?:n|newtons?)(?: (?:force|weight))?$/u.exec(target)?.[1];
-    if (value && Number(value) > 0) return { lineFor: Number(value) };
+    if (value && Number(value) > 0) return { kind: "action", lineFor: Number(value) };
   }
-  if (/^perpendicular from (?:the |this |that )?pivot to (?:the |this |that )?(?:force|line of action)$/u.test(request)) return "perpendicular";
-  if (/^(?:perpendicular distance|(?:moment|lever) arm)(?: from (?:the |this |that )?pivot)?(?: to the line of action)?$/u.test(request)) return "arm";
+  if (/^perpendicular from (?:the |this |that )?pivot to (?:the |this |that )?(?:force|line of action)$/u.test(request)) return { kind: "perpendicular" };
+  if (/^(?:perpendicular distance|(?:moment|lever) arm)(?: from (?:the |this |that )?pivot)?(?: to the line of action)?$/u.test(request)) return { kind: "arm" };
 }
 
 export function isSketchEditRequest(message: Cue): boolean {
@@ -145,6 +163,20 @@ export function isSketchEditRequest(message: Cue): boolean {
 }
 
 const magnitude = (m: Mark) => Number(/^(?:(?:F|force|weight)\s*=\s*)?(\d+(?:\.\d+)?)\s*(?:N|newtons?)$/iu.exec(m.label)?.[1]);
+
+// Trace both witness lines back to named points on this very sheet.
+// Equal lengths are not interchangeable. Never measure an unlabelled
+// side, identify a missing vertex or derive a length from page pixels.
+function namedDimensions(marks: Mark[], from: string, to: string) {
+  function endpoint(name: string) {
+    const found = marks.filter(m => m.kind === "point" && m.label.toLowerCase() === name);
+    if (found.length !== 1) unavailable();
+    return found[0]!.a;
+  }
+  const p = endpoint(from), q = endpoint(to);
+  if (same(p, q)) unavailable();
+  return marks.filter(m => m.kind === "measure" && dimensionValue(m.label)?.size && witnessedSpan(m, marks, [p, q]));
+}
 
 // Left and right refer to points of application on this beam, never
 // arrow order or which way a force points.
@@ -162,9 +194,9 @@ function beamForces(marks: Mark[]) {
 
 export function needsForceChoice(message: Cue, sketch: TutorSketch): boolean {
   const edit = requestedMark(message);
-  if (edit !== "action" && typeof edit !== "object") return false;
+  if (edit?.kind !== "action") return false;
   const pair = beamForces(sketch.marks);
-  return !!pair && (edit === "action" || typeof edit.lineFor === "number" &&
+  return !!pair && (edit.lineFor === undefined || typeof edit.lineFor === "number" &&
     magnitude(pair.left) === edit.lineFor && magnitude(pair.right) === edit.lineFor);
 }
 
@@ -172,15 +204,30 @@ export function needsForceChoice(message: Cue, sketch: TutorSketch): boolean {
 // the current exercise supplies. Never use pen strokes as geometric input.
 export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][number], parent?: StepSheet): StepSheet | undefined {
   const request = requestedMark(message);
-  const edit = typeof request === "object" ? "action" : request;
-  if (!edit) {
+  if (!request) {
     // A denied, quoted or ambiguous reference cannot fall through to a
     // generated replacement for the existing sketch.
     if (/\b(?:lines? of action|perpendicular (?:distances?|from)|(?:moment|lever) arms?|(?:circle|highlight|mark)\b.*\bpivots?)\b/iu.test(message.text)) unavailable();
+    if (/\b(?:(?<!a |the )circle|highlight|mark|move|erase|delete|relabel|resize|rotate)\b/iu.test(message.text) &&
+        (parent ? parent.board : notebookPage(lesson).figure)?.kind === "diagram") unavailable();
     return;
   }
+  const { kind: edit } = request;
+  const current = parent ?? { board: lesson.current.board, work: lesson.current.work };
+  // Graph points keep the existing native pointer path.
+  if ((edit === "circle" && request.point || edit === "highlight" || edit === "dimension") && current.board.kind === "graph") return;
+  if (parent?.restoredAt || parent?.remaining || parent?.work.strokes.length) unavailable();
+  // A native branch or merge already has an item pointer. Preserve its
+  // topology and the learner's selections instead of redrawing the flow.
+  if (edit === "highlight" && current.board.kind === "diagram" && !current.board.sketch) {
+    const matches = current.board.items.flatMap((m, i) => diagramLabelKey(diagramNumbers(m.label)) === request.label ? [i] : []);
+    if (request.mark || current.work.strokes.length || matches.length !== 1) unavailable();
+    const pointer = { kind: "item" as const, index: matches[0]! };
+    validatePointer(current.board, pointer);
+    return { ...current, board: { ...current.board, id: randomUUID(), pointer } };
+  }
   const board = parent ? parent.board : notebookPage(lesson).figure;
-  if (!board?.sketch || parent?.restoredAt || parent?.work.strokes.length) unavailable();
+  if (!board?.sketch) unavailable();
   const marks = [...board.sketch.marks];
   function add(kind: Mark["kind"], a: Point, b: Point, c = b, label = "", at = a) {
     if (!marks.some(m => m.kind === kind && same(m.a, a) && same(m.b, b) && same(m.c, c) && m.label === label)) {
@@ -194,16 +241,30 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
   }
 
   let description: string;
-  if (edit === "circle") {
-    const p = pivot();
+  if (edit === "highlight" || edit === "dimension") {
+    const dimension = edit === "highlight" && request.mark === "measure" && dimensionValue(request.label)?.label;
+    const targets = edit === "dimension" ? namedDimensions(marks, request.from, request.to) :
+      marks.filter(m => (!request.mark || m.kind === request.mark) &&
+        (dimension ? dimensionValue(m.label)?.label === dimension : diagramLabelKey(diagramNumbers(m.label)) === request.label));
+    if (targets.length !== 1) unavailable();
+    const segments = underline(targets[0]!, marks);
+    if (!segments) unavailable();
+    for (const [a, b] of segments) add("line", a, b);
+    description = "An underline marks the " + targets[0]!.label + " label.";
+  } else if (edit === "circle") {
+    const { point } = request;
+    const targets = point ? marks.filter(m => m.kind === "point" && m.label.toLowerCase() === point) : [];
+    if (point && targets.length !== 1) unavailable();
+    const p = targets[0]?.a ?? pivot();
     if (!inside(p, 22) || marks.some(m => m.kind === "point" && m.a !== p && Math.hypot(m.a.x - p.x, m.a.y - p.y) < 32 ||
         m.label && Math.abs(p.y - m.at.y) < 34 && Math.abs(p.x - m.at.x) < 18 + 7 * m.label.length)) unavailable();
     add("circle", p, { x: p.x + 18, y: p.y });
-    description = "A ring marks the pivot.";
+    if (point && !legibleLabels(marks)) unavailable();
+    description = "A ring marks " + (targets[0]?.label ?? "the pivot") + ".";
   } else {
     const arrows = marks.filter(m => m.kind === "arrow");
     const pair = beamForces(marks);
-    const target = typeof request === "object" ? request.lineFor : undefined;
+    const target = edit === "action" ? request.lineFor : undefined;
     const candidates = target === undefined ? arrows :
       typeof target === "number" ? arrows.filter(m => magnitude(m) === target) : pair ? [pair[target]] : [];
     if (candidates.length !== 1 || arrows.length !== 1 && !pair) unavailable();
@@ -273,12 +334,13 @@ export function editSketch(lesson: TutorLesson, message: TutorLesson["history"][
   }
   const added = marks.length > board.sketch.marks.length;
   const instructions = added ? board.instructions + " " + description : board.instructions;
+  if (instructions.length > 360 || marks.length > 32) unavailable();
   const next = { ...board, id: randomUUID(), instructions, sketch: { marks } };
   validateGeneratedBoard({ ...next, showSlopes: false, plot: null });
   const result = { ...parent, board: next, work: initialWork(next) };
-  // Circling an already named point only redirects attention. A supplied
+  // Highlighting a given only redirects attention. A supplied
   // construction, on the other hand, is a clue once this sheet is shown.
-  if (!added || edit === "circle") return result;
+  if (!added || edit === "circle" || edit === "highlight" || edit === "dimension") return result;
   // Prefer an explicit geometry target. Avoid marking every criterion in
   // a multi-part torque problem as helped by one construction.
   const targets = lesson.objective.criteria.filter(c => lesson.current.targetCriterionIDs?.includes(c.id));

@@ -33,6 +33,7 @@ final class TutorInkPage {
     private(set) var sheet = Sheet.wide
     private(set) var sketchHidden = false
     private(set) var diagram: TutorNotebookDiagram?
+    @ObservationIgnored private var earlierDiagrams = [TutorNotebookDiagram]()
     private var beforeStroke: PKDrawing?
     private var past = [PKDrawing]()
     private var future = [PKDrawing]()
@@ -64,8 +65,19 @@ final class TutorInkPage {
     func install(_ sketch: TutorSketch?) {
         guard diagram?.sketch != sketch else { return }
         markedSketch = nil
-        let previous = diagram
-        diagram = sketch.map { TutorNotebookDiagram($0, page: self, previous: previous) }
+        strokeSketch = nil
+        // Showing the exercise can remove a drawing without removing its
+        // ink. Returning via Earlier visuals must put it under the same
+        // marks, even after clearing or undoing. Keep this local to the page.
+        if let diagram, canUndo || canRedo || !ink.strokes.isEmpty {
+            earlierDiagrams.removeAll { $0.sketch.sharesBase(with: diagram.sketch) }
+            earlierDiagrams.append(diagram)
+            if earlierDiagrams.count > 6 { earlierDiagrams.removeFirst() }
+        }
+        diagram = sketch.map { drawing in
+            let previous = earlierDiagrams.last { drawing.sharesBase(with: $0.sketch) } ?? diagram
+            return TutorNotebookDiagram(drawing, page: self, previous: previous)
+        }
         sketchHidden = false
     }
 
@@ -183,6 +195,7 @@ struct TutorNotebookView: View {
     let surface: TutorNotebookSurface
     var graph: TutorBoardGraph?
     var sketch: TutorSketch?
+    var inspectFigure: (() -> Void)?
     @Environment(\.scenePhase) private var phase
     @Environment(\.preferredPencilDoubleTapAction) private var doubleTap
     @Environment(\.locale) private var locale
@@ -262,14 +275,14 @@ struct TutorNotebookView: View {
                 do { try await Task.sleep(until: nextFrame, clock: .continuous) }
                 catch { return }
             }
-            guard !Task.isCancelled, visible, let image = snapshot.render() else { return }
+            guard !Task.isCancelled, visible, snapshot.matches(page), let image = snapshot.render() else { return }
             nextFrame = .now.advanced(by: .milliseconds(334))
             surface.submit(image)
             guard let settled = surface.settled else { return }
             do { try await Task.sleep(until: quiet, clock: .continuous) }
             catch { return }
             guard !Task.isCancelled, editedWhileSharing, visible, !page.writing,
-                  snapshot.ink == page.ink else { return }
+                  snapshot.matches(page) else { return }
             editedWhileSharing = false
             settled(snapshot.ink.strokes.count, image)
         }
@@ -289,6 +302,7 @@ struct TutorNotebookView: View {
             .controlSize(.large)
             .frame(width: canMove ? 144 : 96)
             actions
+            inspect
         }
         .labelStyle(.iconOnly)
         .disabled(!surface.editable)
@@ -327,14 +341,29 @@ struct TutorNotebookView: View {
         .allowsHitTesting(!page.writing)
     }
 
+    @ViewBuilder private var inspect: some View {
+        if let inspectFigure, let sketch {
+            Button(action: inspectFigure) {
+                Label("Enlarge diagram", systemImage: "plus.magnifyingglass")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .tint(.primary)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .disabled(page.writing || page.sketchHidden || sketch != page.diagram?.sketch)
+        }
+    }
+
     private var sharing: some View {
         Button {
             if surface.sharing { surface.changeSharing(false) }
             else { choosingShare = true }
         } label: {
-            Label(surface.sharing ? "Stop sharing" : "Share full page",
-                  systemImage: surface.sharing ? "stop.circle.fill" : "rectangle.on.rectangle")
-                .frame(minHeight: 44)
+            Label {
+                Text(surface.sharing ? "Stop sharing" : "Share full page").foregroundStyle(Color.primary)
+            } icon: {
+                Image(systemName: surface.sharing ? "stop.circle.fill" : "rectangle.on.rectangle")
+            }
+            .frame(minHeight: 44)
         }
         .accessibilityLabel(surface.sharing ? "Stop sharing notebook" : "Share notebook")
         .accessibilityHint(surface.sharing ? "Stops sending the page to Tutor." : "Choose which pages to share during this call.")
@@ -375,13 +404,13 @@ private struct TutorNotebookPaper: View {
                 let compact = size.width == 600
                 graph.notebookPlot.frame(width: compact ? 560 : 496, height: compact ? 520 : 456)
                     .dynamicTypeSize(.accessibility1)
-                    .notebookDisplay(display)
+                    .tutorFigureVisibility(display)
                     .position(x: compact ? 300 : size.width - 258, y: compact ? 270 : 238)
             } else if let diagram {
                 TutorSketchView(sketch: diagram.sketch)
                     .frame(width: diagram.frame.width, height: diagram.frame.height)
                     .dynamicTypeSize(.large)
-                    .notebookDisplay(display)
+                    .tutorFigureVisibility(display)
                     // Updated marks can occupy exactly the same bounds.
                     // Remeasure only the drawing, leaving PencilKit and
                     // the explicit whole-page share undisturbed.
@@ -391,20 +420,6 @@ private struct TutorNotebookPaper: View {
         }
         .frame(width: size.width, height: size.height)
         .background(.background)
-    }
-}
-
-private extension View {
-    func notebookDisplay(_ changed: ((Bool) -> Void)?) -> some View {
-        // Measure the viewport in the figure's coordinates. Comparing its
-        // scaled screen area to its original area undercounts split windows.
-        onGeometryChange(for: Bool.self) { proxy in
-            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
-            let bounds = CGRect(origin: .zero, size: proxy.size)
-            let visible = bounds.intersection(viewport)
-            return !visible.isNull && visible.width * visible.height >= 0.65 * bounds.width * bounds.height
-        } action: { changed?($0) }
-        .onDisappear { changed?(false) }
     }
 }
 
@@ -425,6 +440,13 @@ struct TutorNotebookFrame: Equatable {
         points = graph?.positions ?? []
         strokes = graph?.strokes ?? []
         self.locale = locale
+    }
+
+    // A guide, a visibility toggle and a resize can all retain the same
+    // paper ID. Recheck the page after waiting for the frame deadline.
+    func matches(_ page: TutorInkPage) -> Bool {
+        size == page.size(hasGraph: board != nil) &&
+            diagram == (page.sketchHidden ? nil : page.diagram) && ink == page.completedInk
     }
 
     /// Render vector ink from the drawing itself. No window, UIKit view,

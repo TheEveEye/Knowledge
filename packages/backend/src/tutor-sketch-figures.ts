@@ -4,6 +4,8 @@ import type { Transaction } from "./database.js";
 import { objectiveText, sourceKey } from "./objectives-design.js";
 import { passages, sources } from "./schema.js";
 import type { TutorLesson } from "./tutor-lesson.js";
+import { diagramRelations, qualifiedDiagram } from "./tutor-diagram-facts.js";
+import { diagramClaim, diagramGrounding, diagramLabelKey, diagramNumbers, diagramPremises, diagramValues } from "./tutor-sketch-values.js";
 
 type Figure = { description: string; page: number | null; region?: number[]; cited: boolean };
 
@@ -14,6 +16,10 @@ function words(text: string) {
 
 function overlap(description: string, context: Set<string>) {
   return [...words(description)].filter(w => context.has(w)).length;
+}
+
+function usableFigure(text: string) {
+  return text.length > 0 && text.length <= 420 && !diagramClaim.test(text);
 }
 
 // The verified objective can cite a formula or a contrast rather than the
@@ -45,8 +51,7 @@ export async function sketchFigures(tx: Transaction, owner: { userId: string; su
     if (!evidence.some(e => e.sourceID === row.source && e.segmentID === row.anchorID &&
         objectiveText(row.original).includes(objectiveText(e.quote)))) continue;
     const description = objectiveText(row.text);
-    if (!description || description.length > 420 || row.reading?.uncertainty ||
-        /\b(?:answers?|solutions?|solved|therefore|hence|equals?|calculated)\b|https?:\/\/|[<>=]/iu.test(description)) continue;
+    if (row.reading?.uncertainty || !usableFigure(description)) continue;
     const key = sourceKey(row.source, row.id);
     const cited = row.id === row.anchorID;
     if (!cited && (selected.has(key) || overlap(description, related) < 2)) continue;
@@ -58,18 +63,52 @@ export async function sketchFigures(tx: Transaction, owner: { userId: string; su
   return [...selected.values()];
 }
 
+function directions(text: string) {
+  return text.toLowerCase().match(/\b(?:horizontal|vertical|left|right|above|below|north|south|east|west)\b/gu) ?? [];
+}
+
+// For prose outside the placement grammar, keep each side's quantities
+// together. If the task has two sides, an unassigned load is ambiguous.
+function sides(text: string) {
+  const result = new Map<string, Set<string>>();
+  for (const clause of text.split(/[.,;] | and | while /iu)) {
+    const side = directions(clause).filter(d => d === "left" || d === "right");
+    if (side.length === 1) result.set(side[0]!, diagramValues(clause));
+  }
+  return result;
+}
+
 export function relevantFigures(figures: Figure[], task: string) {
-  const terms = words(task);
+  const setup = diagramPremises(task);
+  const qualified = (s: string) => qualifiedDiagram.test(s.replace(/\bnot to scale\b/giu, ""));
+  if (!setup || qualified(setup)) return [];
+  const terms = words(setup);
   const score = (f: Figure) => 2 * overlap(f.description, terms) + Number(f.cited);
-  const givens = new Set(task.match(/\d+(?:[.,]\d+)?/gu));
-  const orientation = (s: string) => /\b(horizontal|vertical) (?:bar|rod|beam|lever)\b/u.exec(s.toLowerCase())?.[1];
-  const setup = orientation(task);
-  return figures.filter(f => {
-    if (score(f) < 3) return false;
+  const grounded = diagramGrounding(task);
+  const headings = new Set(directions(setup));
+  const facts = diagramRelations(setup), loads = sides(setup);
+  const ranked = figures.filter(f => {
+    if (!usableFigure(f.description) || score(f) < 3) return false;
     // Similar examples often carry a different setup or a worked value.
     // Prefer no figure to importing another exercise's numbers.
-    const other = orientation(f.description);
-    if (setup && other && setup !== other) return false;
-    return !f.description.match(/\d+(?:[.,]\d+)?/gu)?.some(n => !givens.has(n));
-  }).sort((a, b) => score(b) - score(a)).slice(0, 3);
+    if (qualified(f.description) || !grounded(f.description)) return false;
+    // Sharing names alone cannot license a sale, location or direction.
+    // Compare the actual stated links whenever either side names them.
+    const described = diagramRelations(f.description);
+    if (facts || described) return !!(facts && described && [...described].every(key => facts.has(key)));
+    if (directions(f.description).some(term => !headings.has(term))) return false;
+    if (loads.size === 2) {
+      const assigned = sides(f.description);
+      if (!assigned.size && diagramValues(f.description).size) return false;
+      for (const [side, values] of assigned) if ([...values].some(n => !loads.get(side)?.has(n))) return false;
+    }
+    return true;
+  }).sort((a, b) => score(b) - score(a));
+  const unique = new Map<string, Figure>();
+  for (const f of ranked) {
+    const key = diagramLabelKey(diagramNumbers(f.description));
+    if (!unique.has(key)) unique.set(key, f);
+    if (unique.size === 3) break;
+  }
+  return [...unique.values()];
 }

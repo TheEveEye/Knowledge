@@ -1,6 +1,7 @@
 import type { TutorLesson } from "./tutor-lesson.js";
 import { drawingQuestion, voiceDisplay } from "./tutor-live-question.js";
-import { leverSketch } from "./tutor-sketch.js";
+import { exerciseSketch } from "./tutor-diagram.js";
+import { recommendsCare, requiresTreatmentEvaluation } from "./tutor-material.js";
 
 // Presentation only. Never promote a caption, an inferred diagram or a
 // learner's private notebook to an assigned exercise or evidence of work.
@@ -20,7 +21,8 @@ export function notebookPage(lesson: TutorLesson, display = voiceDisplay(lesson)
   const text = board.kind === "prompt" ? notebookTask(lesson, display) : "";
   // Rebuild solely from the public exercise. The same task must have the
   // same identity across refreshes, caption saves and reconnects.
-  const figure = text ? leverSketch(text, display.page?.phraseID ?? board.id, drawingQuestion(text, display)) : undefined;
+  const figure = text && !requiresTreatmentEvaluation(lesson.objective) && !recommendsCare(text, text, lesson.objective)
+    ? exerciseSketch(text, display.page?.phraseID ?? board.id, drawingQuestion(text, display)) : undefined;
   const reference = display.page?.reference ?? (display.page && display.question && display.page.text !== display.question.text
     ? display.page.text : undefined);
   const setup = display.page?.setupOnly && !display.retired ? text : undefined;

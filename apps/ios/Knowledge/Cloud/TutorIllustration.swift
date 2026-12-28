@@ -24,6 +24,20 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
     // Set locally only after the sealed sheet matches the learner's request.
     private(set) var overviewTitle: String?
 
+    /// Local presentation identity, never sent as learner work. A response
+    /// without a notebook page can still supersede the written exercise.
+    nonisolated struct Page: Equatable, Sendable {
+        let version: Int?
+        private let question: String?
+        private let newCase: Int?
+
+        init(_ lesson: TutorSession) {
+            version = lesson.notebookPage?.version
+            question = version == nil ? lesson.board.instructions : nil
+            newCase = version == nil && lesson.liveQuestion?.sameCase == false ? lesson.liveQuestion?.version : nil
+        }
+    }
+
     nonisolated struct Sample: Sendable {
         let reference: String
         let work: TutorBoardWork
@@ -34,6 +48,12 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
         func value() async -> CloudJSON {
             .object(["reference": .string(reference), "work": await work.wireValue()])
         }
+    }
+
+    // Interactive diagram selections can be described to Live. Local
+    // handwriting, including the stroke count, is outside that channel.
+    var liveWork: TutorBoardWork {
+        board.kind == "diagram" ? work.withoutInk : work
     }
 
     func sample(sharingInk: Bool) -> Sample {
@@ -51,6 +71,27 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
     func belongs(to lesson: TutorSession, stream: UUID) -> Bool {
         lesson.id == sessionID && lesson.board.id == boardID && lesson.current?.version == promptVersion &&
             streamID == stream && !lesson.finished && !lesson.outdated
+    }
+
+    /// Only a fresh edit of the currently displayed parent can inherit its
+    /// local strokes. History restores retain their own copy. Both adding
+    /// and removing guides leave the original marks at the same positions.
+    mutating func keepInk(from parent: Self) {
+        guard sessionID == parent.sessionID, streamID == parent.streamID,
+              boardID == parent.boardID, promptVersion == parent.promptVersion,
+              restored != true, parent.restored != true, work.strokes.isEmpty,
+              !parent.work.strokes.isEmpty else { return }
+        if let drawing = board.sketch, let original = parent.board.sketch {
+            guard drawing.sharesBase(with: original) else { return }
+        } else {
+            // The only safe native edit is a pointer on the very same
+            // flow. Reordered nodes or a new connection change the layout.
+            guard board.kind == "diagram", parent.board.kind == "diagram",
+                  board.sketch == nil, parent.board.sketch == nil, board.pointer != parent.board.pointer,
+                  board.title == parent.board.title, board.instructions == parent.board.instructions,
+                  board.items == parent.board.items, board.edges == parent.board.edges else { return }
+        }
+        work.strokes = parent.work.strokes
     }
 
     @concurrent nonisolated private static func unpack(_ value: CloudJSON) async throws -> Self {
@@ -84,13 +125,13 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             "curveControls": .bool(true),
             "activityControls": .bool(true),
             "stepControls": .bool(true),
+            "sketchControls": .bool(true),
             "operationID": .string(UUID().uuidString.lowercased()), "expectedVersion": .number(version),
             "boardID": .string(entry.boardID), "promptVersion": .number(entry.promptVersion),
             "streamID": .string(phrase.streamID.uuidString.lowercased()), "receiptToken": .string(entry.receipt),
             "phraseID": .string(phrase.id.uuidString.lowercased()), "revision": .number(phrase.revision)
         ]
         if workspaces { fields["workspaceControls"] = .bool(true) }
-        if entry.notebookVersion != nil { fields["sketchControls"] = .bool(true) }
         if entry.advanceLine {
             guard let parent, parent.canExtend, parent.board.id == entry.illustration?.boardID else {
                 throw KnowledgeAccountError.invalidResponse

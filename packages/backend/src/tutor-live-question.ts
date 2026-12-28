@@ -2,7 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { incompleteRequest, unfinishedClaim } from "./tutor-live-assessment.js";
-import { leverSketch, movedAttachment } from "./tutor-sketch.js";
+import { movedAttachment } from "./tutor-sketch.js";
+import { exerciseSketch } from "./tutor-diagram.js";
+import { diagramRelations, statedDiagram } from "./tutor-diagram-facts.js";
 import { interruptedHint, spokenTaskVersion } from "./tutor-live-support.js";
 import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor-guided-handoff.js";
 import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
@@ -280,11 +282,28 @@ function comparableSetup(text: string) {
 
 // Equal numbers do not imply equal geometry. Compare the public setups,
 // never a learner's answer or an inferred coordinate from their page.
-function changedSetup(previous: string, candidate: string) {
+function comparableDrawing(text: string, nativeFlow = false) {
+  const board = exerciseSketch(text, "comparison", "", nativeFlow);
+  // An unspecified side can have the same silhouette as the right side.
+  // The public beam descriptions preserve that distinction for a later
+  // question about sign. For other diagrams compare all the stated facts.
+  return board && (/\b(?:hinge|pivot|fulcrum)\b/iu.test(text) ? board : diagramRelations(text) ?? board);
+}
+
+function changedSetup(previous: string, candidate: string, declared = false) {
   if (compareExercise(comparableSetup(previous), comparableSetup(candidate)) === "conflict") return true;
-  if (!/\b(?:hinge|pivot|fulcrum)\b/iu.test(candidate)) return false;
-  const drawing = leverSketch(candidate, "comparison");
-  return !!drawing && !isDeepStrictEqual(drawing.sketch, leverSketch(previous, "comparison")?.sketch);
+  const drawing = comparableDrawing(candidate, declared);
+  if (!declared && !drawing) return false;
+  // A branch may be available only on explicit request. An inconsistent
+  // replacement still retires the old figure, keeping its ink in history.
+  return !isDeepStrictEqual(drawing, comparableDrawing(previous, declared));
+}
+
+// A complete placement or transfer can start with a name and contain
+// no numerals. Keep all its clauses, including the first named endpoint.
+function drawnSetup(lesson: TutorLesson, clauses: string[]) {
+  return clauses.length > 0 && lesson.settings.voiceVersion === tutor023 && lesson.current.board.kind === "prompt" &&
+    !lesson.settings.sourceIDs.length && statedDiagram(clauses.join(" "));
 }
 
 // A pinned prompt can repeat the setup verbatim. Check the new words,
@@ -294,7 +313,10 @@ export function drawingQuestion(task: string, display: Display) {
   const text = display.question?.text;
   const prefix = display.givens;
   if (!text || text === task || !prefix && probesReasoning.test(text)) return;
-  return prefix && task.startsWith(prefix) && text.startsWith(prefix)
+  if (!prefix || !text.startsWith(prefix)) return text;
+  const repeated = task.startsWith(prefix);
+  const facts = !repeated && diagramRelations(task);
+  return repeated || facts && isDeepStrictEqual(facts, diagramRelations(prefix))
     ? text.slice(prefix.length).trim() : text;
 }
 
@@ -321,12 +343,13 @@ function splitSetup(lesson: TutorLesson, prior: Display, prefix: string, speech:
   if (first >= 0) return clauses.slice(first).join(" ") + " " + speech;
   // An ordinary declarative setup may have no "suppose" or "now".
   // Require changed data about a previously specified quantity.
-  const setup = clauses.findIndex(s => /^(?:a|an|ein|eine)\s/iu.test(s));
+  const declared = drawnSetup(lesson, clauses);
+  const setup = declared ? 0 : clauses.findIndex(s => /^(?:a|an|ein|eine)\s/iu.test(s));
   if (setup < 0 || !uses022Teaching(lesson.settings.voiceVersion) ||
       lesson.current.board.kind !== "prompt") return;
   const candidate = clauses.slice(setup).join(" ");
   const previous = prior.page?.text ?? lesson.current.board.instructions;
-  if (changedSetup(previous, candidate)) {
+  if (changedSetup(previous, candidate, declared)) {
     return candidate + " " + speech;
   }
 }
@@ -401,8 +424,11 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
       !sentences.some(s => caseStart.test(s) || changeCase.test(s))) return prior;
   // Two cases can end with the identical request ("What is its
   // derivative?"). A fresh setup takes precedence over that match.
+  const previous = prior.page?.text ?? current.board.instructions;
   const newCase = !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
-    !current.prompt.text.includes(s) && !current.board.instructions.includes(s));
+    !current.prompt.text.includes(s) && !current.board.instructions.includes(s)) ||
+    !live.uncertain && live.currentQuestionAt === undefined && drawnSetup(lesson, sentences) &&
+    !sentences.some(isSpokenTask) && changedSetup(previous, sentences.join(" "), true);
   if (!newCase && (restatesCurrentTask(lesson, message) || message.text.trim() === current.prompt.text.trim())) return anchor;
   if (!question || !asksLearner(lesson, question)) {
     // A fully spoken spatial setup is useful while the question is
@@ -417,8 +443,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
     const start = parts.findLastIndex(s => caseStart.test(s) || changeCase.test(s));
     if (start < 0 || parts.some(isSpokenTask)) return prior;
     const text = parts.slice(start).join(" ");
-    const previous = prior.page?.text ?? current.board.instructions;
-    if (!changedSetup(previous, text) || !leverSketch(text, live.phraseID)) return prior;
+    if (!changedSetup(previous, text) || !exerciseSketch(text, live.phraseID)) return prior;
     return { ...anchor, page: { version, phraseID: live.phraseID, text, setupOnly: true } };
   }
   // Idle saves can occur halfway through a question. The overlap path
@@ -441,15 +466,15 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
       /^(?:exactly|correct|right|yes|well done|good|nice|that['’]s right)\b/iu.test(sentences[0]!))) sentences.shift();
   }
   const setup = sentences.findLastIndex(s => caseStart.test(s) || changeCase.test(s) || /^(?:here is|now|next)\b/iu.test(s));
-  const start = example ? 0 : setup >= 0 ? setup : sentences.findIndex(s =>
+  const declared = drawnSetup(lesson, sentences);
+  const start = example ? 0 : setup >= 0 ? setup : declared ? 0 : sentences.findIndex(s =>
     /^(?:a|an|if|for|in|take|use|at|wenn)\b/iu.test(s) ||
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
-  const previous = prior.page?.text ?? current.board.instructions;
   const setupWords = start >= 0 ? sentences.slice(start).join(" ") : "";
   const setupText = (lesson.settings.voiceVersion === tutor023 && !example &&
     movedAttachment(previous, setupWords, question)) || setupWords;
   const probingAnswer = !setupText && probesReasoning.test(question);
-  const changed = !probingAnswer && changedSetup(previous, setupText + " " + question);
+  const changed = !probingAnswer && changedSetup(previous, setupText + " " + question, declared);
   const startsPage = !!example || changed || changeCase.test(question) ||
     (newCase || changeCase.test(setupText)) && !!setupText && !previous.includes(setupText);
   const continuing = !startsPage && start < 0 && continuesSpokenTask(question) && !prior.retired &&
@@ -462,9 +487,8 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   // specified, or omit a second force introduced by the question. Keep
   // that sheet intact in history and do not redraw it under new work.
   if (!startsPage && !probingAnswer && current.board.kind === "prompt" && lesson.settings.voiceVersion === tutor023 &&
-      /\b(?:hinge|pivot|fulcrum)\b/iu.test(previous) &&
-      leverSketch(previous, "comparison", drawingQuestion(previous, prior)) &&
-      !leverSketch(previous, "comparison", question)) {
+      exerciseSketch(previous, "comparison", drawingQuestion(previous, prior)) &&
+      !exerciseSketch(previous, "comparison", question)) {
     return { ...anchor, question: { text: question, sameCase: false },
       page: { version, phraseID: live.phraseID, text: question, reference: previous } };
   }
@@ -473,12 +497,12 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number): Dis
   // same prepared board, gets its own paper and its own display receipt.
   let page = prior.page ?? null;
   const originalDrawing = lesson.settings.voiceVersion === tutor023 && !changed && !!setupText &&
-    !prior.retired && (!startsPage || text === previous) && leverSketch(previous, "comparison");
-  if (originalDrawing && isDeepStrictEqual(originalDrawing.sketch, leverSketch(text, "comparison")?.sketch)) {
+    !prior.retired && (!startsPage || text === previous) && comparableDrawing(previous, true);
+  if (originalDrawing && isDeepStrictEqual(originalDrawing, comparableDrawing(text, true))) {
     // A repeat may be dictated with different units or punctuation.
     // Keep the existing identity for ink and use one coherent prompt
     // for the diagram so the repeat isn't read as a second set of data.
-    if (page) page = { version: page.version, phraseID: page.phraseID, text };
+    if (page) page = { version: page.version, phraseID: page.phraseID, text: originalDrawing instanceof Set ? previous : text };
     else return anchor;
   } else if (page?.setupOnly && !changed && text.startsWith(page.text)) {
     page = { version: page.version, phraseID: page.phraseID, text };

@@ -1,5 +1,32 @@
 import SwiftUI
 
+/// A supporting flow can change from columns to rows at another text
+/// size. Once it has handwriting, fit the marked layout as a single unit
+/// instead of putting the same stroke on a different node. The question,
+/// instructions and tools continue to use the current text size.
+struct TutorDiagramPaper: Equatable {
+    let size: CGSize
+    let typeSize: DynamicTypeSize
+    let weight: LegibilityWeight?
+    let direction: LayoutDirection
+
+    func fit(_ content: some View) -> some View {
+        GeometryReader { area in
+            content
+                .environment(\.dynamicTypeSize, typeSize)
+                .environment(\.legibilityWeight, weight)
+                .environment(\.layoutDirection, direction)
+                .frame(width: size.width, height: size.height)
+                .scaleEffect(area.size.width / size.width, anchor: .topLeading)
+                .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
+        }
+        .aspectRatio(size, contentMode: .fit)
+        .frame(maxWidth: size.width)
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Keep the tutor's original item indices for selection, even when two inputs
 /// belong on the same row. The sharing renderer uses this same layout.
 struct TutorBoardDiagram: View {
@@ -125,14 +152,18 @@ struct TutorBoardDiagram: View {
         let marked = selected.contains(index)
         let pointed = board.pointsTo("item", index)
         let outputs = edges.filter { $0.from == index }.map { board.items[$0.to].label }
+        // A supplied flow can repeat its only outgoing edge verbatim in
+        // both the instructions and the node. Keep every other detail.
+        let repeatsEdge = !board.connectsIdeas && outputs.count == 1 &&
+            item.detail == "\(item.label) → \(outputs[0])." && board.instructions.contains(item.detail)
         let cue = pointed ? "Tutor points here. " : ""
         let contents = VStack {
             HStack(alignment: .center) {
                 TutorBoardText(item.label).font(.headline).foregroundStyle(Color.primary)
                 TutorBoardIndicators(marked: marked, pointed: pointed)
             }
-            if !item.detail.isEmpty {
-                TutorBoardText(item.detail).font(.subheadline).foregroundStyle(Color.secondary)
+            if !item.detail.isEmpty && !repeatsEdge {
+                TutorBoardText(item.detail).font(.subheadline).foregroundStyle(Color.primary)
             }
         }
         .lineLimit(nil)

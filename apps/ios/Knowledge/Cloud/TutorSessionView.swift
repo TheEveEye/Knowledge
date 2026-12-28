@@ -154,7 +154,9 @@ private struct TutorLessonView: View {
     @State private var usingKeyboard = false
     @State private var showsCaptions = true
     @State private var notebookText: TutorNotebookText?
+    @State private var diagramDetail: TutorFigureDetail?
     @State private var notebookHeight: CGFloat = 600
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var replacement: Transcript?
     @State private var wide = false
     @AccessibilityFocusState private var questionFocused: Bool
@@ -196,7 +198,7 @@ private struct TutorLessonView: View {
             model.draft.isEmpty && !model.unsaved && !model.saving
     }
     private var showingPanel: Bool {
-        panel != nil || source != nil || notebookText != nil || confirmReload ||
+        panel != nil || source != nil || notebookText != nil || diagramDetail != nil || confirmReload ||
             model.leaving != nil || practiceOptions || practiceSession != nil ||
             showsNotebookHistory || requestedNotebookReview != nil
     }
@@ -304,6 +306,7 @@ private struct TutorLessonView: View {
                             }
                             if !model.isClosing && model.action != .finish { recommendation }
                         }
+                        .coordinateSpace(.named("sessionContent"))
                         .padding(.horizontal)
                         .padding(.vertical, model.usesNotebook ? 4 : 12)
                         .frame(maxWidth: workspaceWidth, alignment: .leading)
@@ -316,6 +319,7 @@ private struct TutorLessonView: View {
                     .defaultScrollAnchor(anchorAtEnd ? .bottom : .top, for: .initialOffset)
                     .defaultScrollAnchor(anchorAtEnd ? .bottom : .top, for: .sizeChanges)
                     .defaultScrollAnchor(.top, for: .alignment)
+                    .modifier(TutorCallViewport(aboveControls: inCall))
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -364,11 +368,29 @@ private struct TutorLessonView: View {
             }
             // A new editable step needs its answer field in view. Changes
             // to a reference or a transcript revision leave the reader alone.
-            .onChange(of: model.illustration?.board.id) { _, id in
-                guard let id, model.illustration?.board.progression != nil, inCall, !lesson.finished else { return }
-                reader.scrollTo(TutorBoardDecision.ScrollTarget(boardID: id), anchor: .center)
+            .onChange(of: model.illustration?.board.id, initial: true) { previous, id in
+                guard let id, inCall, !lesson.finished else { return }
+                if model.illustration?.board.kind == "diagram" {
+                    revealFigure(reader)
+                } else if previous != id, model.illustration?.board.progression != nil {
+                    reader.scrollTo(TutorBoardDecision.ScrollTarget(boardID: id), anchor: .center)
+                }
+            }
+            .onChange(of: verticalSize) { revealFigure(reader) }
+            .onPreferenceChange(TutorDiagramAnnotation.self) { id in
+                if let id { reader.scrollTo(TutorFigureScrollTarget(boardID: id), anchor: .top) }
             }
         }
+    }
+
+    private func revealFigure(_ reader: ScrollViewProxy) {
+        guard !TutorNotebook.enabled, let board = model.illustration?.board, board.kind == "diagram",
+              voice.visibleCheck == nil, model.questionChoice == nil, voice.visualQuestion == nil,
+              inCall, !lesson.finished, !model.interacting, !usingKeyboard, !showingPanel else { return }
+        // A text flow can be taller than the viewport. Bring its actual
+        // nodes into view before the layout deadline, keeping the prompt
+        // on screen when the two already fit together.
+        reader.scrollTo(TutorFigureScrollTarget(boardID: board.id), anchor: .top)
     }
 
     var body: some View {
@@ -395,6 +417,13 @@ private struct TutorLessonView: View {
         }
         .sheet(item: $notebookText) { content in
             content.cloudConnectionGate()
+        }
+        .sheet(item: $diagramDetail) { detail in
+            detail.cloudConnectionGate()
+        }
+        .onChange(of: model.surfaceID) {
+            diagramDetail = nil
+            if !TutorNotebook.enabled { notebookText = nil }
         }
         .sheet(item: $panel) { panel in
             TutorPanelView(panel: panel, model: model).cloudConnectionGate()
@@ -583,6 +612,10 @@ private struct TutorLessonView: View {
     @ViewBuilder private var messageActions: some View {
         @Bindable var library = library
         let boardID = lesson.board.id
+        let surface = model.surfaceID
+        let displayed = model.illustration?.board.id
+        // The menu can remain open while a guide reaches the same paper.
+        let stillDisplayed = { surface == model.surfaceID && displayed == model.illustration?.board.id }
         if voice.active {
             Toggle("Tutor captions", systemImage: "captions.bubble", isOn: $showsCaptions)
             if (usingKeyboard && voice.sharingAnything) || voice.boardIdle || (model.usesNotebook && voice.sharing) {
@@ -591,8 +624,10 @@ private struct TutorLessonView: View {
             if usingKeyboard {
                 Button("End voice", systemImage: "phone.down.fill", role: .destructive) { model.stopVoice() }
             }
-            if model.usesNotebook, let original = TutorCallPrompt.current(model)?.reference, !original.isEmpty {
+            if model.usesNotebook || TutorCallPrompt.forPhoneFigure(model) != nil,
+               let original = TutorCallPrompt.current(model)?.reference, !original.isEmpty {
                 Button("Read original exercise", systemImage: "doc.text") {
+                    guard stillDisplayed(), original == TutorCallPrompt.current(model)?.reference else { return }
                     notebookText = TutorNotebookText(title: "Original exercise", text: original)
                 }
             }
@@ -601,13 +636,15 @@ private struct TutorLessonView: View {
                     .disabled(!model.canAct || model.unsaved || model.saving || !model.draft.isEmpty || model.preparingIllustration)
             }
             if model.illustration != nil || model.exerciseHidden {
-                Button("Show exercise", systemImage: "arrow.uturn.backward") { model.showExercise() }
+                Button("Show exercise", systemImage: "arrow.uturn.backward") {
+                    if stillDisplayed() { model.showExercise() }
+                }
             }
             if !model.earlierIllustrations.isEmpty {
                 Menu("Earlier visuals", systemImage: "rectangle.stack") {
                     ForEach(model.earlierIllustrations.reversed(), id: \.board.id) { item in
                         Button(item.board.progression.map { "\(item.board.title) · \($0.index)" } ?? item.board.title) {
-                            model.restoreIllustration(item.board.id)
+                            if stillDisplayed() { model.restoreIllustration(item.board.id) }
                         }
                     }
                 }
@@ -617,6 +654,7 @@ private struct TutorLessonView: View {
                     .accessibilityHint("Send Tutor the visible graph or sketchpad during voice sessions.")
                 if hasBoard && model.illustration?.overviewTitle == nil && (!voice.sharing || voice.boardIdle) {
                     Button(voice.boardIdle ? "Resume board video" : "Share board video now", systemImage: "rectangle.on.rectangle") {
+                        guard stillDisplayed() else { return }
                         model.updateBoardSharing(manual: true)
                     }
                     .disabled(!model.canShareBoard)
@@ -782,7 +820,8 @@ private struct TutorLessonView: View {
                 prompt
                 if let reference = model.voiceReference, !TutorNotebook.enabled {
                     TutorBoardView(board: reference.board, work: .constant(reference.work),
-                                   editable: false, sharing: false, onFrame: { _ in })
+                                   editable: false, sharing: false, onFrame: { _ in },
+                                   figure: phoneFigure(reference, live: false), diagramPaper: model.diagramPaper(for: reference))
                 }
                 if model.editable { practiceOffer }
             }
@@ -826,14 +865,22 @@ private struct TutorLessonView: View {
             changeSharing: { includeNewPages in
                 guard surface == model.surfaceID else { return }
                 if sharing { voice.stopSharing() }
-                else { model.updateBoardSharing(manual: true, includeNewPages: includeNewPages) }
+                else if sketch == model.notebookFigure?.sketch {
+                    model.updateBoardSharing(manual: true, includeNewPages: includeNewPages)
+                }
             }, visibility: { visible in
                 model.notebookVisibility(surface, visible: visible, ownsSurface: empty && sketch == nil)
             }, interaction: { active in
                 if surface == model.surfaceID { model.boardInteraction(active) }
-            }, submit: { model.submitBoardFrame($0, surface: surface) },
+            }, submit: { image in
+                guard sketch == model.notebookFigure?.sketch else { return }
+                model.submitBoardFrame(image, surface: surface)
+            },
             sketchVisibility: { model.notebookDiagramVisibility(surface, shown: $0) },
-            settled: { model.settledNotebook($0, image: $1, surface: surface) },
+            settled: { count, image in
+                guard sketch == model.notebookFigure?.sketch else { return }
+                model.settledNotebook(count, image: image, surface: surface)
+            },
             display: { visible in
                 guard sketch == model.notebookFigure?.sketch else { return }
                 model.surfaceVisibility(surface, visible: visible)
@@ -846,8 +893,36 @@ private struct TutorLessonView: View {
             } else if item.kind == "canvas", !item.instructions.isEmpty, item.instructions != TutorCallPrompt.current(model)?.text {
                 TutorBoardText(item.instructions)
             }
-            TutorNotebookView(surface: context, sketch: sketch)
+            TutorNotebookView(surface: context, sketch: sketch, inspectFigure: notebookInspection(surface: surface))
+                .environment(\.tutorFigureDescription, model.notebookFigure?.instructions ?? "")
         }
+    }
+
+    private func notebookInspection(surface: String) -> (() -> Void)? {
+        guard let board = model.notebookFigure, let sketch = board.sketch else { return nil }
+        return {
+            guard !showingPanel, surface == model.surfaceID, model.notebookFigure == board else { return }
+            let page = model.notebook.page(for: model.notebookKey)
+            guard !page.writing, !page.sketchHidden, let diagram = page.diagram, diagram.sketch == sketch else { return }
+            diagramDetail = TutorFigureDetail(board: board, sketch: sketch, ink: .page(page.completedInk, frame: diagram.frame))
+        }
+    }
+
+    private func phoneFigure(_ sheet: TutorIllustration, live: Bool = true) -> TutorPhoneFigure? {
+        guard !TutorNotebook.enabled, let sketch = sheet.board.sketch else { return nil }
+        let surface = model.surfaceID
+        let question = live ? TutorCallPrompt.forPhoneFigure(model) : nil
+        let visible = question.map { TutorDisplayedPrompt(text: $0, model: model) }
+        return TutorPhoneFigure(sketch: sketch, question: visible, readQuestion: {
+            guard !showingPanel, surface == model.surfaceID, let question,
+                  question == TutorCallPrompt.forPhoneFigure(model) else { return }
+            notebookText = TutorNotebookText(title: "Question", text: question)
+        }, inspect: {
+            guard !showingPanel, surface == model.surfaceID, !model.interacting,
+                  let current = live ? model.illustration : model.voiceReference,
+                  current.board == sheet.board else { return }
+            diagramDetail = TutorFigureDetail(board: current.board, sketch: sketch, ink: .phone(current.work.strokes))
+        })
     }
 
     private var board: some View {
@@ -867,6 +942,7 @@ private struct TutorLessonView: View {
                               editable: model.canDraw, sharing: !TutorNotebook.enabled && voice.sharingSurface == surface && !voice.boardIdle,
                               onFrame: { model.submitBoardFrame($0, surface: surface) },
                               showInstructions: showInstructions,
+                              figure: extra.flatMap { phoneFigure($0) }, diagramPaper: model.diagramPaper(for: extra),
                               onInteractionChange: model.boardInteraction,
                               onSurfaceVisibility: inCall ? { model.surfaceVisibility(surface, visible: $0) } : nil)
             .frame(maxWidth: .infinity)
@@ -993,6 +1069,14 @@ struct TutorCallPrompt {
     let text: String
     var reference: String?
 
+    // Keep checks and choices in the regular call workspace. Move the
+    // written question and its visibility receipt together with the drawing.
+    static func forPhoneFigure(_ model: TutorSessionController) -> String? {
+        guard !TutorNotebook.enabled, model.illustration?.board.sketch != nil,
+              model.voice.visibleCheck == nil, model.questionChoice == nil else { return nil }
+        return current(model)?.text
+    }
+
     static func current(_ model: TutorSessionController) -> Self? {
         let lesson = model.notebookLesson
         guard model.editable, !model.earlierFeedback, lesson.suggestion == nil,
@@ -1005,7 +1089,8 @@ struct TutorCallPrompt {
         guard supplement?.progression == nil else { return nil }
         if let setup = lesson.notebookPage?.setup { return Self(text: setup) }
         if let followUp = lesson.liveQuestion {
-            if model.usesNotebook, let setup = lesson.notebookPage?.reference, setup != followUp.text {
+            if model.usesNotebook || supplement?.sketch != nil,
+               let setup = lesson.notebookPage?.reference, setup != followUp.text {
                 return Self(text: followUp.text, reference: setup)
             }
             if followUp.sameCase, lesson.instructionActive != false, lesson.board.instructions != followUp.text {
@@ -1025,10 +1110,42 @@ struct TutorCallPrompt {
     }
 }
 
+/// The actual text must be in view. Neither a collapsed Question button
+/// nor the presence of the adjacent picture acknowledges a follow-up.
+struct TutorDisplayedPrompt: View {
+    let text: String
+    let model: TutorSessionController
+
+    var body: some View {
+        let surface = model.surfaceID
+        let followUp = model.lesson.liveQuestion
+        TutorPromptText(text: text)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(FormulaSpeech.readable(text))
+            .accessibilityAddTraits(.isHeader)
+            .background {
+                Color.clear
+                    .onScrollVisibilityChange(threshold: 0.1) { shown in
+                        guard surface == model.surfaceID, model.lesson.liveQuestion == followUp,
+                              !model.lesson.exerciseRetired else { return }
+                        if shown, let followUp {
+                            model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(text)",
+                                                     stream: model.voice.streamID)
+                        }
+                        if !model.usesNotebook, model.illustration == nil, model.lesson.board.kind == "prompt", model.work.strokes.isEmpty {
+                            model.surfaceVisibility(surface, visible: shown)
+                        }
+                    }
+                    .id("\(surface)-\(followUp?.version ?? 0)")
+            }
+    }
+}
+
 private struct TutorCallHeader: View {
     let model: TutorSessionController
     let showsCaptions: Bool
     let keyboard: Bool
+    @Environment(\.verticalSizeClass) private var vertical
     private var voice: TutorVoice { model.voice }
 
     private var status: (title: String, symbol: String) {
@@ -1050,16 +1167,21 @@ private struct TutorCallHeader: View {
     }
 
     var body: some View {
+        let figure = !TutorNotebook.enabled && model.illustration?.board.kind == "diagram"
+        let beside = figure && vertical == .compact
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+            layout {
                 ActionProgressLabel(title: status.title, systemImage: status.symbol,
                                     isBusy: model.action == .voice || model.preparingIllustration,
                                     busyTitle: model.preparingIllustration ? "Preparing visual…" : voice.sharingAnything ? status.title : "Thinking…")
                     .controlSize(.small)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
+                    .layoutPriority(beside ? 1 : 0)
                 if showsCaptions {
-                    TutorSpokenTurn(model: model, keyboard: keyboard)
+                    if beside, voice.spokenTurn != nil { Divider().frame(height: 22) }
+                    TutorSpokenTurn(model: model, keyboard: keyboard, besideFigure: beside || (keyboard && figure))
                 }
             }
             .frame(maxWidth: 680, alignment: .leading)
@@ -1074,13 +1196,15 @@ private struct TutorCallHeader: View {
 private struct TutorSpokenTurn: View {
     let model: TutorSessionController
     let keyboard: Bool
+    let besideFigure: Bool
 
     var body: some View {
         if let turn = model.voice.spokenTurn {
             let plain = !model.usesNotebook && model.lesson.board.kind == "prompt" && model.work.strokes.isEmpty &&
                 model.illustration == nil && !model.voice.sharingAnything && model.voice.visibleCheck == nil
-            TutorCaptionText(text: turn.text, keyboard: keyboard,
-                             capacity: !plain ? 3 : TutorCallPrompt.current(model) == nil ? 10 : 6)
+            let capacity = !plain ? 3 : TutorCallPrompt.current(model) == nil ? 10 : 6
+            let text = besideFigure ? turn.text.replacingOccurrences(of: "\n", with: " ") : turn.text
+            TutorCaptionText(text: text, keyboard: keyboard, capacity: besideFigure ? 1 : capacity)
                 .id(turn.id)
         }
     }
@@ -1098,7 +1222,7 @@ private struct TutorCaptionText: View {
     @State private var displayed = Text(verbatim: "")
 
     private var lines: Int {
-        if verticalSize == .compact && (keyboard || typeSize.isAccessibilitySize) { return 1 }
+        if capacity == 1 || verticalSize == .compact && (keyboard || typeSize.isAccessibilitySize) { return 1 }
         if keyboard || verticalSize == .compact || typeSize.isAccessibilitySize { return 2 }
         return typeSize > .xxLarge ? min(capacity, 4) : capacity
     }
@@ -1111,7 +1235,11 @@ private struct TutorCaptionText: View {
             .frame(maxWidth: .infinity)
             .hidden()
             .overlay {
-                ScrollView {
+                // One landscape line should follow the most recent words,
+                // without leaving just a final wrapped word in view.
+                let inline = capacity == 1
+                let end: UnitPoint = inline ? .trailing : .bottom
+                ScrollView(inline ? .horizontal : .vertical) {
                     TimelineView(.animation(paused: arrivals.isEmpty)) { tick in
                         displayed
                             .textRenderer(CaptionRenderer(now: tick.date))
@@ -1121,7 +1249,7 @@ private struct TutorCaptionText: View {
                                 }
                             }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: inline, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Tutor")
                     .accessibilityValue(Text(verbatim: text))
@@ -1131,15 +1259,16 @@ private struct TutorCaptionText: View {
                     .onChange(of: reduceMotion) { settle() }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
-                .defaultScrollAnchor(.top, for: .alignment)
+                .defaultScrollAnchor(end, for: .initialOffset)
+                .defaultScrollAnchor(following ? end : nil, for: .sizeChanges)
+                .defaultScrollAnchor(inline ? .leading : .top, for: .alignment)
                 .onScrollPhaseChange { _, phase, context in
                     if phase == .interacting {
                         following = false
                     } else if phase == .idle {
                         let geometry = context.geometry
-                        following = geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+                        following = inline ? geometry.visibleRect.maxX >= geometry.contentSize.width - 1
+                                           : geometry.visibleRect.maxY >= geometry.contentSize.height - 1
                     }
                 }
             }
@@ -1345,30 +1474,9 @@ private struct TutorCallWorkspace: View {
                         .onScrollVisibilityChange(threshold: 0.5) { visible in
                             if visible, check == model.lesson.liveRepair { voice.checkAppeared(check) }
                         }
-                } else if !model.usesNotebook, let prompt = TutorCallPrompt.current(model) {
-                    let surface = model.surfaceID
-                    let followUp = lesson.liveQuestion
-                    TutorPromptText(text: prompt.text)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(FormulaSpeech.readable(prompt.text))
-                        .accessibilityAddTraits(.isHeader)
-                        .background {
-                            // Recheck actual visibility without recreating
-                            // the text, selection or accessibility focus.
-                            Color.clear
-                                .onScrollVisibilityChange(threshold: 0.1) { shown in
-                                    guard surface == model.surfaceID, model.lesson.liveQuestion == followUp,
-                                          !model.lesson.exerciseRetired else { return }
-                                    if shown, let followUp {
-                                        model.diagnostics.record("cue", "Follow-up question visible · \(followUp.version) · \(prompt.text)",
-                                                                 stream: voice.streamID)
-                                    }
-                                    if !model.usesNotebook, model.illustration == nil, lesson.board.kind == "prompt", model.work.strokes.isEmpty {
-                                        model.surfaceVisibility(surface, visible: shown)
-                                    }
-                                }
-                                .id("\(surface)-\(followUp?.version ?? 0)")
-                        }
+                } else if !model.usesNotebook, TutorCallPrompt.forPhoneFigure(model) == nil,
+                          let prompt = TutorCallPrompt.current(model) {
+                    TutorDisplayedPrompt(text: prompt.text, model: model)
                     if let reference = prompt.reference, !reference.isEmpty {
                         DisclosureGroup {
                             TutorBoardText(reference)

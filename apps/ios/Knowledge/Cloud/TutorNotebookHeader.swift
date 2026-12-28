@@ -109,13 +109,14 @@ struct TutorNotebookHeader: View {
                     }
                     call
                         .frame(width: stacked || prompt == nil ? nil : space.size.width * 0.36,
-                               height: stacked ? min(96, height * 0.8) : nil, alignment: .topLeading)
+                               height: stacked ? min(typeSize.isAccessibilitySize ? 128 : 96, height * 0.8) : nil,
+                               alignment: .topLeading)
                         .opacity(speaking ? 1 : 0)
                         .accessibilityHidden(!speaking)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(height: stacked ? min(240, height * 1.8) : height)
+            .frame(height: stacked ? min(264, height * 1.8) : height)
             .padding(.horizontal)
             .frame(maxWidth: stacked ? .infinity : width)
             .padding(.vertical, 6)
@@ -129,22 +130,64 @@ struct TutorNotebookHeader: View {
         }
     }
 
-    private func task(_ text: String) -> some View {
+    @ViewBuilder private func task(_ text: String) -> some View {
         let current = cue
-        return HStack(alignment: .top) {
-            ScrollView {
-                TutorPromptText(text: text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(FormulaSpeech.readable(text))
-                    .accessibilityAddTraits(.isHeader)
-                    .onScrollVisibilityChange(threshold: 0.98) { visible in
-                        guard current == cue else { return }
-                        visibleCue = visible ? current : nil
+        let full = TutorPromptText(text: text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(FormulaSpeech.readable(text))
+            .accessibilityAddTraits(.isHeader)
+            .onScrollVisibilityChange(threshold: 0.98) { visible in
+                guard current == cue else { return }
+                visibleCue = visible ? current : nil
+            }
+        if typeSize.isAccessibilitySize {
+            // A second line of captions can arrive while the learner writes.
+            // Fold the setup only if it would cut through the question.
+            GeometryReader { area in
+                ScrollView {
+                    ViewThatFits(in: .vertical) {
+                        full
+                        Button {
+                            detail = TutorNotebookText(title: "Question", text: text)
+                        } label: {
+                            ViewThatFits {
+                                if let range = TutorPromptText.question(in: text), range.lowerBound != text.startIndex {
+                                    HStack {
+                                        TutorBoardText(String(text[range])).font(.body.weight(.medium))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    }
+                                    .multilineTextAlignment(.leading)
+                                }
+                                Label("Question", systemImage: "doc.text")
+                                Image(systemName: "doc.text")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .foregroundStyle(Color(.label))
+                        }
+                        .accessibilityLabel("Show full question")
+                        .accessibilityValue(FormulaSpeech.readable(text))
                     }
+                    .frame(maxWidth: .infinity, maxHeight: area.size.height, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .id(current)
+            }
+        } else {
+            scrollingTask(full, text: text, current: current)
+        }
+    }
+
+    private func scrollingTask(_ full: some View, text: String, current: Cue?) -> some View {
+        HStack(alignment: .top) {
+            ScrollView {
+                full
             }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height > geometry.containerSize.height + 1

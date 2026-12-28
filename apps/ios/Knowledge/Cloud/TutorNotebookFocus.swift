@@ -27,8 +27,9 @@ enum TutorNotebookInkFocus {
             guard label.isEmpty || box != nil else { return nil } // wrapped label
             if let box, loop.contains(CGPoint(x: box.midX, y: box.midY)) {
                 // Require a margin around the type. Exclude both tiny loops
-                // over letters and broad sweeps that happen to include text.
-                guard bounds.width <= max(110, box.width * 2.5), bounds.height <= 115,
+                // over letters and broad sweeps that also contain a mark.
+                guard !encloses(mark, in: loop),
+                      bounds.width <= max(110, box.width * 2.5), bounds.height <= 115,
                       bounds.contains(box.insetBy(dx: -3, dy: -3)),
                       loop.contains(CGPoint(x: box.minX, y: box.midY)),
                       loop.contains(CGPoint(x: box.maxX, y: box.midY)),
@@ -62,12 +63,10 @@ enum TutorNotebookInkFocus {
     // Mirror TutorSketchView's fixed drawing type and inset. A label next
     // to the page edge can be displaced from its requested anchor.
     private static func labelBox(_ mark: TutorSketch.Mark) -> CGRect? {
-        let font = UIFont.systemFont(ofSize: 24, weight: .medium)
+        let font = UIFont.systemFont(ofSize: TutorSketch.Mark.labelSize, weight: .medium)
         let size = (mark.label as NSString).size(withAttributes: [.font: font])
         guard size.width <= 580 else { return nil }
-        return CGRect(x: min(590 - size.width, max(10, mark.at.x - size.width / 2)),
-                      y: min(390 - size.height, max(10, mark.at.y - size.height / 2)),
-                      width: size.width, height: size.height)
+        return mark.labelFrame(size)
     }
 
     private static func encloses(_ mark: TutorSketch.Mark, in loop: CGPath) -> Bool {
@@ -81,13 +80,10 @@ enum TutorNotebookInkFocus {
             // A vertex alone often means a pivot. Test the actual mark
             // drawn by TutorSketchView, including the square for 90°.
             let start = mark.a.bearing(to: mark.b)
-            let turn = mark.a.bearing(to: mark.c) - start
-            let sweep = atan2(sin(turn), cos(turn))
-            let radius = min(0.6 * min(length, mark.a.distance(to: mark.c)), max(36, min(70, 36 / abs(sweep))))
-            let square = abs(abs(sweep) - .pi / 2) < 0.001
+            let (sweep, radius, square) = mark.angle
             return (0...2).allSatisfy { i in
                 let t = start + sweep * Double(i) / 2
-                let r = square ? radius * 0.68 * (i == 1 ? sqrt(2) : 1) : radius
+                let r = square && i == 1 ? radius * sqrt(2) : radius
                 return loop.contains(CGPoint(x: a.x + r * cos(t), y: a.y + r * sin(t)))
             }
         case .point, .circle:
@@ -98,7 +94,7 @@ enum TutorNotebookInkFocus {
             }
         case .arrow:
             // Require the complete triangular head, not just a nearby tip.
-            let fraction = min(19 / length, 0.45)
+            let fraction = mark.arrowHead / length
             let x = (b.x - a.x) * fraction, y = (b.y - a.y) * fraction
             return loop.contains(b)
                 && loop.contains(CGPoint(x: b.x - x + y * 0.47, y: b.y - y - x * 0.47))
@@ -112,7 +108,8 @@ enum TutorNotebookInkFocus {
     private static func loop(_ stroke: PKStroke, in diagram: TutorNotebookDiagram, page: CGSize) -> CGPath? {
         let path = stroke.path
         guard stroke.mask == nil, (8...1_024).contains(path.count) else { return nil }
-        let scale = min(diagram.frame.width / 600, diagram.frame.height / 400)
+        let plane = TutorSketch.Plane(in: diagram.frame)
+        guard plane.scale > 0 else { return nil }
         let transform = stroke.transform
         let sheet = CGRect(origin: .zero, size: page)
         let steps = min(128, max(32, path.count))
@@ -121,8 +118,7 @@ enum TutorNotebookInkFocus {
             let t = CGFloat(index * (path.count - 1)) / CGFloat(steps)
             let p = path.interpolatedLocation(at: t).applying(transform)
             guard sheet.contains(p) else { return nil }
-            points.append(CGPoint(x: 300 + (p.x - diagram.frame.midX) / scale,
-                                  y: 200 + (p.y - diagram.frame.midY) / scale))
+            points.append(plane.drawingPoint(p))
         }
 
         let outline = CGMutablePath()

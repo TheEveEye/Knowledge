@@ -46,7 +46,10 @@ final class TutorLiveJournal {
         var displayedCheckVersion: Int?
         var sharedBoardID: String?
         var illustration: TutorIllustration.Sample?
-        var notebookVersion: Int?
+        // A spoken variation can supersede an in-flight phone illustration
+        // too. Keep this local revision separate from notebook receipts.
+        var sourcePage: TutorIllustration.Page?
+        var notebookVersion: Int? { TutorNotebook.enabled ? sourcePage?.version : nil }
         var displayedFigure: Bool?
         var workspace: TutorSpeechRouting.WorkspaceAction?
         var advanceLine = false
@@ -85,7 +88,9 @@ final class TutorLiveJournal {
             if !handoff, !visual, !phrase.uncertain, workspace == .illustrate {
                 event["requestGraph"] = .bool(true)
                 event["stepControls"] = .bool(true)
-                if notebookVersion != nil { event["sketchControls"] = .bool(true) }
+                // Both devices render requested drawings. Only the notebook
+                // can acknowledge a page or resume a previous call's sketch.
+                event["sketchControls"] = .bool(true)
             }
             if !handoff, !visual, phrase.role == "student", let notebookVersion, let displayedFigure {
                 event["displayedPage"] = .object(["version": .number(notebookVersion), "figure": .bool(displayedFigure)])
@@ -211,10 +216,8 @@ final class TutorLiveJournal {
         var entry = Entry(sessionID: lesson.id, boardID: lesson.board.id, promptVersion: current.version,
                           receipt: token, phrase: phrase, typed: typed, visual: visual, helped: helped,
                           work: student ? work : nil, choice: next, stamp: voice.stamp, illustration: illustration)
-        if TutorNotebook.enabled {
-            entry.notebookVersion = lesson.notebookPage?.version
-            entry.displayedFigure = displayedFigure
-        }
+        entry.sourcePage = TutorIllustration.Page(lesson)
+        if TutorNotebook.enabled { entry.displayedFigure = displayedFigure }
         if !student, voice.releasedTransitionID == (lesson.liveGoal?.transitionID ?? lesson.pendingTransitionID) {
             entry.releasedTransitionID = voice.releasedTransitionID
         }

@@ -10,13 +10,15 @@ struct TutorBoardView: View {
     let onFrame: (CGImage) -> Void
     var showInstructions: Bool = true
     var allowsComparison = false
+    var figure: TutorPhoneFigure?
+    var diagramPaper: Binding<TutorDiagramPaper?>?
     var onInteractionChange: (Bool) -> Void = { _ in }
     var onSurfaceVisibility: ((Bool) -> Void)? = nil
 
     var body: some View {
         TutorBoardWorkspace(board: board, work: $work, editable: editable, sharing: sharing,
                             onFrame: onFrame, showInstructions: showInstructions,
-                            allowsComparison: allowsComparison,
+                            allowsComparison: allowsComparison, figure: figure, diagramPaper: diagramPaper,
                             onInteractionChange: onInteractionChange, onSurfaceVisibility: onSurfaceVisibility)
             .id(board.id)
     }
@@ -85,6 +87,8 @@ private struct TutorBoardWorkspace: View {
     let onFrame: (CGImage) -> Void
     let showInstructions: Bool
     let allowsComparison: Bool
+    let figure: TutorPhoneFigure?
+    let diagramPaper: Binding<TutorDiagramPaper?>?
     let onInteractionChange: (Bool) -> Void
     let onSurfaceVisibility: ((Bool) -> Void)?
 
@@ -110,6 +114,7 @@ private struct TutorBoardWorkspace: View {
     @State private var edits = TutorBoardEdits()
     @State private var moving: (index: Int, position: TutorBoardWork.Position)?
     @State private var paperSize = CGSize.zero
+    @State private var diagramSize = CGSize.zero
     @State private var nextFrame = ContinuousClock.now
     @State private var reportedInteraction = false
 
@@ -134,8 +139,11 @@ private struct TutorBoardWorkspace: View {
         let fields = showPaper ? board.formulaFields(work: visibleWork, showInstructions: showInstructions) : []
         let request = fields.isEmpty ? nil : TutorBoardMath.Request(fields: fields, font: Font.body.resolve(in: fontContext), scale: displayScale)
         let ready = request == math?.request
+        let marked = drawing || !work.strokes.isEmpty ? diagramPaper?.wrappedValue : nil
         let frame = sharing && ready && scenePhase == .active && paperSize.width > 0 && paperSize.height > 0
-            ? TutorBoardFrame(board: board, work: visibleWork, editable: editable, drawing: drawing, size: paperSize,
+            ? TutorBoardFrame(board: board, work: figure == nil && diagramPaper == nil ? visibleWork : work,
+                              figure: figure?.sketch, diagramPaper: marked,
+                              editable: editable, drawing: drawing, size: paperSize,
                               includesInstructions: showInstructions, colorScheme: colorScheme,
                               typeSize: typeSize, legibilityWeight: legibilityWeight, direction: direction, locale: locale, math: math)
             : nil
@@ -144,21 +152,40 @@ private struct TutorBoardWorkspace: View {
                 if typeSize.isAccessibilitySize { comparison.pickerStyle(.menu) }
                 else { comparison.pickerStyle(.segmented) }
             }
-            if showPaper {
+            if let figure {
+                TutorFigureWorkspace(board: board, figure: figure,
+                                     strokes: visibleWork.strokes, drawing: drawing, send: interact,
+                                     display: onSurfaceVisibility, onSizeChange: { paperSize = $0 }) {
+                    if editable {
+                        if drawing {
+                            tools.tint(.primary)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        } else {
+                            tools.labelStyle(.iconOnly).tint(.primary)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        }
+                    }
+                }
+            } else if showPaper {
                 TutorBoardPaper(board: board, work: visibleWork, editable: editable,
                                 showInstructions: showInstructions, drawing: drawing, sourceIndex: sourceIndex,
-                                send: interact, onSurfaceVisibility: onSurfaceVisibility)
+                                send: interact, onSurfaceVisibility: onSurfaceVisibility,
+                                diagramPaper: marked, measureDiagram: diagramPaper == nil ? nil : { diagramSize = $0 }) {
+                    if diagramPaper != nil {
+                        tools.tint(.primary).disabled(!editable)
+                    }
+                }
                     .environment(\.boardMath, math ?? request.map { TutorBoardMath(request: $0, images: [:]) })
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { paperSize = $0 }
+                    // Report the inner width to the frame renderer. A flow
+                    // marked in landscape still needs portrait tap targets.
+                    .frame(maxWidth: diagramPaper == nil ? nil : 400)
+                    .frame(maxWidth: diagramPaper == nil ? nil : .infinity)
             }
-            if editable && (notebook == nil || edits.canUndo || edits.canRedo) &&
+            if figure == nil && diagramPaper == nil && editable && (notebook == nil || edits.canUndo || edits.canRedo) &&
                 (board.kind != "prompt" || drawing || !work.strokes.isEmpty) {
                 if showPaper { Divider() }
-                if drawing && work.strokes.count >= TutorBoardWork.maxStrokes {
-                    Text("Drawing full. Undo a stroke or clear the drawing to continue.")
-                        .font(.callout)
-                }
-                drawingTools
+                tools
             }
         }
         .sheet(item: $editing, onDismiss: updateInteraction) { target in
@@ -208,7 +235,9 @@ private struct TutorBoardWorkspace: View {
                 do { try await Task.sleep(until: nextFrame, clock: .continuous) }
                 catch { return }
             }
-            guard !Task.isCancelled, let image = frame.render() else { return }
+            guard !Task.isCancelled, frame.size == paperSize,
+                  (figure == nil && diagramPaper == nil) || frame.work == work,
+                  let image = frame.render() else { return }
             nextFrame = .now.advanced(by: .milliseconds(334))
             onFrame(image)
         }
@@ -224,6 +253,14 @@ private struct TutorBoardWorkspace: View {
     private func toggleDrawing() {
         finishWorkspaceEdit()
         resetGesture()
+        // Keep the controls reachable during an undo/redo cycle, including
+        // the interval after undoing the last stroke. A clear page can
+        // adapt to a new text size again after Done.
+        if !drawing, let diagramPaper, work.strokes.isEmpty, undoneStrokes.isEmpty,
+           diagramSize.width > 0, diagramSize.height > 0 {
+            diagramPaper.wrappedValue = TutorDiagramPaper(size: diagramSize, typeSize: typeSize,
+                                                         weight: legibilityWeight, direction: direction)
+        }
         drawingMode = !drawing
         updateInteraction()
     }
@@ -258,6 +295,14 @@ private struct TutorBoardWorkspace: View {
         guard active != reportedInteraction else { return }
         reportedInteraction = active
         onInteractionChange(active)
+    }
+
+    @ViewBuilder private var tools: some View {
+        if drawing && work.strokes.count >= TutorBoardWork.maxStrokes {
+            Text("Drawing full. Undo a stroke or clear the drawing to continue.")
+                .font(.callout)
+        }
+        drawingTools
     }
 
     private var drawingTools: some View {
@@ -308,7 +353,7 @@ private struct TutorBoardWorkspace: View {
                 if notebook == nil {
                     Button(action: toggleDrawing) {
                         Label(board.kind == "canvas" ? "Draw" : "Annotate", systemImage: "pencil.and.scribble")
-                            .frame(minHeight: 44)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                 }
                 if edits.canUndo || edits.canRedo {
@@ -426,6 +471,8 @@ private struct TutorBoardWorkspace: View {
 private struct TutorBoardFrame: Equatable {
     let board: TutorBoard
     let work: TutorBoardWork
+    let figure: TutorSketch?
+    let diagramPaper: TutorDiagramPaper?
     let editable: Bool
     let drawing: Bool
     let size: CGSize
@@ -437,10 +484,21 @@ private struct TutorBoardFrame: Equatable {
     let locale: Locale
     let math: TutorBoardMath?
 
+    @MainActor @ViewBuilder private var content: some View {
+        if let figure {
+            TutorFigurePaper(sketch: figure, strokes: work.strokes)
+        } else {
+            TutorBoardPaper(board: board, work: work, editable: editable,
+                            showInstructions: includesInstructions, drawing: drawing, send: { _ in },
+                            diagramPaper: diagramPaper) { EmptyView() }
+        }
+    }
+
     @MainActor func render() -> CGImage? {
-        let paper = TutorBoardPaper(board: board, work: work, editable: editable,
-                                    showInstructions: includesInstructions, drawing: drawing) { _ in }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // The text flow sizes itself without the on-screen drawing controls.
+        let flow = board.kind == "diagram" && board.sketch == nil
+        let paper = content
+            .frame(width: size.width, height: flow ? nil : size.height, alignment: .topLeading)
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, colorScheme)
             .environment(\.dynamicTypeSize, typeSize)
@@ -456,7 +514,14 @@ private struct TutorBoardFrame: Equatable {
     }
 }
 
-private struct TutorBoardPaper: View {
+nonisolated struct TutorDiagramAnnotation: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) {
+        value = value ?? nextValue()
+    }
+}
+
+private struct TutorBoardPaper<Tools: View>: View {
     let board: TutorBoard
     let work: TutorBoardWork
     let editable: Bool
@@ -465,6 +530,9 @@ private struct TutorBoardPaper: View {
     var sourceIndex: Int? = nil
     let send: (TutorBoardAction) -> Void
     var onSurfaceVisibility: ((Bool) -> Void)? = nil
+    var diagramPaper: TutorDiagramPaper?
+    var measureDiagram: ((CGSize) -> Void)?
+    @ViewBuilder var diagramTools: () -> Tools
     @State private var decisionShown = false
     @State private var decisionVisible = false
     @State private var linesVisible = false
@@ -503,6 +571,15 @@ private struct TutorBoardPaper: View {
                 .onChange(of: decisionVisible || (decisionShown && linesVisible)) { _, visible in
                     onSurfaceVisibility?(visible)
                 }
+            } else if board.kind == "diagram", let onSurfaceVisibility {
+                // Keep Annotate and Done with the nodes even when the
+                // question and instructions occupy several screens.
+                VStack(alignment: .leading) {
+                    diagramTools()
+                    surface.tutorFigureVisibility(onSurfaceVisibility, scrollable: board.sketch == nil)
+                }
+                .id(TutorFigureScrollTarget(boardID: board.id))
+                .preference(key: TutorDiagramAnnotation.self, value: drawing && measureDiagram != nil ? board.id : nil)
             } else if let onSurfaceVisibility, board.kind != "graph" {
                 surface.onScrollVisibilityChange(threshold: 0.1, onSurfaceVisibility)
             } else {
@@ -520,6 +597,11 @@ private struct TutorBoardPaper: View {
             drawingSurface
                 .frame(maxWidth: 575)
                 .frame(maxWidth: .infinity)
+        } else if let diagramPaper {
+            diagramPaper.fit(drawingSurface)
+        } else if let measureDiagram {
+            drawingSurface
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { measureDiagram($0) }
         } else {
             drawingSurface
         }
@@ -550,7 +632,7 @@ private struct TutorBoardPaper: View {
             }
         case "diagram", "connections":
             TutorBoardDiagram(board: board, selected: work.selected, links: work.links, sourceIndex: sourceIndex,
-                              editable: editable, send: send)
+                              editable: editable || diagramPaper != nil, send: send)
         case "canvas", "prompt":
             Color.clear.aspectRatio(1.25, contentMode: .fit)
                 .frame(maxWidth: .infinity)
@@ -578,22 +660,25 @@ struct TutorBoardInk: View {
     let drawing: Bool
     let outline: Bool
     let send: (TutorBoardAction) -> Void
+    var ink: Color = .primary
+    var lineWidth: CGFloat = 2.8
     @GestureState private var active = false
 
     var body: some View {
         Canvas { context, size in
-            let ink = Color.primary
             for stroke in strokes {
                 let points = stroke.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
                 guard let first = points.first else { continue }
                 if points.count == 1 {
-                    let dot = CGRect(x: first.x - 1.5, y: first.y - 1.5, width: 3, height: 3)
+                    let diameter = max(3, lineWidth)
+                    let dot = CGRect(x: first.x - diameter / 2, y: first.y - diameter / 2,
+                                     width: diameter, height: diameter)
                     context.fill(Path(ellipseIn: dot), with: .color(ink))
                 } else {
                     var path = Path()
                     path.addLines(points)
                     context.stroke(path, with: .color(ink),
-                                   style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+                                   style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                 }
             }
         }

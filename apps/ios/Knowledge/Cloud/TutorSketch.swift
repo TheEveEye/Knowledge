@@ -3,6 +3,26 @@ import SwiftUI
 /// The same 600 × 400 drawing sits underneath the learner's ink on the
 /// page and in the control-free frame sent to Live. Axes start at top left.
 nonisolated struct TutorSketch: Codable, Hashable, Sendable {
+    /// Keep the authored coordinates independent of the window, the
+    /// notebook sheet and any writing space around a phone illustration.
+    struct Plane {
+        static let size = CGSize(width: 600, height: 400)
+        static let bleed: CGFloat = 12
+        static let paddedSize = CGSize(width: size.width + 2 * bleed, height: size.height + 2 * bleed)
+        let scale: CGFloat
+        let origin: CGPoint
+
+        init(in frame: CGRect) {
+            scale = min(frame.width / Self.size.width, frame.height / Self.size.height)
+            origin = CGPoint(x: frame.midX - Self.size.width * scale / 2,
+                             y: frame.midY - Self.size.height * scale / 2)
+        }
+
+        func drawingPoint(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale)
+        }
+    }
+
     struct Point: Codable, Hashable, Sendable {
         let x, y: Double
         var position: CGPoint { CGPoint(x: x, y: y) }
@@ -20,6 +40,25 @@ nonisolated struct TutorSketch: Codable, Hashable, Sendable {
         let a, b, c: Point
         let label: String
         let at: Point
+
+        // Drawing and notebook focus must agree even at the edge of the
+        // paper, where a centred label would be clipped.
+        static let labelSize: CGFloat = 24
+        func labelFrame(_ size: CGSize) -> CGRect {
+            CGRect(x: min(590 - size.width, max(10, at.x - size.width / 2)),
+                   y: min(390 - size.height, max(10, at.y - size.height / 2)),
+                   width: size.width, height: size.height)
+        }
+
+        var angle: (sweep: Double, radius: Double, square: Bool) {
+            let turn = a.bearing(to: c) - a.bearing(to: b)
+            let sweep = atan2(sin(turn), cos(turn))
+            let radius = min(0.6 * min(a.distance(to: b), a.distance(to: c)), max(36, min(70, 36 / abs(sweep))))
+            let square = abs(abs(sweep) - .pi / 2) < 0.001
+            return (sweep, square ? radius * 0.68 : radius, square)
+        }
+
+        var arrowHead: Double { min(19, a.distance(to: b) * 0.45) }
 
         var valid: Bool {
             guard a.inBounds, b.inBounds, c.inBounds, at.inBounds, label.utf16.count <= 40,
@@ -84,24 +123,37 @@ nonisolated struct TutorSketch: Codable, Hashable, Sendable {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var tutorFigureDescription: String = ""
+}
+
 struct TutorSketchView: View {
     let sketch: TutorSketch
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.tutorFigureDescription) private var description
 
     var body: some View {
-        Canvas { context, size in
-            let scale = min(size.width / 600, size.height / 400)
-            guard scale > 0 else { return }
-            context.translateBy(x: (size.width - 600 * scale) / 2, y: (size.height - 400 * scale) / 2)
-            context.scaleBy(x: scale, y: scale)
-            for mark in sketch.marks { draw(mark, in: &context) }
-            for mark in sketch.marks where !mark.label.isEmpty { label(mark, in: &context) }
+        // The centre of an endpoint may be exactly on the page boundary.
+        // Give the Canvas room for its stroke without moving the coordinate
+        // system under existing ink.
+        GeometryReader { area in
+            let plane = TutorSketch.Plane(in: CGRect(origin: .zero, size: area.size))
+            let bleed = TutorSketch.Plane.bleed * plane.scale
+            Canvas { context, _ in
+                guard plane.scale > 0 else { return }
+                context.translateBy(x: plane.origin.x + bleed, y: plane.origin.y + bleed)
+                context.scaleBy(x: plane.scale, y: plane.scale)
+                for mark in sketch.marks { draw(mark, in: &context) }
+                for mark in sketch.marks where !mark.label.isEmpty { label(mark, in: &context) }
+            }
+            .padding(-bleed)
         }
-        .aspectRatio(1.5, contentMode: .fit)
+        .aspectRatio(TutorSketch.Plane.size, contentMode: .fit)
         .environment(\.layoutDirection, .leftToRight)
+        .contentShape(.accessibility, .rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Diagram")
-        .accessibilityValue(Text(verbatim: sketch.summary))
+        .accessibilityValue(Text(verbatim: FormulaSpeech.readable(description.isEmpty ? sketch.summary : description)))
         .accessibilityAddTraits(.isImage)
         .allowsHitTesting(false)
     }
@@ -139,7 +191,7 @@ struct TutorSketchView: View {
         case .circle:
             path = disk(length)
         case .arrow:
-            let head = min(19, length * 0.45)
+            let head = mark.arrowHead
             let base = offset(b, along: -head)
             style.lineWidth = 4
             color = .blue
@@ -159,15 +211,11 @@ struct TutorSketchView: View {
                 path.addLine(to: offset(endpoint, normal: 8))
             }
         case .angle:
-            let turn = mark.a.bearing(to: mark.c) - direction
-            let sweep = atan2(sin(turn), cos(turn))
-            // Keep the arc legible where the rays nearly coincide.
-            let radius = min(0.6 * min(length, mark.a.distance(to: mark.c)), max(36, min(70, 36 / abs(sweep))))
+            let (sweep, radius, square) = mark.angle
             style.lineWidth = 2.5
-            if abs(abs(sweep) - .pi / 2) < 0.001 {
-                let edge = radius * 0.68
-                let side = sweep < 0 ? -edge : edge
-                path.addLines([offset(a, along: edge), offset(a, along: edge, normal: side), offset(a, normal: side)])
+            if square {
+                let side = sweep < 0 ? -radius : radius
+                path.addLines([offset(a, along: radius), offset(a, along: radius, normal: side), offset(a, normal: side)])
             } else {
                 path.addRelativeArc(center: a, radius: radius, startAngle: .radians(direction), delta: .radians(sweep))
             }
@@ -178,11 +226,9 @@ struct TutorSketchView: View {
     private func label(_ mark: TutorSketch.Mark, in context: inout GraphicsContext) {
         // Labels are part of the drawing. Keep them anchored under the ink
         // as the page scales. The board's descriptive text scales separately.
-        let text = context.resolve(Text(verbatim: mark.label).font(.system(size: 24, weight: .medium)))
+        let text = context.resolve(Text(verbatim: mark.label).font(.system(size: TutorSketch.Mark.labelSize, weight: .medium)))
         let size = text.measure(in: CGSize(width: 580, height: 380))
-        let rect = CGRect(x: min(590 - size.width, max(10, mark.at.x - size.width / 2)),
-                          y: min(390 - size.height, max(10, mark.at.y - size.height / 2)),
-                          width: size.width, height: size.height)
+        let rect = mark.labelFrame(size)
         // Break a dimension line behind its text while keeping the end ticks.
         context.fill(Path(rect.insetBy(dx: -4, dy: -1)), with: .style(.background))
         context.draw(text, in: rect)
