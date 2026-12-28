@@ -168,6 +168,8 @@ export const tutorRecordings = k.table("tutor_recordings", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
   sessionId: uuid("session_id").notNull(), latestId: uuid("latest_id").notNull(),
   status: text("status").default("collecting").notNull(), issue: text("issue"),
+  // Null only for legacy reviews with database-backed recording parts.
+  captureOwner: uuid("capture_owner"),
   revision: integer("revision").default(1).notNull(),
   leaseId: uuid("lease_id"), leaseUntil: timestamp("lease_until", { withTimezone: true }),
   frozen: text("frozen"), runs: jsonb("runs").$type<string[]>().default([]).notNull(),
