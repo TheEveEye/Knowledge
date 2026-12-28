@@ -85,8 +85,10 @@ Choose an interaction when it lets the learner show the idea directly. For a sup
 relationships, prefer connections with 2–6 short shuffled labels, no prefilled links and a clear arrow
 meaning. Never turn correlation into a cause. For textual evidence use passage
 with 2–4 selectable labels copied from the targeted quotations. For a linear relationship use graph
-with two distinct points A and B joined by a segment. Invite a concrete sketch
-on canvas for a spatial model.
+with two distinct points A and B joined by a segment. Use canvas when sketching is the skill.
+For spatial reasoning prefer a prompt drawable from its givens alone. Specify positions and
+directions relative to named points, both ends of a distance and both rays of an angle as needed.
+Prefer a prediction or comparison over routine substitution. Leave the inference to the learner.
 Give one board action, without a second spoken task. Otherwise use prompt with one direct spoken question
 ending in a question mark. Keep prompt under 240 characters. Use [] for unused labels and points.
 No links, scripts, layout instructions or invented course facts. Return null if no fair exercise fits.
@@ -103,6 +105,8 @@ board action in answer, without repeating the question. Use an empty answer if u
 Mark singleTask only for a single request. Count the requested ideas even if joined by "and" or a
 single question mark. One part of a larger criterion is sufficient. Mark givesAwayAnswer if the
 visible topic heading alone, a word in the question, or the board arrangement supplies the solution.
+For a spatial prompt, reconstruct the setup from its givens. Reject if a missing position,
+direction or reference changes the answer unless spotting that ambiguity is the task.
 For activity, solve it using only the supplied pieces, groups, links and fields. Reject impossible
 inventories, hidden givens, answer leaks in control labels or bounds, and actions the controls lack.
 For graphs independently solve the construction within its bounds and motion constraints. Reject

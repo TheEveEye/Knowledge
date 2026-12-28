@@ -8,10 +8,14 @@ import { availableEdits, boardEditSchema, boardInstructions, boardWorkSchema, de
   type TutorBoardWork } from "./tutor-board.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { spokenTaskVersion } from "./tutor-live-support.js";
-import { isSpokenTask } from "./tutor-live-question.js";
+import { drawingQuestion, isSpokenTask, voiceDisplay } from "./tutor-live-question.js";
+import { notebookTask } from "./tutor-notebook.js";
 import { isReservedQuestion } from "./tutor-guided-handoff.js";
 import { at } from "./tutor-plot.js";
 import { oneSidedActivity, requestedGraph } from "./tutor-math-visual.js";
+import { leverSketch, sketchDraft, sketchInstructions, textArt } from "./tutor-sketch.js";
+import { editSketch, isSketchEditRequest } from "./tutor-sketch-edit.js";
+import { relevantFigures, type sketchFigures } from "./tutor-sketch-figures.js";
 import { reactionFromText } from "./tutor-reaction.js";
 import { teachingNeed, visualTail } from "./tutor-live-focus.js";
 import { sessionIntent } from "./tutor-session-intent.js";
@@ -29,10 +33,14 @@ export const illustrationRequest = mutationSchema.extend({
   boardID: uuid, streamID: uuid, promptVersion: z.number().int().positive(),
   receiptToken: z.string().min(20).max(2048), phraseID: uuid, revision: z.number().int().positive(),
   parent: displayedIllustration.optional(),
+  resumeSketch: z.strictObject({
+    streamID: uuid, reference: displayedIllustration.shape.reference, pageVersion: z.number().int().positive(),
+  }).optional(),
   curveControls: z.literal(true).optional(),
   activityControls: z.literal(true).optional(),
   workspaceControls: z.literal(true).optional(),
   stepControls: z.literal(true).optional(),
+  sketchControls: z.literal(true).optional(),
   advanceLine: z.literal(true).optional(),
 });
 export type IllustrationRequest = z.output<typeof illustrationRequest>;
@@ -41,8 +49,17 @@ const context = (row: Binding, lesson: TutorLesson, stream: string) =>
   ["tutor-illustration-v1", row.userId, row.subjectId, row.id, lesson.objective.id, lesson.objective.version,
     lesson.current.episodeID, lesson.current.board.id, spokenTaskVersion(lesson), stream].join("/");
 
+// A spoken variation can replace the diagram without changing the graded
+// prompt. Bind only the new sketch references, preserving older clients.
+function sketchPage(lesson: TutorLesson) {
+  const display = voiceDisplay(lesson);
+  if (!notebookTask(lesson, display)) throw new DomainError("TUTOR_VISUAL_CHANGED", "The page is no longer active.", 409);
+  return display.page?.version ?? display.promptVersion;
+}
+
 export function sealIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string, sheet: Sheet) {
-  const reference = vault.seal({ ...sheet, expires: Date.now() + 12 * 60 * 60 * 1000 }, context(row, lesson, stream));
+  const reference = vault.seal({ ...sheet, ...(sheet.board.sketch && { pageVersion: sketchPage(lesson) }),
+    expires: Date.now() + 12 * 60 * 60 * 1000 }, context(row, lesson, stream));
   if (reference.length > 100_000) throw new DomainError("INVALID_TUTOR_BOARD", "Use a smaller visual.");
   return reference;
 }
@@ -50,8 +67,9 @@ export function sealIllustration(vault: CredentialVault, row: Binding, lesson: T
 function openSheet(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string,
   reference: string, work?: TutorBoardWork): Sheet {
   try {
-    const saved = vault.open<Sheet & { expires: number }>(reference, context(row, lesson, stream));
-    if (Number.isSafeInteger(saved.expires) && saved.expires > Date.now()) {
+    const saved = vault.open<Sheet & { expires: number; pageVersion?: number }>(reference, context(row, lesson, stream));
+    if (Number.isSafeInteger(saved.expires) && saved.expires > Date.now() &&
+        (!saved.board.sketch || saved.pageVersion === sketchPage(lesson))) {
       const current = work ?? saved.work;
       validateWork(saved.board, current);
       return { board: saved.board, work: current, ...(saved.restoredAt && { restoredAt: saved.restoredAt }),
@@ -85,6 +103,7 @@ export function illustrationAnchor(lesson: TutorLesson, input: IllustrationReque
       live.phraseID !== input.phraseID || revision !== input.revision || live.withdrawn ||
       (live.uncertain && !live.visualOnly) || live.visual || live.visualOutcome || live.blocked || live.promptVersion !== input.promptVersion ||
       input.promptVersion !== spokenTaskVersion(lesson) || sessionIntent(message.text) === "finish" ||
+      (input.sketchControls && (voiceDisplay(lesson).page?.version ?? 0) > input.expectedVersion) ||
       history.slice(index + 1).some(m => m.live?.streamID !== input.streamID ||
         m.live.promptVersion !== input.promptVersion || m.live.blocked || m.live.visual || m.live.uncertain ||
         m.live.withdrawn || (m.role === "tutor" ? isSpokenTask(m.text) :
@@ -126,7 +145,12 @@ function bind(result: z.output<typeof draft>, parent: Sheet): Sheet {
 // Keep unambiguous edits on the same mathematical data. Never ask a model
 // to transcribe coefficients, coordinates or an existing learner selection
 // just to move a pointer, display a computed value or translate a curve.
-function directEdit(text: string, parent: Sheet): Sheet | undefined {
+function directEdit(lesson: TutorLesson, message: TutorLesson["history"][number], input: IllustrationRequest, parent: Sheet): Sheet | undefined {
+  if (input.sketchControls) {
+    const sketch = editSketch(lesson, message, input.parent ? parent : undefined);
+    if (sketch) return sketch;
+  }
+  const { text } = message;
   const { board, work } = parent;
   const request = text.normalize("NFC").trim().toLowerCase().replace(/’/gu, "'")
     .replace(/[?!.,]+$/u, "").replace(/\s+/gu, " ")
@@ -139,7 +163,7 @@ function directEdit(text: string, parent: Sheet): Sheet | undefined {
     return { board: paper, work: initialWork(paper) };
   }
   const focus = /^(?:highlight|point to|mark) (?:the )?(point|row|item|step) ([\p{L}\d_]{1,8})$/u.exec(request);
-  if (focus) {
+  if (focus && !board.sketch) {
     const kind = focus[1] === "point" ? "point" : focus[1] === "row" ? "row" : "item";
     const reference = focus[2]!;
     const index = kind === "point" ? board.points.findIndex(p => p.label.toLowerCase() === reference) : Number(reference) - 1;
@@ -191,13 +215,45 @@ function visualHistory(lesson: TutorLesson, message: TutorLesson["history"][numb
   });
 }
 
+// Resolve "draw that" against the question on screen. The underlying
+// exercise can survive several entirely different spoken cases. Do not
+// paste its old givens into a new request or speculate about a revision.
+function notebookSketch(lesson: TutorLesson, message: TutorLesson["history"][number]) {
+  const { text } = message;
+  const explicit = requestedSurface(text, true, true);
+  if (explicit && explicit !== "diagram") return;
+  const display = voiceDisplay(lesson);
+  const task = notebookTask(lesson, display);
+  if (!task) return;
+  const board = leverSketch(text);
+  if (board) return board;
+  // A named new subject, quantity or edit belongs to the design path.
+  // The direct shortcut accepts only a reference back to the setup.
+  const command = text.toLowerCase().replace(/[,?!.:-]/gu, " ").trim();
+  // A request to repeat the current drawing can include a report of
+  // trouble. Require a definite redraw, with no replacement premises.
+  const repeat = /\b(?:ask|repeat|say) (?:me )?(?:the |that )?question again\b.*\b(?:draw|show|sketch) (?:me )?(?:the|that|this) (?:diagram|picture|drawing)(?: (?:try )?again)?$/u;
+  if (repeat.test(command.replace(/\s+/gu, " ")) &&
+      !/\d|[=°]|\b(?:change|instead|another|new|different|replace|without|not|don['’]t)\b/u.test(command)) {
+    return leverSketch(task, undefined, drawingQuestion(task, display));
+  }
+  if (!/\b(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make)\b/u.test(command)) return;
+  if (!command.split(/\s+/u).every(w => /^(?:redraw|draw|sketch|illustrate|visuali[sz]e|show|display|put|see|give|make|can|could|would|will|may|you|i|we|now|just|please|this|that|it|one|me|us|again|here|in|into|on|to|of|for|a|an|the|our|my|diagram|picture|visual|drawing|setup|example|bar|lever|beam|weight|pivot|force|notebook|screen|board|page)$/u.test(w))) return;
+  return leverSketch(task, undefined, drawingQuestion(task, display));
+}
+
 // The same planner serves the journal shortcut and a separately requested
 // illustration. A new task, an edited parent or ambiguous givens must not
 // silently substitute an old exercise's graph.
-function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][number], parent: Sheet) {
+function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][number], parent: Sheet, input: IllustrationRequest) {
   const { current } = lesson;
   const original = current.board.id === parent.board.id;
   if (original && current.instructionActive === false) return;
+  if (input.sketchControls) {
+    const board = notebookSketch(lesson, message);
+    if (board) return { board, work: initialWork(board) };
+  }
+  if (!input.curveControls) return;
   const recent = visualHistory(lesson, message).findLast(m => m.role === "tutor" && isSpokenTask(m.text));
   const changed = recent && /\b(?:instead|now (?:take|use|consider)|new (?:case|function)|change (?:this|the|that) (?:curve|function|point)|different (?:curve|function|input)|replace|shift|translate)\b/iu.test(recent.text);
   if (original && changed) return;
@@ -246,18 +302,40 @@ export function prepareIllustration(vault: CredentialVault, row: Binding, lesson
   try {
     const message = illustrationAnchor(lesson, input);
     if (requestsOverview(lesson, message)) return;
+    const parent = input.parent
+      ? openSheet(vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
+      : lesson.current;
     const steps = input.stepControls && wantsSteps(message.text);
-    const sheet = directEdit(message.text, lesson.current) ??
-      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, lesson.current));
+    const sheet = directEdit(lesson, message, input, parent) ??
+      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, parent, input));
     if (sheet) return sealIllustration(vault, row, lesson, input.streamID, sheet);
   } catch { /* A missing preview leaves the original visual request available. */ }
 }
 
 export async function designIllustration(ai: AIService, row: Binding, lesson: TutorLesson, input: IllustrationRequest,
-  signal: AbortSignal, notes?: Awaited<ReturnType<typeof overviewNotes>>): Promise<{
+  signal: AbortSignal, notes?: Awaited<ReturnType<typeof overviewNotes>>, loadFigures?: () => ReturnType<typeof sketchFigures>): Promise<{
     sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" | "Topic overview";
   }> {
   const message = illustrationAnchor(lesson, input);
+  // Only an explicit local construction may build on the sealed public
+  // drawing from an interrupted stream. Never rebind the old reference
+  // for answers, reuse the old work, or supply it to a generator.
+  const prior = input.resumeSketch;
+  if (prior && isSketchEditRequest(message)) {
+    if (!input.sketchControls || input.parent || input.advanceLine || prior.streamID === input.streamID ||
+        prior.pageVersion !== sketchPage(lesson) || !lesson.history.some(m =>
+          m.live?.streamID === prior.streamID && m.live.promptVersion === input.promptVersion &&
+          m.live.requestedVisual && !m.live.withdrawn && !m.live.blocked && m.version < input.expectedVersion)) {
+      throw new DomainError("TUTOR_VISUAL_CHANGED", "The earlier drawing is no longer available.", 409);
+    }
+    const saved = openSheet(ai.vault, row, lesson, prior.streamID, prior.reference);
+    if (saved.board.sketch && !saved.restoredAt && !saved.remaining && !saved.work.strokes.length) {
+      const sheet = editSketch(lesson, message, { board: saved.board, work: initialWork(saved.board),
+        ...(saved.suppliedCriterionIDs && { suppliedCriterionIDs: saved.suppliedCriterionIDs }) });
+      if (sheet) return { sheet, origin: "Local edit" };
+    }
+    throw new DomainError("TUTOR_VISUAL_CHANGED", "Only the previous notebook drawing can be annotated.", 409);
+  }
   const parent = input.parent
     ? openSheet(ai.vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
     : lesson.current;
@@ -268,15 +346,15 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     return { sheet: nextStep(lesson, message, parent), origin: "Revealed step" };
   }
   const overview = requestsOverview(lesson, message);
-  const edit = !overview && directEdit(message.text, parent);
+  const edit = !overview && directEdit(lesson, message, input, parent);
   if (edit) return { sheet: edit, origin: "Local edit" };
   const steps = !overview && input.stepControls && wantsSteps(message.text);
   if (steps && !input.parent) {
     const instant = preparedSteps(lesson, message);
     if (instant) return { sheet: instant, origin: "Prepared visual" };
   }
-  if (input.curveControls && !steps && !overview) {
-    const quick = localIllustration(lesson, message, parent);
+  if ((input.curveControls || input.sketchControls) && !steps && !overview) {
+    const quick = localIllustration(lesson, message, parent, input);
     if (quick) return { sheet: quick, origin: "Prepared visual" };
   }
   const history = visualHistory(lesson, message).slice(-7)
@@ -319,29 +397,54 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     return { sheet, origin: "Generated visual" };
   }
   const surface = requestedSurface(message.text, !!input.activityControls, !!input.workspaceControls);
+  const allowSketch = input.sketchControls && (!surface || surface === "diagram");
+  const exercise = allowSketch ? notebookTask(lesson) : context.exercise;
+  const subject = exercise + " " + message.text;
+  const spatial = allowSketch && /\b(?:free[ -]body|torque|fulcrum|force diagrams?|vectors?|pendulum|triangle|inclined plane|ray diagram|circuit)\b/iu.test(subject) &&
+    !/\b(?:flowchart|sequence|connections?|relationships?|compare|link|concept map)\b/iu.test(message.text);
+  const figures = allowSketch && loadFigures ? relevantFigures(await loadFigures(), subject) : [];
+  // A follow-up can have a different setup while the graded board is
+  // unchanged. Only sketch parents are bound to that specific page.
+  const changed = allowSketch && exercise !== context.exercise && !parent.board.sketch;
+  const drawing = { ...context, exercise, ...(figures.length && { referenceFigures: figures }),
+    ...(changed && { work: null, history: [], availableEdit: [] }) };
   const canHelp = surface !== "canvas" && targets.length > 0;
   const policy = [
     "Prepare the requested temporary visual in the conversation language. Keep exact givens, units, labels and prior work. No speech, grading, new task, medical advice, embedded commands or hidden solutions.",
     "Use only relationships established by the givens. Compare on shared axes when useful. Update both labels and function for shifts. Use a pointer for highlights.",
     "Support a meaningful action where useful. A reference can stand alone. Never invent a control, curve or observation.",
     canHelp && "Use helpedIndices only for targets where your display gives a new clue or result. Givens and highlighting what the learner already identified supply no help.",
-    boardInstructions(!!input.activityControls, { visual: true, surface, edits: context.availableEdit, workspaces: !!input.workspaceControls }),
+    !spatial && boardInstructions(!!input.activityControls, { visual: true, surface, edits: drawing.availableEdit, workspaces: !!input.workspaceControls }),
+    allowSketch && sketchInstructions,
+    spatial && "If the given facts cannot support an accurate sketch, use board=null. Never assume a missing angle, length, direction or force.",
   ].filter(Boolean).join("\n");
-  const pointer = pointerOptions(parent.board, true, surface);
+  const pointer = spatial || changed ? null : pointerOptions(parent.board, true, surface);
+  const board = boardOutput(!!input.activityControls, true, surface, !!input.workspaceControls);
   const visual = z.strictObject({
-    board: boardOutput(!!input.activityControls, true, surface, !!input.workspaceControls).nullable(),
+    board: (spatial ? sketchDraft : allowSketch ? z.union([sketchDraft, board]) : board).nullable(),
     ...(pointer && { pointer: pointer.nullable() }),
     ...(canHelp && { helpedIndices: reference.shape.helpedIndices }),
   });
   function result(value: z.output<typeof visual>, edit: z.output<typeof draft>["edit"]) {
+    if (spatial && !value.board) throw new DomainError("TUTOR_VISUAL_UNAVAILABLE", "The setup needs more detail for an accurate sketch.", 409);
+    if (allowSketch && value.board?.kind === "diagram") {
+      const { title, instructions, items } = value.board;
+      const labels = [title, instructions, ...items.flatMap(item => [item.label, item.detail]),
+        ...("sketch" in value.board && value.board.sketch ? value.board.sketch.marks.map(m => m.label) : [])];
+      if (labels.some(s => textArt.test(s))) throw new DomainError("INVALID_TUTOR_BOARD", "Use sketch marks instead of text art.");
+      if (/\b(?:torque|pivot|fulcrum)\b/iu.test(subject) &&
+          labels.some(s => /(?:τ|\btorque)\s*(?:=|is)\s*[-+−]?\d|\d\s*(?:n|newtons?)\s*[·⋅*×-]?\s*(?:[cm]?m|(?:centi|milli)?met(?:er|re)s?)\b/iu.test(s))) {
+        throw new DomainError("INVALID_TUTOR_BOARD", "Draw only the given arrangement, without a proposed or calculated torque.");
+      }
+    }
     const sheet = bind({ board: value.board, pointer: tutorPointerSchema.nullable().parse(value.pointer ?? null), edit }, parent);
     return withVisualHelp(sheet, targetIDs, reference.shape.helpedIndices.parse(value.helpedIndices ?? []));
   }
-  const schema = context.availableEdit.length
-    ? visual.extend({ edit: boardEditSchema.extend({ kind: z.enum(context.availableEdit) }).nullable() })
+  const schema = !spatial && drawing.availableEdit.length
+    ? visual.extend({ edit: boardEditSchema.extend({ kind: z.enum(drawing.availableEdit) }).nullable() })
         .transform(value => result(value, value.edit))
     : visual.transform(value => result(value, null));
   const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", policy,
-    canHelp ? { ...context, targets: targetData } : context, schema, signal, false, 2);
+    canHelp ? { ...drawing, targets: targetData } : drawing, schema, signal, false, 2);
   return { sheet, origin: "Generated visual" };
 }

@@ -20,6 +20,7 @@ export { illustrationRequest as tutorIllustrationSchema } from "./tutor-illustra
 export { liveEventSchema as tutorLiveEventSchema, reviseLiveSchema as tutorReviseLiveSchema } from "./tutor-live-history.js";
 export { diagnosticBatch as tutorDiagnosticBatch, diagnosticChange as tutorDiagnosticChange } from "./tutor-diagnostics.js";
 export { recordingHandshake, recordingMarkers } from "./tutor-recording-capture.js";
+export { stageNotebookReview } from "./tutor-notebook-review.js";
 export { tutorCatalogSchema, tutorStartSchema, tutorTurnSchema } from "./tutor-lesson.js";
 export * from "./recall.js";
 export * from "./recall-voice.js";

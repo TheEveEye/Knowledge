@@ -4,6 +4,7 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
     @Binding var draft: TutorStartDraft
     @Binding var diagnostics: Bool
     @Binding var audioReview: Bool
+    let temporaryAudioReview: Bool
     @ViewBuilder let goals: () -> Goals
     @ViewBuilder let preparation: () -> Preparation
     @Environment(CloudLibraryStore.self) private var library
@@ -40,10 +41,19 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                         } label: {
                             LabeledContent("Tutor voice", value: options.summary)
                         }
-                        Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
-                            .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                        if !TutorNotebook.enabled {
+                            Toggle("Automatically share board video", isOn: $library.automaticallyShareTutorBoards)
+                                .accessibilityHint("During voice sessions, send Tutor the visible graph or sketchpad only.")
+                        }
                         if library.apiEnabled {
-                            Toggle("Record for audio review", isOn: $audioReview)
+                            Toggle(isOn: $audioReview) {
+                                Text("Record for audio review")
+                                if temporaryAudioReview {
+                                    Text("Both voices go to OpenAI for review. Knowledge keeps the audio in memory only until review ends. No playback or retry.")
+                                } else {
+                                    Text("Both voices go to OpenAI for review.")
+                                }
+                            }
                         }
                     }
                 }

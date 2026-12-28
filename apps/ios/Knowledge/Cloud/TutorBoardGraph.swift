@@ -38,11 +38,13 @@ struct TutorBoardGraph: View {
     let drawing: Bool
     let send: (TutorBoardAction) -> Void
     var onSurfaceVisibility: ((Bool) -> Void)? = nil
+    var plotOnly = false
     @GestureState private var dragging = false
     @State private var slidingSample: Int?
     @ScaledMetric(relativeTo: .caption) private var margin: CGFloat = 38
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
+    @Environment(\.tutorNotebook) private var notebook
 
     private var indices: Range<Int> { 0..<min(board.points.count, positions.count) }
     private var coincident: Bool { board.coincidentSecant(in: positions) }
@@ -50,7 +52,23 @@ struct TutorBoardGraph: View {
         coincident ? [] : board.edges.filter { indices.contains($0.from) && indices.contains($0.to) }
     }
 
+    var hasMovablePoints: Bool {
+        indices.contains { board.motion($0) != .fixed }
+    }
+
+    // Copying a mounted graph carries its scaled margins into the paper.
+    // Rebuild it so ink, ticks and drag targets use the same local metrics
+    // as the full-page rendering, regardless of the app's text size.
+    var notebookPlot: Self {
+        Self(board: board, axes: axes, positions: positions, strokes: strokes,
+             editable: editable, drawing: drawing, send: send, plotOnly: true)
+    }
+
     var body: some View {
+        if plotOnly { plot } else { workspace }
+    }
+
+    private var workspace: some View {
         VStack {
             if let drawing = board.drawing {
                 ForEach(drawing.series.indices, id: \.self) { i in
@@ -75,72 +93,88 @@ struct TutorBoardGraph: View {
                     .foregroundStyle(Color.secondary)
                     .accessibilityHidden(true)
             }
-            Canvas { context, size in
-                drawPlot(in: &context, size: size)
+            if let notebook {
+                TutorNotebookView(surface: notebook, graph: self)
+            } else {
+                interactivePlot
             }
-            .overlay {
-                GeometryReader { proxy in
-                    let rect = bounds(proxy.size)
-                    ForEach(indices, id: \.self) { index in
-                        if editable && !drawing && board.motion(index) != .fixed {
-                            Button { send(.edit(.point(index))) } label: {
-                                Color.clear.frame(width: 44, height: 44).contentShape(.circle)
-                            }
-                            .buttonStyle(.plain)
-                            .highPriorityGesture(drag(index, in: rect))
-                            .position(location(positions[index], in: rect))
+
+            controls
+        }
+    }
+
+    private var plot: some View {
+        Canvas { context, size in
+            drawPlot(in: &context, size: size)
+        }
+        .overlay {
+            GeometryReader { proxy in
+                let rect = bounds(proxy.size)
+                ForEach(indices, id: \.self) { index in
+                    if editable && !drawing && board.motion(index) != .fixed {
+                        Button { send(.edit(.point(index))) } label: {
+                            Color.clear.frame(width: 44, height: 44).contentShape(.circle)
                         }
+                        .buttonStyle(.plain)
+                        .highPriorityGesture(drag(index, in: rect))
+                        .position(location(positions[index], in: rect))
                     }
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Graph")
-            .accessibilityValue(axisDescription)
-            // Strokes are anchored to the mathematical plot. Resizing, moving
-            // labels or opening a saved graph never stretches them over controls.
-            .overlay {
-                GeometryReader { proxy in
-                    let rect = bounds(proxy.size)
-                    TutorBoardInk(strokes: strokes, drawing: drawing, outline: true, send: send)
-                        .frame(width: rect.width, height: rect.height)
-                        .position(x: rect.midX, y: rect.midY)
-                }
-                .allowsHitTesting(drawing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Graph")
+        .accessibilityValue(axisDescription)
+        // Strokes are anchored to the mathematical plot. Resizing, moving
+        // labels or opening a saved graph never stretches them over controls.
+        .overlay {
+            GeometryReader { proxy in
+                let rect = bounds(proxy.size)
+                TutorBoardInk(strokes: strokes, drawing: drawing, outline: true, send: send)
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
             }
-            .coordinateSpace(.named(board.id))
+            .allowsHitTesting(drawing)
+        }
+        .coordinateSpace(.named(board.id))
+        .environment(\.layoutDirection, .leftToRight)
+        .onChange(of: dragging) { if !dragging { send(.cancelGesture) } }
+    }
+
+    private var interactivePlot: some View {
+        plot
             // Leave room for both the slider and the exact coordinates.
             .aspectRatio(board.drawing?.track == nil ? 1 : 1.42, contentMode: .fit)
             .frame(maxHeight: 420)
             // Seeing a legend or coordinate control is not seeing the plot.
             .onScrollVisibilityChange(threshold: 0.25) { onSurfaceVisibility?($0) }
-            .environment(\.layoutDirection, .leftToRight)
-            .onChange(of: dragging) { if !dragging { send(.cancelGesture) } }
+    }
 
-            if let track = board.drawing?.track, indices.contains(track.index), track.samples.count > 1 {
-                traceControl(track)
+    @ViewBuilder private var controls: some View {
+        if let track = board.drawing?.track, indices.contains(track.index), track.samples.count > 1 {
+            traceControl(track)
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack { pointControls }
+            VStack { pointControls }
+        }
+        if let annotations = board.drawing?.annotations, !annotations.isEmpty {
+            ForEach(annotations.indices, id: \.self) { i in
+                let a = annotations[i]
+                LabeledContent(a.text, value: "(\(number(a.x)), \(number(a.y)))")
+                    .font(.callout.monospacedDigit())
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { pointControls }
-                VStack { pointControls }
-            }
-            if let annotations = board.drawing?.annotations, !annotations.isEmpty {
-                ForEach(annotations.indices, id: \.self) { i in
-                    let a = annotations[i]
-                    LabeledContent(a.text, value: "(\(number(a.x)), \(number(a.y)))")
-                        .font(.callout.monospacedDigit())
-                }
-            }
-            if board.displaysSlopes && !edges.isEmpty {
-                Divider()
-                ForEach(Array(edges.enumerated()), id: \.offset) { _, edge in
-                    let from = board.points[edge.from].label
-                    let to = board.points[edge.to].label
-                    let value = TutorGraphNumber.slope(edge, in: positions, locale: locale)
-                    LabeledContent("\(from) → \(to)", value: "Slope \(value)")
-                        .monospacedDigit()
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("From \(from) to \(to), slope \(value)")
-                }
+        }
+        if board.displaysSlopes && !edges.isEmpty {
+            Divider()
+            ForEach(Array(edges.enumerated()), id: \.offset) { _, edge in
+                let from = board.points[edge.from].label
+                let to = board.points[edge.to].label
+                let value = TutorGraphNumber.slope(edge, in: positions, locale: locale)
+                LabeledContent("\(from) → \(to)", value: "Slope \(value)")
+                    .monospacedDigit()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("From \(from) to \(to), slope \(value)")
             }
         }
     }

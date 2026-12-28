@@ -7,12 +7,25 @@ struct AudioReviewEvidence: View {
 
     var body: some View {
         if let streams = review.streams, !streams.isEmpty {
-            Section("Recordings") {
+            Section(review.allowsPlayback ? "Recordings" : "Voice calls") {
                 ForEach(streams) { stream in
                     VStack(alignment: .leading, spacing: 5) {
-                        if stream.playable && !inCall {
+                        if review.allowsPlayback && stream.playable && !inCall {
                             NavigationLink {
                                 player(stream, clip: nil)
+                            } label: { callLabel(stream) }
+                        } else if let events = review.context?.calls.first(where: { $0.call == stream.call })?.events,
+                                  !events.isEmpty {
+                            NavigationLink {
+                                List {
+                                    Section("Approximate timing") {
+                                        ForEach(Array(events.enumerated()), id: \.offset) { _, event in
+                                            LabeledContent(event.label, value: audioTime(event.atMs))
+                                        }
+                                    }
+                                }
+                                .navigationTitle("Call \(stream.call)")
+                                .navigationBarTitleDisplayMode(.inline)
                             } label: { callLabel(stream) }
                         } else { callLabel(stream) }
                         if let issue = stream.issue {
@@ -22,7 +35,7 @@ struct AudioReviewEvidence: View {
                 }
             }
         }
-        if let context = review.context {
+        if let context = review.context, !context.moments.isEmpty || !context.boards.isEmpty || !context.goals.isEmpty {
             Section(context.subject) {
                 if !context.moments.isEmpty {
                     NavigationLink("Lesson timeline") {
@@ -51,7 +64,7 @@ struct AudioReviewEvidence: View {
         VStack(alignment: .leading, spacing: 4) {
             LabeledContent("Call \(stream.call)", value: audioTime(stream.durationMs))
             HStack {
-                Text(stream.tracks)
+                if review.allowsPlayback { Text(stream.tracks) }
                 if let date = CloudDates.date(stream.startedAt) {
                     Text(date.formatted(date: .abbreviated, time: .shortened))
                 }
@@ -66,12 +79,15 @@ struct AudioReviewEvidence: View {
     }
 
     @ViewBuilder func clipLink(_ clip: TutorAudioReview.Range) -> some View {
-        if !inCall, let stream = review.streams?.first(where: { $0.call == clip.call }), stream.playable,
-           clip.startMs >= 0, clip.endMs >= clip.startMs, clip.startMs < stream.durationMs {
-            NavigationLink {
-                player(stream, clip: clip)
-            } label: {
-                Label("Call \(clip.call) · \(evidenceTime(clip.startMs)) – \(evidenceTime(clip.endMs))", systemImage: "play.circle")
+        if clip.startMs >= 0, clip.endMs >= clip.startMs {
+            let timing = "Call \(clip.call) · \(evidenceTime(clip.startMs)) – \(evidenceTime(clip.endMs))"
+            if review.allowsPlayback, !inCall, let stream = review.streams?.first(where: { $0.call == clip.call }),
+               stream.playable, clip.startMs < stream.durationMs {
+                NavigationLink {
+                    player(stream, clip: clip)
+                } label: { Label(timing, systemImage: "play.circle") }
+            } else {
+                Label { Text(timing) } icon: { Image(systemName: "clock").foregroundStyle(.secondary) }
             }
         }
     }
@@ -130,7 +146,7 @@ struct AudioReviewObservation: View {
                 Text(observation.observation).textSelection(.enabled)
             }
             if !observation.audio.isEmpty {
-                Section("Audio evidence") {
+                Section(review.allowsPlayback ? "Audio evidence" : "Call times") {
                     ForEach(Array(observation.audio.enumerated()), id: \.offset) { _, clip in evidence.clipLink(clip) }
                 }
             }

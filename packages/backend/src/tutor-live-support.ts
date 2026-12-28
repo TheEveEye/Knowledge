@@ -1,4 +1,6 @@
-import { repeatsDisclosure, tutorCue } from "./tutor-conversation.js";
+import { correctionToSpeech, repeatsDisclosure, tutorCue } from "./tutor-conversation.js";
+import { isNumberWord, spokenTokens } from "./tutor-spoken-math.js";
+import { tutor023 } from "./tutor-version.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import type { LearningObjective } from "@knowledge/contracts";
 
@@ -141,6 +143,70 @@ function question(text: string) {
     /^(?:what|when|where|why|which|how|who|could|can|would|is|are|do|does|did|compare|calculate|describe|explain|predict|identify|tell me|try|draw|wie|was|warum|welche)\b/iu.test(text);
 }
 
+// Compare the public setup, never the rubric, a prepared solution or the
+// learner's private work. Reading a label aloud can expand a unit or number.
+const reading = (text: string) => spokenTokens(text.replace(/\baway from\b/giu, "from")
+  .replace(/(\d)[‐‑-](?=(?:newtons?|met(?:er|re)s?)\b)/giu, "$1 "))
+  .map(({ value }) => /^newtons?$/u.test(value) ? "n" : /^meters?$/u.test(value) ? "m" : value);
+const surface = /\b(?:screen|board|page|notebook|diagram|drawing|sketch|setup)\b/u;
+const displayLanguage = /\b(?:see|hear|show(?:s|ing)?|draw|place|put|write|share|zoom|visible|labels?|marked)\b/u;
+const acknowledgment = /^(?:(?:sure|okay)[, ]+)?(?:(?:here|there) it is|here's the question again|let me do that|give me a (?:moment|second))$/u;
+// Announcing a visual is separate from delivering its contents.
+const announcement = /^(?:let me|i'll|i will) (?:draw|show the formula|make an interactive activity)$/u;
+const calculation = /[×÷+*/^=⇒]|\b(?:multiply|divide|subtract|substitute|multiplied by|divided by|equals|times(?= \S))\b/u;
+function givenSetup(lesson: TutorLesson, vocabulary: Set<string>) {
+  const { prompt, board } = lesson.current;
+  const lines = [...new Set([prompt.text, board.instructions])].flatMap(clauses);
+  const facts = [...lines, ...board.items.flatMap(item => [item.label, item.detail]), ...board.columns,
+    ...board.rows.flat(), ...(board.sketch?.marks.map(m => m.label) ?? [])];
+  const supplied = facts.map(s => " " + reading(s).join(" ") + " ");
+  // Replacing "what" with a choice can settle the question entirely in
+  // the prompt's own vocabulary. Keep the whole predicate in order.
+  const predicates = lines.filter(question).flatMap(s =>
+    normalized(s).match(/^(?:what|who)(?: else)? ((?:\S+ ){2,}\S+)$/u)?.[1] ?? []);
+  const words = new Set(supplied.join(" ").split(/\s+/u));
+  return { statements: new Set(supplied.slice(0, lines.length)), supplied, predicates, words, vocabulary, terms: terms(facts.join(" ")) };
+}
+
+// A single reply can contain both a placement notice and a worked step.
+// Check each clause before the explicit-request and rubric fallbacks.
+function spokenStep(setup: ReturnType<typeof givenSetup>, phrase: string, fresh: string[], visual: boolean, requested: boolean) {
+  const words = reading(phrase);
+  // Match a whole statement or an explicitly placed expression in order.
+  // Merely choosing one of the labels on the board can reveal the answer.
+  const text = phrase.replace(/^(?:(?:sure|okay|here's|there's|let me|i'll|i will|i've|draw|put|write|show)[, ]+)+/u, "")
+    .replace(/ (?:in|on) (?:the |your )?(?:board|page|notebook|screen)$/u, "");
+  const copy = " " + (text === phrase ? words : reading(text)).join(" ") + " ";
+  if (acknowledgment.test(phrase) || announcement.test(phrase) || setup.statements.has(copy) ||
+      text !== phrase && setup.supplied.some(line => line.includes(copy))) return { copied: true };
+
+  // Match the amount and its label together. Swapping the units or
+  // introducing a new sign is not a restatement of the supplied values.
+  const measures = words.flatMap((w, i) => isNumberWord(w) && /^[a-z°]$/u.test(words[i + 1] ?? "")
+    ? [" " + w + " " + words[i + 1] + " "] : []);
+  const value = fresh.some(w => number.test(w)) || measures.some(pair => !setup.supplied.some(s => s.includes(pair))) ||
+    words.includes("minus") && !setup.words.has("minus");
+  const display = displayLanguage.test(phrase) || surface.test(phrase);
+  const additions = words.filter(w => contentWord(w) && !setup.words.has(w));
+  // "Times" can also count display attempts. Multiplication needs a
+  // following operand and is handled separately by the calculation check.
+  const topic = additions.some(w => setup.vocabulary.has(w) && !(visual && surface.test(w)) && !(display && w === "times"));
+  const instruction = calculation.test(phrase) || /^(?:use|take|notice|focus on)\b/u.test(phrase) && (!display || topic) ||
+    value && (requested || /\b(?:is|are|gives|comes to)\b|°/u.test(phrase)) ||
+    !display && setup.predicates.some(p => phrase.endsWith(" " + p) && terms(phrase.slice(0, -p.length)).size);
+  const labels = !additions.length && (visual || measures.length > 0) ||
+    visual && measures.length > 0 && !/\b(?:is|are)\b/u.test(phrase);
+  const presentation = !value && !topic && (display || labels || !fresh.length && /\bquestion\b/u.test(phrase));
+  return { instruction, presentation };
+}
+
+// A learner's explicit correction can be acknowledged verbatim without
+// disclosing the corrected value. Never treat a new explanation as an echo.
+function repeatsCorrection(phrase: string, correction: string) {
+  const words = phrase.replace(/^(?:(?:right|okay|sorry|you said|you meant|i heard)[, ]+)+/u, "");
+  return reading(words).join(" ") === reading(correction).join(" ");
+}
+
 /** Match actual course terms and values before falling back to the active
  * targets of an explicitly worked step. Topic vocabulary in a neutral
  * question is not a clue. Don't infer a disclosure from a request alone. */
@@ -160,27 +226,39 @@ export function spokenClues(lesson: TutorLesson, through: number, answer = "") {
     example: /\b(?:examples?|illustrates?|illustration|beispiel\w*|ejemplos?|exemples?|esempio|exemplos?)\b/iu.test(c.meaning),
   }));
   const prompt = normalized(current.prompt.text), instructions = normalized(current.board.instructions);
-  const visible = terms(prompt + " " + instructions);
+  const setup = lesson.settings.voiceVersion === tutor023
+    ? givenSetup(lesson, new Set(criteria.flatMap(c => [...c.vocabulary]))) : null;
+  const visible = setup?.terms ?? terms(prompt + " " + instructions);
   const response = normalized(answer), responseTerms = terms(answer);
   const ids = new Set<string>();
   const turns = introduction ? [{ role: "tutor", text: introduction, live: undefined }, ...live] : live;
   for (const [index, m] of turns.entries()) {
     if (m.role !== "tutor" || normalized(m.text) === prompt || normalized(m.text) === instructions) continue;
     const previous = turns[index - 1];
-    const request = previous?.role === "student" && seeksHelp(previous.text) &&
+    const student = previous?.role === "student" &&
       (!m.live || !previous.live || (m.live.streamID === previous.live.streamID && previous.live.endMs <= m.live.startMs))
       ? previous.text : "";
+    const request = student && seeksHelp(student) ? student : "";
+    const correction = setup && student && correctionToSpeech(student);
+    const visual = !!m.live?.requestedVisual || !!student && (previous?.live?.requestedVisual || surface.test(normalized(student)));
     const lines = clauses(m.text);
     for (const [lineIndex, line] of lines.entries()) {
       const phrase = normalized(line);
       if (!phrase || conversational(phrase) || phrase === prompt || phrase === instructions) continue;
-      const clue = (m.live?.uncertain && interruptedHint.test(phrase)) ||
-        /^(?:hint|remember|notice that|subtract|multiply|divide|substitute|denk daran)\b|\b(?:here's a hint|the answer is|the result is|that gives|that equals|die lösung ist)\b/iu.test(phrase) ||
-        (!question(line) && /[=⇒]/u.test(line));
-      const echo = !!response && (phrase === response || repeatsDisclosure(answer, line));
+      if (correction && repeatsCorrection(phrase, correction)) continue;
       const content = terms(line);
-      const neutral = question(line) && !clue;
       const fresh = [...content].filter(w => !visible.has(w));
+      const asking = question(line);
+      let clue = (m.live?.uncertain && interruptedHint.test(phrase)) ||
+        /^(?:hint|remember|notice that|subtract|multiply|divide|substitute|denk daran)\b|\b(?:here's a hint|the answer is|the result is|that gives|that equals|die lösung ist)\b/iu.test(phrase) ||
+        (!asking && /[=⇒]/u.test(line));
+      if (setup && !asking && m.live) {
+        const step = spokenStep(setup, phrase, fresh, visual, !!request);
+        clue ||= !!step.instruction;
+        if (step.copied || !clue && step.presentation) continue;
+      }
+      const echo = !!response && (phrase === response || repeatsDisclosure(answer, line));
+      const neutral = asking && !clue;
       const repeatedValue = fresh.some(w => number.test(w) && responseTerms.has(w));
       if (neutral && (!repeatedValue || /[=×÷+*/]/u.test(line))) continue;
       const explicit = clue || repeatedValue || (!neutral && (!!request || echo));
@@ -205,7 +283,10 @@ export function spokenClues(lesson: TutorLesson, through: number, answer = "") {
       // doesn't also give away every example the learner could invent.
       // Prefer the actual skill named by the explanation to shared proof.
       const described = related.filter(c => fresh.filter(w => c.meaning.has(w)).length >= 2);
-      const relevant = described.length ? described : specific.length ? specific : related;
+      // When only shared terms match, avoid attributing one worked step
+      // to every sibling skill with the same supporting quotation.
+      const focused = setup && m.live ? related.filter(c => active.includes(c.id)) : [];
+      const relevant = described.length ? described : specific.length ? specific : focused.length ? focused : related;
       const definitionOnly = !m.live && !explicit && !/\b(?:example|instance|imagine|suppose|such as|like|if|when|beispiel|etwa|wenn)\b/u.test(phrase);
       if (relevant.length) {
         for (const c of relevant) {

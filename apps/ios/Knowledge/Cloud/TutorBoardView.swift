@@ -89,6 +89,7 @@ private struct TutorBoardWorkspace: View {
     let onSurfaceVisibility: ((Bool) -> Void)?
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tutorNotebook) private var notebook
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -112,7 +113,7 @@ private struct TutorBoardWorkspace: View {
     @State private var nextFrame = ContinuousClock.now
     @State private var reportedInteraction = false
 
-    private var drawing: Bool { editable && (drawingMode ?? (board.kind == "canvas")) }
+    private var drawing: Bool { notebook == nil && editable && (drawingMode ?? (board.kind == "canvas")) }
 
     // Keep motion local. The binding gets one change per completed action, even while sharing video.
     private var preview: TutorBoardWork {
@@ -150,7 +151,8 @@ private struct TutorBoardWorkspace: View {
                     .environment(\.boardMath, math ?? request.map { TutorBoardMath(request: $0, images: [:]) })
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { paperSize = $0 }
             }
-            if editable && (board.kind != "prompt" || drawing || !work.strokes.isEmpty) {
+            if editable && (notebook == nil || edits.canUndo || edits.canRedo) &&
+                (board.kind != "prompt" || drawing || !work.strokes.isEmpty) {
                 if showPaper { Divider() }
                 if drawing && work.strokes.count >= TutorBoardWork.maxStrokes {
                     Text("Drawing full. Undo a stroke or clear the drawing to continue.")
@@ -303,9 +305,11 @@ private struct TutorBoardWorkspace: View {
                 }
                 .accessibilityLabel("Done drawing")
             } else {
-                Button(action: toggleDrawing) {
-                    Label(board.kind == "canvas" ? "Draw" : "Annotate", systemImage: "pencil.and.scribble")
-                        .frame(minHeight: 44)
+                if notebook == nil {
+                    Button(action: toggleDrawing) {
+                        Label(board.kind == "canvas" ? "Draw" : "Annotate", systemImage: "pencil.and.scribble")
+                            .frame(minHeight: 44)
+                    }
                 }
                 if edits.canUndo || edits.canRedo {
                     Spacer(minLength: 0)
