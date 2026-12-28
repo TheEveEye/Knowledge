@@ -43,7 +43,7 @@ export function photoManifest(bytes: Buffer, pages: ImageFile[]): PhotoPage[] {
 const run = promisify(execFile);
 
 // Preserve margins, orient by metadata and strip it from the provider copy.
-async function render(bytes: Buffer, page: number, pdf: boolean, signal: AbortSignal) {
+export async function render(bytes: Buffer, page: number, pdf: boolean, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), "knowledge-page-"));
   const file = join(dir, "page"), options = { signal, timeout: 30_000, maxBuffer: 128_000 };
   try {

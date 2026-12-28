@@ -124,8 +124,11 @@ async function layout(page: PDFPageProxy, result: SourcePassage[], ancestors: An
   return true;
 }
 
-export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | null, signal?: AbortSignal, ctx?: Recognition) {
+export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | null, signal?: AbortSignal, ctx?: Recognition, originals = false) {
   const result: SourcePassage[] = [], ancestors: Ancestor[] = [];
+  // An original-only locator is not a transcription and cannot support a fact.
+  const original = (page: number): SourcePassage => ({ id: "original-" + page, page, section: null, text: "Page " + page,
+    reading: { method: "layout", role: "figure", parentID: null, region: [0,0,1000,1000], uncertainty: "Open the original page to inspect it." } });
   const cache = jsonObject(ctx?.job.checkpoint.readings ?? {});
   let checked = 0, length = 0;
   function checkSize() {
@@ -133,13 +136,15 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
     if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
   }
   if (photos) {
+    if (originals) return photos.map((_, i) => original(i + 1));
     if (!ctx) throw new DomainError("NEEDS_OCR", "Choose an import model to read photographs.");
     let offset = 0;
     for (const [i, photo] of photos.entries()) {
       ctx.signal.throwIfAborted();
       const page = bytes.subarray(offset, offset + photo.byteCount);
       offset += photo.byteCount;
-      result.push(...await readVisualPage(ctx, page, false, i + 1, photos.length, result, cache));
+      const read = await readVisualPage(ctx, page, false, i + 1, photos.length, result, cache);
+      result.push(...(read.length ? read : [original(i + 1)]));
       checkSize();
     }
   } else {
@@ -165,12 +170,19 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
           readable = !cache[String(n)] && await layout(page, result, ancestors, ctx, n <= legacyThrough);
           page.cleanup();
         } catch (error) {
+          if (originals && error instanceof DomainError && error.code === "NEEDS_OCR") {
+            ancestors.length = 0;
+            result.push(original(n));
+            checkSize();
+            continue;
+          }
           if (error instanceof DomainError) throw error;
           throw new DomainError("UNREADABLE_PDF", "Could not read the layout of page " + n + ".");
         }
         if (!readable && ctx) {
           ancestors.length = 0;
-          result.push(...await readVisualPage(ctx, bytes, true, n, pdf.numPages, result, cache));
+          const read = await readVisualPage(ctx, bytes, true, n, pdf.numPages, result, cache);
+          result.push(...(read.length ? read : [original(n)]));
         }
         checkSize();
       }

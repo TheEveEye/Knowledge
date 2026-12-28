@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { interpretation } from "./material-reading.js";
 import { z } from "zod";
 import type { AISelection, JSONObject, JSONValue, Mutation } from "@knowledge/contracts";
 import { AIService } from "./ai.js";
@@ -101,6 +102,7 @@ const text = z.string().min(1), nullableText = z.string().nullable();
 const citations = z.array(text).min(1).max(16);
 const concern = z.string().trim().min(1).max(400).nullable();
 export const extractionSchema = z.strictObject({
+  material: z.array(interpretation),
   concepts: z.array(z.strictObject({ id: text, name: text, aliases: z.array(text), explanation: text, citations, concern })),
   facts: z.array(z.strictObject({ id: text, conceptID: text, statement: text, kind: z.enum(factKinds),
     origin: z.enum(["source", "synthesis"]), qualifications: z.string(), background: z.string().max(400), citations, concern })),

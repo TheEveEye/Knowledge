@@ -1,4 +1,5 @@
-import type { AISelection, JSONObject, JSONValue } from "@knowledge/contracts";
+import type { AISelection, JSONObject, JSONValue, MaterialPart } from "@knowledge/contracts";
+import { inseparable } from "./material-reading.js";
 import type { Database } from "./database.js";
 import { AIService } from "./ai.js";
 import { DomainError, jsonArray, jsonObject, ownedSubject, stringValue } from "./core.js";
@@ -82,8 +83,20 @@ export class ChatService {
   async subject(userId: string, subjectID: string, selection: AISelection, messages: { role: "user" | "assistant"; content: string }[], signal: AbortSignal, delta: (text: string) => void, voice = false) {
     const subject = await ownedSubject(this.db, userId, subjectID), library = new LibraryService(this.db), sources = new SourceService(this.db, new FileStore()), recall = new RecallService(this.db, this.ai, new JobQueue(this.db));
     const savedSourceIDs = new Set<string>();
+    const approved = new Map<string, string[]>();
     const { snapshot } = await import("./library.js");
-    for (const record of await snapshot(this.db, userId, subjectID)) if (!record.isRetired) for (const evidence of jsonArray(record.fields.evidence)) savedSourceIDs.add(stringValue(jsonObject(evidence).sourceID));
+    for (const record of await snapshot(this.db, userId, subjectID)) if (!record.isRetired) {
+      if (record.kind === "material") {
+        const id = stringValue(record.fields.sourceID);
+        savedSourceIDs.add(id);
+        const ids = approved.get(id) ?? [];
+        for (const p of record.fields.parts as unknown as MaterialPart[]) {
+          if (p.visibility === "open" && !record.fields.issue && p.role !== "notice" && !inseparable(p)) ids.push(p.segmentID);
+        }
+        approved.set(id, ids);
+      }
+      for (const evidence of jsonArray(record.fields.evidence)) savedSourceIDs.add(stringValue(jsonObject(evidence).sourceID));
+    }
     const tools: JSONValue[] = [{ type: "namespace", name: "knowledge", description: "Read the current subject's saved material and learning progress.", tools: [
       { type: "function", name: "browse", description: "Browse/search saved entries. Use nextCursor to retrieve more.", strict: true, parameters: schema({ kind: nullableText, search: nullableText, cursor: nullableText }) },
       { type: "function", name: "sources", description: "List source document names and IDs only. This is not document content: use passages to read their actual text.", strict: true, parameters: schema({}) },
@@ -98,11 +111,11 @@ export class ChatService {
     if (voice) {
       const available = (await sources.list(userId, subjectID)).filter(s => !s.archived && savedSourceIDs.has(s.id));
       const query = [...messages].reverse().find(m => m.role === "user")?.content.slice(0, 500) ?? "";
-      let initial = await sources.readPassages(userId, available.map(s => s.id), query, [], 0, 16, "terms");
+      let initial = await sources.readPassages(userId, available.map(s => s.id), query, [], 0, 16, "terms", approved);
       if (!initial.items.length) {
         // Broad course questions may contain no source keywords. Start with a
         // small sample from each source, not just the first file's title.
-        const pages = await Promise.all(available.slice(0, 8).map(s => sources.readPassages(userId, [s.id], "", [], 0, 2)));
+        const pages = await Promise.all(available.slice(0, 8).map(s => sources.readPassages(userId, [s.id], "", [], 0, 2, "phrase", approved)));
         initial = { items: pages.flatMap(p => p.items), nextOffset: null };
       }
       let remaining = 12_000;
@@ -143,7 +156,7 @@ export class ChatService {
             const q = passageArguments.extend({ sourceID: z.uuid().nullable() }).parse(args);
             const available = (await sources.list(userId, subjectID)).filter(s => !s.archived && savedSourceIDs.has(s.id)).map(s => s.id);
             if (q.sourceID && !available.includes(q.sourceID)) throw new DomainError("NOT_FOUND", "This source is outside the saved subject.", 404);
-            result = asJSON(await sources.readPassages(userId, q.sourceID ? [q.sourceID] : available, q.query, q.segmentIDs, q.offset, 24, "terms"));
+            result = asJSON(await sources.readPassages(userId, q.sourceID ? [q.sourceID] : available, q.query, q.segmentIDs, q.offset, 24, "terms", approved));
           } else if (name === "recall_stats") {
             const q = z.strictObject({ entryIDs: z.array(z.uuid()).max(8), query: z.string().max(500), offset: z.number().int().nonnegative() }).parse(args);
             const dashboard = await recall.dashboard(userId, subjectID), records = (await snapshot(this.db, userId, subjectID)).filter(r => !r.isRetired && ["topic", "concept", "fact", "connection"].includes(r.kind) && (!q.entryIDs.length || q.entryIDs.includes(r.id)) && (!q.query.trim() || JSON.stringify(r.fields).toLowerCase().includes(q.query.toLowerCase())));

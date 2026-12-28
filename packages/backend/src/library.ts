@@ -12,7 +12,7 @@ const subjectDTO = (row: typeof subjects.$inferSelect): Subject => ({ id: row.id
 const editable: Record<EntityKind, Set<string>> = {
   concept: new Set(["name", "aliases", "explanation", "reviewNote"]), fact: new Set(["statement", "qualifications", "reviewNote"]),
   connection: new Set(["explanation", "reviewNote"]), topic: new Set(["name", "parentID", "sortOrder"]),
-  placement: new Set(["topicID", "isLocked", "reason"]), contribution: new Set(),
+  placement: new Set(["topicID", "isLocked", "reason"]), contribution: new Set(), material: new Set(),
 };
 export async function snapshot(tx: Transaction | Database, userId: string, subjectID: string) {
   return (await tx.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID)))).map(r => r.record);
@@ -35,6 +35,13 @@ function references(record: LibraryEntity): { id: string; kind: EntityKind; fiel
     result.push({ id, kind: "concept", field: "curriculumConceptIDs" });
   }
   if (record.redirectID) result.push({ id: record.redirectID, kind: record.kind, field: "redirectID" });
+  if (record.kind === "material") for (const raw of jsonArray(record.fields.links)) {
+    const { relation, targetID } = jsonObject(raw);
+    if (relation === "assesses") continue; // Points at a versioned objective, outside the entity graph.
+    const kind = relation === "topic" ? "topic" : relation === "illustrates" || relation === "requires" ? "concept"
+      : relation === "supports" || relation === "disputes" ? "fact" : "material";
+    result.push({ id: stringValue(targetID), kind, field: stringValue(relation) });
+  }
   if (record.kind === "contribution") result.push({ id: stringValue(record.fields.entityID), kind: stringValue(record.fields.entityKind) as EntityKind, field: "entityID" });
   return result;
 }
@@ -74,6 +81,12 @@ export async function validateGraph(tx: Transaction, userId: string, subjectId: 
     for (const ref of references(record)) {
       const target = map.get(ref.id);
       if (!target || target.kind !== ref.kind || (!record.isRetired && target.isRetired && !target.redirectID)) throw new DomainError("INVALID_REFERENCE", "A library reference is unavailable.");
+    }
+    if (record.kind === "material" && !record.isRetired) {
+      for (const part of jsonArray(record.fields.parts).map(jsonObject)) {
+        const original = index.originals.get(stringValue(part.sourceID))?.get(stringValue(part.segmentID));
+        if (!original || original !== normalizedEvidence(stringValue(part.text))) throw new DomainError("INVALID_EVIDENCE", "A material reading does not match the original.");
+      }
     }
     if (["concept", "fact", "connection"].includes(record.kind)) {
       const evidence = jsonArray(record.fields.evidence);
@@ -183,7 +196,7 @@ export class LibraryService {
   async subject(userId: string, id: string) { return subjectDTO(await ownedSubject(this.db, userId, id)); }
   async entry(userId: string, subjectID: string, entityID: string) {
     await ownedSubject(this.db, userId, subjectID);
-    return requireValue((await this.db.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID), eq(entities.id, entityID))))[0]).record;
+    return requireValue((await this.db.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID), eq(entities.id, entityID), sql`${entities.kind} <> 'material'`)))[0]).record;
   }
   async create(userId: string, operationID: string, name: string) {
     return mutation(this.db, userId, operationID, { action: "createSubject", name }, async tx => {
@@ -229,7 +242,7 @@ export class LibraryService {
   async entries(userId: string, subjectID: string, kind?: EntityKind, cursor?: string, limit = 100, search?: string) {
     await ownedSubject(this.db, userId, subjectID);
     const rows = await this.db.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID),
-      kind ? eq(entities.kind, kind) : undefined, cursor ? gt(entities.id, cursor) : undefined,
+      sql`${entities.kind} <> 'material'`, kind ? eq(entities.kind, kind) : undefined, cursor ? gt(entities.id, cursor) : undefined,
       search ? sql`${entities.record}::text ILIKE ${"%" + search.replace(/[\\%_]/g, "\\$&") + "%"}` : undefined)).orderBy(asc(entities.id)).limit(limit + 1);
     return { items: rows.slice(0, limit).map(r => r.record), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
   }
@@ -237,7 +250,7 @@ export class LibraryService {
     return mutation(this.db, userId, operationID, { action: "editEntity", subjectID, entityID, version, fields }, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true); expected(subject.version, version);
       const before = await snapshot(tx, userId, subjectID), record = requireValue(before.find(r => r.id === entityID));
-      if (record.isRetired || Object.keys(fields).some(key => !editable[record.kind].has(key))) throw new DomainError("INVALID_EDIT", "This field cannot be changed here.");
+      if (record.isRetired || record.kind === "material" || Object.keys(fields).some(key => !editable[record.kind].has(key))) throw new DomainError("INVALID_EDIT", "This field cannot be changed here.");
       for (const [field, value] of Object.entries(fields)) {
         const validator = field === "aliases" ? z.array(z.string().min(1).max(240)).max(100) : ["parentID", "topicID"].includes(field) ? z.uuid().nullable() : field === "sortOrder" ? z.number().int().nonnegative().max(1_000_000) : field === "isLocked" ? z.boolean() : field === "reviewNote" ? z.string().max(30_000).nullable() : z.string().min(1).max(30_000);
         if (!validator.safeParse(value).success) throw new DomainError("INVALID_EDIT", "This field has an invalid value.");
@@ -274,7 +287,7 @@ export class LibraryService {
     const undone = (await this.db.select({ id: revisions.id }).from(revisions).where(and(eq(revisions.userId, userId), eq(revisions.subjectId, subjectID), eq(revisions.undoesRevisionId, revisionID))).limit(1))[0];
     const undoJob = (await this.db.select({ id: jobs.id, version: jobs.version, status: jobs.status, error: jobs.error, progress: jobs.progress }).from(jobs).where(and(eq(jobs.userId, userId), eq(jobs.subjectId, subjectID), eq(jobs.kind, "prepareUndo"), sql`${jobs.input}->>'revisionID'=${revisionID}`)).orderBy(desc(jobs.updatedAt), desc(jobs.id)).limit(1))[0];
     const undoDecision = (await this.db.select().from(pendingDecisions).where(and(eq(pendingDecisions.userId, userId), eq(pendingDecisions.subjectId, subjectID), sql`${pendingDecisions.state}->>'revisionID'=${revisionID}`)).limit(1))[0];
-    return { id: r.id, subjectID: r.subjectId, parentID: r.parentId, operationID: r.operationId, origin: r.origin, title: r.title, summary: r.summary, createdAt: r.createdAt.toISOString(), changes: r.changes, undoesRevisionID: r.undoesRevisionId, names,
+    return { id: r.id, subjectID: r.subjectId, parentID: r.parentId, operationID: r.operationId, origin: r.origin, title: r.title, summary: r.summary, createdAt: r.createdAt.toISOString(), changes: r.changes.filter(c => (c.after ?? c.before)?.kind !== "material"), undoesRevisionID: r.undoesRevisionId, names,
       isUndone: !!undone, undoDecision: undoDecision?.state ?? null, undoJob: undoJob ? { id: undoJob.id, version: undoJob.version, status: undoJob.status as NonNullable<Revision["undoJob"]>["status"], error: undoJob.error, progress: undoJob.progress } : null };
 
   }
@@ -305,6 +318,12 @@ export class LibraryService {
         if (!change.before) {
           const dependedOn = before.some(r => r.id !== id && !r.isRetired && references(r).some(ref => ref.id === id) && !revision.changes.some(c => c.after?.id === r.id && !c.before));
           if (!dependedOn && canonical(current) === canonical(change.after)) map.set(id, { ...current, isRetired: true });
+          continue;
+        }
+        // Boundaries, links and visibility form one reading. Never publish
+        // protected parts in a generic field conflict or undo a later edit.
+        if (current.kind === "material") {
+          if (canonical(current) === canonical(change.after)) map.set(id, structuredClone(change.before));
           continue;
         }
         for (const field of new Set([...Object.keys(change.before.fields), ...Object.keys(change.after?.fields ?? {})])) {

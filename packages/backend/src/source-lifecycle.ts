@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Transaction } from "./database.js";
 import { invalidate } from "./core.js";
-import { entities, entityVersions, fileCleanup, imports, jobs, learningEvents, objectiveGroups, operations, pendingDecisions, practiceSessions, recallMaterials, recallSessions, revisions, sources, studyResources, tutorSessions, tutorTurns } from "./schema.js";
+import { entities, entityVersions, fileCleanup, imports, jobs, learningEvents, objectiveGroups, operations, pendingDecisions, materialSessions, practiceSessions, recallMaterials, recallSessions, revisions, sources, studyResources, tutorSessions, tutorTurns } from "./schema.js";
 
 /** Called after discarding a draft, with its owned subject locked in the same transaction. */
 export async function removeUnusedImportSource(tx: Transaction, userId: string, subjectID: string, sourceID: string) {
@@ -20,6 +20,7 @@ export async function removeUnusedImportSource(tx: Transaction, userId: string, 
       (${recallMaterials.snapshot}::text LIKE ${reference} OR ${recallMaterials.bank}::text LIKE ${reference}))
     OR EXISTS(SELECT 1 FROM ${recallSessions} WHERE ${recallSessions.userId}=${userId} AND ${recallSessions.state}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${learningEvents} WHERE ${learningEvents.userId}=${userId} AND ${learningEvents.payload}::text LIKE ${reference})
+    OR EXISTS(SELECT 1 FROM ${materialSessions} WHERE ${materialSessions.userId}=${userId} AND ${materialSessions.subjectId}=${subjectID} AND ${materialSessions.state}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${practiceSessions} WHERE ${practiceSessions.userId}=${userId} AND ${practiceSessions.subjectId}=${subjectID} AND ${practiceSessions.state}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${tutorSessions} WHERE ${tutorSessions.userId}=${userId} AND ${tutorSessions.subjectId}=${subjectID} AND ${tutorSessions.state}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${tutorTurns} WHERE ${tutorTurns.userId}=${userId} AND ${tutorTurns.subjectId}=${subjectID} AND ${tutorTurns.payload}::text LIKE ${reference})

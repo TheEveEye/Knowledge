@@ -108,9 +108,9 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
 export class SourceService {
   constructor(readonly db: Database, readonly files: FileStore) {}
   async upload(userId: string, subjectID: string, operationID: string, title: string, kind: Source["kind"], bytes: Buffer,
-               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
+               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; materialsOnly?: boolean | undefined; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
     await ownedSubject(this.db, userId, subjectID);
-    const settings = intent && importSettings(intent.selection, intent.objectiveSelection);
+    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.materialsOnly);
     if (kind !== "images" && intent?.photos) throw new DomainError("INVALID_SOURCE", "Only photo imports have an image list.");
     const photos = kind === "images" ? photoManifest(bytes, intent?.photos ?? []) : null;
     const digest = createHash("sha256").update(bytes).digest("hex");
@@ -132,7 +132,7 @@ export class SourceService {
     });
   }
   async get(userId: string, id: string) {
-    return requireValue((await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, id))))[0]);
+    return requireValue((await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.id, id), eq(sources.archived, false))))[0]);
   }
   async list(userId: string, subjectID: string) {
     await ownedSubject(this.db, userId, subjectID);
@@ -143,7 +143,8 @@ export class SourceService {
     const rows = await this.db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), cursor ? gt(sources.id, cursor) : undefined)).orderBy(asc(sources.id)).limit(limit + 1);
     return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
   }
-  async readPassages(userId: string, sourceIDs: string[], query: string, segmentIDs: string[], offset: number, limit: number, match: "phrase" | "terms" = "phrase") {
+  async readPassages(userId: string, sourceIDs: string[], query: string, segmentIDs: string[], offset: number, limit: number,
+    match: "phrase" | "terms" = "phrase", approved?: Map<string, string[]>) {
     if (!sourceIDs.length) return { items: [], nextOffset: null };
     if (!Number.isSafeInteger(offset) || offset < 0 || query.length > 500 || segmentIDs.length > 24 || (segmentIDs.length && sourceIDs.length !== 1)) throw new DomainError("INVALID_TOOL", "Use one source for specific passage IDs and a valid search offset.");
     // Conversational questions rarely occur verbatim in lecture notes. Rank
@@ -153,7 +154,10 @@ export class SourceService {
     const literal = sql`${passages.text} ILIKE ${"%" + query.replace(/[\\%_]/g, "\\$&") + "%"}`;
     const matches = terms.map(term => sql`${passages.text} ILIKE ${"%" + term + "%"}`);
     const score = matches.length ? sql`(${sql.join(matches.map(value => sql`CASE WHEN ${value} THEN 1 ELSE 0 END`), sql` + `)})` : sql`0`;
-    const rows = await this.db.select().from(passages).where(and(eq(passages.userId, userId), inArray(passages.sourceId, sourceIDs),
+    const active = this.db.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, userId), eq(sources.archived, false)));
+    const rows = await this.db.select().from(passages).where(and(eq(passages.userId, userId), inArray(passages.sourceId, active),
+      approved ? or(...sourceIDs.map(id => and(eq(passages.sourceId, id), approved.has(id) ? inArray(passages.id, approved.get(id)!) : undefined)))
+        : inArray(passages.sourceId, sourceIDs),
       segmentIDs.length ? inArray(passages.id, segmentIDs) : undefined,
       query.trim() ? (matches.length ? or(literal, ...matches) : literal) : undefined))
       .orderBy(...(matches.length ? [desc(score)] : []), asc(passages.sourceId), asc(passages.ordinal)).offset(offset).limit(limit + 1);
@@ -204,7 +208,10 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
     expected(source.version, Number(job.input.inputVersion));
     if (source.status === "ready") throw new DomainError("INVALID_CHECKPOINT", "The saved import plan is unavailable. Your original passages are kept.", 409);
 
-    const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, signal, { job, ai, signal, queue }, source.photos);
+    const bytes = await files.bytes(source.storageKey);
+    const extracted = job.input.materialsOnly && (source.kind === "pdf" || source.kind === "images")
+      ? await reconstructDocument(bytes, source.photos, signal, undefined, true)
+      : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined : { job, ai, signal, queue }, source.photos);
     signal.throwIfAborted();
     const { readings: _readings, ...remaining } = job.checkpoint;
     return { extracted, ...initialExtraction(extracted, remaining) };
