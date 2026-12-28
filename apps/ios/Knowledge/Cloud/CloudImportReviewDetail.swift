@@ -22,7 +22,7 @@ struct ImportReviewDetail: View {
     let item: ImportReviewItem
     let editor: CloudImportEditor
     // A pushed editor owns its citation even when the previous destination disappears.
-    @State private var evidence: EvidencePresentation?
+    @State private var selection = ImportReviewSelection()
     @Environment(CloudLibraryStore.self) private var library
     @State private var error: String?
     @State private var reviewReader = UUID()
@@ -34,7 +34,7 @@ struct ImportReviewDetail: View {
         Form {
             ImportDraftProblem(editor: editor, error: $error)
             if row.text("status") == "review" {
-                ImportReviewFields(item: item, editor: editor, evidence: $evidence, source: source)
+                ImportReviewFields(item: item, editor: editor, evidence: $selection.evidence, source: source)
                     .disabled(editor.acknowledging || editor.chatEditing || library.jobs.contains {
                         $0.text("importID") == editor.importID && ["queued", "running", "blocked", "paused"].contains($0.text("status"))
                     })
@@ -47,7 +47,8 @@ struct ImportReviewDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .contentMargins(.bottom, 72, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
-        .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+        .modifier(ImportReviewPanels(importID: editor.importID, sourceID: nil, chatSubjectID: nil,
+                                     acknowledging: false, selection: $selection))
         .task {
             library.beginImportReview(editor.importID, reader: reviewReader)
             if row.value("draft") == .null {

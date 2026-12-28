@@ -52,36 +52,31 @@ struct TutorNotebookText: Identifiable, View {
     }
 }
 
-/// Keep writing, scrolling back through captions, and reading the task independent.
-/// The page should never move because Tutor started or stopped speaking.
-struct TutorNotebookHeader: View {
+/// A question has one visible home. Keep its visibility receipt tied to
+/// the actual text, even when it moves between the page and the conversation.
+struct TutorNotebookQuestion: View {
     let model: TutorSessionController
-    let showsCaptions: Bool
+    let text: String
     let obscured: Bool
-    let width: CGFloat
-    @Binding var detail: TutorNotebookText?
-
-    @Environment(\.horizontalSizeClass) private var horizontalSize
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Binding var loggedCue: Cue?
     @Environment(\.scenePhase) private var phase
-    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 82
-    @State private var overflows = false
     @State private var visibleCue: Cue?
-    @State private var loggedCue: Cue?
 
-    private var voice: TutorVoice { model.voice }
-    private var stacked: Bool { horizontalSize == .compact || typeSize.isAccessibilitySize }
-
-    private var prompt: String? {
+    static func current(_ model: TutorSessionController) -> String? {
+        let voice = model.voice
         let lesson = model.notebookLesson
         if let check = voice.visibleCheck, check == lesson.liveRepair, check.version == lesson.version,
-           check.boardID == lesson.board.id, check.learnerCheck != nil { return nil }
+           check.boardID == lesson.board.id, let question = check.learnerCheck { return question }
+        if let prompt = lesson.constructionQuestion, model.work.points == lesson.checkedPoints,
+           !lesson.exerciseRetired, lesson.liveQuestion == nil, model.illustration == nil {
+            return prompt
+        }
         if let task = TutorCallPrompt.current(model) { return task.text }
         if voice.waitingForTutor, lesson.sessionArc?.phase == "orientation" { return lesson.sessionArc?.preview }
         return nil
     }
 
-    private struct Cue: Hashable {
+    struct Cue: Hashable {
         let session: UUID
         let surface: String
         let version: Int
@@ -90,112 +85,57 @@ struct TutorNotebookHeader: View {
 
     private var cue: Cue? {
         let lesson = model.notebookLesson
-        guard let followUp = lesson.liveQuestion,
-              let prompt, !lesson.exerciseRetired else { return nil }
-        return Cue(session: lesson.id, surface: model.surfaceID, version: followUp.version, text: prompt)
+        guard let followUp = lesson.liveQuestion, model.voice.visibleCheck?.learnerCheck == nil,
+              !lesson.exerciseRetired else { return nil }
+        return Cue(session: lesson.id, surface: model.surfaceID, version: followUp.version, text: text)
     }
 
     var body: some View {
-        let height = min(160, rowHeight)
-        let speaking = !voice.connecting && model.action != .finish
-        VStack(spacing: 0) {
-            GeometryReader { space in
-                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                     : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
-                layout {
-                    if let prompt {
-                        task(prompt)
-                        if !stacked { Divider().opacity(speaking ? 1 : 0) }
-                    }
-                    call
-                        .frame(width: stacked || prompt == nil ? nil : space.size.width * 0.36,
-                               height: stacked ? min(typeSize.isAccessibilitySize ? 128 : 96, height * 0.8) : nil,
-                               alignment: .topLeading)
-                        .opacity(speaking ? 1 : 0)
-                        .accessibilityHidden(!speaking)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .frame(height: stacked ? min(264, height * 1.8) : height)
-            .padding(.horizontal)
-            .frame(maxWidth: stacked ? .infinity : width)
-            .padding(.vertical, 6)
-            Divider()
-        }
-        .onChange(of: obscured || phase != .active ? nil : visibleCue) { _, seen in
-            guard let seen, seen == cue, seen != loggedCue else { return }
-            loggedCue = seen
-            model.diagnostics.record("cue", "Follow-up question visible · \(seen.version) · \(seen.text)",
-                                     stream: voice.streamID)
-        }
-    }
-
-    @ViewBuilder private func task(_ text: String) -> some View {
         let current = cue
-        let full = TutorPromptText(text: text)
+        let check = model.voice.visibleCheck
+        TutorPromptText(text: text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(FormulaSpeech.readable(text))
             .accessibilityAddTraits(.isHeader)
-            .onScrollVisibilityChange(threshold: 0.98) { visible in
+            .onScrollVisibilityChange(threshold: check == nil ? 0.98 : 0.5) { visible in
                 guard current == cue else { return }
                 visibleCue = visible ? current : nil
+                if visible, let check, check == model.lesson.liveRepair, check == model.voice.visibleCheck,
+                   check.version == model.lesson.version, check.boardID == model.lesson.board.id,
+                   check.learnerCheck == text { model.voice.checkAppeared(check) }
             }
-        if typeSize.isAccessibilitySize {
-            // A second line of captions can arrive while the learner writes.
-            // Fold the setup only if it would cut through the question.
-            GeometryReader { area in
-                ScrollView {
-                    ViewThatFits(in: .vertical) {
-                        full
-                        Button {
-                            detail = TutorNotebookText(title: "Question", text: text)
-                        } label: {
-                            ViewThatFits {
-                                if let range = TutorPromptText.question(in: text), range.lowerBound != text.startIndex {
-                                    HStack {
-                                        TutorBoardText(String(text[range])).font(.body.weight(.medium))
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    }
-                                    .multilineTextAlignment(.leading)
-                                }
-                                Label("Question", systemImage: "doc.text")
-                                Image(systemName: "doc.text")
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .foregroundStyle(Color(.label))
-                        }
-                        .accessibilityLabel("Show full question")
-                        .accessibilityValue(FormulaSpeech.readable(text))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: area.size.height, alignment: .topLeading)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .id(current)
-            }
-        } else {
-            scrollingTask(full, text: text, current: current)
-        }
-    }
-
-    private func scrollingTask(_ full: some View, text: String, current: Cue?) -> some View {
-        HStack(alignment: .top) {
-            ScrollView {
-                full
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .defaultScrollAnchor(.top, for: .alignment)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height > geometry.containerSize.height + 1
-            } action: { _, clipped in overflows = clipped }
+            .id(check?.version)
             .id(current)
+            .onChange(of: obscured || phase != .active ? nil : visibleCue) { _, seen in
+                guard let seen, seen == cue, seen != loggedCue else { return }
+                loggedCue = seen
+                model.diagnostics.record("cue", "Follow-up question visible · \(seen.version) · \(seen.text)",
+                                         stream: model.voice.streamID)
+            }
+    }
+}
+
+private struct NotebookQuestionExcerpt: View {
+    let question: TutorNotebookQuestion
+    @Binding var detail: TutorNotebookText?
+    @State private var overflows = false
+
+    var body: some View {
+        HStack(alignment: .top) {
+            ScrollView { question }
+                .frame(maxHeight: 160)
+                .fixedSize(horizontal: false, vertical: true)
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .defaultScrollAnchor(.top, for: .alignment)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height > geometry.containerSize.height + 1
+                } action: { _, clipped in overflows = clipped }
+                .id(question.text)
             if overflows {
                 Button {
-                    detail = TutorNotebookText(title: "Question", text: text)
+                    detail = TutorNotebookText(title: "Question", text: question.text)
                 } label: {
                     Label("Show full question", systemImage: "arrow.up.left.and.arrow.down.right")
                         .labelStyle(.iconOnly)
@@ -205,42 +145,163 @@ struct TutorNotebookHeader: View {
             }
         }
     }
+}
 
-    private var call: some View {
-        let status = status
-        return VStack(alignment: .leading, spacing: 5) {
-            ActionProgressLabel(title: status.title, systemImage: status.symbol, isBusy: status.busy)
-                .controlSize(.small)
-                .font(.subheadline)
-            ScrollView {
-                Group {
-                    // A choice about the drawing belongs beside the problem.
-                    // Keep the givens in place even with captions turned off.
-                    if let question = voice.visualQuestion {
-                        Text(verbatim: question)
-                    } else if let hint = voice.recoveryHint, !voice.waitingForTutor, voice.error == nil,
-                       model.error == nil, model.action == nil {
-                        Text(hint)
-                    } else if showsCaptions, let turn = voice.spokenTurn,
-                              let caption = Self.caption(turn.text, alongside: prompt) {
-                        Text(verbatim: caption)
-                            .accessibilityLabel("Tutor")
-                            .accessibilityValue(Text(verbatim: caption))
+/// Keep speech outside the sheet of paper. In landscape this is the
+/// non-writing side of the window. In portrait it sits above the call controls.
+struct TutorNotebookConversation: View {
+    let model: TutorSessionController
+    let showsCaptions: Bool
+    let isColumn: Bool
+    let question: TutorNotebookQuestion?
+    @Binding var expanded: Bool
+    @Binding var detail: TutorNotebookText?
+
+    private var voice: TutorVoice { model.voice }
+    private var prompt: String? { TutorNotebookQuestion.current(model) }
+    private var showingMessages: Bool { isColumn || expanded }
+    private var showsCompactBar: Bool {
+        !isColumn && (expanded || (showsCaptions && question == nil) || notice != nil || status != nil)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsCompactBar { compactBar }
+            if showingMessages { messages }
+            if let question {
+                if showingMessages { Divider() }
+                HStack {
+                    NotebookQuestionExcerpt(question: question, detail: $detail)
+                    if !showingMessages && !showsCompactBar {
+                        Button {
+                            expanded = true
+                        } label: {
+                            Label("Expand conversation", systemImage: "bubble.left.and.bubble.right")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, showingMessages ? 12 : 6)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .defaultScrollAnchor(.top, for: .alignment)
-            .id(voice.spokenTurn?.id)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, isColumn ? 12 : 0)
+        .frame(maxWidth: .infinity, maxHeight: isColumn ? .infinity : nil, alignment: .bottomLeading)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private var compactBar: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                Text(expanded ? "Conversation" : preview)
+                    .foregroundStyle(Color.primary)
+                    .font(.callout)
+                    .lineLimit(expanded ? 1 : 2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                    .font(.footnote.weight(.semibold))
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded ? "Collapse conversation" : "Expand conversation")
+        .accessibilityValue(expanded ? "" : preview)
+    }
+
+    private var preview: String {
+        if let notice { return notice }
+        if let status { return status.title }
+        if let spoken = liveCaption { return spoken }
+        return "Conversation"
+    }
+
+    private var messages: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                transcript
+                if let status, !voice.connecting, model.action != .finish {
+                    ActionProgressLabel(title: status.title, systemImage: status.symbol, isBusy: status.busy)
+                        .font(.subheadline)
+                        .controlSize(.small)
+                }
+                if let notice, !voice.connecting, model.action != .finish {
+                    line(notice, student: false)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom)
+        .accessibilityLabel("Conversation")
+    }
+
+    @ViewBuilder private var transcript: some View {
+        let messages = model.notebookLesson.dialogue
+        let latest = messages.last
+        let lastTutor = latest?.role == "tutor" ? latest : nil
+        let savedCaption = lastTutor.flatMap { Self.caption($0.text, alongside: prompt) }
+        let live = liveCaption
+        let samePhrase = lastTutor?.phraseID != nil && lastTutor?.phraseID == voice.spokenTurn?.id
+        let replacing = live != nil && !voice.studentSpeakingLast && (samePhrase || live == savedCaption)
+        ForEach(messages) { message in
+            if message.id == lastTutor?.id {
+                if let savedCaption, !replacing { line(savedCaption, student: false) }
+            } else {
+                line(message.text, student: message.role == "student")
+            }
+        }
+        if let live {
+            if voice.studentSpeakingLast {
+                if latest?.role != "student" || latest?.text != live { line(live, student: true) }
+            } else {
+                line(live, student: false)
+            }
         }
     }
 
-    private var status: (title: String, symbol: String, busy: Bool) {
+    private var liveCaption: String? {
+        guard showsCaptions, !voice.connecting, model.action != .finish else { return nil }
+        if voice.studentSpeakingLast {
+            return voice.studentCaption.isEmpty ? nil : voice.studentCaption
+        }
+        guard let turn = voice.spokenTurn else { return nil }
+        return Self.caption(turn.text, alongside: prompt)
+    }
+
+    private func line(_ text: String, student: Bool) -> some View {
+        VStack(alignment: student ? .trailing : .leading, spacing: 4) {
+            Text(student ? "You" : "Tutor")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            TutorBoardText(text)
+                .multilineTextAlignment(student ? .trailing : .leading)
+                .textSelection(.enabled)
+        }
+        .padding(student ? .leading : .trailing, 16)
+        .frame(maxWidth: .infinity, alignment: student ? .trailing : .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var notice: String? {
+        // A choice about the drawing belongs beside the problem even with
+        // captions turned off. Never repeat the question as a caption.
+        if let question = voice.visualQuestion { return question }
+        if let hint = voice.recoveryHint, !voice.waitingForTutor, voice.error == nil,
+           model.error == nil, model.action == nil { return hint }
+        return nil
+    }
+
+    private var status: (title: String, symbol: String, busy: Bool)? {
         if model.notebookPaused { return ("Voice paused", "pause.circle", false) }
         if voice.sharing {
             return voice.boardTransmitting ? ("Sending full page", "rectangle.on.rectangle", false)
@@ -249,7 +310,8 @@ struct TutorNotebookHeader: View {
         if voice.waitingForTutor { return (voice.recoveryHint ?? "Waiting for Tutor…", "waveform", true) }
         if model.preparingIllustration { return ("Preparing visual…", "pencil", true) }
         if model.action == .voice { return ("Thinking…", "waveform", true) }
-        return voice.muted ? ("Microphone off", "mic.slash", false) : ("Voice on", "waveform", false)
+        // The microphone button already displays and announces its mute state.
+        return nil
     }
 
     // Only collapse the part that is already on screen. Keep feedback, numbers

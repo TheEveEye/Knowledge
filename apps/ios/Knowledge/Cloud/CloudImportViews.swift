@@ -127,6 +127,7 @@ struct CloudSourcePassagesView: View {
     let sourceID: String
     var focus: String? = nil
     var quote = ""
+    var onImportCreated: ((UUID) -> Void)? = nil
     @Environment(CloudLibraryStore.self) private var library
     @State private var reader = SourcePassageReader()
     private var source: CloudJSON { reader.source }
@@ -135,6 +136,7 @@ struct CloudSourcePassagesView: View {
     @State private var openingPage: Int?
     @State private var prepareObjectives = false
     @State private var importError: String?
+    @State private var visible = false
     @State private var confirmation: SourceImport?
 
     private struct SourceImport {
@@ -221,6 +223,8 @@ struct CloudSourcePassagesView: View {
                 }
             }
         ))
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
     }
 
     private func startImport(_ approved: SourceImport) async throws {
@@ -236,6 +240,10 @@ struct CloudSourcePassagesView: View {
         if approved.materialsOnly { fields["materialsOnly"] = .bool(true) }
         if approved.rereadOriginal { fields["rereadOriginal"] = .bool(true) }
         if approved.includeObjectives { fields["objectiveSelection"] = selection.forTutor.json }
-        _ = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
+        let receipt = try await library.mutate("/api/v1/subjects/\(subject.id.uuidString.lowercased())/imports", fields: fields)
+        if let onImportCreated, visible, library.activeSubjectID == subject.id,
+           let id = UUID(uuidString: receipt.text("importID")) {
+            onImportCreated(id)
+        }
     }
 }

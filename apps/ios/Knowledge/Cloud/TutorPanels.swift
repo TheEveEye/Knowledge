@@ -121,7 +121,7 @@ struct TutorPanelView: View {
     }
 }
 
-private struct TutorConversation: View {
+struct TutorConversation: View {
     let model: TutorSessionController
     @Environment(\.dismiss) private var dismiss
     @State private var correction: TutorSession.Message?

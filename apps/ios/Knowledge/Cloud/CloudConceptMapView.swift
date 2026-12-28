@@ -5,17 +5,9 @@ struct CloudConceptMapLabel: View {
 
     var body: some View {
         let status = library.currentJob(kind: "prepareObjectives")?.text("status")
-        let title = status.map { "Learning objectives · " + $0 } ?? "Learning objectives"
-        Label {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Concept map").font(.headline)
-                ActionProgressLabel(title: title, isBusy: status == "running")
-                    .controlSize(.small).font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-        } icon: {
-            Image(systemName: "point.3.connected.trianglepath.dotted").font(.title2).foregroundStyle(.teal)
-        }
+        ActionProgressLabel(title: "Concept map", systemImage: "point.3.connected.trianglepath.dotted",
+                            isBusy: status == "running")
+            .accessibilityValue(status.map { "Learning objectives · " + $0 } ?? "")
     }
 }
 

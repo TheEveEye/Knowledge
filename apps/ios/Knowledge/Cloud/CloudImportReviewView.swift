@@ -12,12 +12,12 @@ struct CloudImportReviewView: View {
     @State private var requestingRecheck = false
     @State private var pendingRecheckVersion: Int?
     @State private var reviewDecision: CloudImportDecision?
+    @State private var selection = ImportReviewSelection()
     @State private var batchReader = ImportBatchReader()
     @State private var reviewQuery = ""
     @State private var searching = false
     @State private var reviewReader = UUID()
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var evidence: EvidencePresentation?
     @State private var reviewingItem: MaterialReviewSelection?
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
     private var sourceTitle: String {
@@ -96,7 +96,7 @@ struct CloudImportReviewView: View {
                     }
                     if materials.isEmpty || !draft.value("draft").value("entries").array.isEmpty {
                         CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
-                                                  evidence: $evidence, query: reviewQuery)
+                                                  evidence: $selection.evidence, query: reviewQuery)
                             .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
                     }
                 }
@@ -131,13 +131,7 @@ struct CloudImportReviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(screenTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaPadding(.bottom, canShowChat || acknowledging ? 68 : 0)
         .scrollDismissesKeyboard(.interactively)
-        .anchorPreference(key: ImportChatPlacementKey.self, value: .bounds) { bounds in
-            guard canShowChat, let id = UUID(uuidString: importID) else { return nil }
-            return .init(jobID: id, bounds: bounds)
-        }
-        .preference(key: ImportChatJobKey.self, value: canShowChat ? UUID(uuidString: importID) : nil)
         .toolbar {
             if draft.text("status") == "saved" {
                 ToolbarItem(placement: .confirmationAction) {
@@ -197,7 +191,6 @@ struct CloudImportReviewView: View {
         .sheet(item: $reviewDecision) { decision in
             if let editor { CloudImportChangesView(editor: editor, decision: decision, onSaved: finishSave) }
         }
-        .sheet(item: $evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
         .sheet(item: $reviewingItem) { selected in
             if let editor {
                 MaterialEditor(item: selected.item, parts: selected.item.value("parts").array, version: selected.version,
@@ -205,6 +198,13 @@ struct CloudImportReviewView: View {
                     .cloudConnectionGate()
             }
         }
+        .modifier(ImportReviewPanels(
+            importID: importID,
+            sourceID: reviewVersion == nil ? nil : draft.value("sourceID").string,
+            chatSubjectID: canShowChat ? library.activeSubjectID : nil,
+            acknowledging: acknowledging,
+            selection: $selection
+        ))
     }
     private func discard() {
         guard !acknowledging else { return }
@@ -273,6 +273,124 @@ struct CloudImportReviewView: View {
                 library.scheduleRefresh()
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+// One destination at a time. Switching references never recreates the draft
+// editor, and the text of an unsent chat message survives panel changes.
+struct ImportReviewSelection {
+    enum Panel {
+        case source, chat, passages(EvidencePresentation)
+    }
+
+    var panel: Panel?
+    enum PanelID: Equatable { case source, chat, passages(UUID) }
+    var panelID: PanelID? {
+        switch panel {
+        case .source: .source
+        case .chat: .chat
+        case .passages(let evidence): .passages(evidence.id)
+        case nil: nil
+        }
+    }
+    var showingSource: Bool {
+        if case .source = panel { return true }
+        return false
+    }
+    var showingChat: Bool {
+        if case .chat = panel { return true }
+        return false
+    }
+    var evidence: EvidencePresentation? {
+        get {
+            if case .passages(let value) = panel { return value }
+            return nil
+        }
+        set { panel = newValue.map(Panel.passages) }
+    }
+    var presented: Bool {
+        get { panel != nil }
+        set { if !newValue { panel = nil } }
+    }
+}
+
+struct ImportReviewPanels: ViewModifier {
+    let importID: String
+    let sourceID: String?
+    let chatSubjectID: UUID?
+    let acknowledging: Bool
+    @Binding var selection: ImportReviewSelection
+    @State private var chatDraft = ""
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if sourceID != nil {
+                            Button("Source", systemImage: "doc.text") {
+                                selection.panel = selection.showingSource ? nil : .source
+                            }
+                            .accessibilityAddTraits(selection.showingSource ? .isSelected : [])
+                        }
+                        if chatSubjectID != nil {
+                            Button("Import chat", systemImage: "bubble.left") {
+                                selection.panel = selection.showingChat ? nil : .chat
+                            }
+                            .accessibilityAddTraits(selection.showingChat ? .isSelected : [])
+                        }
+                    }
+                }
+                .libraryInspector(selection: selection.panelID, isPresented: $selection.presented) { inspector }
+                .onChange(of: sourceID) {
+                    if !selection.showingChat { selection.panel = nil }
+                }
+                .onChange(of: chatSubjectID) {
+                    if selection.showingChat { selection.panel = nil }
+                }
+        } else {
+            content
+                .safeAreaPadding(.bottom, chatSubjectID != nil || acknowledging ? 68 : 0)
+                .anchorPreference(key: ImportChatPlacementKey.self, value: .bounds) { bounds in
+                    guard chatSubjectID != nil, let id = UUID(uuidString: importID) else { return nil }
+                    return .init(jobID: id, bounds: bounds)
+                }
+                .preference(key: ImportChatJobKey.self, value: chatSubjectID == nil ? nil : UUID(uuidString: importID))
+                .sheet(item: $selection.evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+        }
+    }
+
+    @ViewBuilder private var inspector: some View {
+        switch selection.panel {
+        case .passages(let evidence):
+            EvidenceView(presentation: evidence, onClose: { selection.panel = nil })
+                .id(evidence.id)
+        case .source:
+            if let sourceID {
+                NavigationStack {
+                    CloudSourcePassagesView(sourceID: sourceID)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { closeButton }
+                }
+            }
+        case .chat:
+            if let chatSubjectID {
+                NavigationStack {
+                    CloudSubjectChatOverlay(subjectID: chatSubjectID, importID: importID,
+                                            isExpanded: $selection.presented, inlineDraft: $chatDraft)
+                        .navigationTitle("Import chat")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { closeButton }
+                }
+            }
+        case nil: EmptyView()
+        }
+    }
+
+    private var closeButton: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Close inspector", systemImage: "xmark") { selection.panel = nil }
         }
     }
 }

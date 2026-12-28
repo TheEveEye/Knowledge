@@ -29,12 +29,20 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                     } label: {
                         LabeledContent("Sources", value: draft.restricted ? "\(draft.sourceIDs.count) selected · Text only" : "Supplement as needed")
                     }
-                }
-                Section("Teaching") {
-                    TutorTeachingPreferences(scope: $draft.scope, practice: $draft.practice, feedback: $draft.feedback)
+                    NavigationLink {
+                        Form {
+                            TutorTeachingPreferences(scope: $draft.scope, practice: $draft.practice, feedback: $draft.feedback)
+                        }
+                        .navigationTitle("Teaching style")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        let defaults = TutorTeachingDefaults(preferences: library.preferences, subjectID: library.activeSubjectID)
+                        let chosen = TutorTeachingSettings(scope: draft.scope, practice: draft.practice, feedback: draft.feedback)
+                        LabeledContent("Teaching style", value: defaults.label(for: chosen))
+                    }
                 }
                 if !draft.restricted {
-                    Section("Voice") {
+                    Section {
                         let options = TutorVoiceOptions(preferences: library.preferences)
                         NavigationLink {
                             TutorVoiceDefaults(options: options)
@@ -69,9 +77,14 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
             .navigationTitle("Session options")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                // Options are live bindings. Closing doesn't commit or discard a draft.
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close session options", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
             }
         }
+        .presentationSizing(.form)
     }
 }
 
@@ -102,6 +115,23 @@ private struct TutorDeveloperSettings: View {
         .navigationTitle("Developer settings")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $models) { CloudChatGPTAccountView() }
+    }
+}
+
+private struct TutorTeachingDefaults {
+    let subject: TutorTeachingSettings?
+    let account: TutorTeachingSettings
+
+    init(preferences: CloudJSON, subjectID: UUID?) {
+        let stored = preferences.value("values").value("tutorTeaching")
+        subject = subjectID.flatMap { TutorTeachingSettings(stored: stored.value("subjects").value($0.uuidString.lowercased())) }
+        account = TutorTeachingSettings(stored: stored.value("account")) ?? .standard
+    }
+
+    func label(for selection: TutorTeachingSettings) -> String {
+        if subject == selection { return "Subject default" }
+        if subject == nil && account == selection { return "Account default" }
+        return "Just this session"
     }
 }
 
@@ -137,22 +167,18 @@ struct TutorTeachingPreferences: View {
         }
         if let subject = library.activeSubject {
             let key = subject.id.uuidString.lowercased()
-            let stored = library.preferences.value("values").value("tutorTeaching")
-            let subjectValue = TutorTeachingSettings(stored: stored.value("subjects").value(key))
-            let accountValue = TutorTeachingSettings(stored: stored.value("account")) ?? .standard
+            let defaults = TutorTeachingDefaults(preferences: library.preferences, subjectID: subject.id)
             Menu {
                 Button("Save for \(subject.name)") { save(.subject, key: key) }
-                    .disabled(subjectValue == selection)
+                    .disabled(defaults.subject == selection)
                 Button("Save as account default") { save(.account, key: key) }
-                    .disabled(accountValue == selection)
-                if subjectValue != nil {
+                    .disabled(defaults.account == selection)
+                if defaults.subject != nil {
                     Button("Use account default for \(subject.name)") { save(.inherit, key: key) }
                 }
             } label: {
-                let current = subjectValue == selection ? "Subject default" :
-                    (subjectValue == nil && accountValue == selection ? "Account default" : "Just this session")
                 LabeledContent {
-                    ActionProgressLabel(title: saved == selection ? "Saved" : current,
+                    ActionProgressLabel(title: saved == selection ? "Saved" : defaults.label(for: selection),
                                         isBusy: saving, busyTitle: "Saving…")
                         .foregroundStyle(Color.secondary)
                 } label: {

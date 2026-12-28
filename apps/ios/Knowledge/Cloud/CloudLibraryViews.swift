@@ -123,6 +123,27 @@ struct CloudLibraryView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     var body: some View {
         @Bindable var library = library
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                PadLibraryView(newSubject: $newSubject, account: $account)
+            } else {
+                sidebarLibrary
+            }
+        }
+        .task(id: library.study?.nextChangeAt) {
+            guard let next = library.study?.nextChangeAt.flatMap(CloudDates.date) else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(2, next.timeIntervalSinceNow + 1)))
+                library.scheduleRefresh()
+            } catch { }
+        }
+        .modifier(ImportChatHost())
+        .sheet(isPresented: $account) { KnowledgeAccountView() }
+        .sheet(isPresented: $newSubject) { NewSubjectView().cloudConnectionGate() }
+        .errorAlert("Knowledge", message: $library.message)
+    }
+
+    private var sidebarLibrary: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             List(selection: $selection) {
                 if !library.subjects.isEmpty {
@@ -155,21 +176,7 @@ struct CloudLibraryView: View {
             // Push from the library on a phone so each Back pops just one
             // topic or session without changing the split view's selection.
             .navigationDestination(item: $compactStudy, destination: studyRoot)
-            .refreshable {
-                do {
-                    try await library.refresh(forceSubject: false)
-                    library.studyChanged()
-                }
-                catch is CancellationError { }
-                catch { library.message = error.localizedDescription }
-            }
-            .task(id: library.study?.nextChangeAt) {
-                guard let next = library.study?.nextChangeAt.flatMap(CloudDates.date) else { return }
-                do {
-                    try await Task.sleep(for: .seconds(max(2, next.timeIntervalSinceNow + 1)))
-                    library.scheduleRefresh()
-                } catch { }
-            }
+            .refreshable { await library.refreshLibrary() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Account", systemImage: "person.crop.circle") { account = true } }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -234,26 +241,36 @@ struct CloudLibraryView: View {
             if case .study = selection { return }
             if selectedSubjectID != id { selection = id.map { .subject($0) } }
         }
-        .modifier(ImportChatHost())
-        .sheet(isPresented: $account) { KnowledgeAccountView() }
-        .sheet(isPresented: $newSubject) { NewSubjectView().cloudConnectionGate() }
-        .errorAlert("Knowledge", message: $library.message)
+    }
+}
+
+extension CloudLibraryStore {
+    func refreshLibrary() async {
+        do {
+            try await refresh(forceSubject: false)
+            studyChanged()
+        }
+        catch is CancellationError { }
+        catch { message = error.localizedDescription }
     }
 }
 private enum SubjectDetail: Hashable {
-    case concept(UUID), topic(UUID), source(String), jobs
+    case concept(UUID), topic(UUID), source(String), chat
+}
+
+private extension EnvironmentValues {
+    // The phone pushes the same detail from its local navigation stack.
+    @Entry var subjectInspector: Binding<SubjectDetail?>?
 }
 
 struct CloudSubjectView: View {
-    private struct ImportDestination: Hashable {
-        let id: String
-    }
-    private struct MapDestination: Hashable {
-        let subjectID: UUID
+    private enum Destination: Hashable {
+        case map(UUID?), draft(String), jobs
     }
 
     let subjectID: UUID
     @Binding var search: String
+    var libraryPath: Binding<NavigationPath>? = nil
     @Environment(CloudLibraryStore.self) private var library
     @State private var importing = false
     @State private var settings = false
@@ -261,107 +278,245 @@ struct CloudSubjectView: View {
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
     @State private var showingRoot = true
+    @State private var inspector: SubjectDetail?
+    @State private var chatDraft = ""
+    @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var searchHeight: CGFloat = 44
+
     private var expansionKey: String { "knowledge.expandedTopics." + library.client.userID.uuidString.lowercased() + "." + subjectID.uuidString.lowercased() }
+    private var subjectName: String { library.subjects.first(where: { $0.id == subjectID })?.name ?? "" }
+    private var isLoaded: Bool { library.activeSubjectID == subjectID && library.loadedSubjectID == subjectID }
+    private var usesInspector: Bool { libraryPath != nil }
+    private var drafts: [CloudJSON] { library.drafts.filter { $0.text("status") != "saved" } }
+    private var sources: [CloudJSON] { library.sources.filter { !$0.value("archived").flag } }
+    private var isEmpty: Bool {
+        isLoaded && library.conceptIndex.rows.isEmpty && library.conceptIndex.hierarchy.topics.isEmpty
+            && drafts.isEmpty && library.sources.isEmpty && library.subjectMaterials.isEmpty && search.isEmpty
+    }
+
     var body: some View {
-        // Keep the detail stack in place if the first snapshot arrives mid-push.
-        let subjectName = library.subjects.first(where: { $0.id == subjectID })?.name ?? ""
-        let isLoaded = library.activeSubjectID == subjectID && library.loadedSubjectID == subjectID
-        NavigationStack(path: $path) {
-            List {
-                if isLoaded { subjectRows }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color(uiColor: .systemGroupedBackground))
-            .overlay {
-                if !isLoaded { ProgressView("Loading subject…") }
-            }
-            .contentMargins(.bottom, max(56, searchHeight) + 12, for: .scrollContent)
-            .scrollDismissesKeyboard(.interactively)
-            .ignoresSafeArea(.keyboard, edges: search.isEmpty ? .bottom : [])
-            .navigationTitle(subjectName)
-            .onAppear { showingRoot = true }
-            .onDisappear { showingRoot = false }
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu("Subject", systemImage: "ellipsis") {
-                        let topics = library.conceptIndex.hierarchy.topics
-                        Button("Expand all", systemImage: "rectangle.expand.vertical") { expandedTopics = Set(topics.map(\.id)) }.disabled(topics.isEmpty)
-                        Button("Collapse all", systemImage: "rectangle.compress.vertical") { expandedTopics = [] }.disabled(topics.isEmpty)
-                        Divider()
-                        Button("History", systemImage: "clock.arrow.circlepath") { history = true }
-                        NavigationLink(value: SubjectDetail.jobs) { Label("Background work", systemImage: "arrow.triangle.2.circlepath") }
-                        Button("Subject settings", systemImage: "gearshape") { settings = true }
-                    }
-                    .disabled(!isLoaded)
+        Group {
+            if usesInspector {
+                content
+                    .libraryInspector(selection: inspector, isPresented: inspectorPresented) { inspectorContent }
+                    .onChange(of: inspector) { searchFocused = false }
+                    .onChange(of: libraryPath?.wrappedValue.count) { inspector = nil }
+            } else {
+                NavigationStack(path: $path) {
+                    content
+                        .navigationDestination(for: StudyRoute.self) { StudyDestinationView(route: $0) }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
-                        .labelStyle(.iconOnly)
-                        .disabled(!isLoaded)
+                .anchorPreference(key: SubjectChatBoundsKey.self, value: .bounds) {
+                    isLoaded ? SubjectChatPlacement(bounds: $0, isSubjectRoot: showingRoot && path.isEmpty) : nil
                 }
-            }
-            .sheet(isPresented: $importing) { NewImportView(subjectID: subjectID) }
-            .sheet(isPresented: $history) { NavigationStack { CloudHistoryView(subjectID: subjectID) } }
-            .sheet(isPresented: $settings) { SubjectSettingsView(subjectID: subjectID, name: subjectName).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form) }
-            .navigationDestination(for: MapDestination.self) { destination in
-                CloudConceptMapView(subjectID: destination.subjectID)
-            }
-            .navigationDestination(for: ImportDestination.self) { destination in
-                CloudImportReviewView(importID: destination.id)
-            }
-            .navigationDestination(for: SubjectDetail.self) { destination in
-                switch destination {
-                case .concept(let id):
-                    if let row = library.conceptIndex.byID[id] { CloudEntryView(entity: row.concept) }
-                    else { ContentUnavailableView("Concept unavailable", systemImage: "book.closed") }
-                case .source(let id): CloudSourcePassagesView(sourceID: id)
-                case .topic(let id): MaterialTopicView(topicID: id)
-                case .jobs: CloudJobsView()
-                }
-            }
-            .navigationDestination(for: StudyRoute.self) { destination in
-                StudyDestinationView(route: destination)
             }
         }
         .onAppear {
             expandedTopics = Set((UserDefaults.standard.string(forKey: expansionKey) ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) })
         }
         .onChange(of: expandedTopics) { _, ids in UserDefaults.standard.set(ids.map { $0.uuidString.lowercased() }.sorted().joined(separator: ","), forKey: expansionKey) }
-        .anchorPreference(key: SubjectChatBoundsKey.self, value: .bounds) {
-            isLoaded ? SubjectChatPlacement(bounds: $0, isSubjectRoot: showingRoot && path.isEmpty) : nil
+    }
+
+    private func push<Value: Hashable>(_ value: Value) {
+        inspector = nil
+        if let libraryPath { libraryPath.wrappedValue.append(value) }
+        else { path.append(value) }
+    }
+
+    private func openImport(_ id: UUID) {
+        guard library.activeSubjectID == subjectID else { return }
+        push(Destination.draft(id.uuidString.lowercased()))
+    }
+
+    private var content: some View {
+        Group {
+            if usesInspector {
+                if isLoaded && !isEmpty {
+                    subjectList
+                        .searchable(text: $search, placement: .toolbar, prompt: "Search subject")
+                        .searchFocused($searchFocused)
+                } else {
+                    subjectList
+                }
+            } else {
+                subjectList
+                    .contentMargins(.bottom, max(56, searchHeight) + 12, for: .scrollContent)
+                    .ignoresSafeArea(.keyboard, edges: search.isEmpty ? .bottom : [])
+            }
+        }
+        .navigationTitle(subjectName)
+        .navigationBarTitleDisplayMode(.large)
+        .onAppear { showingRoot = true }
+        .onDisappear { showingRoot = false }
+        .toolbar { subjectToolbar }
+        .newImportSheet(isPresented: $importing, subjectID: subjectID, openDraft: openImport)
+        .sheet(isPresented: $history) { NavigationStack { CloudHistoryView(subjectID: subjectID) } }
+        .sheet(isPresented: $settings) {
+            SubjectSettingsView(subjectID: subjectID, name: subjectName)
+                .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationSizing(.form)
+        }
+        .navigationDestination(for: Destination.self) { destination in
+            switch destination {
+            case .map(let initialConceptID):
+                CloudConceptMapView(subjectID: subjectID, initialConceptID: initialConceptID)
+            case .draft(let id): CloudImportReviewView(importID: id)
+            case .jobs: CloudJobsView()
+            }
+        }
+        .navigationDestination(for: SubjectDetail.self) { detail in detailContent(detail) }
+    }
+
+    private var subjectList: some View {
+        List {
+            if isLoaded && !isEmpty { subjectRows }
+        }
+        .environment(\.subjectInspector, usesInspector ? $inspector : nil)
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            if !isLoaded {
+                ProgressView("Loading subject…")
+            } else if isEmpty {
+                ContentUnavailableView {
+                    Label("No notes yet", systemImage: "doc.text")
+                } actions: {
+                    Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var subjectToolbar: some ToolbarContent {
+        if usesInspector && isLoaded && !library.conceptIndex.concepts.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                Button { push(Destination.map(nil)) } label: { CloudConceptMapLabel() }
+                    .labelStyle(.iconOnly)
+            }
+        }
+        if usesInspector && isLoaded && !isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Ask about this subject", systemImage: "bubble.left") {
+                    inspector = inspector == .chat ? nil : .chat
+                }
+                .accessibilityAddTraits(inspector == .chat ? .isSelected : [])
+            }
+        }
+        if !isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Import notes", systemImage: "square.and.arrow.down") {
+                    inspector = nil
+                    importing = true
+                }
+                .disabled(!isLoaded)
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu("Subject", systemImage: "ellipsis") {
+                let topics = library.conceptIndex.hierarchy.topics
+                if !topics.isEmpty {
+                    if topics.contains(where: { !expandedTopics.contains($0.id) }) {
+                        Button("Expand all", systemImage: "rectangle.expand.vertical") { expandedTopics = Set(topics.map(\.id)) }
+                    }
+                    if !expandedTopics.isEmpty {
+                        Button("Collapse all", systemImage: "rectangle.compress.vertical") { expandedTopics = [] }
+                    }
+                    Divider()
+                }
+                Button("History", systemImage: "clock.arrow.circlepath") { history = true }
+                Button("Background work", systemImage: "arrow.triangle.2.circlepath") { push(Destination.jobs) }
+                Button("Subject settings", systemImage: "gearshape") { settings = true }
+            }
+            .disabled(!isLoaded)
+        }
+    }
+
+    private var inspectorPresented: Binding<Bool> {
+        Binding(get: { inspector != nil }, set: { if !$0 { inspector = nil } })
+    }
+
+    @ViewBuilder private var inspectorContent: some View {
+        if let inspector {
+            NavigationStack {
+                detailContent(inspector)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(inspector == .chat ? "Close chat" : "Close details", systemImage: "xmark") {
+                                self.inspector = nil
+                            }
+                        }
+                    }
+            }
+            // A different selection needs its own source loader and navigation history.
+            .id(inspector)
+        }
+    }
+
+    @ViewBuilder private func detailContent(_ detail: SubjectDetail) -> some View {
+        switch detail {
+        case .concept(let id):
+            if let row = library.conceptIndex.byID[id] {
+                if usesInspector {
+                    CloudEntryView(entity: row.concept, openFromInspector: { action in openFromInspector(action) })
+                } else {
+                    CloudEntryView(entity: row.concept)
+                }
+            } else {
+                ContentUnavailableView("Concept unavailable", systemImage: "book.closed")
+            }
+        case .source(let id):
+            if usesInspector {
+                CloudSourcePassagesView(sourceID: id, onImportCreated: { draftID in openImport(draftID) })
+            } else {
+                CloudSourcePassagesView(sourceID: id)
+            }
+        case .topic(let id):
+            MaterialTopicView(topicID: id)
+        case .chat:
+            CloudSubjectChatOverlay(subjectID: subjectID, isExpanded: inspectorPresented, inlineDraft: $chatDraft)
+                .navigationTitle("Subject chat")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func openFromInspector(_ action: CloudEntryView.InspectorAction) {
+        switch action {
+        case .study(let route): push(route)
+        case .map(let id): push(Destination.map(id))
         }
     }
 
     @ViewBuilder private var subjectRows: some View {
         let index = library.conceptIndex
-        let concepts = index.concepts
         let hierarchy = index.hierarchy
-        let topics = hierarchy.topics
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let concepts = index.concepts
+        let topics = hierarchy.topics
         let items = library.subjectMaterials
-        let sources = library.sources.filter { !$0.value("archived").flag && (query.isEmpty || $0.text("title").localizedStandardContains(query)) }
+        let matchingSources = sources.filter { query.isEmpty || $0.text("title").localizedStandardContains(query) }
         if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
             if !concepts.isEmpty {
-                CloudDailyStudyView(subjectID: subjectID) { path.append($0) }
+                CloudDailyStudyView(subjectID: subjectID) { push($0) }
             } else {
                 MaterialStudyLinks(items: items)
             }
-            Section("Materials") {
-                if !items.isEmpty {
-                    NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
-                }
-                if !concepts.isEmpty {
-                    NavigationLink(value: MapDestination(subjectID: subjectID)) { CloudConceptMapLabel() }
+            if !items.isEmpty || !usesInspector {
+                Section("Materials") {
+                    if !items.isEmpty {
+                        NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
+                    }
+                    if !concepts.isEmpty && !usesInspector {
+                        NavigationLink(value: Destination.map(nil)) { CloudConceptMapLabel() }
+                    }
                 }
             }
         }
-        let drafts = library.drafts.filter { $0.text("status") != "saved" }
         if !drafts.isEmpty && query.isEmpty {
             Section("Draft imports") {
                 ForEach(drafts, id: \.cloudID) { draft in
-                    NavigationLink(value: ImportDestination(id: draft.text("id"))) {
+                    NavigationLink(value: Destination.draft(draft.text("id"))) {
                         CloudImportLabel(draft: draft)
                     }
                     .cloudDraftDiscard(draft)
@@ -383,13 +538,13 @@ struct CloudSubjectView: View {
                     ForEach(matches) { row in CloudConceptRow(concept: row.concept, path: row.path) }
                 }
             }
-            MaterialSearchResults(query: query, showEmpty: matchingTopics.isEmpty && matches.isEmpty && sources.isEmpty)
+            MaterialSearchResults(query: query, showEmpty: matchingTopics.isEmpty && matches.isEmpty && matchingSources.isEmpty)
         } else {
             if !hierarchy.roots.isEmpty {
                 Section("Topics") {
                     ForEach(hierarchy.roots) { node in
-                        CloudTopicBranch(node: node, expandedIDs: $expandedTopics, openTopic: { path.append(SubjectDetail.topic($0)) }) { tool, topic in
-                            path.append(StudyRoute.tool(tool, .init(subjectID: subjectID, topicID: topic.id)))
+                        CloudTopicBranch(node: node, expandedIDs: $expandedTopics, openTopic: { push(SubjectDetail.topic($0)) }) { tool, topic in
+                            push(StudyRoute.tool(tool, .init(subjectID: subjectID, topicID: topic.id)))
                         }
                     }
                 }
@@ -400,21 +555,17 @@ struct CloudSubjectView: View {
                 }
             }
         }
-        if concepts.isEmpty && topics.isEmpty && items.isEmpty && query.isEmpty && library.sources.isEmpty {
-            Section {
-                ContentUnavailableView("Add your first notes", systemImage: "doc.badge.plus")
-                Button("Import notes", systemImage: "square.and.arrow.down") { importing = true }
-            }
-        }
-        if !sources.isEmpty {
+        if !matchingSources.isEmpty {
             Section("Sources") {
-                ForEach(sources, id: \.cloudID) { source in
-                    NavigationLink(value: SubjectDetail.source(source.text("id"))) { Label(source.text("title"), systemImage: "doc.text") }
-                        .swipeActions(allowsFullSwipe: false) {
-                            if library.supportsMaterials && source.text("status") == "ready" {
-                                SourceArchiveButton(source: source)
-                            }
+                ForEach(matchingSources, id: \.cloudID) { source in
+                    SubjectDetailLink(detail: .source(source.text("id"))) {
+                        Label(source.text("title"), systemImage: "doc.text")
+                    }
+                    .swipeActions(allowsFullSwipe: false) {
+                        if library.supportsMaterials && source.text("status") == "ready" {
+                            SourceArchiveButton(source: source)
                         }
+                    }
                 }
             }
         }
@@ -455,6 +606,33 @@ private struct SourceArchiveButton: View {
         .disabled(library.busyActions.contains(key))
     }
 }
+
+private struct SubjectDetailLink<Content: View>: View {
+    let detail: SubjectDetail
+    @ViewBuilder let label: () -> Content
+    @Environment(\.subjectInspector) private var inspector
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        if let inspector {
+            let selected = inspector.wrappedValue == detail
+            Button { inspector.wrappedValue = detail } label: {
+                label()
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(selected ? Color.accentColor.opacity(0.15) : nil)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else if case .concept(let id) = detail {
+            NavigationLink(value: detail, label: label)
+                .listRowBackground(ProficiencyRowBackground(value: library.displayProficiency(id).value))
+        } else {
+            NavigationLink(value: detail, label: label)
+        }
+    }
+}
+
 struct CloudConceptLabel: View {
     let concept: CloudEntity
     var path: String? = nil
@@ -473,8 +651,7 @@ struct CloudConceptRow: View {
     @State private var moving = false
     private var placement: CloudEntity? { library.entries.first { $0.kind == "placement" && !$0.isRetired && $0.text("conceptID").lowercased() == concept.id.uuidString.lowercased() } }
     var body: some View {
-        NavigationLink(value: SubjectDetail.concept(concept.id)) { CloudConceptLabel(concept: concept, path: path) }
-            .listRowBackground(ProficiencyRowBackground(value: library.displayProficiency(concept.id).value))
+        SubjectDetailLink(detail: .concept(concept.id)) { CloudConceptLabel(concept: concept, path: path) }
             .accessibilityValue(library.displayProficiency(concept.id).accessibilityValue)
             .contextMenu {
                 Button("Move to topic", systemImage: "folder") { moving = true }
@@ -533,6 +710,7 @@ struct CloudTopicBranch: View {
     let openTopic: (UUID) -> Void
     let study: (StudyTool, TopicRecord) -> Void
     @Environment(CloudLibraryStore.self) private var library
+    @Environment(\.subjectInspector) private var inspector
     @State private var renaming = false
     @State private var name = ""
     @State private var version = 0
@@ -576,7 +754,7 @@ struct CloudTopicBranch: View {
                     Button("Rename topic", systemImage: "pencil") { name = node.topic.name; version = library.displayedSubjectVersion ?? 0; renameError = nil; renaming = true }
                 }
         }
-        .listRowBackground(ProficiencyRowBackground(value: library.displayProficiency(node.id, topic: true).value))
+        .listRowBackground(inspector == nil ? ProficiencyRowBackground(value: library.displayProficiency(node.id, topic: true).value) : nil)
         .accessibilityValue(library.displayProficiency(node.id, topic: true).accessibilityValue)
         .alert("Rename topic", isPresented: $renaming) {
             TextField("Topic name", text: $name)
@@ -595,7 +773,12 @@ struct CloudTopicBranch: View {
     }
 }
 struct CloudEntryView: View {
+    enum InspectorAction {
+        case study(StudyRoute), map(UUID)
+    }
+
     let entity: CloudEntity
+    var openFromInspector: ((InspectorAction) -> Void)? = nil
     @Environment(CloudLibraryStore.self) private var library
     @State private var study = CloudStudyLoader()
     @State private var edit: CloudEntryDraft?
@@ -608,7 +791,7 @@ struct CloudEntryView: View {
             if saved.kind == "concept" {
                 ConceptSummarySection(explanation: saved.text("explanation"), aliases: saved.displayAliases,
                                       hasEvidence: !saved.evidencePresentation.references.isEmpty) { evidence = saved.evidencePresentation }
-                if !saved.isRetired {
+                if !saved.isRetired && openFromInspector == nil {
                     Section {
                         NavigationLink {
                             TutorStartView(subjectID: saved.subjectID, conceptID: saved.id)
@@ -640,7 +823,7 @@ struct CloudEntryView: View {
                             let other = from?.id == saved.id ? to : from
                             SavedConnectionRow(heading: {
                                 if let other {
-                                    NavigationLink { CloudEntryView(entity: other) } label: {
+                                    NavigationLink { CloudEntryView(entity: other, openFromInspector: openFromInspector) } label: {
                                         Text((from?.title ?? "Unavailable concept") + " " + (ConnectionKind(rawValue: connection.text("kind"))?.label ?? connection.text("kind")) + " " + (to?.title ?? "Unavailable concept")).font(.headline)
                                     }
                                 }
@@ -677,6 +860,18 @@ struct CloudEntryView: View {
         .sheet(item: $evidence) { EvidenceView(presentation: $0.withContext).cloudConnectionGate() }
         .task { await library.refreshForNavigation() }
         .toolbar {
+            if let openFromInspector, saved.kind == "concept", !saved.isRetired {
+                Menu("Study", systemImage: "book") {
+                    let scope = PracticeScope(subjectID: saved.subjectID, conceptID: saved.id)
+                    Button("Tutor", systemImage: StudyTool.tutor.icon) { openFromInspector(.study(.tool(.tutor, scope))) }
+                    if library.supportsPractice {
+                        Button("Practice this concept", systemImage: StudyTool.practice.icon) { openFromInspector(.study(.tool(.practice, scope))) }
+                    }
+                    Button("Concept map and objectives", systemImage: "point.3.connected.trianglepath.dotted") {
+                        openFromInspector(.map(saved.id))
+                    }
+                }
+            }
             Button("Edit") {
                 guard let version = library.displayedSubjectVersion,
                       library.loadedSubjectID == entity.subjectID,

@@ -93,6 +93,8 @@ struct TutorStartRecommendations: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 248
     @State private var visible = false
 
     private let edgeSpacing: CGFloat = 16
@@ -101,35 +103,60 @@ struct TutorStartRecommendations: View {
     private var advancing: Bool { active && visible && phase == .active }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            ViewThatFits(in: .horizontal) {
-                // A short row needs no repetition.
-                recommendations(scrolls: false)
-                recommendations(scrolls: true)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .contentMargins(.horizontal, edgeSpacing, for: .scrollContent)
-            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-            Menu("Recommended") {
-                ForEach(choices) { choice in
-                    Button { choose(choice) } label: {
-                        Text(choice.title)
-                        Text(choice.subtitle)
+        if TutorNotebook.enabled && widthClass == .regular {
+            if typeSize.isAccessibilitySize {
+                recommendationMenu
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: columnWidth), spacing: itemSpacing)],
+                              spacing: itemSpacing) {
+                        ForEach(choices) { choice in
+                            recommendation(choice, inGrid: true)
+                        }
                     }
+                    .padding(.horizontal, edgeSpacing)
                 }
             }
-            .frame(minHeight: 44)
+        } else {
+            ViewThatFits(in: .vertical) {
+                ViewThatFits(in: .horizontal) {
+                    // A short row needs no repetition.
+                    recommendations(scrolls: false)
+                    recommendations(scrolls: true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .contentMargins(.horizontal, edgeSpacing, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                recommendationMenu
+            }
         }
+    }
+
+    private var recommendationMenu: some View {
+        Menu("Recommended") {
+            ForEach(choices) { choice in
+                Button { choose(choice) } label: {
+                    Text(choice.title)
+                    Text(choice.subtitle)
+                }
+            }
+        }
+        .frame(minHeight: 44)
+    }
+
+    private var heading: some View {
+        Text("Recommended")
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal)
     }
 
     private func recommendations(scrolls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Recommended")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal)
+            heading
 
             if !scrolls {
                 topics.padding(.horizontal, edgeSpacing)
@@ -153,30 +180,42 @@ struct TutorStartRecommendations: View {
     private var topics: some View {
         HStack(spacing: itemSpacing) {
             ForEach(choices) { choice in
-                Button { choose(choice) } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(choice.title).font(.headline).foregroundStyle(Color.primary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        Text(choice.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: 278, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 7)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 24))
-                .tint(Color(uiColor: .secondarySystemGroupedBackground))
-                .environment(\.layoutDirection, direction)
-                .accessibilityLabel(choice.title)
-                .accessibilityValue(choice.accessibleGoal)
-                .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
+                recommendation(choice, inGrid: false)
             }
         }
         .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func recommendation(_ choice: TutorStartRecommendation, inGrid: Bool) -> some View {
+        Button { choose(choice) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(choice.title).font(.headline).foregroundStyle(Color.primary)
+                        .lineLimit(typeSize.isAccessibilitySize || inGrid ? 2 : 1)
+                    if inGrid && selected == choice.id {
+                        Spacer(minLength: 0)
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
+                }
+                Text(choice.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: inGrid ? .infinity : 278, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 7)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 24))
+        .tint(Color(uiColor: .secondarySystemGroupedBackground))
+        .environment(\.layoutDirection, direction)
+        .accessibilityLabel(choice.title)
+        .accessibilityValue(choice.accessibleGoal)
+        .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
     }
 }
 

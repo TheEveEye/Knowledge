@@ -19,9 +19,7 @@ final class TutorNotebookHistory {
                                     strokes: work?.strokes ?? [], editable: false, drawing: false, send: { _ in })
                 }
             }
-            return TutorNotebookFrame(ink: page.completedInk, graph: plot, locale: locale,
-                                      diagram: page.sketchHidden ? nil : page.diagram,
-                                      size: page.size(hasGraph: plot != nil))
+            return TutorNotebookFrame(page: page, ink: page.completedInk, graph: plot, locale: locale)
         }
     }
 
