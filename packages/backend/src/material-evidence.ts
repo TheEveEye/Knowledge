@@ -13,7 +13,7 @@ const eligibleRole = (role: MaterialRole) => visibility(role) === "open" && !isP
 // an old quotation. A general caveat on a reading need not disqualify an
 // independently legible line.
 export function canCitePart(part: MaterialPart, item: MaterialDraft) {
-  return item.selected && !item.missingContext && item.issue !== "Required context was excluded." &&
+  return item.selected && !item.missingContext &&
     eligibleRole(item.role) && eligibleRole(part.role) && part.visibility === "open" &&
     !part.addition && !part.label && !part.context && !part.correction && !part.concern &&
     !(part.role === "context" && /[?？]\s*$/u.test(part.text)) && safeOriginal(part);

@@ -33,7 +33,7 @@ enum ReviewReading {
     }
 
     static func missingContext(_ item: CloudJSON) -> Bool {
-        item.value("missingContext").flag || ["Required context was excluded.", "Required context is unavailable."].contains(item.text("issue"))
+        item.value("missingContext").flag || !item.text("contextStatus").isEmpty
     }
 
     nonisolated static func contextLink(_ link: CloudJSON) -> Bool {

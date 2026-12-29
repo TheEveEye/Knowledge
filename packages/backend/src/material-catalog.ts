@@ -95,7 +95,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const excerpts = new Map<MaterialDraft, Set<string>>();
     let missing = false, unchecked = false, staleUpdate = false;
     function collect(node: MaterialDraft) {
-      if (node.missingContext || node.issue === "Required context was excluded.") missing = true;
+      if (node.missingContext) missing = true;
       pending.add(node.id);
       for (const p of node.parts) {
         if (!p.correctionFrom) continue;
@@ -189,6 +189,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       origin: m.protectedFields.includes("corrections") ? "learner" : "source",
       collection: m.collection && previewText(m.collection.replace(/^#{1,6}\s+/u,"")) || null, order: m.order, canDiscuss };
     if (amended) item.hasCorrectionSource = true;
+    if (missing && !unchecked && !staleUpdate) item.contextStatus = m.missingContext ? "missing" : "unavailable";
     if (sourceMap.size > 1 && canAmend(m)) {
       item.canReceiveCorrection = true;
       if (canSupportCorrection(m)) item.canSupportCorrection = true;

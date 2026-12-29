@@ -294,6 +294,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
       const segmentID = lines[n - 1]!.part.segmentID;
       if (!target?.selected || containsTask(target) &&
           (!isPrompt(item.role) || target.order >= item.order || !sharedGiven(target,segmentID))) {
+        item.missingContext = true;
         item.issue ??= "Check the required context.";
         continue;
       }

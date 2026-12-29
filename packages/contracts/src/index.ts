@@ -76,6 +76,8 @@ export interface MaterialDraft {
   protectedFields: string[]; collection: string | null;
 }
 export interface MaterialSummary {
+  /** A missing premise can be replaced or rejected. A broken existing link must be repaired. */
+  contextStatus?: "missing" | "unavailable";
   /** Source updates are learner choices. Inverse links are for navigation only. */
   canSupportCorrection?: true;
   canReceiveCorrection?: true;

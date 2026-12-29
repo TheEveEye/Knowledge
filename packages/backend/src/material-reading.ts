@@ -485,6 +485,7 @@ export const materialEdit = z.strictObject({
   id: uuid, title: z.string().trim().min(1).max(240).optional(), author: z.string().trim().max(180).optional(),
   role: z.enum(materialRoles).optional(), selected: z.boolean().optional(), confirm: z.boolean().optional(),
   approveGivens: z.literal(true).optional(),
+  contextComplete: z.literal(true).optional(),
   links: z.array(z.union([
     z.strictObject({ relation: z.enum(materialRelations).exclude(["assesses"]), targetID: uuid }),
     z.strictObject({ relation: z.literal("assesses"), targetID: goalKey, targetVersion: goalKey }),
@@ -524,7 +525,8 @@ export function selectGuideMaterials(items: MaterialDraft[], selection: Material
 
 export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   const item = requireValue(items.find(m => m.id === edit.id));
-  if (item.issue === "Required context was excluded.") item.missingContext = true;
+  if (edit.contextComplete && (!item.missingContext || edit.links || edit.splitAt || edit.join))
+    throw new DomainError("INVALID_EDIT", "Review the current supporting material before marking the section complete.");
   if ((item.priorVersion && (edit.join || edit.splitAt || edit.selected === false)) || (edit.join && edit.splitAt))
     throw new DomainError("INVALID_EDIT", "Keep previously saved boundaries and choose one change at a time.");
   const fields = new Set([...item.protectedFields, ...Object.keys(edit).filter(k => k !== "id")]);
@@ -542,11 +544,11 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
     }
   }
   if (edit.labels) reviewLabels(items,item,edit.labels);
-  if (edit.links && item.missingContext && edit.links.some(l =>
+  if (edit.contextComplete || item.missingContext && edit.links?.some(l =>
     (l.relation === "uses" || l.relation === "continues") &&
     !item.links.some(existing => existing.targetID === l.targetID && existing.relation === l.relation))) {
     delete item.missingContext;
-    item.issue = null;
+    item.issue = item.parts.find(p => p.concern)?.concern ?? null;
   }
   if (edit.links) item.links = mergedLinks(edit.links.map(l => item.links.find(x => x.relation === l.relation &&
     x.targetID === l.targetID && (l.relation !== "assesses" || x.targetVersion === l.targetVersion)) ?? { ...l, origin: "learner" }));
@@ -613,7 +615,7 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
       throw new DomainError("INVALID_JOIN", "Choose the same role before combining these items.");
     item.parts.push(...other.parts);
     item.issue ??= other.issue;
-    if (other.missingContext || other.issue === "Required context was excluded.") item.missingContext = true;
+    if (other.missingContext) item.missingContext = true;
     for (const key of other.protectedFields) if (key !== "title") fields.add(key);
     item.links.push(...other.links.filter(l => l.relation !== "assesses" || isPrompt(item.role)));
     items.splice(items.indexOf(other), 1);

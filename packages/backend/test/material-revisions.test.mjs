@@ -98,9 +98,20 @@ test("do not widen a shared line after a changed role, edit, exclusion, reorderi
     assert.ok(!row.lesson && !row.canDiscuss && !row.task);
   }
   for (const line of [1,3,8]) {
-    const [, item] = await exercises([line]);
+    const items = await exercises([line]), [, item] = items;
     assert.equal(item.issue, "Check the required context.");
     assert.deepEqual(item.links, []);
+    reviseMaterial(items, { id:item.id,confirm:true });
+    const read = async () => (await catalog(items)).summaries.find(m => m.id === item.id);
+    const blocked = await read();
+    assert.equal(blocked.contextStatus,"missing");
+    assert.ok(!blocked.lesson && !blocked.canDiscuss && !blocked.task);
+    // The learner can reject a mistaken inferred requirement explicitly.
+    const complete = materialEdit.parse({ id:item.id,contextComplete:true });
+    reviseMaterial(items,complete);
+    assert.ok((await read()).lesson);
+    assert.deepEqual(item.links,[]);
+    assert.throws(() => reviseMaterial(items,complete),{ code:"INVALID_EDIT" });
   }
 });
 

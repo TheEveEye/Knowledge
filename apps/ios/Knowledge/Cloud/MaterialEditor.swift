@@ -22,6 +22,7 @@ struct MaterialEditor: View {
     @State private var included: Bool
     @State private var links: [CloudJSON]
     @State private var approveGivens = false
+    @State private var contextComplete = false
     @State private var confirmed = false
     @State private var revealed = Set<String>()
     @State private var revealTitle = false
@@ -199,6 +200,11 @@ struct MaterialEditor: View {
         ReviewReading.missingContext(item) || !excludedContext.isEmpty
     }
 
+    private var canConfirmContext: Bool {
+        (item.value("missingContext").flag || item.text("contextStatus") == "missing") &&
+            excludedContext.isEmpty && links == item.value("links").array && split.isEmpty && join.isEmpty
+    }
+
     @ViewBuilder private var details: some View {
         TextField("Title", text: $title, axis: .vertical).accessibilityLabel("Title")
         TextField("Author", text: $author).accessibilityLabel("Author")
@@ -266,6 +272,11 @@ struct MaterialEditor: View {
                             links.removeAll { ReviewReading.contextLink($0) && $0.text("targetID") == target.cloudID }
                         }
                     }
+                } else if canConfirmContext {
+                    Text("This section may depend on another reading. Link it below or check that the section has everything you need.")
+                    Toggle("No other material needed", isOn: $contextComplete)
+                } else if links != item.value("links").array && links.contains(where: ReviewReading.contextLink) {
+                    Text("Save to check the supporting material you’ve chosen.")
                 } else {
                     Text("Tutor needs the missing context. Link the table, diagram or passage this item uses.")
                 }
@@ -397,6 +408,7 @@ struct MaterialEditor: View {
                 } else { sections }
             }
             .onChange(of: proposedSetup) { approveGivens = false }
+            .onChange(of: canConfirmContext) { contextComplete = false }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(updateOnly ? "Correct reading" : editor == nil ? "Edit material" : "Review material")
             .task(id: role) {
@@ -500,6 +512,7 @@ struct MaterialEditor: View {
         if !join.isEmpty { values["join"] = .string(join) }
         if !split.isEmpty { values["splitAt"] = .string(split) }
         if confirmed { values["confirm"] = .bool(true) }
+        if contextComplete && canConfirmContext { values["contextComplete"] = .bool(true) }
         if approveGivens && !proposedSetup.isEmpty { values["approveGivens"] = .bool(true) }
         if included && !labelChoices.isEmpty {
             values["labels"] = .array(candidates.flatMap { $0.value("parts").array }.compactMap { part in
