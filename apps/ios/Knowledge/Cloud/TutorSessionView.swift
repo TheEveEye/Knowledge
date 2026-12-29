@@ -1070,8 +1070,12 @@ private struct TutorLessonView: View {
                 .textSelection(.enabled)
                 .multilineTextAlignment(student ? .trailing : .leading)
             if !student, message.supplemental, message.action == "next" {
-                Label("Supplementary example", systemImage: "book")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if lesson.settings.reading != nil {
+                    Text("Example by Tutor").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Label("Supplementary example", systemImage: "book")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(student ? .leading : .trailing, 24)

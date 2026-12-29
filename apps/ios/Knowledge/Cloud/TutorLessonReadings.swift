@@ -74,6 +74,7 @@ struct TutorLessonReadings: View {
                     if !choices.isEmpty, model.lesson.editable {
                         Section {
                             Button("Search this file", systemImage: "magnifyingglass") { choosing = true }
+                                .tint(Color(uiColor: .label))
                                 .disabled(!model.canAddReading)
                         } footer: {
                             if model.voice.active || model.voice.connecting {
@@ -216,6 +217,7 @@ private struct ReviewAdditionalReading: View {
                     Button { confirm = true } label: {
                         ActionProgressLabel(title: "Add to lesson", systemImage: "plus", isBusy: adding)
                     }
+                    .tint(Color(uiColor: .label))
                     .disabled(!model.canAddReading)
                     .confirmationDialog("Can you read this on its own, without an exercise key or private work?",
                                         isPresented: $confirm, titleVisibility: .visible) {
