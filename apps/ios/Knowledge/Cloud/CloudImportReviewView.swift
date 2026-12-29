@@ -126,7 +126,9 @@ struct CloudImportReviewView: View {
                     if sizeClass == .compact { DefaultToolbarItem(kind: .search, placement: .topBarTrailing) }
                 }
             } else if let job, draft.text("status") != "review" {
-                ImportProgressView(progress: CloudImportProgress.make(job), job: job, title: sourceTitle, reader: batchReader)
+                ImportProgressView(progress: CloudImportProgress.make(job), job: job, title: sourceTitle, reader: batchReader) { focus in
+                    selection.panel = .source(focus)
+                }
                     .toolbar {
                         if ["queued", "running", "cancelled"].contains(job.text("status")) {
                             ToolbarItem(placement: .primaryAction) { CloudImportJobControls(job: job) }
@@ -218,7 +220,8 @@ struct CloudImportReviewView: View {
         }
         .modifier(ImportReviewPanels(
             importID: importID,
-            sourceID: reviewVersion == nil ? nil : draft.value("sourceID").string,
+            sourceID: reviewVersion != nil || (draft.text("status") == "processing" && job?.value("progress").text("stage") == "mapping")
+                ? draft.value("sourceID").string : nil,
             chatSubjectID: canShowChat ? library.activeSubjectID : nil,
             acknowledging: acknowledging,
             selection: $selection
@@ -243,7 +246,7 @@ struct CloudImportReviewView: View {
             }
             if draft.value("sourceID").string != nil {
                 Button {
-                    selection.panel = .source
+                    selection.panel = .source(nil)
                 } label: {
                     Label("View source", systemImage: "doc.text")
                 }
@@ -331,7 +334,7 @@ struct CloudImportReviewView: View {
 // editor, and the text of an unsent chat message survives panel changes.
 struct ImportReviewSelection {
     enum Panel {
-        case source, chat, passages(EvidencePresentation)
+        case source(String?), chat, passages(EvidencePresentation)
     }
 
     var panel: Panel?
@@ -380,7 +383,7 @@ struct ImportReviewPanels: ViewModifier {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if sourceID != nil {
                             Button("Source", systemImage: "doc.text") {
-                                selection.panel = selection.showingSource ? nil : .source
+                                selection.panel = selection.showingSource ? nil : .source(nil)
                             }
                             .accessibilityAddTraits(selection.showingSource ? .isSelected : [])
                         }
@@ -419,10 +422,11 @@ struct ImportReviewPanels: ViewModifier {
         case .passages(let evidence):
             EvidenceView(presentation: evidence, onClose: { selection.panel = nil })
                 .id(evidence.id)
-        case .source:
+        case .source(let focus):
             if let sourceID {
                 NavigationStack {
-                    CloudSourcePassagesView(sourceID: sourceID)
+                    CloudSourcePassagesView(sourceID: sourceID, focus: focus)
+                        .id(focus)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { closeButton }
                 }

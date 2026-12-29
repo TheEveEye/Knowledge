@@ -76,19 +76,32 @@ struct CloudImportModelPicker: View {
     private var key: String { selection.funding + (selection.connectionID?.uuidString ?? "") }
     private var connected: Bool { TutorStartController.configured(selection, in: library) }
     var body: some View {
-        Section("AI settings") {
+        Section {
             if connected {
-                LabeledContent("Funding", value: library.aiSelectionSummary(selection.json, includeModel: false))
-                if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
-                else { options }
-                ReloadModelsButton(isLoading: loadingKey == key) { await reload() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .foregroundStyle(Color(.label))
-                if let error { InlineErrorMessage(message: error) }
-                Toggle("Prepare learning objectives", isOn: $prepareObjectives)
-                if prepareObjectives {
-                    LabeledContent("Tutor", value: library.aiSelectionSummary(selection.forTutor.json))
+                DisclosureGroup {
+                    if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
+                    else { options }
+                    ReloadModelsButton(isLoading: loadingKey == key) { await reload() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .foregroundStyle(Color(.label))
+                    if let error { InlineErrorMessage(message: error) }
+                    Toggle("Prepare learning objectives", isOn: $prepareObjectives)
+                    Text("Choose this for assessed lessons and a concept map. It takes more time and uses more of your AI allowance.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if prepareObjectives {
+                        LabeledContent("After saving", value: library.aiSelectionSummary(selection.forTutor.json))
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(prepareObjectives ? "Concepts and learning objectives" : "Study guide",
+                              systemImage: prepareObjectives ? "point.3.connected.trianglepath.dotted" : "book.pages")
+                            .font(.headline)
+                        Text(library.aiSelectionSummary(selection.json))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
                 }
             } else {
                 Text(library.apiEnabled ? "Choose how to fund analysis before importing." : "Connect ChatGPT before importing.")
@@ -97,6 +110,14 @@ struct CloudImportModelPicker: View {
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                     .foregroundStyle(Color(.label))
+            }
+        } header: {
+            Text("How to study")
+        } footer: {
+            if connected {
+                Text(prepareObjectives
+                     ? "Check the proposed concepts and connections. Tutor will prepare learning objectives after you save."
+                     : "Check how Knowledge groups your material, then open a section with Tutor as soon as you save.")
             }
         }
         .onChange(of: key) { error = nil }

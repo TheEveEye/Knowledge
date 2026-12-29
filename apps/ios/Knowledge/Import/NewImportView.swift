@@ -60,7 +60,7 @@ struct NewImportView: View {
     @State private var error: String?
     @State private var isPreparing = false
     @State private var cloudSelection = CloudSelection()
-    @State private var prepareObjectives = true
+    @State private var prepareObjectives = false
     @State private var pendingAnalysis: CloudSelection?
     @State private var pendingObjectives = false
     @State private var didLoadSelection = false
@@ -203,7 +203,7 @@ struct NewImportView: View {
                     .padding(.vertical, 8)
                 }
             }
-            .navigationTitle("Import notes")
+            .navigationTitle("Add material")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -226,7 +226,7 @@ struct NewImportView: View {
                     }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canStart || !TutorStartController.configured(cloudSelection, in: library))
-                    .alert("Analyze these notes?", isPresented: $confirmingSource) {
+                    .alert("Import this material?", isPresented: $confirmingSource) {
                         Button("Import") { prepare() }
                         Button("Keep editing", role: .cancel) {}
                     } message: {
@@ -262,7 +262,6 @@ struct NewImportView: View {
         .onAppear {
             if !didLoadSelection {
                 cloudSelection = library.selection(for: "import")
-                prepareObjectives = cloudSelection.funding == "chatgpt"
                 didLoadSelection = true
             }
         }
@@ -272,13 +271,18 @@ struct NewImportView: View {
                 cloudSelection = selected
             }
         }
-        .onChange(of: cloudSelection.funding) { _, funding in prepareObjectives = funding == "chatgpt" }
+        .onChange(of: cloudSelection.funding) { prepareObjectives = false }
+        .onChange(of: cloudSelection.connectionID) { prepareObjectives = false }
     }
     private var confirmationText: String {
         var lines: [String] = []
         if let analysis = pendingAnalysis {
-            lines.append(library.aiSelectionSummary(analysis.json))
-            if pendingObjectives { lines.append("Prepare learning objectives · " + library.aiSelectionSummary(analysis.forTutor.json)) }
+            lines.append("Knowledge will send this material for analysis using " + library.aiSelectionSummary(analysis.json) + ".")
+            if pendingObjectives {
+                lines.append("After you save, prepare learning objectives with " + library.aiSelectionSummary(analysis.forTutor.json) + ".")
+            } else {
+                lines.append("You can check and correct the study guide before saving.")
+            }
         }
         if hasOtherInput { lines.append("Input in the other tabs will be discarded after a successful import.") }
         return lines.joined(separator: "\n")

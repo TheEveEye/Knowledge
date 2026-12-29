@@ -76,6 +76,15 @@ import Foundation
             }
         }
         result.stageCompleted = value.value("completed").int
+        if currentStage == .mapping {
+            result.sectionCount = value.value("sections").int
+            result.previews = value.value("previews").array.compactMap { item in
+                let id = item.text("segmentID"), title = item.text("title")
+                guard !id.isEmpty, !title.isEmpty else { return nil }
+                let page = item.value("page").int
+                return ImportGuidePreview(id: id, title: title, role: item.text("role"), page: page > 0 ? page : nil)
+            }
+        }
         result.phase = value.text("phase")
         result.stageTotal = value.value("total").int
         return result

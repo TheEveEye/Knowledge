@@ -48,6 +48,7 @@ struct ImportProgressView: View {
     let job: CloudJSON
     let title: String
     let reader: ImportBatchReader
+    let openSource: (String?) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var showDetails = false
     private var model: String { library.aiSelectionSummary(job.value("selection")) }
@@ -67,7 +68,36 @@ struct ImportProgressView: View {
                         .disabled(library.busyActions.contains("deleteDraft-" + job.text("importID")))
                 }
             }
-            if !sections.isEmpty {
+            if progress.stage == .mapping && serverStatus != "cancelled" {
+                Section {
+                    if progress.previews.isEmpty {
+                        Button("Read the source", systemImage: "doc.text") { openSource(nil) }
+                    }
+                    ForEach(progress.previews) { item in
+                        Button {
+                            openSource(item.id)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title).font(.headline)
+                                    let kind = materialKind(item.role)
+                                    Text(item.page.map { "\(kind) · Page \($0)" } ?? kind)
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "doc.text.magnifyingglass").foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .foregroundStyle(Color(.label))
+                        .accessibilityHint("Shows this section in the source, which may contain answers.")
+                    }
+                } header: {
+                    Text(progress.previews.isEmpty ? "While you wait" : "First suggestions")
+                } footer: {
+                    Text("The full source may contain answers. You can check the guide before saving it.")
+                }
+            } else if !sections.isEmpty {
                 Section("Source sections") {
                     ForEach(sections) { section in
                         ImportSectionRow(section: section, reader: reader)
@@ -103,6 +133,14 @@ struct ImportProgressView: View {
                 .accessibilityHint("Shows the model and processing activity")
             }
             stageProgress
+            if progress.stage == .mapping, progress.sectionCount > 0 {
+                Text(progress.sectionCount == 1 ? "1 section found" : "\(progress.sectionCount.formatted()) sections found")
+                    .font(.subheadline)
+            }
+            if isRunning && (progress.stage == .preparingSource || progress.stage == .mapping) {
+                Text("You can leave this screen and return to the draft while Knowledge works.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if let counts = progress.provisionalCounts, !counts.isEmpty {
                 ImportCountText(counts: counts, provisional: true)
                     .font(.subheadline)
@@ -278,6 +316,7 @@ private struct ImportProgressDetailsView: View {
                     case .naming: LabeledContent("Concepts considered", value: counts)
                     case .reviewing where progress.stageTotal > 0: LabeledContent("Checks in this step", value: counts)
                     case .preparingSource where progress.stageTotal > 0: LabeledContent("Pages read", value: counts)
+                    case .mapping: LabeledContent("Sections found", value: progress.sectionCount.formatted())
                     default: EmptyView()
                     }
                 }

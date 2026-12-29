@@ -15,11 +15,12 @@ nonisolated enum ImportActivity: Sendable, Equatable {
 
 nonisolated struct ExtractionProgress: Sendable {
     enum Stage: String, Sendable {
-        case preparingSource, extracting, connecting, reviewing, naming, organizing, reconciling, preparingCommit
+        case preparingSource, mapping, extracting, connecting, reviewing, naming, organizing, reconciling, preparingCommit
 
         func title(phase: String) -> String {
             switch self {
-            case .preparingSource: "Preparing your notes"
+            case .preparingSource: "Reading your material"
+            case .mapping: "Building your study guide"
             case .extracting: "Reading your notes"
             case .reviewing:
                 switch phase {
@@ -40,6 +41,8 @@ nonisolated struct ExtractionProgress: Sendable {
             let count = "\(min(total, max(0, completed)).formatted()) of \(total.formatted())"
             return switch self {
             case .preparingSource: total == 1 ? "\(count) page read" : "\(count) pages read"
+            case .mapping: (Double(min(total, max(0, completed))) / Double(total))
+                .formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down)) + " organized"
             case .extracting: total == 1 ? "\(count) batch checked" : "\(count) batches checked"
             case .reviewing, .preparingCommit: total == 1 ? "\(count) check complete" : "\(count) checks complete"
             case .naming, .organizing, .connecting, .reconciling: total == 1 ? "\(count) concept" : "\(count) concepts"
@@ -57,6 +60,8 @@ nonisolated struct ExtractionProgress: Sendable {
     var stageCompleted = 0
     var stageTotal = 0
     var phase = ""
+    var sectionCount = 0
+    var previews: [ImportGuidePreview] = []
     var sourceSections: [ImportSourceSection] = []
     var activeWorkerCount: Int { batches.filter { $0.state == .active }.count }
 
@@ -72,6 +77,13 @@ nonisolated struct ExtractionProgress: Sendable {
         }
         return result
     }
+}
+
+nonisolated struct ImportGuidePreview: Sendable, Identifiable {
+    let id: String
+    let title: String
+    let role: String
+    let page: Int?
 }
 
 nonisolated struct ImportBatchActivity: Sendable, Identifiable {
