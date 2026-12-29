@@ -2,13 +2,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractPassages } from "../dist/files.js";
 import { assembleGuide, guideInput } from "../dist/study-guide.js";
-import { materialEdit, preserveMaterial, restrictedEvidence, reviseMaterial } from "../dist/material-reading.js";
+import { interpretMaterial, materialEdit, preserveMaterial, restrictedEvidence, reviseMaterial } from "../dist/material-reading.js";
 import { materialCatalog } from "../dist/material-catalog.js";
 import { publicReading } from "../dist/lesson-reading.js";
 import { resolveReading } from "../dist/lesson-sources.js";
 import { entities, sources } from "../dist/schema.js";
 
 const corrected = "A tube holds ten beads.";
+
+test("automatic reading titles end on a complete question or mark a shortened source line", () => {
+  const title = text => interpretMaterial("doc", [{ id:"line", section:null, page:null, text }])[0].title;
+  const question = "Which path gets to the bridge first?";
+  assert.equal(title(question + " Explain why the two groups can leave from different points and arrive at the same time."),question);
+  assert.equal(title("One group at noon"),"One group at noon");
+  assert.equal(title("Can the groups meet? Why?"),"Can the groups meet? Why?");
+  const caption = title("The river has " + "many small islands ".repeat(9));
+  assert.match(caption, /(?:many|small|islands)…$/u);
+  for (const str of ["龍".repeat(165), "x".repeat(98) + "📒" + "z".repeat(9)]) {
+    const clipped = title(str);
+    assert.ok(clipped.length <= 100 && clipped.endsWith("…") && clipped.isWellFormed() && !clipped.includes("�"));
+  }
+});
 async function draft(needs = [2]) {
   const text = "A box holds three beads.\nA tube holds ten beeds.\nHow many beads fit in two tubes?";
   const input = guideInput("src", await extractPassages(Buffer.from(text), "markdown"));

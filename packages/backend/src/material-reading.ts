@@ -122,9 +122,23 @@ export function materialID(sourceID: string, segmentID: string) {
   const h = hash(["material", sourceID, segmentID]);
   return [h.slice(0,8), h.slice(8,12), "5" + h.slice(13,16), "9" + h.slice(17,20), h.slice(20,32)].join("-");
 }
+const sentences = new Intl.Segmenter("und", { granularity: "sentence" });
+const characters = new Intl.Segmenter("und", { granularity: "grapheme" });
+
+/** The label may be shorter than the task. Leave the actual wording intact. */
+export function readingTitle(line: string) {
+  const text = previewText(line).trim().replace(/\s+/gu, " ");
+  if (text.length <= 100) return text;
+  const first = sentences.segment(text).containing(0)?.segment.trim();
+  if (first && first.length >= 16 && first.length <= 100) return first;
+  const boundary = text.lastIndexOf(" ", 99);
+  const end = boundary >= 50 ? boundary : characters.segment(text).containing(99)!.index;
+  return text.slice(0, end).trimEnd() + "…";
+}
+
 const titleFor = (p: MaterialPart) => p.visibility === "open"
-  ? previewText(p.correction ? clean(p.correction) : p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.text))
-    .slice(0, 100) || "Original" : "Protected material";
+  ? readingTitle(p.correction ? clean(p.correction) : p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.text))
+    || "Original" : "Protected material";
 function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID: string, origin: MaterialLink["origin"]) {
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))
     item.links.push({ relation, targetID, origin });

@@ -5,7 +5,7 @@ import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
 import { displayCells } from "./document-tables.js";
 import { containsTask, eligibleGivens, independent, inseparable, interpretMaterial, isPrompt,
-  materialID, previewLines, previewText, visibility } from "./material-reading.js";
+  materialID, previewLines, previewText, readingTitle, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, evidenceKey as key, hasReadingStructure, reviewedSources } from "./material-evidence.js";
@@ -320,7 +320,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
         (p.visibility === "private" ? scope.intent === "study" : scope.intent !== "tutor" && help.includes(p.visibility) && opened.includes(p.visibility)));
       // Independent delivery has no source preview, annotation metadata or original-image payload.
       const prompt = visible.find(p => !p.context && p.visibility === "open");
-      if (scope.intent === "practice") return { item: { ...item, title: (prompt?.correction ?? prompt?.text ?? "Practice").slice(0,100),
+      if (scope.intent === "practice") return { item: { ...item, title: readingTitle(prompt?.correction ?? prompt?.text ?? "") || "Practice",
         links: [], objectives: [], collection: null, author: null },
         parts: visible.filter(p => !prompt?.addition || !p.context).map(({ reading, contextTitle: _title, concern: _concern, ...p }) => ({ ...p, text: p.correction ?? p.text, ...(reading?.cells && !p.correction && { reading: { method: reading.method,
           parentID: reading.parentID, role: reading.role, cells: reading.cells } }) })), help };
