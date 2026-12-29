@@ -130,8 +130,12 @@ function beforeOverlap(event: LiveEvent) {
 
 const bySession = (userID: string, id: string) => and(eq(reviews.userId, userID), eq(reviews.sessionId, id));
 export const sessionKey = (userID: string, id: string) => and(eq(tutorSessions.userId, userID), eq(tutorSessions.id, id));
-const tokenKey = (row: Row, lesson: TutorLesson) =>
-  ["tutor-live-v1", row.userId, row.subjectId, lesson.liveRoot ?? row.id].join("/");
+function tokenKey(row: Row, lesson: TutorLesson) {
+  const root = ["tutor-live-v1", row.userId, row.subjectId, lesson.liveRoot ?? row.id].join("/");
+  // A second device can refresh the session version while the old peer
+  // still sees the previous readings. Only reconnecting sends the new set.
+  return lesson.settings.reading ? root + "/reading/" + lesson.objective.version : root;
+}
 
 // Only a connected natural Live call can append speech. The receipt
 // follows explicit next-goal handoffs, never an unrelated lesson.

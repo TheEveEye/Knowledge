@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { CredentialVault } from "../dist/ai.js";
 import { TutorService } from "../dist/tutor.js";
 import { readingOpening } from "../dist/source-lesson.js";
 import { liveEventSchema } from "../dist/tutor-live-history.js";
@@ -9,6 +10,8 @@ import { tutorCatalogSchema, tutorStartSchema, tutorTurnSchema } from "../dist/t
 import { materialCatalog } from "../dist/material-catalog.js";
 import { entities, operations, practiceSessions, sources, subjects, tutorRecordings, tutorSessions, tutorTurns } from "../dist/schema.js";
 
+delete process.env.AI_ENCRYPTION_KEY_FILE;
+process.env.AI_ENCRYPTION_KEY = randomBytes(32).toString("hex");
 const owner = randomUUID(), subject = randomUUID(), sourceID = randomUUID();
 const signal = new AbortController().signal;
 const focus = { topicID: null, conceptID: null, objectiveID: null, sourceIDs: [] };
@@ -81,7 +84,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     } }) }),
   };
   const ai = {
-    vault: { seal: () => "sealed", open: () => ({ expires: Date.now() + 10_000 }) },
+    vault: new CredentialVault(),
     createTutorVoiceSession: async (_user, _sdp, context) => {
       voices.push(tutorLiveSession(context));
       return { sessionID: "peer" };
@@ -102,13 +105,18 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   const open = () => service.start(owner, subject, tutorStartSchema.parse(input), signal);
   const view = () => service.presentation(owner, sessions[0].id);
   const readings = options => service.readings(owner, sessions[0].id, options);
-  const voice = (greet, plan) => service.voice(owner, sessions[0].id, sessions[0].version, "sdp",
-    signal, greet, true, 4, plan, false, !greet);
+  let receiptToken;
+  const voice = async (greet, plan) => {
+    const result = await service.voice(owner, sessions[0].id, sessions[0].version, "sdp",
+      signal, greet, true, 4, plan, false, !greet);
+    receiptToken = result.receiptToken;
+    return result;
+  };
   const streamID = randomUUID();
   const phrase = (text, changes = {}) => {
     const { id, version, state: { current } } = sessions[0];
     return service.recordSpeech(owner, id, liveEventSchema.parse({ operationID: randomUUID(), expectedVersion: version,
-      receiptToken: "offline".repeat(4), phraseID: randomUUID(), streamID, role: "student", origin: "typed",
+      receiptToken, phraseID: randomUUID(), streamID, role: "student", origin: "typed",
       text, revision: 1, startMs: 2000 * version, endMs: 2000 * version + 1000, boardID: current.board.id,
       promptVersion: 1, uncertain: false, visual: false, liveAssistance: false, ...changes }));
   };
@@ -311,6 +319,28 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
     await assert.rejects(action(),{code:"TUTOR_STALE"});
   }
   assert.equal(f.requests.length,1);
+});
+
+test("a voice peer must reconnect to append speech after a reading is added on another device", async () => {
+  const f = await fixture("reading","The train leaves at noon.",(m,linked) => {
+    m.structure = 3;
+    m.parts.length = 1;
+    linked.push({ ...m, id: randomUUID(), order: 1,
+      parts: [{ ...m.parts[0], segmentID: "gate", text: "The gate closes ten minutes before departure." }] });
+  });
+  await f.open();
+  const old = await f.voice(true);
+  await f.phrase("It leaves at twelve.");
+  const { choices: [choice] } = await f.readings({choices:"1"});
+  await f.turn("save","",{addReading:{...choice, reviewed:true}});
+  const version = f.sessions[0].version;
+  const outdated = () => f.phrase("I have no other passage.",{receiptToken:old.receiptToken,role:"tutor",origin:"speech"});
+  await assert.rejects(outdated(),{code:"TUTOR_LIVE_EXPIRED"});
+  assert.equal(f.sessions[0].version,version);
+  await f.voice(false,"focused");
+  await f.phrase("When should I arrive?");
+  await assert.rejects(outdated(),{code:"TUTOR_LIVE_EXPIRED"});
+  assert.equal(f.sessions[0].version,version + 1);
 });
 
 test("the reading picker rejects tasks, protection, dependencies, ambiguous structure and clipped additions", async () => {
