@@ -8,6 +8,7 @@ import { auditSession } from "./audit.mjs";
 import { inbox, next, write } from "./exchange.mjs";
 import { displayRetirements, evidencePacket, teachingRubric } from "./quality.mjs";
 import { expand, report } from "./report.mjs";
+import { replayExchange } from "./replay.mjs";
 
 // Exercise evidence integrity independently of the simulator. The small
 // generated frames here are never used as lesson observations.
@@ -22,7 +23,7 @@ function example(t) {
   const course = { lesson:{ title:"<script>alert(1)</script>",prompt:"Why?",quote:"One example." },
     profile,criteria:["Check the response."] };
   const spec = { id:"example",batch:"probe",course };
-  const opening = { instructions:"private prompt token",input:["first question"] };
+  const opening = { instructions:"private prompt token",input:["first question"],transcript:[] };
   const first = "frames/1-01-view.png", second = "frames/1-02-view.png";
   for (const name of [first,second]) writeFileSync(join(root,name),createCanvas(4,4).toBuffer("image/png"));
   for (const role of ["learner","tutor-1","planner-1"]) {
@@ -38,9 +39,9 @@ function example(t) {
   const turns = [
     { index:1,role:"tutor",...decision("tutor-1",1,opening,{ action:"delegate",words:"Consider this." }),
       attempts:1,delivery:"confirmed",frame:first,version:2 },
-    { index:2,role:"tutor",...decision("tutor-1",2,{}, { action:"say",words:"Why?" }),
+    { index:2,role:"tutor",...decision("tutor-1",2,{ transcript:[] }, { action:"say",words:"Why?" }),
       frame:second,version:3,updates:[{ text:"The current drawing is out of view" }] },
-    { index:3,role:"learner",...decision("learner",1,{ profile,screenshot:join(root,second),
+    { index:3,role:"learner",...decision("learner",1,{ transcript:[],profile,screenshot:join(root,second),
       earlierScreens:[join(root,first)] }, { action:"say",words:"An idea." }),seen:second,earlierScreens:[first],version:4 },
   ];
   decision("planner-1",1,{instructions:"planner prompt token",schema:{},input:[{ content:'{"validationIssues":[]}' }]},
@@ -104,6 +105,57 @@ test("comparison links point to real turns, escape speech and omit private role 
   assert.throws(()=>report(["probe"],path));
   write(join(root,"run.json"),{complete:false,results:[{name:"probe",scenario:"example",passed:true}]});
   assert.throws(()=>expand(["probe"]));
+});
+
+test("technical replay cannot improvise a missing turn or apply a proposal to different work",async t=>{
+  const { root,lesson } = example(t);
+  const create = () => replayExchange({slot:"probe",root,lesson});
+  const first = { transcript:[] };
+  const planner = { input:[{ content:'{"validationIssues":[]}' }] };
+  const mismatch = create();
+  await assert.rejects(mismatch.ask("learner",first),/sequence changed/);
+  const changed = create();
+  await changed.ask("tutor-1",first);
+  await assert.rejects(changed.ask("planner-1",{ input:[] }),/context/);
+  const exchange = create();
+  assert.equal((await exchange.ask("tutor-1",first)).action,"delegate");
+  assert.equal((await exchange.ask("planner-1",planner)).mode,"create");
+  assert.equal((await exchange.ask("tutor-1",first)).words,"Why?");
+  assert.equal((await exchange.ask("learner",first)).words,"An idea.");
+  const output = join(root,"result");
+  mkdirSync(output);
+  exchange.verify(output,lesson);
+  assert.equal(JSON.parse(readFileSync(join(output,"replay.json"))).matched,true);
+  const different = structuredClone(lesson);
+  different.turns[0].delivery = "failed";
+  assert.throws(()=>exchange.verify(root,different),/diverged/);
+  assert.equal(JSON.parse(readFileSync(join(root,"replay.json"))).differences[0].turn,1);
+  await assert.rejects(exchange.ask("planner-1",planner),/sequence changed/);
+});
+
+test("a stale drawing records only state flags from the matching synthetic owner",async ()=>{
+  const {changedConversation} = await import("./visual-trace.mjs");
+  const input = {
+    boardID:"fake-board-id",streamID:"fake-stream",phraseID:"fake-phrase",expectedVersion:2,
+    revision:1,promptVersion:1,sketchControls:true,receiptToken:"fake-receipt",
+  };
+  const request = { knowledgeUserID:"test-owner",params:{sessionID:"test-session"},body:input };
+  const state = {
+    current:{board:{id:input.boardID},prompt:{version:1},draft:""},settings:{sourceIDs:[]},
+    history:[{role:"tutor",text:"private caption",version:2,live:{
+      phraseID:input.phraseID,streamID:input.streamID,revision:1,promptVersion:1,
+    }}],voiceDisplay:{boardID:input.boardID,promptVersion:1,version:2,retired:true},
+  };
+  let owner;
+  const pool = { query:async (_,params) => { owner=params; return {rows:[{version:2,state}]}; } };
+  const flags = await changedConversation(pool,request);
+  assert.deepEqual(owner,["test-owner","test-session"]);
+  assert.deepEqual(flags,{available:true,stillRejected:true,expected:2,saved:2,observations:["retired"]});
+  assert.doesNotMatch(JSON.stringify(flags),/private|fake-|test-/u);
+  state.voiceDisplay.retired = false;
+  assert.equal((await changedConversation(pool,request)).stillRejected,false);
+  assert.deepEqual(await changedConversation({query:async()=>({rows:[]})},request),{available:false});
+  assert.deepEqual(await changedConversation({query:async()=>{throw Error("private");}},request),{available:false});
 });
 
 test("a failed launch closes every role even before the first packet",async t=>{

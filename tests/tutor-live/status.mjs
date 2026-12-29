@@ -16,6 +16,7 @@ for (const name of names) {
   for (const slot of slots.sort()) {
     const root = runFolder(slot);
     const exists = file => existsSync(join(root,file));
+    const replay = exists("scenario.json") && JSON.parse(readFileSync(join(root,"scenario.json"))).replay;
     const turns = exists("result.json") ? JSON.parse(readFileSync(join(root,"result.json"))).turns :
       exists("turns") ? readdirSync(join(root,"turns")).filter(n => n.endsWith(".json")).length : 0;
     const pending = [];
@@ -30,6 +31,8 @@ for (const name of names) {
       }
     }
     const label = exists("failed.json") ? "failed · " + JSON.parse(readFileSync(join(root,"failed.json"))).reason :
+      replay ? "technical replay of " + replay + (exists("replay.json") ?
+        (JSON.parse(readFileSync(join(root,"replay.json"))).matched ? " · matched" : " · diverged") : "") :
       exists("quality.json") ? "evaluated" : exists("failure-1.json") ||
       exists("stopped.json") && !exists("result.json") ? "failed" : pending.length ?
       "awaiting " + pending.join(", ") : exists("result.json") ? "closed, pending evaluation" :

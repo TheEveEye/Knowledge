@@ -7,6 +7,7 @@ import { createExchange, runFolder, write } from "./exchange.mjs";
 import { assertOffline, networkAudit } from "./offline.mjs";
 import { scenario, scenarioName } from "./scenario.mjs";
 import { makeFixture } from "./fixture.mjs";
+import { loadReplay, replayExchange } from "./replay.mjs";
 import { learnerBudget, visitLesson } from "./teach.mjs";
 
 export async function single(args) {
@@ -19,7 +20,12 @@ export async function single(args) {
   assert.equal(process.env.AI_API_DAILY_REQUEST_LIMIT,"1");
   mkdirSync(join(root,"turns"));
   mkdirSync(join(root,"frames"));
-  const exchange = createExchange(root);
+  const source = args.replay && loadReplay(args.replay);
+  if (source) {
+    assert.deepEqual(source.spec,{ id,course });
+    assert.equal(source.turns,learnerBudget);
+  }
+  const exchange = source ? replayExchange(source) : createExchange(root);
   let completed = false;
   try {
     await app.listen({ host:"127.0.0.1",port });
@@ -36,7 +42,7 @@ export async function single(args) {
     assert.equal(network.loopbackListens,1);
     const count = predicate => lesson.turns.filter(predicate).length;
     const result = {
-      mode:"single", scenario:id, learnerBudget, network, audio:"unavailable",
+      mode:source ? "replay" : "single", source:args.replay, scenario:id, learnerBudget, network, audio:"unavailable",
       finished:lesson.finished, turns:lesson.turns.length, stop:lesson.stopReason,
       tutor:count(t => t.role === "tutor"), learner:count(t => t.role === "learner"),
       delegations:count(t => t.action === "delegate"), plans:lesson.attempts.length,
@@ -44,6 +50,7 @@ export async function single(args) {
       attachments:lesson.saved.filter(v => v.drawingAttached).length,
     };
     write(join(root,"result.json"),result);
+    if (source) exchange.verify(root,lesson);
     console.log("Finished local session",run,JSON.stringify(result));
     completed = true;
   } finally {

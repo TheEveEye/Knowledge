@@ -10,7 +10,14 @@ Ask the coordinator in a Codex chat with this repository open.
 
 > Run one independent Tutor session with the scale case using tests/tutor-live/README.md. Use a unique run name. Start the local runner. For each of tutor-1, learner, planner-1 and evaluator, run `node tests/tutor-live/role.mjs SLOT ROLE brief` with that slot and role. Launch a fresh independent Codex agent for each with `fork_turns="none"` and give it only that instruction. Do not prescribe lessons, drawings or answers. Have the learner and evaluator inspect the actual screenshots. Use only the current Codex allowance and local files and tools. Do not call provider APIs. Wait for the process to finish, inspect failures and give me the report link and the strongest findings.
 
-Run commands from the repository root with Node 24, npm workspace dependencies and the app’s Swift packages available. Use a Mac with a signed-in graphical session, Xcode, the iPad Pro 11-inch M5 and iPhone 16 Pro simulator device types, and local PostgreSQL tools. On this Mac `/opt/homebrew/opt/postgresql@17/bin` contains those tools. Use a standalone Node 24 distribution with native addon support. Check `node -v`. The app uses a private Debug bundle on new simulators only. A free loopback port per worker is required, starting at 18088 by default. Keep other Xcode builds separate.
+Run commands from the repository root with Node 24, npm workspace dependencies and the app’s Swift packages available. Use a Mac with a signed-in graphical session, Xcode, the iPad Pro 11-inch M5 and iPhone 16 Pro simulator device types, and local PostgreSQL tools. On this Mac `/opt/homebrew/opt/postgresql@17/bin` contains those tools. Use a standalone Node 24 distribution with native addon support. The Node bundled in ChatGPT cannot load the canvas addon on this Mac. The npm launcher can select an existing cached Node 24 from an older shell. It uses `npm exec --offline --no` and never installs a runtime. To use the same path for the direct Node commands below, run this once if your shell uses a different major version.
+
+```sh
+runtime="$(npm exec --offline --no --package=node@24 -- node -p process.execPath)" && export PATH="$(dirname "$runtime"):$PATH"
+node -v
+```
+
+If the cache is absent, use your installed standalone Node 24. The app uses a private Debug bundle on new simulators only. A free loopback port per worker is required, starting at 18088 by default. Keep other Xcode builds separate.
 
 ```sh
 npm run test:tutor-live -- --help
@@ -61,6 +68,17 @@ Use [scenarios.json](scenarios.json) as a template. It contains examples for a f
 Each batch writes `.data/outputs/tutor-live/RUN/report.html`. The comparison command writes a new report at the same path under its first argument. It can combine whole batches or individual slots. The report embeds screenshots and links findings to their turns. It groups identical materials, profiles and criteria, and shows device and revision where known. Open notebook proposals to inspect repairs. The planner’s output may have been rejected. Check each drawing against its screenshot. The learner screen count tracks distinct frames supplied to the learner. A frame taken at the end of the session might never be sent. The report checks role outputs, image sequence, journal versions, final Finish and provider counters. It cannot verify a participant’s attention. Each slot retains `lesson.json`, `result.json`, `quality.json`, turn files, role exchanges and full-size frames locally. Hidden inputs are visible to the coordinator. Keep outputs private and out of Git.
 
 A completed run means the test ran and the evaluator supplied a valid judgment. An ineffective lesson can still complete. Check the first uncued learner response, assisted reasoning and later independent attempts. Separate the decision to draw, provider proposal, receipt, visible accuracy, persistence into the next question, journal attachment and actual teaching use. A retired visual may be correct after a question change. Read the corresponding screens. Compare the same cases across changes and repeat them. A single ordinal rating cannot establish a causal effect.
+
+## Reproduce a specific failure
+
+```sh
+npm run test:tutor-live -- --replay comparison-01 --run reproduction
+node tests/tutor-live/status.mjs reproduction
+```
+
+Use a completed dynamic slot with its recorded device type. Replay starts a fresh simulator and database. It reuses that slot’s decisions and planner outputs with the same course. It checks actor order, dialogue and the exercise and parent supplied to the planner. Changed context or an unrecorded request stops playback. No live roles, alternate answers or new quality scores are involved.
+
+A match means the observed behavior repeated, including any failures. The new `replay.json` compares the actual delivery, HTTP outcomes, journal, attachments and stop reason. It includes a list of rejected turns. For a conversation-related 409, `atResponse` gives the expected and saved versions and a bounded set of flags from a read of the same synthetic session as the response was sent. These observations can narrow the cause of the refusal. They are separate from the original response and may race a later turn. Open `frames/` to compare screenshots visually. Timing and pixels can vary. A mismatch exits nonzero and can also mean the product improved. Check `failure-1.json` for early divergence. Replay cannot be included in a teaching comparison.
 
 ## Scripted reliability checks
 

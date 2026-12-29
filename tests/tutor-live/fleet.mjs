@@ -18,6 +18,7 @@ if (options.help) {
     "node tests/tutor-live/status.mjs NAME",
     "node tests/tutor-live/role.mjs SLOT ROLE brief",
     "node tests/tutor-live/compare.mjs NEW-REPORT NAME [NAME ...]",
+    "For technical replay only, use --replay SLOT --run NEW-NAME. No roles or teaching scores.",
     "Scripted checks use --all or space-separated check names. Add --audio only for a separate media check.",
   ].join("\n"));
   process.exit(0);
@@ -42,7 +43,7 @@ if (options.validate) {
   validate(options.validate);
   process.exit(0);
 }
-const { run, root, port, jobs, audio, course, condition, turns, sessions } = options;
+const { run, root, port, jobs, audio, course, condition, turns, sessions, replay } = options;
 const pool = lanes(options);
 const build = resolve(".data/rehearsal-build");
 const ocr = join(build,"CheckRecovery");
@@ -123,7 +124,7 @@ function compile(device) {
 }
 
 function local(device, name, index) {
-  const args = sessions ? ["--session"] : course ? ["--teach",course,condition] : [name];
+  const args = replay ? ["--replay",replay] : sessions ? ["--session"] : course ? ["--teach",course,condition] : [name];
   return new Promise((ok,fail) => {
     const child = spawn("bash", ["tests/tutor-live/local.sh",device,...args], {
       detached:true, stdio:["ignore","inherit","inherit"],
@@ -161,7 +162,11 @@ async function worker({ queue,type,device }, index) {
       const folder = sessions ? runFolder(name) : root;
       const report = JSON.parse(readFileSync(join(folder, (sessions || course ? "result" : name) + ".json")));
       assert.equal(report.network.blocked,0);
-      if (sessions) {
+      if (replay) {
+        assert.ok(report.finished && report.mode === "replay" && report.source === replay);
+        assert.equal(JSON.parse(readFileSync(join(folder,"replay.json"))).matched,true);
+        console.log("PASS technical replay of",replay,"including its observed failures. No teaching evaluation.");
+      } else if (sessions) {
         assert.ok(report.finished && report.mode === "single");
         const judgment = await inspectLesson(folder,cancel.signal);
         console.log("PASS",name,"independent evaluation",judgment.findings.length,"findings");
@@ -188,7 +193,7 @@ try {
       if (folder !== root) mkdirSync(folder,{mode:0o700});
       slots.add(slot);
       const device = pool.find(lane => lane.queue.includes(slot)).type;
-      write(join(folder,"scenario.json"),{ ...spec, device, build:stamp, batch:run });
+      write(join(folder,"scenario.json"),{ ...spec, device, build:stamp, batch:run, replay });
       console.log("Session",slot,"uses",spec.id);
     }
     write(join(root,"batch.json"),{ slots:options.names, jobs, turns, build:stamp });
@@ -233,7 +238,7 @@ try {
     for (const slot of slots) if (!results.some(r => r.name === slot && r.passed)) {
       failSlot(slot,stopping ? "interrupted" : "setup failed");
     }
-    write(join(root,"run.json"), { run, audio, jobs, course, condition, interrupted:stopping,
+    write(join(root,"run.json"), { run, audio, jobs, course, condition, replay, interrupted:stopping,
       build:stamp, expected:options.names, complete, results });
   } finally {
     const errors = [];
@@ -246,4 +251,4 @@ try {
 const passed = results.filter(r => r.passed).length;
 console.log(passed + "/" + options.names.length, "passed in",root);
 if (stopping || passed !== options.names.length) process.exitCode = 1;
-else if (sessions) report(options.names, join(root,"report.html"));
+else if (sessions && !replay) report(options.names, join(root,"report.html"));

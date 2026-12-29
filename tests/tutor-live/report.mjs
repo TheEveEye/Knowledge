@@ -103,7 +103,9 @@ function sessionCard(session) {
     const checks = [t.action === "delegate" && "Client handoff", t.delivery && "Display " + t.delivery,
       retirement && "T" + retirement.confirmed + " visual retired before learner reply",
       t.attempts > 0 && t.attempts + " planner attempt" + (t.attempts>1 ? "s" : ""),
-      t.http?.length && "HTTP " + t.http.join(", "), t.rejections?.map(v=>v.code).join(", "),
+      t.http?.length && "HTTP " + t.http.join(", "), t.rejections?.map(v => [v.code,v.changed,
+        v.atResponse?.available && "State at response v"+v.atResponse.saved,
+        v.atResponse?.observations?.join(", ")].filter(Boolean).join(" · ")).join(", "),
       t.version && "Journal v" + t.version,
       t.earlierScreens?.length && "Earlier " + t.earlierScreens.map(s => "T" + Number(s.slice(9,11))).join(", "),
       save?.drawingAttached && "Attached “" + save.display + "”", t.seen && "Current screen T" + Number(t.seen.slice(9,11)),
@@ -155,7 +157,7 @@ export function expand(names) {
     const root = runFolder(name);
     if (!existsSync(join(root,"run.json"))) return [name];
     const manifest = read(root,"run");
-    assert.ok(!manifest.interrupted && manifest.complete !== false && manifest.results.length &&
+    assert.ok(!manifest.replay && !manifest.interrupted && manifest.complete !== false && manifest.results.length &&
       manifest.results.every(r => r.scenario && r.passed),
       "Choose a completed single-session run or an individual completed slot");
     const names = manifest.results.map(r => r.name);

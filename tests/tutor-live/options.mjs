@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { courses } from "./courses.mjs";
 import { runFolder } from "./exchange.mjs";
 import { readScenarios } from "./scenario.mjs";
+import { loadReplay } from "./replay.mjs";
 
 const base = ["valid","repair","rejected","retry","delegate"];
 export const scenarios = base.concat(readdirSync(new URL("./cases/", import.meta.url)).sort()
@@ -12,7 +13,7 @@ export const scenarios = base.concat(readdirSync(new URL("./cases/", import.meta
 export function readOptions(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     help: { type:"boolean" }, all: { type:"boolean" }, audio: { type:"boolean" }, jobs: { type:"string" }, list: { type:"boolean" },
-    session: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
+    session: { type:"string" }, replay: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
     run: { type:"string" }, teach: { type:"string" }, port: { type:"string" }, turns: { type:"string" },
   } });
   if (values.help) return { help:true };
@@ -33,6 +34,13 @@ export function readOptions(args) {
   const run = values.run ?? "run-" + Date.now();
   const root = runFolder(run);
   let names;
+  if (values.replay != null) {
+    assert.ok(values.run && !positionals.length && Object.keys(values).every(key=>["run","replay","port"].includes(key)),
+      "Use --replay SLOT --run NEW-NAME with optional --port");
+    const baseline = loadReplay(values.replay);
+    return { audio:false,jobs:1,port,turns:baseline.turns,run,root,replay:baseline.slot,
+      sessions:{ [run]:baseline.spec },names:[run],phone:baseline.phone };
+  }
   if (values.session != null) {
     assert.ok(!audio && !values.all && !course && !positionals.length && values.run && run.length <= 59,
       "Use --session CASE[,CASE] --run NAME with optional --config, --turns, --jobs or --phone");

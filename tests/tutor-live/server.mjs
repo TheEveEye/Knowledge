@@ -6,6 +6,7 @@ import { createApp } from "../../apps/api/dist/app.js";
 import { loadConfig } from "../../apps/api/dist/config.js";
 import { createDatabase } from "../../apps/api/dist/db/client.js";
 import { makeFixture, motion, letter } from "./fixture.mjs";
+import { changedConversation } from "./visual-trace.mjs";
 
 assert.match(process.env.DB_HOST, /^\/tmp\/tutor-live\.[A-Za-z0-9]+$/);
 const origin = process.env.AUTH_BASE_URL;
@@ -25,12 +26,24 @@ const config = loadConfig();
 const { db, pool } = createDatabase(config);
 const app = createApp(config);
 const requests = [], rejected = [];
+const changedReasons = new Map([
+  ["The conversation has moved on.","conversation"],
+  ["The page is no longer active.","page"],
+  ["The visual belongs to a different exercise.","parent"],
+  ["The earlier drawing is no longer available.","resume"],
+  ["The earlier sketch request is no longer available.","resume"],
+  ["Only the previous notebook drawing can be annotated.","edit"],
+  ["The step request is no longer current.","step"],
+]);
 app.addHook("onSend", async (req,reply,payload) => {
   if (req.url.endsWith("/illustrations") && reply.statusCode >= 400) {
     // Store bounded failure categories only. No raw responses or request identifiers.
-    let code;
-    try { code = JSON.parse(String(payload)).code; } catch {}
-    rejected.push({ status:reply.statusCode,code:typeof code === "string" && /^[A-Z_]{1,60}$/u.test(code) ? code : "UNKNOWN" });
+    let code,message;
+    try { ({code,message} = JSON.parse(String(payload))); } catch {}
+    const changed = code === "TUTOR_VISUAL_CHANGED" ? changedReasons.get(message) ?? "other" : undefined;
+    rejected.push({ status:reply.statusCode,code:typeof code === "string" && /^[A-Z_]{1,60}$/u.test(code) ? code : "UNKNOWN",
+      ...(changed && { changed,hasParent:!!req.body?.parent,delegated:!!req.body?.delegated }),
+      ...(changed === "conversation" && { atResponse:await changedConversation(pool,req) }) });
   }
   return payload;
 });
@@ -65,9 +78,11 @@ try {
   if (process.argv[2] === "--validate") {
     const { validateCourses } = await import("./validate.mjs");
     await validateCourses(app,db,JSON.parse(readFileSync(0,"utf8")));
-  } else if (process.argv[3] === "--session") {
+  } else if (process.argv[3] === "--session" || process.argv[3] === "--replay") {
     const { single } = await import("./single.mjs");
-    await single({ app, db, pool, port, requests, rejected, device:process.argv[2], run:lane });
+    const replay = process.argv[3] === "--replay" ? process.argv[4] : undefined;
+    assert.ok(process.argv[3] === "--session" || replay);
+    await single({ app, db, pool, port, requests, rejected, device:process.argv[2], run:lane, replay });
   } else if (interactive) {
     const { teach } = await import("./teach.mjs");
     await teach({ app, db, pool, port, requests, device: process.argv[2], run: lane,
