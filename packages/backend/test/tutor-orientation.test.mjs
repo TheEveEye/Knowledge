@@ -113,14 +113,18 @@ test("a capability is not a checked activity or a license to echo its solution",
   }
 });
 
-test("only a fresh graded voice orientation asks for an example in place of its placeholder", () => {
+test("only unattempted graded voice orientations ask for an example in place of a placeholder", () => {
   const context = { natural: true, mode: "topic", language: "en", voiceVersion: "0.2.3",
     opening: true, firstCase: true, board: { kind: "prompt", instructions: "COURSE WORDING" } };
   const instruction = changes => tutorLiveSession({ ...context, ...changes }).input
     .filter(x => x.role === "developer").map(x => x.content[0].text).join(" ");
   assert.match(instruction(), /short.*case/);
   assert.doesNotMatch(instruction(), /COURSE WORDING/);
-  for (const change of [{ firstCase: false }, { opening: false, resuming: true }, { mode: "problem" },
+  const resume = instruction({ opening:false, resuming:true });
+  assert.match(resume,/hypothetical case/);
+  assert.doesNotMatch(resume,/Greet them/);
+  assert.match(instruction({ opening:false, resuming:true, firstCase:false }),/unfinished exchange/);
+  for (const change of [{ firstCase: false }, { opening: false, resuming: false }, { mode: "problem" },
     { readingLesson: true, readingOpening: "question" }]) assert.doesNotMatch(instruction(change), /short.*case/);
 });
 

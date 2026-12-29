@@ -112,6 +112,12 @@ function readingClosed(row: Row, lesson: TutorLesson) {
     sessionArc(lesson, [], { version:row.version, finished:false, outdated:false, finalGoal:true }).closeVersion === row.version);
 }
 
+// A teacher inventing the first example needs the verified skill notes
+// before speaking if no complete reading can accompany the greeting.
+function canDeferOpening(lesson: TutorLesson) {
+  return !offerFirstCase(lesson) || !!lesson.sourcePin?.items.length;
+}
+
 export async function checkObjective(db: Database | Transaction, userID: string, subjectID: string, lesson: TutorLesson) {
   const { topicID, conceptID, sourceIDs } = lesson.settings;
   const goal = lesson.objective;
@@ -1526,7 +1532,7 @@ export class TutorService {
       // The launch response has already computed this exact plan. Reuse
       // it on the phone only for a pristine, freshly opened lesson. No
       // user-supplied policy, permissions or objectives are accepted.
-      if (planMode === "local" && greet && version === 1 && lesson.history.length === 1 &&
+      if (planMode === "local" && greet && version === 1 && lesson.history.length === 1 && canDeferOpening(lesson) &&
           !lesson.suggestion && !lesson.suspended && !lesson.detour && !lesson.liveRoot &&
           !settings.continueFrom && !settings.question && !lesson.current.draft.trim() &&
           Date.now() - row.createdAt.getTime() < 15_000) {
@@ -1563,7 +1569,7 @@ export class TutorService {
     // Keep the active presentation separate from assessment history.
     const display = natural && !opening ? voiceDisplay(lesson) : null;
     const setup = display?.page?.setupOnly && !display.retired ? display.page.text : null;
-    const deferPlan = !!planMode && opening && natural && !("pendingGoal" in lesson);
+    const deferPlan = !!planMode && opening && natural && !("pendingGoal" in lesson) && canDeferOpening(lesson);
     // On reconnect the focus goes straight into Live, but only the phone
     // receives the reserved question. Never release it for a thinking pause.
     const focused = (planMode === "focused" || planMode === "local") && natural;
@@ -1585,7 +1591,7 @@ export class TutorService {
     const connection = await this.ai.createTutorVoiceSession(userID, sdp, {
       opening, resuming, natural, voiceVersion, guided: Boolean(lesson.guide), brief, shortOpening: deferPlan,
       ...(settings.reading && { readingLesson: true, readingOpening: readingOpening(lesson.objective) }),
-      ...(opening && offerFirstCase(lesson) && { firstCase: true }),
+      ...((opening || resuming) && offerFirstCase(lesson) && { firstCase: true }),
       ...(course?.evidence && { courseSources: course.evidence }),
       ...(course?.image && { courseFigure: "data:image/jpeg;base64," + course.image.toString("base64") }),
       ...(opening && lesson.introducePrerequisite && { introducePrerequisite: true }),

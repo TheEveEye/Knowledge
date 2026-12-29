@@ -191,8 +191,9 @@ function openingInstruction(context: JSONObject) {
       "Ask the supplied board question once. Then listen.";
   }
   if (context.mode === "topic" && context.firstCase === true) {
-    return start + "Greet them and name the decision they can learn to make using these notes, without giving the answer. " +
-      "The screen offers a choice, not a problem. Begin with one short hypothetical case grounded in the supplied material. " +
+    const welcome = context.resuming ? "Continue without another greeting. " : "Greet them briefly. ";
+    return start + welcome + "Name the decision they can learn to make using these notes, without giving the answer. " +
+      "The screen is offering a choice. Begin with one short hypothetical case grounded in the supplied material. " +
       "Make the situation and all needed givens clear. Ask for one decision and its reason, then listen. " +
       "If a necessary premise is missing, ask about it instead. Do not recite the choice, title, rubric or solution.";
   }
@@ -272,7 +273,8 @@ export function tutorLiveSession(context: JSONObject, options?: TutorVoiceOption
       // Only a fixed instruction is trusted. The actual task stays in
       // user content, never interpolated into a developer message.
       ...(natural && context.resuming && !opening ? [{ type: "message", role: "developer", content: [{ type: "input_text",
-        text: "The learner resumed after audio stopped. Continue the last unfinished exchange now, in their language. Respond to any complete unanswered contribution or briefly restate only the unfinished question. No greeting, new task, hint or invented missing words. Then listen." }] }]
+        text: context.firstCase === true && context.mode === "topic" && !context.readingLesson ? openingInstruction(context) :
+          "The learner resumed after audio stopped. Continue the last unfinished exchange now, in their language. Respond to any complete unanswered contribution or briefly restate only the unfinished question. No greeting, new task, hint or invented missing words. Then listen." }] }]
       : opening ? [{ type: "message", role: "developer", content: [{ type: "input_text",
         text: natural
           ? openingInstruction(context)
