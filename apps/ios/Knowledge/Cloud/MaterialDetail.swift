@@ -429,11 +429,18 @@ private struct MaterialOriginal: View {
             }
             if !photos { open(page: nil) }
             if browsePassages {
-                ForEach(local, id: \.self) { part in
+                ForEach(ReadingLine.group(local, focus: nil)) { line in
+                    let part = line.part
                     NavigationLink {
                         CloudSourcePassagesView(sourceID: source.cloudID, focus: part.text("segmentID"), quote: part.text("text"))
                     } label: {
-                        Text(part.text("text") == "[figure]" ? "Diagram on page \(part.value("page").int)" : part.text("text")).lineLimit(2).font(.subheadline)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(part.text("text") == "[figure]" ? "Diagram on page \(part.value("page").int)" : part.text("text"))
+                                .lineLimit(2).font(.subheadline)
+                            if !line.labels.isEmpty {
+                                Text(line.labels.joined(separator: "  ·  ")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }

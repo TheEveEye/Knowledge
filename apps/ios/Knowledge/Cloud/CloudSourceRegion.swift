@@ -8,7 +8,7 @@ struct CloudSourceRegion: View {
     let sourceID: UUID
     let page: Int
     let isPhoto: Bool
-    let segment: SourceSegment
+    let segment: SourceSegment?
 
     @Environment(CloudLibraryStore.self) private var library
     @State private var preview: CGImage?
@@ -16,6 +16,7 @@ struct CloudSourceRegion: View {
     @State private var error: String?
 
     private var region: CGRect? {
+        guard let segment else { return nil }
         let edges = segment.reading.value("region").array.compactMap { value -> CGFloat? in
             guard case .number(let number) = value, (0...1000).contains(number) else { return nil }
             return CGFloat(number) / 1000
@@ -27,14 +28,15 @@ struct CloudSourceRegion: View {
     var controlsFirst = false
 
     var body: some View {
-        if let region {
+        let box = region
+        if segment == nil || box != nil {
             if controlsFirst {
                 control
                 if let error { InlineErrorMessage(message: error) }
-                pageImage(region)
+                pageImage(box)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    pageImage(region)
+                    pageImage(box)
                     control
                     if let error { InlineErrorMessage(message: error) }
                 }
@@ -42,19 +44,21 @@ struct CloudSourceRegion: View {
         }
     }
 
-    @ViewBuilder private func pageImage(_ region: CGRect) -> some View {
+    @ViewBuilder private func pageImage(_ region: CGRect?) -> some View {
         if let preview {
             Image(decorative: preview, scale: 1)
                 .resizable()
                 .scaledToFit()
                 .overlay {
-                    GeometryReader { proxy in
-                        let size = proxy.size
-                        Rectangle()
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .frame(width: size.width * region.width, height: size.height * region.height)
-                            .position(x: size.width * region.midX, y: size.height * region.midY)
+                    if let region {
+                        GeometryReader { proxy in
+                            let size = proxy.size
+                            Rectangle()
+                                .strokeBorder(Color.accentColor, lineWidth: 2)
+                                .background(Color.accentColor.opacity(0.12))
+                                .frame(width: size.width * region.width, height: size.height * region.height)
+                                .position(x: size.width * region.midX, y: size.height * region.midY)
+                        }
                     }
                 }
                 .accessibilityHidden(true)
@@ -66,8 +70,10 @@ struct CloudSourceRegion: View {
             if preview != nil { preview = nil }
             else { error = nil; request = UUID() }
         } label: {
-            ActionProgressLabel(title: request != nil ? "Opening page…" : preview == nil ? "Locate on page \(page)" : "Hide page",
-                                systemImage: "doc.viewfinder", isBusy: request != nil)
+            let title = segment == nil ? "Preview page \(page)" : "Locate on page \(page)"
+            ActionProgressLabel(title: request != nil ? "Opening page…" : preview == nil ? title : "Hide page",
+                                systemImage: segment == nil ? "doc" : "doc.viewfinder", isBusy: request != nil)
+                .foregroundStyle(Color(.label))
                 .frame(maxWidth: controlsFirst ? .infinity : nil, minHeight: controlsFirst ? 44 : nil, alignment: .leading)
                 .contentShape(.rect)
         }
@@ -85,7 +91,7 @@ struct CloudSourceRegion: View {
                 preview = image
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.error = "Couldn’t locate this passage. Open the original file to check it." }
+                if !Task.isCancelled { self.error = "Couldn’t preview this page. Open the original to check it." }
             }
         }
     }
