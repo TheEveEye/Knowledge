@@ -499,9 +499,7 @@ struct TutorProgressContent: View {
                             .foregroundStyle(.secondary)
                     }
                     if observation.hasSample == true {
-                        NavigationLink("View your work") {
-                            TutorExampleView(sessionID: lesson.id, version: observation.version)
-                        }
+                        TutorWorkLink(sessionID: lesson.id, version: observation.version)
                     }
                     if model.editable || model.lesson.finished {
                         TutorExcludeObservation(model: model, version: observation.version,
@@ -664,6 +662,31 @@ private struct TutorGoalSummary: View {
     }
 }
 
+// A row-wide navigation link also intercepts taps on the disclosure header.
+private struct TutorWorkLink: View {
+    let sessionID: UUID
+    let version: Int
+    @State private var reviewing = false
+
+    var body: some View {
+        Button { reviewing = true } label: {
+            Label("View your work", systemImage: "doc.text.magnifyingglass").frame(minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .tint(.primary)
+        .sheet(isPresented: $reviewing) {
+            NavigationStack {
+                TutorExampleView(sessionID: sessionID, version: version)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { reviewing = false }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 private struct TutorPartialNote: View {
     let model: TutorSessionController
     let part: TutorSession.PartialObservation
@@ -689,11 +712,7 @@ private struct TutorPartialNote: View {
                 if summary != nil || words.count > 120 {
                     Text(words).font(.callout).textSelection(.enabled)
                 }
-                NavigationLink {
-                    TutorExampleView(sessionID: model.lesson.id, version: part.version)
-                } label: {
-                    Text("View your work").frame(minHeight: 44)
-                }
+                TutorWorkLink(sessionID: model.lesson.id, version: part.version)
                 TutorExcludeObservation(model: model, version: part.version, criterionID: part.criterionID,
                                         explanation: summary ?? words,
                                         conversation: true, part: true)
@@ -764,11 +783,7 @@ private struct TutorConversationNote: View {
                     Text("Another possibility").font(.subheadline).foregroundStyle(.secondary)
                     Text(note.alternative).font(.callout)
                 }
-                NavigationLink {
-                    TutorExampleView(sessionID: model.lesson.id, version: note.version)
-                } label: {
-                    Text("View your work").frame(minHeight: 44)
-                }
+                TutorWorkLink(sessionID: model.lesson.id, version: note.version)
                 if model.editable || model.lesson.finished, let criterionID = note.criterionIDs.first {
                     TutorExcludeObservation(model: model, version: note.version, criterionID: criterionID,
                                             explanation: note.summary, conversation: true, targetSessionID: targetSessionID)
@@ -800,6 +815,7 @@ private struct TutorExcludeObservation: View {
                 .frame(minHeight: 44)
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .disabled(!model.canCorrect || model.tooLong)
         .confirmationDialog(conversation ? "Remove this note from the session?" : "Exclude this check from your progress?",
                             isPresented: $confirming, titleVisibility: .visible) {
