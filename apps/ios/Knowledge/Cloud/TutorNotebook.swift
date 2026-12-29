@@ -38,6 +38,8 @@ final class TutorInkPage {
         case wide, compact
         case fitted(CGSize)
 
+        static let maximumHeight: CGFloat = 1280
+
         func size(hasGraph: Bool) -> CGSize {
             // The longest edge stays within 1,600 pixels at capture scale.
             switch self {
@@ -101,7 +103,7 @@ final class TutorInkPage {
             // may crop a previous drawing that Undo can still bring back.
             let original = self.sheet.size(hasGraph: hasGraph)
             let proposed = sheet.size(hasGraph: hasGraph)
-            let edge = max(original.height, min(1280, (proposed.height * original.width / proposed.width).rounded(.down)))
+            let edge = max(original.height, min(Sheet.maximumHeight, (proposed.height * original.width / proposed.width).rounded(.down)))
             if edge < extendedHeight {
                 func fits(_ drawing: PKDrawing) -> Bool {
                     drawing.strokes.isEmpty || drawing.bounds.maxY <= edge
@@ -307,7 +309,15 @@ struct TutorNotebookView: View {
                 GeometryReader { area in
                     ZStack(alignment: .topLeading) {
                         TutorNotebookPaper(graph: graph, plotFrame: page.plotFrame, diagram: diagram, size: size, display: surface.display)
+                        // Resizing PencilKit's view as the question wraps can
+                        // leave tiles blank even when the strokes are intact.
+                        // Keep its backing steady. Limit drawing coordinates,
+                        // hit testing and sharing to the actual page.
                         TutorNotebookInk(page: page, size: size, sharing: sharedInk != nil, interaction: surface.interaction)
+                            .frame(width: size.width, height: TutorInkPage.Sheet.maximumHeight)
+                            .frame(width: size.width, height: size.height, alignment: .topLeading)
+                            .clipped()
+                            .contentShape(.rect)
                             .allowsHitTesting(surface.editable && (!canMove || page.tool != .hand))
                     }
                     .frame(width: size.width, height: size.height)
@@ -351,7 +361,7 @@ struct TutorNotebookView: View {
             // A whole graph needs a 476-point sheet. For a longer prompt,
             // fit that sheet to the remaining space before allowing scrolling.
             let scaleWidth = min(1280, max(1024, (width * 476 / max(1, usable)).rounded(.up)))
-            let height = max(476, min(1280, (usable * scaleWidth / width).rounded(.down)))
+            let height = max(476, min(TutorInkPage.Sheet.maximumHeight, (usable * scaleWidth / width).rounded(.down)))
             return .fitted(CGSize(width: scaleWidth, height: height))
         } action: { page.fit($0, writingHand: writingHand, hasGraph: graph != nil) }
         .onChange(of: writingHand, initial: true) { _, hand in
