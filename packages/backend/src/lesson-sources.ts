@@ -42,6 +42,30 @@ async function readingIndex(tx: Transaction, owner: string, subject: string) {
   return { catalog, byID };
 }
 
+// A reviewed setup travels with the dependent reading on its own. As
+// a companion the reading may only rely on the selected exercise's own
+// mandatory lines. Keep them once, in the unabridged exercise.
+function withinExercise(main: Match, other: Match) {
+  const givens = other.item.item.links.filter(l => l.onlySegments);
+  if (!givens.length) return true;
+  const { item, parts } = main.item;
+  if (!isPrompt(item.role) || givens.some(l => l.targetID !== item.id || l.origin !== "learner")) return false;
+  const shared = new Set<string>();
+  for (const id of givens.flatMap(l => l.segmentIDs ?? [])) {
+    const line = parts.find(p => !p.context && !p.correction && p.segmentID === id);
+    if (!line || !main.required?.has(key(line.sourceID,id)) ||
+        !other.item.parts.some(p => p.context && p.sourceID === line.sourceID && p.segmentID === id && p.text === line.text))
+      return false;
+    shared.add(key(line.sourceID,id));
+  }
+  const focus = other.item.parts.find(p => !p.context && p.segmentID === other.segmentID);
+  if (!shared.size || !focus) return false;
+  other.item.parts = other.item.parts.filter(p => !p.context || !shared.has(key(p.sourceID,p.segmentID)));
+  const required = new Set([...other.required ?? []].filter(id => !shared.has(id)));
+  other.required = required.add(key(focus.sourceID,focus.segmentID));
+  return true;
+}
+
 function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice, additional?: Addition) {
   const select = (choice: MaterialChoice) => {
     const item = byID.get(choice.id);
@@ -71,6 +95,7 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
       // Suggested exercises remain available for navigation. They are
       // not extra evidence for the selected exercise.
       if (link.origin === "inferred" && containsTask({ role:target.role, parts:other.item.parts })) continue;
+      if (!withinExercise(main,other)) continue;
       for (const p of other.item.parts) seen.add(key(p.sourceID,p.segmentID));
       matches.push({ ...other, relation });
     }

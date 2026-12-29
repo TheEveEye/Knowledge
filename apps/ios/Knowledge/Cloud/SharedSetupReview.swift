@@ -34,7 +34,7 @@ struct SharedSetupReview: View {
                     ProgressView("Opening…")
                 } else {
                     ForEach(excerpts.indices, id: \.self) { Text(excerpts[$0]).textSelection(.enabled) }
-                    Toggle("Use this information in the task", isOn: $approved)
+                    Toggle("Use this setup in this section", isOn: $approved)
                 }
             }
         } header: {

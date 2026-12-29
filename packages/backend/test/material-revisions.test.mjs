@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractPassages } from "../dist/files.js";
 import { assembleGuide, guideInput } from "../dist/study-guide.js";
-import { materialEdit, preserveMaterial, reviseMaterial } from "../dist/material-reading.js";
+import { materialEdit, preserveMaterial, restrictedEvidence, reviseMaterial } from "../dist/material-reading.js";
 import { materialCatalog } from "../dist/material-catalog.js";
 import { publicReading } from "../dist/lesson-reading.js";
+import { resolveReading } from "../dist/lesson-sources.js";
 import { entities, sources } from "../dist/schema.js";
 
 const corrected = "A tube holds ten beads.";
@@ -19,15 +20,59 @@ const records = items => items.filter(m => m.selected).map(m => ({
   id: m.id, kind: "material", subjectID: "book", isRetired: false, redirectID: null, protectedFields: m.protectedFields,
   fields: { ...m, sourceID: "src", importID: "i" },
 }));
-async function catalog(items) {
+function transaction(items) {
   const data = JSON.parse(JSON.stringify(records(items)));
-  const tx = { select: () => ({ from: table => ({ where() {
+  return { select: () => ({ from: table => ({ where() {
     if (table === sources) return { orderBy: () => [{ id: "src", title: "Beads", kind: "markdown" }] };
     assert.equal(table, entities);
     return data.map(record => ({ record }));
   } }) }) };
-  return materialCatalog(tx, "reader", "book", true);
 }
+const catalog = items => materialCatalog(transaction(items), "reader", "book", true);
+
+test("a supporting reading can use reviewed givens from its own exercise without becoming standalone evidence", async () => {
+  const text = ["# Time trial", "The experiment covers the same distance at two speeds.",
+    "How do you compare the times?", "## Measurement", "Elapsed time is the difference between clock readings.",
+    "How far did you walk?", "# Answers", "1. SECRET-KEY"].join("\n");
+  const input = guideInput("src", await extractPassages(Buffer.from(text), "markdown"));
+  const section = (first, role, needs, related) => ({ first, role, title: "Measurement", author: null, focus: null,
+    checks: [], related, compare: [], needs });
+  const items = assembleGuide(input, [{ sections: [
+    section(1, "question", [], [5]), section(4, "reference", [2], []), section(6, "question", [], [5]),
+  ] }]);
+  const [task, note, other] = items, premise = task.parts[1], theory = note.parts[1];
+  const before = await catalog(items), locked = before.summaries.find(m => m.id === note.id);
+  assert.match(locked.issue, /shared information/);
+  assert.ok(!locked.lesson && !locked.canDiscuss && !before.mayQuote(theory));
+  assert.ok(restrictedEvidence(items).has(theory.segmentID));
+  const resolve = row => resolveReading(transaction(items), "reader", "book", row);
+  const original = before.summaries.find(m => m.id === task.id);
+  assert.equal((await resolve(original)).companions.length, 0);
+  reviseMaterial(items, { id: note.id, approveGivens: true });
+  const after = await catalog(items), open = after.summaries.find(m => m.id === note.id);
+  assert.ok(open.lesson && open.canDiscuss && !open.task && !after.mayQuote(theory));
+  assert.ok(restrictedEvidence(items).has(theory.segmentID));
+  await assert.rejects(resolve(locked), { code: "TUTOR_STALE" });
+  const reference = (await resolve(open)).delivery;
+  assert.deepEqual(reference.parts.filter(p => p.context).map(p => p.text), [premise.text]);
+  assert.doesNotMatch(JSON.stringify(reference), /SECRET|How do you/);
+  const pair = await resolve(original);
+  assert.equal(pair.companions.length, 1);
+  const parts = [...pair.delivery.parts, ...pair.companions[0].delivery.parts];
+  for (const p of [premise, theory]) assert.equal(parts.filter(line => line.text === p.text).length, 1);
+  assert.doesNotMatch(JSON.stringify(parts), /SECRET/);
+  assert.equal((await resolve(after.summaries.find(m => m.id === other.id))).companions.length, 0);
+  other.links = [{ relation: "uses", targetID: note.id, origin: "learner" }];
+  assert.ok(!(await catalog(items)).summaries.find(m => m.id === other.id).canDiscuss);
+  const long = structuredClone(items);
+  long[1].parts[1].text = "Time ".repeat(4000);
+  const { companions } = await resolveReading(transaction(long), "reader", "book", original);
+  assert.equal(companions.length, 0, "omit oversized supporting theory without breaking the question or clipping its focus");
+  task.parts[1].correction = "A revised setup.";
+  await assert.rejects(resolve(open), { code: "TUTOR_STALE" });
+  const current = (await catalog(items)).summaries.find(m => m.id === task.id);
+  assert.equal((await resolve(current)).companions.length, 0);
+});
 
 async function exercises(needs = [2]) {
   const text = [
@@ -74,6 +119,27 @@ test("shared givens travel one hop without admitting another exercise, answer or
         assert.deepEqual(opened.parts.filter(p => p.visibility === "answer").map(p => p.text), [task.parts.at(-1).text]);
       }
     }
+  }
+});
+
+test("combining two dependents never approves a second excerpt from the same exercise", async () => {
+  for (const index of [1,2]) {
+    const items = (await exercises()).slice(0,3), [owner,second,third] = items;
+    for (const item of items) item.parts = item.parts.filter(p => p.visibility === "open");
+    const prior = owner.parts[1], more = { ...prior, text: "The rest is blue.", segmentID: "extra",
+      reading: { ...prior.reading, role: "given" } };
+    owner.parts.splice(2, 0, more);
+    third.links = [{ ...second.links[0], segmentIDs: [more.segmentID] }];
+    reviseMaterial(items, { id: items[index].id, approveGivens: true });
+    reviseMaterial(items, { id: second.id, join: third.id });
+    assert.equal(second.links[0].origin, "inferred");
+    assert.deepEqual(second.links[0].segmentIDs, [prior.segmentID, more.segmentID]);
+    const pending = (await catalog(items)).summaries.find(m => m.id === second.id);
+    assert.ok(!pending.lesson && !pending.canDiscuss);
+    reviseMaterial(items, { id: second.id, approveGivens: true });
+    const open = await catalog(items), row = open.summaries.find(m => m.id === second.id);
+    const [delivery] = open.deliver({ items: [row], sourceIDs: ["src"], intent: "tutor" });
+    assert.deepEqual(delivery.parts.filter(p => p.context).map(p => p.text), [prior.text,more.text]);
   }
 });
 

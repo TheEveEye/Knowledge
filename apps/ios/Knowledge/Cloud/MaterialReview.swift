@@ -44,7 +44,7 @@ enum ReviewReading {
         link.value("onlySegments").flag && link.text("origin") == "inferred"
     }
 
-    static let setupWarning = "Review the shared information before using this task."
+    static let setupWarning = "Review the shared information before using this section."
 
     static func concern(_ item: CloudJSON) -> String? {
         if item.value("startsMidSection").flag {

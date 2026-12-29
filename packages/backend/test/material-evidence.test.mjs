@@ -7,7 +7,7 @@ const sourceID = "file";
 const original = { sourceID, segmentID: "a", text: "A copper wire carries charge.", role: "reading", visibility: "open", page: 1 };
 const adjacent = { ...original, segmentID: "b", text: "Adjacent canary" };
 const edition = (parts, changes = {}) => ({ sourceID, retired: false,
-  item: { selected: true, role: "reading", parts, ...changes } });
+  item: { selected: true, role: "reading", links: [], parts, ...changes } });
 const cite = (allowed, p) => allowed(p.sourceID, p.segmentID, p.text, p.reading);
 
 test("reviewed witnesses need exact source, segment, current text and permission", () => {
@@ -32,6 +32,7 @@ test("an explicit empty reading, a protected regrouping or conflicting editions 
   const ordinary = edition([original]), withheld = edition([{ ...original, visibility: "answer" }]);
   for (const editions of [[], [withheld, ordinary], [ordinary, withheld], [{ ...ordinary, retired: true }],
       [edition([original], { role: "question" })], [edition([original], { selected: false })],
+      [edition([original], { links: [{ relation: "uses", onlySegments: true, origin: "learner" }] })],
       [edition([original], { missingContext: true })]]) {
     assert.equal(cite(materialEvidence([sourceID], editions, new Set()), original), false);
   }
@@ -68,6 +69,7 @@ test("withdrawals affect supporting facts, endpoint definitions and inference ch
   const before = { kind: "material", fields: edition([original, adjacent]).item };
   const change = fields => withdrawnEvidence([{ before, after: { ...before, fields: { ...before.fields, ...fields } } }]);
   assert.deepEqual([...change({ title: "New title" })], []);
+  assert.equal(change({ links: [{ relation: "uses", onlySegments: true, origin: "inferred" }] }).size, 2);
   assert.equal(change({ role: "solution" }).size, 2);
   assert.equal(withdrawnEvidence([{ before, after: { ...before, isRetired: true } }]).size, 2);
   const withdrawn = change({ parts: [original, { ...adjacent, correction: "Silver" }] });

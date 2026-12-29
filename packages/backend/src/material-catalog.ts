@@ -137,9 +137,11 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
           continue;
         }
         if (link.onlySegments) {
-          const eligible = eligibleGivens(link,node,next);
+          // Approval belongs to this selection. A chain of references
+          // cannot borrow another reading's permission to use a task.
+          const eligible = node === m && eligibleGivens(link,node,next);
           if (!eligible || link.origin !== "learner") {
-            if (node === m && link.origin === "inferred" && eligible) unchecked = true;
+            if (link.origin === "inferred" && eligible) unchecked = true;
             missing = true;
             continue;
           }
@@ -196,7 +198,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const locator = parts.some(p => p.segmentID.startsWith("original-"));
     const amended = parts.some(p => p.correctionFrom);
     const issue = staleUpdate ? "The linked update changed or is unavailable. Check the correction in Study." :
-      unchecked ? "Review the shared information before using this task." :
+      unchecked ? "Review the shared information before using this section." :
       missing ? "Required context is unavailable." : marked ? "The answer may be visible in the original." :
       m.issue ?? context.find(c => c.issue)?.issue ?? null;
     const id = m.id, version = hash([m,context]);

@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { jsonArray, jsonObject, stringValue } from "./core.js";
 import type { EntityChange, Evidence, LibraryEntity, MaterialDraft, MaterialPart, MaterialRole, SourceReading } from "@knowledge/contracts";
 import type { Transaction } from "./database.js";
-import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
+import { dependsOnTask, inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
 import { entities, imports } from "./schema.js";
 
 const eligibleRole = (role: MaterialRole) => visibility(role) === "open" && !isPrompt(role) &&
@@ -13,7 +13,7 @@ const eligibleRole = (role: MaterialRole) => visibility(role) === "open" && !isP
 // an old quotation. A general caveat on a reading need not disqualify an
 // independently legible line.
 export function canCitePart(part: MaterialPart, item: MaterialDraft) {
-  return item.selected && !item.missingContext &&
+  return item.selected && !dependsOnTask(item) &&
     eligibleRole(item.role) && eligibleRole(part.role) && part.visibility === "open" &&
     !part.addition && !part.label && !part.context && !part.correction && !part.concern &&
     !(part.role === "context" && /[?？]\s*$/u.test(part.text)) && safeOriginal(part);

@@ -61,13 +61,17 @@ export function sharedGiven(owner: MaterialDraft, segmentID: string) {
       owner.parts.slice(2).some(q => q.visibility === "open" && !q.label && !q.correction && !q.concern &&
         ["body","instruction","question"].includes(q.reading?.role ?? ""))) return p;
 }
-export function eligibleGivens(link: MaterialLink, item: MaterialDraft, owner: MaterialDraft) {
-  return link.onlySegments && link.relation === "uses" && isPrompt(item.role) && owner.order < item.order &&
-    owner.parts[0]?.sourceID === item.parts[0]?.sourceID && !!link.segmentIDs?.length &&
-    link.segmentIDs.every(id => sharedGiven(owner,id));
-}
 export const containsTask = (m: Pick<MaterialDraft, "role" | "parts">) => isPrompt(m.role) ||
   m.parts.some(p => p.visibility === "open" && isPrompt(p.role) && p.reading?.role !== "heading");
+export function canUseGiven(item: MaterialDraft, owner: MaterialDraft, segmentID: string) {
+  const prose = ["reading","reference","example","account"].includes(item.role) && !containsTask(item);
+  return (isPrompt(item.role) || prose) && owner.order < item.order &&
+    owner.parts[0]?.sourceID === item.parts[0]?.sourceID && !!sharedGiven(owner,segmentID);
+}
+export function eligibleGivens(link: MaterialLink, item: MaterialDraft, owner: MaterialDraft) {
+  return link.onlySegments && link.relation === "uses" && !!link.segmentIDs?.length &&
+    link.segmentIDs.every(id => canUseGiven(item,owner,id));
+}
 export function visibility(role: MaterialRole): MaterialPart["visibility"] {
   if (role === "hint") return "hint";
   if (role === "solution" || role === "rubric") return "answer";
@@ -354,7 +358,9 @@ function mergedLinks(links: MaterialLink[]) {
       result.push({ ...l });
       continue;
     }
-    if (l.origin === "learner") prior.origin = l.origin;
+    // Reviewing one excerpt does not approve any new lines in a union.
+    if (prior.onlySegments && prior.origin !== l.origin) prior.origin = "inferred";
+    else if (l.origin === "learner") prior.origin = l.origin;
     if (prior.segmentIDs && l.segmentIDs) prior.segmentIDs = [...new Set([...prior.segmentIDs, ...l.segmentIDs])];
     else delete prior.segmentIDs;
   }
@@ -479,8 +485,12 @@ export function isFigureLocator(text: string, reading?: SourcePassage["reading"]
   return reading?.role === "figure" && text === "[figure]";
 }
 
+// A reading that depends on a chosen exercise is never a standalone
+// witness, even if the learner reviewed its specific setup.
+export const dependsOnTask = (m: MaterialDraft) => !!m.missingContext || m.links.some(l => l.onlySegments);
+
 export function restrictedEvidence(items: MaterialDraft[] | undefined) {
-  return new Set(items?.flatMap(m => m.parts.filter(p => p.visibility !== "open" || isPrompt(m.role) ||
+  return new Set(items?.flatMap(m => m.parts.filter(p => p.visibility !== "open" || isPrompt(m.role) || dependsOnTask(m) ||
     isPrompt(p.role) || p.role === "context" && /[?？]\s*$/u.test(p.text) || !!p.concern || p.reading?.role === "annotation" || !!p.reading?.uncertainty ||
     ["notice","original"].includes(p.role) || p.segmentID.startsWith("original-") ||
     isFigureLocator(p.text, p.reading) || inseparable(p)).map(p => p.segmentID)));
