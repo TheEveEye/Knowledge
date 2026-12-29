@@ -2,7 +2,7 @@ import type { Evidence, LearningObjective, MaterialChoice, MaterialDelivery, Mat
 import { DomainError, hash } from "./core.js";
 import { readingText } from "./import-context.js";
 import type { Database, Transaction } from "./database.js";
-import { publicReading, readingFocus } from "./lesson-reading.js";
+import { focalFigure, publicReading, readingFocus } from "./lesson-reading.js";
 import { materialCatalog } from "./material-catalog.js";
 import { inseparable, isPrompt } from "./material-reading.js";
 import { type Exclusion, lessonVisual } from "./material-visual.js";
@@ -45,7 +45,7 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
         choice.taskVersion != null && item.task?.version !== choice.taskVersion) return;
     const delivery = catalog.deliver({ items: [{ id: item.id, version: item.version }],
       sourceIDs: item.sourceIDs, intent: "tutor" })[0]!;
-    const focus = readingFocus(delivery.parts, choice.segmentID);
+    const focus = readingFocus(delivery.parts, item.role, choice.segmentID);
     if (focus) return { item: delivery, segmentID: focus.segmentID, criterionIDs: [], exclusions: catalog.exclusions(item.id) };
   };
   const main = select(choice);
@@ -195,20 +195,6 @@ export async function lessonSources(db: Database, owner: string, subject: string
   }
   return { pin: resolved.pin, mayQuote: resolved.mayQuote, evidence: { objectiveID: goal.id, objectiveVersion: goal.version,
     proof: resolved.pin.proof, readings: asJSON(readings) }, ...(image && { image }) };
-}
-
-// Resolve before excerpting. A budget cut must not turn two possible
-// diagrams into one apparently unambiguous match.
-function focalFigure(parts: MaterialPart[], segmentID: string) {
-  const focus = parts.find(p => !p.context && p.segmentID === segmentID);
-  if (!focus || focus.role === "figure") return focus;
-  const figures = parts.filter(p => !p.context && p.role === "figure" && p.page === focus.page && p.sourceID === focus.sourceID);
-  const parent = figures.find(p => p.segmentID === focus.reading?.parentID);
-  if (parent || focus.label) return parent;
-  const related = figures.filter(p => p.reading?.parentID === segmentID ||
-    focus.reading?.parentID && p.reading?.parentID === focus.reading.parentID);
-  if (related.length === 1) return related[0];
-  if (figures.length === 1 && !focus.reading?.parentID && !figures[0]?.reading?.parentID) return figures[0];
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));

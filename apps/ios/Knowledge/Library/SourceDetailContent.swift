@@ -113,7 +113,7 @@ struct SourceDetailContent: View {
     private func heading(_ passage: SourceSegment, allowed: Set<String>? = nil) -> String? {
         guard passage.reading.text("role") == "heading", passage.uncertainty.isEmpty,
               passage.reading.text("marks").isEmpty else { return nil }
-        let title = passage.text.trimmed.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+        let title = passage.text.readingHeading
         if title.isEmpty || allowed?.contains(title) == false { return nil }
         return title
     }

@@ -1,4 +1,4 @@
-import type { MaterialDelivery, MaterialPart, MaterialSummary } from "@knowledge/contracts";
+import type { MaterialDelivery, MaterialDraft, MaterialPart, MaterialSummary } from "@knowledge/contracts";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
 import { materialWarnings } from "./material-warnings.js";
 
@@ -23,13 +23,70 @@ export function canStartReading(item: MaterialSummary, parts: MaterialPart[]) {
   return focus;
 }
 
-export function readingFocus(parts: MaterialPart[], segmentID?: string) {
+export function readingFocus(parts: MaterialPart[], role: MaterialSummary["role"], segmentID?: string) {
   const local = parts.filter(p => !p.context && content(p));
   if (segmentID) return local.find(p => p.segmentID === segmentID);
-  return local.find(p => isPrompt(p.role)) ??
-    local.find(p => p.focus && !p.concern && !p.correction && p.text.includes(p.focus)) ??
+  // An illustrative question in the middle of a reading need not be
+  // the exercise. Respect the approved section's instructional focus.
+  const topic = local.find(p => p.focus && !isPrompt(p.role) && !p.concern && !p.correction &&
+    !p.reading?.uncertainty && !p.label && p.text.includes(p.focus));
+  if (!isPrompt(role) && topic) return topic;
+  return local.find(p => isPrompt(p.role)) ?? topic ??
     local.find(p => p.role === "figure" || p.reading?.role === "table") ??
     local.find(p => !p.label && p.reading?.role !== "heading") ?? local.find(p => !p.label);
+}
+
+// Decide before excerpting. A budget cut must not turn two possible
+// diagrams into one apparently unambiguous match.
+export function focalFigure(parts: MaterialPart[], segmentID: string) {
+  const focus = parts.find(p => !p.context && p.segmentID === segmentID);
+  if (!focus || focus.role === "figure") return focus;
+  const figures = parts.filter(p => !p.context && p.role === "figure" && p.page === focus.page && p.sourceID === focus.sourceID);
+  const parent = figures.find(p => p.segmentID === focus.reading?.parentID);
+  if (parent || focus.label) return parent;
+  const related = figures.filter(p => p.reading?.parentID === segmentID ||
+    focus.reading?.parentID && p.reading?.parentID === focus.reading.parentID);
+  if (related.length === 1) return related[0];
+  if (figures.length === 1 && !focus.reading?.parentID && !figures[0]?.reading?.parentID) return figures[0];
+}
+
+// Keep required evidence beside the task. Don't turn a related example,
+// indirect dependency, solution or a lone quotation into a hint. Reading
+// access and the exact figure crop remain separately authorized.
+export function readingReference(item: MaterialSummary, parts: MaterialPart[], context: MaterialDraft[]): MaterialSummary["reference"] {
+  const open = parts.filter(p => p.visibility === "open" && content(p));
+  const focus = readingFocus(open,item.role);
+  if (!focus) return;
+  const ref = ({ sourceID, segmentID }: MaterialPart) => ({ sourceID, segmentID });
+  const figure = focalFigure(open,focus.segmentID);
+  const exercise = isPrompt(item.role);
+  if (exercise && open.some(p => p.role === "figure")) return { kind: "original", parts: [] };
+  if (figure && !figure.correction) {
+    return { kind: "figure", parts: [ref(figure)] };
+  }
+  const direct = (m: MaterialDraft) => item.links.some(l => l.targetID === m.id && l.relation === "uses");
+  const table = !exercise && (item.role === "table" || focus.reading?.role === "table") ||
+    exercise && context.length === 1 && context[0]!.role === "table" && direct(context[0]!);
+  const accounts = exercise && context.length > 0 && context.every(m => m.role === "account" && direct(m));
+  if (!table && !accounts) {
+    if (exercise && context.length) return { kind: "reading", parts: [] };
+    return;
+  }
+  const lines = open.filter(p => !!p.context === exercise);
+  if (item.issue || !lines.length || lines.length > 10 || lines.reduce((n,p) => n + p.text.length,0) > 720 ||
+      lines.some(p => p.addition || p.label || p.correction || p.concern || p.reading?.uncertainty ||
+        !["reading","account","context","reference","table"].includes(p.role) ||
+        !["heading","body","given","table","row"].includes(p.reading?.role ?? "body"))) return { kind: "reading", parts: [] };
+  if (table) {
+    const data = lines.filter(p => p.reading?.role !== "heading");
+    const width = data[0]?.reading?.cells?.length ?? 0;
+    if (data.length < 2 || width < 2 || width > 5 || data.some((p,i) =>
+        p.reading?.role !== (i === 0 ? "table" : "row") || p.reading.cells?.length !== width ||
+        i > 0 && p.reading.parentID !== data[0]!.segmentID))
+      return { kind: "reading", parts: [] };
+    return { kind: "table", parts: data.map(ref) };
+  }
+  return { kind: "accounts", parts: lines.map(ref) };
 }
 
 const caution = "Check this reading against the original before relying on it.";

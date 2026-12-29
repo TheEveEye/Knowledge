@@ -43,6 +43,7 @@ struct MaterialDiagram: View {
     let item: CloudJSON
     let part: CloudJSON
     let labels: [String]
+    var maxHeight: CGFloat = 300
     @Environment(CloudLibraryStore.self) private var library
     @State private var state: Display = .loading
     @State private var attempt = 0
@@ -74,7 +75,7 @@ struct MaterialDiagram: View {
                 Image(image, scale: 1, label: Text(name))
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 300)
+                    .frame(maxWidth: .infinity, maxHeight: maxHeight)
                 if partial {
                     Label("Partial diagram. Check the edges and labels in the original.", systemImage: "viewfinder")
                         .font(.footnote).foregroundStyle(.secondary)

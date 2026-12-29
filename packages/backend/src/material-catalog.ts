@@ -7,7 +7,7 @@ import { independent, inseparable, interpretMaterial, isPrompt, materialID, prev
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
-import { canStartReading } from "./lesson-reading.js";
+import { canStartReading, readingReference } from "./lesson-reading.js";
 import { entities, sources, studyResources } from "./schema.js";
 
 type Entry = { item: MaterialSummary; parts: MaterialPart[] };
@@ -134,7 +134,11 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
         item.preview = excerpt.length <= 160 ? excerpt : excerpt.slice(0,157).toWellFormed().trimEnd() + "…";
       }
     }
-    if (canStartReading(item, parts)) item.lesson = true;
+    if (canStartReading(item, parts)) {
+      item.lesson = true;
+      const reference = readingReference(item, parts, context);
+      if (reference) item.reference = reference;
+    }
     out.set(id, { item, parts });
   }
 

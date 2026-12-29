@@ -73,6 +73,9 @@ export interface MaterialDraft {
 export interface MaterialSummary {
   /** True only when the reviewed reading can start a source-led lesson. */
   lesson?: boolean;
+  /** Locations in this edition's public reading. Never unfiltered source text or pixels. */
+  reference?: { kind: "figure" | "accounts" | "table" | "original" | "reading";
+    parts: Pick<MaterialPart, "sourceID" | "segmentID">[] };
   pages?: number[];
   preview?: string;
   editable: boolean;

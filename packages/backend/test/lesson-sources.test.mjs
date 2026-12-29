@@ -39,6 +39,52 @@ async function setup(items, segmentID, page) {
   return { start, load, item, originals, goal, scope, db };
 }
 
+test("the opening identifies both complete accounts in public order, without steps, answers or neighbors", async () => {
+  const prompt = reading("prompt", [
+    part("q","Does the report support the letter?",{role:"question"}),
+    part("a","CANARY",{visibility:"answer",role:"solution"}),
+  ],{links:[link("uses","a"),link("uses","b"),link("related","x")]});
+  const a = reading("a",[part("date","3 April"),part("report","It snowed.")],{role:"account"});
+  const b = reading("b",[part("letter","I watched the sun set in the snow.")],{role:"account"});
+  const x = reading("x",[part("key","CANARY",{visibility:"private",role:"work"})]);
+  const {item,scope,db} = await setup([prompt,a,b,x]);
+  const view = await new MaterialService(db,{}).read("owner","subject",scope);
+  assert.equal(item.reference.kind,"accounts");
+  assert.deepEqual(item.reference.parts,view.items[0].parts.filter(p => p.context)
+    .map(({sourceID,segmentID}) => ({sourceID,segmentID})));
+  assert.deepEqual(item.reference.parts.map(p => p.segmentID),["date","report","letter"]);
+  assert.doesNotMatch(JSON.stringify(item.reference),/CANARY|April|snow/);
+  for (const patch of [{correction:"Other"}, {concern:"unclear"}, {text:"word ".repeat(201)}]) {
+    const changed = structuredClone(b);
+    Object.assign(changed.parts[0],patch);
+    assert.deepEqual((await setup([prompt,a,changed,x])).item.reference,{kind:"reading",parts:[]});
+  }
+  const example = { ...a,role:"example" };
+  assert.equal((await setup([prompt,example,b,x])).item.reference.kind,"reading");
+  const indirect = { ...a,links:[link("uses","x")] };
+  assert.equal((await setup([prompt,indirect,b,{ ...x,parts:[part("x","Indirect")],role:"account" }])).item.reference.kind,"reading");
+});
+
+test("a table must fit with an unbroken header and all rows and a figure must match the focal drawing", async () => {
+  const cells = (id, values, parent = null) => part(id,values.join(" / "),{role:"table",
+    reading:{method:"text",role:parent ? "row" : "table",parentID:parent,cells:values}});
+  const table = reading("table",[cells("h",["Site","Area"]),cells("r",["A","400"],"h")]);
+  const {item} = await setup([table]);
+  assert.equal(item.reference.kind,"table");
+  assert.deepEqual(item.reference.parts.map(p => p.segmentID),["h","r"]);
+  table.parts[1].reading.cells.pop();
+  assert.deepEqual((await setup([table])).item.reference,{kind:"reading",parts:[]});
+  const header = part("title","Shoreline",{focus:"Shoreline",reading:{method:"text",role:"heading",parentID:null}});
+  const selected = reading("drawing",[header,sketch("north",[0,0,500,500],"title"),sketch("south",[0,600,500,900])],{role:"example"});
+  assert.deepEqual((await setup([selected])).item.reference,{kind:"figure",parts:[{sourceID:"one",segmentID:"north"}]});
+  selected.role = "question";
+  assert.deepEqual((await setup([selected])).item.reference,{kind:"original",parts:[]});
+  selected.parts[2].reading.parentID = "title";
+  assert.equal((await setup([selected])).item.reference.kind,"original");
+  selected.role = "example";
+  assert.equal((await setup([selected])).item.reference,undefined);
+});
+
 test("a reviewed prompt gets only open givens, active corrections and qualified uncertainty", async () => {
   const prompt = reading("prompt", [
     part("q","Which measure changed?", { role: "question" }),

@@ -259,6 +259,34 @@ test("long passage and data openings point to an intact sentence or specific col
   assert.match((await table.view()).board.instructions, /Mass.*Speed/u);
 });
 
+test("a short table offers an actual comparison, keeping closed or uncertain cells off the board", async () => {
+  for (const concern of [undefined, "Check the number"]) {
+    const table = await fixture("table", "Run | Error | Duration", fields => {
+      fields.parts[0].reading = { method: "text", role: "table", cells: ["Run","Error","Duration"], parentID: null };
+      for (const label of ["Morning","Night"]) fields.parts.push({ ...fields.parts[0], segmentID: label,
+        text: label + " | 4 | 20 min", ...(concern && { concern }),
+        reading: { method: "text", role: "row", cells: [label,"4","20 min"], parentID: "s" } });
+    });
+    await table.open();
+    const task = (await table.view()).board.instructions;
+    if (concern) assert.doesNotMatch(task, /Morning|Night/u);
+    else assert.match(task, /Morning.*Night.*Error.*Duration/u);
+    assert.doesNotMatch(task, /CANARY/u);
+  }
+});
+
+test("drawing labels stay attached to the original, while headings, givens and tasks stay together", async () => {
+  const f = await fixture("question", "Find the missing angle.", fields => {
+    const part = fields.parts[0];
+    const line = (segmentID, text, role, parentID = null) => ({ ...part, role: role === "figure" ? "figure" : "reading",
+      segmentID, text, reading: { method: "vision", role, parentID } });
+    fields.parts.unshift(line("h","## Construction","heading"), line("f","[figure]","figure"),
+      line("l","β","body","f"), line("g","x = 20°","given","f"), line("s2","AB = BC","body"));
+  });
+  await f.open();
+  assert.equal((await f.view()).board.instructions, "Construction\nx = 20°\nAB = BC\nFind the missing angle.");
+});
+
 test("ordinary text stems, choices and subparts arrive on the opening board in source order", async () => {
   const f = await fixture("question", "Find its average speed.", fields => {
     const line = { ...fields.parts[0], role: "reading" };
@@ -379,6 +407,21 @@ test("a verbatim concept invites a hypothetical application without privileged s
   assert.equal(f.requests[0].input.currentPrompt, view.board.instructions);
 });
 
+test("an instructional section keeps its focus when a later example poses a question", async () => {
+  for (const issue of [null, "Check the reference against the original."]) {
+    const f = await fixture("reading", "Diffusion moves particles.", fields => {
+      fields.issue = issue;
+      fields.parts.push({ ...fields.parts[0], role: "question", segmentID: "demo", text: "What shape is this?",
+        ...(issue && { concern: issue }) });
+      fields.parts[0].focus = "Diffusion";
+    });
+    await f.open();
+    const task = (await f.view()).board.instructions;
+    assert.match(task, /new situation.*Diffusion/u);
+    assert.doesNotMatch(task, /shape/u);
+  }
+});
+
 test("focus is ignored on corrections, uncertain claims and missing spans", async () => {
   for (const change of [{ correction: "Fog forms at night." }, { concern: "verify" }, { text: "Water freezes." }]) {
     const f = await fixture("reading", "Fog cools the surface.", fields => {
@@ -390,8 +433,8 @@ test("focus is ignored on corrections, uncertain claims and missing spans", asyn
 });
 
 test("a worked opening can identify an intermediate relation but never quotes a final or solitary equation", async () => {
-  for (const final of [true, false]) {
-    const f = await fixture("example", "P + Q = R", fields => {
+  for (const formula of ["P + Q = R", "W_load = F d", "A = v × t"]) for (const final of [true, false]) {
+    const f = await fixture("example", formula, fields => {
       fields.parts.unshift({ ...fields.parts[0], segmentID: "method", text: "Using vector addition", focus: "vector addition" });
       fields.parts[1].reading = { role: "step", method: "text", parentID: null };
       if (!final) fields.parts.push({ ...fields.parts[1], segmentID: "end", text: "P = 3822" });
@@ -399,7 +442,7 @@ test("a worked opening can identify an intermediate relation but never quotes a 
     await f.open();
     const board = (await f.view()).board.instructions;
     assert.match(board, /vector addition/u);
-    assert.equal(board.includes("P + Q = R"), !final);
+    assert.equal(board.includes(formula), !final);
     assert.doesNotMatch(board, /3822/u);
     await f.voice(true, "local");
     assert.match(f.voices[0].input.at(-1).content[0].text, /selected example/u);

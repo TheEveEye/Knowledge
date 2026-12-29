@@ -379,7 +379,7 @@ private struct MaterialReading: View {
                 } else if !byline.isEmpty && !p.value("context").flag && literal.hasPrefix(byline + ": ") {
                     Text(String(literal.dropFirst(byline.count + 2))).textSelection(.enabled)
                 } else {
-                    Text(literal)
+                    Text(reading.text("role") == "heading" ? literal.readingHeading : literal)
                         .fontWeight(reading.text("role") == "heading" ? .semibold : .regular)
                         .textSelection(.enabled)
                 }

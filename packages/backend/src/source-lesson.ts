@@ -61,11 +61,12 @@ function section({ delivery, items, companions }: Reading) {
   const comparison = item.role === "account" && companions.find(c =>
     c.relation === "compares" && c.delivery.item.role === "account")?.delivery;
   const kind: keyof typeof purpose = item.role === "example" ? "example" :
-    isPrompt(item.role) || parts.some(asked) ? "question" :
+    isPrompt(item.role) || asked(focus) || !name && parts.some(asked) ? "question" :
     focus.concern ? "check" : worked(focus) ? "example" :
     focus.role === "figure" || focus.role === "table" ? "data" :
     comparison ? "accounts" :
-    name && !item.issue && !focus.correction && ["reading", "reference"].includes(item.role) ? "application" : "passage";
+    name && (!item.issue || parts.some(p => p !== focus && p.concern === item.issue)) &&
+      !focus.correction && ["reading", "reference"].includes(item.role) ? "application" : "passage";
   return { focus, name, comparison, kind };
 }
 
@@ -106,9 +107,14 @@ function originalTask({ parts, item }: MaterialDelivery, page: string) {
   // A linked reading can contain a complete worked example, or several
   // pages of necessary evidence. Keep it available separately. Never let
   // it replace the actual task or turn an independent question into a hint.
-  const lines = parts.filter(p => !p.label && !isFigureLocator(p.text, p.reading) && !worked(p) &&
+  const drawings = new Set(parts.filter(p => p.role === "figure").map(p => p.sourceID + "/" + p.segmentID));
+  const inDrawing = (p: MaterialPart) => p.reading?.role === "body" &&
+    drawings.has(p.sourceID + "/" + p.reading.parentID) && !asked(p) && !p.correction &&
+    p.text.length <= 18 && p.text.trim().split(/\s+/u).length <= 3;
+  const lines = parts.filter(p => !p.label && !inDrawing(p) && !isFigureLocator(p.text, p.reading) && !worked(p) &&
     (!p.context || p.reading?.role === "given"));
-  const text = (list: MaterialPart[]) => list.map(p => (p.correction ? "Your correction — " : "") + p.text.trim()).join("\n");
+  const text = (list: MaterialPart[]) => list.map(p => p.correction ? "Your correction — " + p.text.trim() :
+    p.reading?.role === "heading" ? p.text.trim().replace(/^#{1,6}\s+/u,"") : p.text.trim()).join("\n");
   const task = text(lines);
   // Long evidence can be supplied separately. Keep ordinary stems,
   // choices and subparts with the task even without explicit question tags.
@@ -136,7 +142,10 @@ function exampleTask(parts: MaterialPart[], page: string, name?: string) {
     if (!certain(p) || p.text.length > 130 || !/^[^=\n]+=[^=\n]+$/u.test(p.text) ||
         /\b(?:answer|result|hence|finally|therefore)\b/iu.test(p.text)) return false;
     const [left = "", right = ""] = p.text.split("=").map(t => t.trim());
-    return expression(left) || left === "0" && expression(right);
+    const symbol = (s: string) => /^\p{L}(?:_(?:[\p{L}\d]+|\{[\p{L}\d]+\}))?$/u.test(s);
+    const factors = right.split(/\s*[×·*]\s*|\s+/u);
+    return expression(left) || left === "0" && expression(right) ||
+      symbol(left) && factors.length === 2 && factors.every(symbol);
   });
   const which = name ? "the example about “" + name + "”" : "the worked example";
   if (relation) return "In " + which + page + ", what does each term in “" + relation.text + "” represent?";
@@ -158,6 +167,15 @@ function openingText(resolved: Reading) {
     const labels = focus.role === "table" && focus.reading?.role === "table" ? focus.reading.cells :
       parts.filter(p => p.label && !p.context && !p.concern && p.reading?.parentID === focus.segmentID).map(p => p.text);
     const names = labels?.filter(s => s.trim() && s.length <= 50);
+    if (focus.role === "table" && names && labels && names.length === labels.length && certain(focus)) {
+      const entries = parts.filter(p => p.sourceID === focus.sourceID && p.reading?.role === "row" &&
+        p.reading.parentID === focus.segmentID && p.reading.cells?.length === labels.length && certain(p));
+      const [a,b] = entries.map(p => p.reading?.cells?.[0]?.trim());
+      if (a && b && a !== b && a.length <= 45 && b.length <= 45 && names.length >= 2) {
+        const columns = "“" + names[1] + "”" + (names.length === 3 ? " and “" + names[2] + "”" : "");
+        return "Compare “" + a + "” and “" + b + "” using " + columns + ". What conclusion can you support?";
+      }
+    }
     if (names && names.length >= 2) return "How would you use “" + names[0] + "” and “" + names[1] + "” to explain the " + focus.role + page + "?";
     return "Which two features of the " + focus.role + page + " would you compare first, and what would that tell you?";
   }

@@ -40,7 +40,7 @@ extension Array where Element == CloudJSON {
     /// end of a long course is rarely a good first lesson.
     var suggestedReading: CloudJSON? {
         let eligible = filter {
-            TutorReading($0) != nil && $0.text("issue").isEmpty
+            TutorReading($0) != nil && $0.text("issue").isEmpty && $0.value("reference").text("kind") != "original"
         }
         guard let source = eligible.last?.guideSource else { return nil }
         let local = eligible.filter { $0.guideSource == source }

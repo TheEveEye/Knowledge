@@ -230,6 +230,7 @@ private struct TutorLessonView: View {
     @State private var notebookText: TutorNotebookText?
     @State private var diagramDetail: TutorFigureDetail?
     @State private var notebookHeight: CGFloat = 600
+    @State private var referenceHeight: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var graphPromptAllowance: CGFloat = 78
     @State private var conversationWidth: CGFloat = 0
     @State private var loggedQuestion: TutorNotebookQuestion.Cue?
@@ -356,6 +357,21 @@ private struct TutorLessonView: View {
         return preceding.last.map { ".!?。！？\n".contains($0) } ?? true
     }
 
+    // Keep the original evidence with its own exercise. Never overlay
+    // the learner's drawing or attach it to a new example or illustration.
+    private var referenceItem: CloudJSON? {
+        guard let reading = lesson.settings.reading, !lesson.finished, !model.earlierFeedback,
+              lesson.detour == nil, model.illustration == nil, model.voiceReference == nil,
+              !inCall || !model.exerciseHidden, lesson.board.kind == "prompt",
+              lesson.history.first?.text == lesson.board.instructions,
+              let item = reading.item(in: library.subjectMaterials), item.value("reference") != .null else { return nil }
+        return item
+    }
+
+    private var paperHeight: CGFloat {
+        referenceItem == nil ? notebookHeight : max(0, notebookHeight - referenceHeight - 8)
+    }
+
     // Fit the whole page and its tools into a landscape window when possible.
     // Keep a useful writing width in shorter windows and scroll the page instead.
     private var workspaceWidth: CGFloat {
@@ -364,7 +380,7 @@ private struct TutorLessonView: View {
         // A wide graph has a minimum aspect ratio. Reserve a two-line
         // question before fitting it, so the coordinate controls still fit
         // when the transcript column is closed. Longer problems can scroll.
-        let height = graph && !splitNotebook ? notebookHeight - graphPromptAllowance : notebookHeight
+        let height = graph && !splitNotebook ? paperHeight - graphPromptAllowance : paperHeight
         return TutorNotebook.workspaceWidth(height: height, hasGraph: graph)
     }
 
@@ -392,6 +408,15 @@ private struct TutorLessonView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: model.usesNotebook ? 8 : 20) {
                 status
+                if let item = referenceItem {
+                    TutorReadingReference(item: item, subjectID: lesson.subjectID, notebook: model.usesNotebook) {
+                        panel = .reading
+                    }
+                    .id(item.text("version"))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        referenceHeight = height
+                    }
+                }
                 if inCall {
                     TutorCallWorkspace(model: model)
                     if let overview = model.overview {
@@ -1132,7 +1157,7 @@ private struct TutorLessonView: View {
                 guard sketch == model.notebookFigure?.sketch else { return }
                 model.surfaceVisibility(surface, visible: visible)
             }, question: notebookQuestion, questionOnPage: $questionOnPage,
-               questionInConversation: questionInConversation, availableHeight: notebookHeight)
+               questionInConversation: questionInConversation, availableHeight: paperHeight)
         if graph {
             board.environment(\.tutorNotebook, context)
         } else {

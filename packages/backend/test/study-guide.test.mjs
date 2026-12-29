@@ -253,7 +253,7 @@ test("a guide can point to an exact concept and an uncertain line, never introdu
   assert.equal(item.parts[1].focus,"Diffusion");
   assert.equal(item.parts[0].concern, undefined);
   const delivered = publicReading({ item, parts:item.parts });
-  assert.equal(readingFocus(delivered.parts).text,"Diffusion moves particles.");
+  assert.equal(readingFocus(delivered.parts, delivered.item.role).text,"Diffusion moves particles.");
   assert.match(delivered.parts[2].concern,/condition/);
   const [ignored] = await assemble(original,[section(1,"reading",{focus:{line:2,phrase:"Unsupported detail"}})]);
   assert.ok(ignored.parts.every(p => !p.focus));
