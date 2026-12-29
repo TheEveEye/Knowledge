@@ -81,7 +81,7 @@ env -i HOME="$HOME" PATH="$PATH" REHEARSAL_PORT=8088 \
   bash tests/tutor-live/local.sh --import-library "$lab/library" "$lab/replay.json"
 ```
 
-Once ready, `signin.json` provides temporary login details for an empty account and, if you supplied one or more pinned replay manifests, a second account with those subjects. The fixture supplies a local model listing. Upload new material or start a typed reading lesson and use the processor workflow above with the library output directory. This is the only mode that accepts a typed Tutor exchange. Use the single-session lab for simulated voice. Stop with `touch "$lab/library/stop"` in another shell. Confirm shutdown, check `network.json` and remove the disposable simulator.
+Once ready, `signin.json` provides temporary login details for an empty account and, if you supplied one or more pinned replay manifests, a second account with those subjects. The fixture supplies a local model listing. Upload new material or start a typed lesson and use the processor workflow above with the library output directory. Only the interactive library accepts a reading exchange, an assessed Tutor turn or the independent check for a source-restricted turn. Give each request to a fresh role. Use the single-session lab for simulated voice. Stop with `touch "$lab/library/stop"` in another shell. Confirm shutdown, check `network.json` and remove the disposable simulator.
 
 ## Read the evidence
 

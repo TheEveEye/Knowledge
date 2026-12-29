@@ -50,12 +50,13 @@ const workerFormats = new Set([
   "topic_outline", "topic_assignments", "naming_suggestions", "source_review", "subject_updates",
   "objectives_plan", "objectives_verify",
 ].map(kind => "knowledge_" + kind));
+const teachingFormats = new Set(["knowledge_tutor_exchange", "knowledge_tutor_turn", "knowledge_tutor_source_check"]);
 
 function unpack(directory, body, manual) {
   const request = JSON.parse(body);
   assert.ok(request.store === false && request.stream === true && request.text?.format?.strict === true &&
     request.text.format.type === "json_schema" && (workerFormats.has(request.text.format.name) ||
-      manual && request.text.format.name === "knowledge_tutor_exchange") &&
+      manual && teachingFormats.has(request.text.format.name)) &&
     typeof request.instructions === "string" && !request.tools && request.input.length === 1 &&
     request.input[0].role === "user", "Expected one structured worker request");
   const { content } = request.input[0];

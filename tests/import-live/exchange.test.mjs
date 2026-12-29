@@ -59,15 +59,22 @@ test("wrong provider, other roles and cancellation cannot produce an import resp
   assert.throws(() => active.finish(), /aborted/);
 });
 
-test("the library simulator can rehearse a typed reading turn without opening that format to course importers", async t => {
-  const task = post("a", "One pear.", "knowledge_tutor_exchange");
-  await assert.rejects(exchange(directory(t), {}, {}).handle(endpoint, task), /structured worker/);
+test("only the interactive library accepts typed teaching and a separate source check", async t => {
   const root = directory(t);
   const manual = exchange(root, { manual: true }, {});
-  const waiting = manual.handle(endpoint, task);
-  reply(join(root, "1"), { text: "What do you already know?", supplemental: false });
-  assert.match(await (await waiting).text(), /already know/);
-  assert.equal(manual.finish().responsePosts, 1);
+  const kinds = ["knowledge_tutor_exchange", "knowledge_tutor_turn", "knowledge_tutor_source_check"];
+  for (const [i, name] of kinds.entries()) {
+    const task = post("a", "One pear.", name);
+    await assert.rejects(exchange(directory(t), {}, {}).handle(endpoint, task), /structured worker/);
+    const waiting = manual.handle(endpoint, task);
+    const packet = join(root, String(i + 1));
+    assert.equal(pending(packet).text.format.name, name);
+    reply(packet, { marker: name });
+    assert.ok((await (await waiting).text()).includes(name));
+  }
+  assert.equal(manual.finish().responsePosts, kinds.length);
+  await assert.rejects(exchange(directory(t), { manual: true }, {}).handle(endpoint,
+    post("a", "", "knowledge_tutor_answer")), /structured worker/);
 });
 
 test("a new guide may reuse exact page readings and must record fresh organizational decisions", async t => {
