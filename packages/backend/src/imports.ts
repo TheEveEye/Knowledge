@@ -25,7 +25,6 @@ import { organizeImport } from "./import-organization.js";
 import { isDirectional, reviewDirections } from "./import-directions.js";
 import { recordDraftCounts, recordFirstSection, recordImportRetry, recordImportReuse, withImportBatch, withImportStage } from "./import-work.js";
 import { enqueueImportObjectives } from "./objectives.js";
-import { repairPendingImportSource } from "./import-source-repair.js";
 import { FileStore } from "./files.js";
 import { planGuide } from "./study-guide-worker.js";
 import { affectedEntries, inferenceInput, passageIssue, reviewUncitedPassages, sourceIssueInput, sourceIssueKey, sourceReviewRunner, type ReviewPassage, type SourceReviewIssue } from "./import-source-review.js";
@@ -325,8 +324,6 @@ export class ImportService {
     const input = { action: "createImport", subjectID, sourceID, ...settings, ...(rereadOriginal && { rereadOriginal }) };
     const receipt = await completedOperation(this.db, userId, operationID, input);
     if (receipt) return receipt;
-    // Older development uploads can be repaired only while all their passage references are unused.
-    await repairPendingImportSource(this.db, new FileStore(), userId, sourceID, subjectID);
     return mutation(this.db, userId, operationID, input, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
       const source = requireValue((await tx.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID))))[0]);
