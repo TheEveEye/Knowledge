@@ -78,6 +78,7 @@ struct ReadingTutorLink: View {
                     MaterialLabel(item: item, sourceName: sourceName).foregroundStyle(Color.primary)
                 } else {
                     StudyLabel("Learn with Tutor", action + " · Ungraded", icon: StudyTool.tutor.icon)
+                        .foregroundStyle(Color.primary)
                 }
             }
         }
@@ -347,11 +348,12 @@ struct TutorStartView: View {
 
     @ViewBuilder private func readingSetup(_ reading: TutorReading) -> some View {
         if let item = reading.item(in: library.subjectMaterials) {
+            let source = library.sources.first { $0.cloudID == item.guideSource }
             List {
                 Section {
-                    MaterialLabel(item: item, showPreview: true)
+                    MaterialLabel(item: item, showPreview: true, sourceName: source?.readingName)
                 } footer: {
-                    Text("This is an ungraded lesson. You can reopen the reading as you go.")
+                    Text("This lesson is ungraded. You can reopen your readings as you go.")
                 }
                 if let error = launch.catalogError {
                     Section { catalogFailure(error) }
@@ -366,7 +368,13 @@ struct TutorStartView: View {
                             Text(voiceAvailable ? "Opens in text. You can turn on voice in the lesson." : "Opens in text.")
                         }
                     }
-                    materialStart(catalog)
+                    if let preview = catalog.readingPreview, draft.canStart(catalog),
+                       TutorSectionReading.resolve(preview.items, for: reading, in: library) != nil {
+                        TutorReadingPlan(item: item, reading: reading, preview: preview, subjectID: subjectID)
+                        materialStart(catalog)
+                    } else {
+                        Text("The readings changed. Reopen this section to start a new lesson.")
+                    }
                 } else {
                     ProgressView("Opening reading…")
                 }

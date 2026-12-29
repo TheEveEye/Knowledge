@@ -119,6 +119,7 @@ final class TutorStartController {
     private func read(_ query: Request, in library: CloudLibraryStore) async throws -> TutorStartCatalog {
         var fields = query.filter.fields
         fields["query"] = .string("")
+        if query.filter.reading != nil { fields["previewReading"] = .bool(true) }
         let versions = TutorVoiceVersion.allCases.map(\.rawValue).joined(separator: ",")
         let data = try await library.client.data(query.path + "/tutor/catalog?voiceVersions=" + versions, method: "POST", body: .object(fields))
         try Task.checkCancellation()

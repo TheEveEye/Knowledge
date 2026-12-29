@@ -137,6 +137,12 @@ nonisolated struct TutorSkill: Equatable, Identifiable, Sendable {
 }
 
 nonisolated struct TutorStartCatalog: Decodable, Sendable {
+    struct ReadingPreview: Decodable, Sendable {
+        let readingVersion: String
+        let scope: CloudLearningObjective.ReadingScope
+        let items: [CloudJSON]
+    }
+
     struct Session: Decodable, Identifiable, Sendable {
         let id: UUID
         let title: String
@@ -188,6 +194,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
     let missingSources: Bool?
     let voiceVersions: [String]?
     let temporaryAudioReview: Bool?
+    let readingPreview: ReadingPreview?
     let sessions: [Session]
     let gaps: [Gap]
     // Omitted by servers that predate cross-session evidence.
@@ -319,7 +326,9 @@ struct TutorStartDraft: Equatable {
             return mode == .topic && reading == nil && focus == .init() && !restricted && gapID == nil &&
                 objectiveID == skill.id && catalog.objectives.contains { $0.id == skill.id && $0.version == skill.version }
         }
-        if reading != nil {
+        if let reading {
+            guard let preview = catalog.readingPreview, let first = preview.items.first?.value("item"),
+                  first.cloudID == reading.id.uuidString.lowercased(), first.text("version") == reading.version else { return false }
             return mode == .topic && focus == .init() && objectiveID == nil && gapID == nil && !restricted
         }
         if mode == .gaps { return gap(in: catalog) != nil }
@@ -330,6 +339,7 @@ struct TutorStartDraft: Equatable {
     func sessionFields(catalog: TutorStartCatalog, selection: CloudSelection) -> [String: CloudJSON]? {
         guard canStart(catalog) else { return nil }
         var fields = filter.fields
+        if reading != nil, let preview = catalog.readingPreview { fields["readingVersion"] = .string(preview.readingVersion) }
         if let skill { fields["skill"] = skill.json }
         if mode == .gaps {
             guard let gap = gap(in: catalog) else { return nil }

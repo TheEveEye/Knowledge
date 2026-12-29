@@ -16,6 +16,19 @@ struct TutorSectionReading: Identifiable {
     let item: CloudJSON
     var id: String { item.cloudID }
 
+    static func resolve(_ entries: [CloudJSON], for selected: TutorReading, in library: CloudLibraryStore) -> [Self]? {
+        let materials = library.subjectMaterials
+        let resolved = entries.compactMap { entry -> Self? in
+            let pinned = entry.value("item")
+            guard let item = materials.first(where: {
+                $0.cloudID == pinned.cloudID && $0.text("version") == pinned.text("version")
+            }) else { return nil }
+            return Self(entry: entry, item: item)
+        }
+        guard resolved.count == entries.count, let first = resolved.first, TutorReading(first.item) == selected else { return nil }
+        return resolved
+    }
+
     var heading: String {
         let title = switch entry.text("relation") {
         case "added": "Added to this lesson"
@@ -35,16 +48,23 @@ extension TutorSession {
     @MainActor func readings(_ response: CloudJSON, in library: CloudLibraryStore) -> [TutorSectionReading]? {
         guard subjectID == library.loadedSubjectID, objective.version == response.text("readingVersion"),
               let selected = settings.reading else { return nil }
-        let entries = response.value("items").array
-        let resolved = entries.compactMap { entry -> TutorSectionReading? in
-            let pinned = entry.value("item")
-            guard let item = library.subjectMaterials.first(where: {
-                $0.cloudID == pinned.cloudID && $0.text("version") == pinned.text("version")
-            }) else { return nil }
-            return TutorSectionReading(entry: entry, item: item)
+        return TutorSectionReading.resolve(response.value("items").array, for: selected, in: library)
+    }
+}
+
+struct TutorBookSections: View {
+    let readings: [TutorSectionReading]
+    @Binding var original: SourcePreviewRequest?
+
+    var body: some View {
+        ForEach(readings) { reading in
+            Section {
+                MaterialReading(entry: reading.entry, item: reading.item, intent: "tutor",
+                                focus: nil, original: $original)
+            } header: {
+                Text(reading.heading).textCase(nil)
+            }
         }
-        guard resolved.count == entries.count, let first = resolved.first, TutorReading(first.item) == selected else { return nil }
-        return resolved
     }
 }
 
@@ -84,15 +104,8 @@ struct TutorLessonReadings: View {
                             }
                         }
                     }
-                    ForEach(readings.filter { $0.entry.text("relation") == "added" } +
-                            readings.filter { $0.entry.text("relation") != "added" }) { reading in
-                        Section {
-                            MaterialReading(entry: reading.entry, item: reading.item, intent: "tutor",
-                                            focus: nil, original: $original)
-                        } header: {
-                            Text(reading.heading).textCase(nil)
-                        }
-                    }
+                    TutorBookSections(readings: readings.filter { $0.entry.text("relation") == "added" } +
+                                      readings.filter { $0.entry.text("relation") != "added" }, original: $original)
                 }
                 .modifier(ImportReadingWidth())
             } else if response != nil || model.readingChanged {
@@ -254,5 +267,81 @@ private struct ReviewAdditionalReading: View {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
+    }
+}
+
+/// The book for a new start can differ from one the learner has expanded.
+/// Only the server knows which companions actually fit beside the task.
+struct TutorReadingPlan: View {
+    let item: CloudJSON
+    let reading: TutorReading
+    let preview: TutorStartCatalog.ReadingPreview
+    let subjectID: UUID
+    @Environment(CloudLibraryStore.self) private var library
+
+    // A linked reading can still be waiting for approval, or just outside
+    // this lesson's limit. An existing Study link never grants Tutor access.
+    private var otherSections: [CloudJSON] {
+        let included = Set(preview.items.map { $0.value("item").cloudID })
+        let linked = Set(item.value("links").array.filter {
+            ["compares", "related"].contains($0.text("relation"))
+        }.map { $0.text("targetID") })
+        guard !linked.isSubset(of: included) else { return [] }
+        return library.subjectMaterials.filter { section in
+            linked.contains(section.cloudID) && !included.contains(section.cloudID) &&
+            section.guideSource == item.guideSource && !ReviewReading.protectedTitle(section) &&
+            ["account", "reading", "reference", "context", "example", "table"].contains(section.text("role"))
+        }
+    }
+
+    var body: some View {
+        let other = otherSections
+        Section {
+            NavigationLink {
+                TutorBookPreview(subjectID: subjectID, reading: reading, preview: preview)
+            } label: {
+                Label(preview.scope.title, systemImage: "book")
+            }
+            if !other.isEmpty {
+                DisclosureGroup("Other linked sections (\(other.count))") {
+                    ForEach(other, id: \.cloudID) { section in
+                        NavigationLink { MaterialDetail(items: [section]) } label: {
+                            MaterialLabel(item: section)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Readings for a new lesson")
+        } footer: {
+            if !other.isEmpty {
+                Text("Other linked sections aren’t included as separate readings. You can open them in Study.")
+            }
+        }
+    }
+}
+
+private struct TutorBookPreview: View {
+    let subjectID: UUID
+    let reading: TutorReading
+    let preview: TutorStartCatalog.ReadingPreview
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var original: SourcePreviewRequest?
+
+    var body: some View {
+        let sections = library.loadedSubjectID == subjectID ?
+            TutorSectionReading.resolve(preview.items, for: reading, in: library) : nil
+        Group {
+            if let sections {
+                List { TutorBookSections(readings: sections, original: $original) }
+                    .modifier(ImportReadingWidth())
+            } else {
+                ContentUnavailableView("Readings changed", systemImage: "doc.badge.clock",
+                                       description: Text("Reopen the section to see the current readings."))
+            }
+        }
+        .navigationTitle("Lesson readings")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(SourcePreview(request: $original, enabled: sections != nil))
     }
 }
