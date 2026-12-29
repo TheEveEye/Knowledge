@@ -153,7 +153,7 @@ export class ChatService {
       { type: "function", name: "browse", description: "Browse/search saved entries. Use nextCursor to retrieve more.", strict: true, parameters: schema({ kind: nullableText, search: nullableText, cursor: nullableText }) },
       { type: "function", name: "sources", description: "List source document names and IDs only. This is not document content: use passages to read their actual text.", strict: true, parameters: schema({}) },
       { type: "function", name: "passages", description: "Read actual course text. Search keywords across saved sources (sourceID null); empty query and segmentIDs browse text. For specific segmentIDs set sourceID. If no matches, shorten query or browse with empty query. Follow nextOffset and cite returned citationURL values.", strict: true, parameters: schema({ sourceID: nullableText, ...passageProperties }) },
-      { type: "function", name: "reviews", description: "Read recorded review outcomes, learner answers, feedback and schedule ratings, newest first, excluding undone reviews. Optionally filter targetID. These are historical observations, not current mastery.", strict: true, parameters: schema({ targetID: nullableText, offset: { type: "integer", minimum: 0 } }) },
+      { type: "function", name: "reviews", description: "Read historical review outcomes and schedule ratings, newest first, excluding undone reviews. Optionally filter targetID. Recognition means a choice or matching task. SupportedCorrect may include help. These are historical observations, never proof of current mastery or independent recall. Answers and feedback stay private.", strict: true, parameters: schema({ targetID: nullableText, offset: { type: "integer", minimum: 0 } }) },
       { type: "function", name: "recall_stats", description: "Read assessment coverage and proficiency for selected topic, concept, fact or connection IDs, or search by name. Null is unassessed, never zero mastery.", strict: true, parameters: schema({ entryIDs: { type: "array", items: text, maxItems: 8 }, query: text, offset: { type: "integer", minimum: 0 } }) },
       { type: "function", name: "recall", description: "Read Recall banks, question status, due counts, and proficiency. Follow nextCursor for further banks.", strict: true, parameters: schema({ cursor: nullableText }) },
     ] }];
@@ -223,8 +223,15 @@ export class ChatService {
             const events = await this.db.select().from(learningEvents).where(and(eq(learningEvents.userId, userId), eq(learningEvents.subjectId, subjectID))).orderBy(desc(learningEvents.createdAt), desc(learningEvents.id));
             const undone = new Set(events.filter(e => e.kind === "undo").map(e => e.relatedEventId));
             const reviews = events.filter(e => e.kind === "review" && !undone.has(e.id) && (!e.relatedEventId || !undone.has(e.relatedEventId)) && (!q.targetID || e.targetId === q.targetID));
-            result = asJSON({ items: reviews.slice(q.offset, q.offset + 12).map(e => ({ id: e.id, targetID: e.targetId, createdAt: e.createdAt.toISOString(), rating: e.payload.rating ?? null,
-              assessments: jsonObject(e.payload.episode).assessments ?? [], turns: jsonObject(e.payload.episode).turns ?? [], policyVersion: e.payload.policyVersion ?? null })), nextOffset: reviews.length > q.offset + 12 ? q.offset + 12 : null });
+            // A review can include other targets, private scoring keys and
+            // feedback based on a superseded reading. Only the recorded
+            // outcome for this participant belongs in subject chat.
+            result = asJSON({ items: reviews.slice(q.offset, q.offset + 12).map(({ id, targetId, createdAt, payload }) => ({
+              id, targetID: targetId, createdAt: createdAt.toISOString(),
+              rating: typeof payload.rating === "number" ? payload.rating : null,
+              recognition: typeof payload.recognition === "boolean" ? payload.recognition : null,
+              supportedCorrect: typeof payload.supportedCorrect === "boolean" ? payload.supportedCorrect : null,
+            })), nextOffset: reviews.length > q.offset + 12 ? q.offset + 12 : null });
           } else if (name === "recall") {
             const page = await recall.materials(userId, subjectID, typeof args.cursor === "string" ? args.cursor : undefined, 10, false);
             result = asJSON({ ...await recall.dashboard(userId, subjectID), nextCursor: page.nextCursor,

@@ -9,7 +9,7 @@ import { publicReading } from "../dist/lesson-reading.js";
 import { displayCells } from "../dist/document-tables.js";
 import { lessonSources, resolveReading } from "../dist/lesson-sources.js";
 import { readingGoal, startReading } from "../dist/source-lesson.js";
-import { entities, sources, subjects } from "../dist/schema.js";
+import { entities, learningEvents, sources, subjects } from "../dist/schema.js";
 import { ChatService } from "../dist/chat.js";
 
 const old = "| North | 845 |", current = "| North | 8.45 |";
@@ -33,10 +33,11 @@ async function setup() {
     { ...part("solution","CANARY","solution"),visibility:"answer" }],[use(table)]);
   const followup = reading(errata,"Discussion","assignment",[part("ask","How does the update affect your claim?","assignment")],[use(note)]);
   const rows = [table,note,question,followup], originals = [{ id:sheet },{ id:errata }];
-  const claims = [];
+  const claims = [], events = [];
   const db = { transaction:f => f(db),select:() => ({ from:kind => ({ where:() => {
     if (kind === subjects) return [{ revisionId:"v1",name:"Gauges" }];
     if (kind === sources) return { orderBy:() => originals };
+    if (kind === learningEvents) return { orderBy:() => events };
     assert.equal(kind,entities);
     return [...rows.map(fields => ({ record:{ kind:"material",id:fields.id,isRetired:false,fields:structuredClone(fields) } })),...claims];
   } }) }) };
@@ -48,8 +49,37 @@ async function setup() {
   const apply = async edit => reviseSavedReading(rows,edit ?? change(),(await catalog()).correctionSource);
   const resolve = item => resolveReading(db,"owner","subject",item);
   const load = (goal,scope = [],pin) => lessonSources(db,"owner","subject",goal,scope,new AbortController().signal,pin);
-  return { db,claims,table,note,sheet,errata,question,followup,originals,catalog,summary,from,change,apply,resolve,load };
+  return { db,claims,events,table,note,sheet,errata,question,followup,originals,catalog,summary,from,change,apply,resolve,load };
 }
+
+test("review history can describe progress without replaying keys, learner work or withdrawn feedback", async () => {
+  const { db,events,originals,apply } = await setup();
+  const targetId = randomUUID(), id = randomUUID(), undone = randomUUID(), createdAt = new Date();
+  const payload = { rating:2,recognition:true,supportedCorrect:true,episode:{
+    turns:[{ answer:"my attempt",input:{ correctOptionID:"A",options:[{ id:"A",label:old }] } }],
+    assessments:[{ outcome:"correct",feedback:"According to " + old }],question:{ expectedAnswer:old } } };
+  const review = { id,kind:"review",targetId,payload,createdAt };
+  events.push({ id:randomUUID(),kind:"undo",relatedEventId:undone },
+    { ...review,id:undone },{ ...review,id:randomUUID(),relatedEventId:undone },review);
+  await apply();
+  for (const archived of [false,true]) {
+    if (archived) originals.length = 0;
+    for (const voice of [true,false]) {
+      let turns = 0;
+      const chat = new ChatService(db,{ respond:async (_u,_s,_k,_i,input) => {
+        if (!turns++) return { text:"",output:[{ type:"function_call",name:"knowledge.reviews",
+          arguments:JSON.stringify({ targetID:null,offset:0 }),call_id:"read" }] };
+        const result = JSON.parse(input.find(m => m.type === "function_call_output").output);
+        assert.deepEqual(result,{ items:[{id,targetID:targetId,createdAt:createdAt.toISOString(),
+          rating:2,recognition:true,supportedCorrect:true}],nextOffset:null });
+        return { text:"Done",output:[] };
+      } });
+      await chat.subject("owner","subject",{},[{role:"user",content:"How have I been doing?"}],
+        new AbortController().signal,()=>{},voice);
+      assert.equal(turns,2);
+    }
+  }
+});
 
 test("subject chat keeps a correction with its qualifications and holds indirectly obsolete claims", async () => {
   const { db,claims,sheet,errata,apply } = await setup();
