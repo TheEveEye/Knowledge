@@ -10,7 +10,7 @@ import { checkQuality, displayRetirements, evidencePacket, teachingRubric } from
 import { reportStyle } from "./style.mjs";
 import { deliveredCourse } from "./course-input.mjs";
 import { auditSession } from "./audit.mjs";
-import { colorLoss } from "./screens.mjs";
+import { colorLoss, inkLoss } from "./screens.mjs";
 import { verifyPanel } from "./panel.mjs";
 import { labConfig } from "./lab.mjs";
 
@@ -94,6 +94,7 @@ async function inspect(run) {
   assert.deepEqual(stopped.network,result.network,"Provider counters changed after the session");
   const audit = auditSession(root,spec,lesson,result);
   audit.colorLoss = await colorLoss(root,lesson.turns);
+  audit.inkLoss = await inkLoss(root,lesson.turns);
   if (spec.lab) {
     labConfig.parse(spec.lab);
     const panel = await verifyPanel(root,spec,lesson);
@@ -131,6 +132,7 @@ function reviewLinks(list) {
     links("Delivery failed or unconfirmed",r => r.lesson.turns.filter(t => t.delivery && t.delivery !== "confirmed").map(t => t.index)),
     links("App retirement notice",r => displayRetirements(r.lesson.turns).map(e => e.retired)),
     links("Color lost before reply",r => r.audit.colorLoss.map(e => e.observed)),
+    links("Check pen marks on same page",r => r.audit.inkLoss.map(e => e.observed)),
     links("Possible answer leakage",r => r.rating.leakage),
     links("Missed visual opportunity",r => r.rating.missedVisuals),
     links("Unnecessary visual",r => r.rating.unnecessaryVisuals),
@@ -182,6 +184,7 @@ function comparison(list) {
     ["Displays confirmed",r => r.result.confirmed],
     ["Delivery failures",r => r.result.failures],["App retirement notice",r => displayRetirements(r.lesson.turns).length],
     ["Color lost before reply",r => r.audit.colorLoss.length],
+    ["Possible ink loss on same page",r => r.audit.inkLoss.length],
     ["Outcomes sent to Tutor",r => r.audit.delivered],["Saved attachments",r => r.result.attachments],
     ["Helpful visuals",r => r.rating.decisions.filter(d => d.effect === "helpful").length],
     ["Missed visual opportunities",r => r.rating.missedVisuals.length],
@@ -300,6 +303,9 @@ function sessionCard(session) {
     const save = t.words && lesson.saved.find(v => v.version === t.version);
     const retirement = retired.find(v => v.retired === t.index);
     const loss = audit.colorLoss.find(v=>v.observed===t.index);
+    const ink = audit.inkLoss.find(v=>v.observed===t.index);
+    const inkCue = ink ? '<p class="problem">Purple pixels fell from '+ink.before+' at '+links([ink.reference])+
+      ' to '+ink.after+' on the same page. Check for missing pen marks, zoom changes or scrolling.</p>' : '';
     const paperCue = change ? '<p class="problem">Paper changed after '+change.strokes+' strokes at '+
       links([change.turn])+'. Check whether the task changed and whether the learner still needed that work.</p>' : '';
     const cue = loss ? '<p class="problem">Colored pixels in the writing area dropped from '+loss.before+
@@ -325,7 +331,7 @@ function sessionCard(session) {
       assert.equal(png.toString("ascii",12,16),"IHDR");
       const size = 'width="'+png.readUInt32BE(16)+'" height="'+png.readUInt32BE(20)+'"';
       const data = png.toString("base64");
-      frame = '<details '+(t.delivery || retirement || loss || t.ink ? 'open' : '')+'><summary>iOS screen at T'+t.index+
+      frame = '<details '+(t.delivery || retirement || loss || ink || t.ink ? 'open' : '')+'><summary>iOS screen at T'+t.index+
         '</summary><img '+size+' loading="lazy" alt="Simulator screen at turn '+t.index+'" src="data:image/png;base64,'+data+'"></details>';
     }
     if (audit.tutorViews?.includes(t.index)) {
@@ -336,7 +342,7 @@ function sessionCard(session) {
     const observation = evidence ? '<aside><b>'+title(evidence.trigger)+' · '+title(evidence.effect)+'</b> '+escape(evidence.evidence)+'</aside>' : '';
     return '<article id="'+id+'" class="'+t.role+'"><div class="tag">T'+t.index+' · '+title(t.role)+'</div><div><p>'+
       escape(t.words ?? (t.ink ? "Worked silently" : t.action === "finish" ? "Selected Finish" : t.action === "wait" ? "Waited" : "Delegated without speaking"))+
-      '</p><small>'+escape(checks.join(" · "))+'</small>'+(session.panel?turnEvidence(t):'')+observation+paperCue+cue+plans+frame+'</div></article>';
+      '</p><small>'+escape(checks.join(" · "))+'</small>'+(session.panel?turnEvidence(t):'')+observation+paperCue+cue+inkCue+plans+frame+'</div></article>';
   }).join("");
   return '<section id="session_'+run+'"><a href="#top" class="back">Top ↑</a><div class="tag">'+run+' · '+escape(spec.id)+
     '</div><h2>'+escape(opening.title)+'</h2><p class="task">'+escape(lesson.task)+'</p><p class="note">'+result.turns+
@@ -362,6 +368,7 @@ function comparisonData(list,pairs) {
       attempts:result.plans, repairs:audit.proposals.filter(p=>p.repair.length).length,
       confirmed:result.confirmed, failures:result.failures, feedbackToTutor:audit.delivered,
       retirementNotices:displayRetirements(lesson.turns).length, colorLossBeforeReply:audit.colorLoss.length,
+      possibleInkLoss:audit.inkLoss.length,
       attachments:result.attachments,
       helpful:decisions.filter(d=>d.effect==="helpful").length, missed:missedVisuals.length,
       unnecessary:unnecessaryVisuals.length, leakage:leakage.length,
@@ -387,7 +394,7 @@ function comparisonData(list,pairs) {
         })),
       }}),
       matchingCases:list.filter(r => r.run!==run && caseKey(r)===caseKey({spec,lesson})).map(r=>r.run),
-      counts,scores:rating.scores,missedVisuals,unnecessaryVisuals,leakage,colorLoss:audit.colorLoss,
+      counts,scores:rating.scores,missedVisuals,unnecessaryVisuals,leakage,colorLoss:audit.colorLoss,inkLoss:audit.inkLoss,
       visuals:decisions.map(({turn,trigger,effect}) => {
         const t = lesson.turns.find(e=>e.index===turn);
         return { turn,trigger,effect,delivery:t.delivery,http:t.http,attempts:t.attempts,rejections:t.rejections };

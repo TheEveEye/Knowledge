@@ -259,6 +259,15 @@ test("technical replay cannot improvise a missing turn or apply a proposal to di
   mkdirSync(output);
   exchange.verify(output,lesson);
   assert.equal(JSON.parse(readFileSync(join(output,"replay.json"))).matched,true);
+  lesson.turns[2].ink = {before:0,after:1,width:800,height:900,sharing:false};
+  for (const dimension of ["width","height"]) {
+    const resized = structuredClone(lesson);
+    resized.turns[2].ink[dimension]++;
+    const changed = join(output,dimension);
+    mkdirSync(changed);
+    assert.throws(()=>exchange.verify(changed,resized),/diverged/);
+    assert.equal(JSON.parse(readFileSync(join(changed,"replay.json"))).differences[0].turn,3);
+  }
   const different = structuredClone(lesson);
   different.turns[0].delivery = "failed";
   assert.throws(()=>exchange.verify(root,different),/diverged/);
@@ -307,6 +316,36 @@ test("the paper check distinguishes loss before reply from changed chrome, a new
     assert.deepEqual(await test(a,{...b,delivery:"confirmed"}),[]);
     assert.deepEqual(await test(a,{role:"learner"},b),[]);
   }
+});
+
+test("flag partial loss of pen marks on the same paper, including when a stroke was added",async t=>{
+  const { inkLoss } = await import("./screens.mjs");
+  const root = mkdtempSync(join(tmpdir(),"tutor-ink-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const canvas = createCanvas(200,300);
+  const c = canvas.getContext("2d");
+  const save = name => writeFileSync(join(root,name),canvas.toBuffer("image/png"));
+  c.fillStyle = "white";
+  c.fillRect(0,0,200,300);
+  c.fillStyle = "#b54dda";
+  c.fillRect(40,0,30,10); // chrome
+  save("blank.png");
+  c.fillRect(110,119,50,12);
+  save("half.png");
+  c.fillRect(20,119,50,12);
+  save("both.png");
+  const a = {index:1,action:"ink",ink:{before:0,after:2},paper:{version:3},frame:"both.png"};
+  const b = {index:2,action:"say",paper:{version:3},frame:"half.png"};
+  const check = next => inkLoss(root,[a,next]);
+  assert.deepEqual(await check(b),[{reference:1,observed:2,before:1200,after:600}]);
+  assert.equal((await check({...b,action:"ink",ink:{before:2,after:3}})).length,1);
+  assert.equal((await check({...b,frame:"blank.png"}))[0].after,0);
+  assert.deepEqual(await check({...b,paper:{version:4}}),[]);
+  assert.deepEqual(await check({...b,frame:"both.png"}),[]);
+  for (const action of ["clear","undo","redo","erase"]) {
+    assert.deepEqual(await check({...b,action,ink:{before:2,after:1}}),[]);
+  }
+  assert.deepEqual(await inkLoss(root,[{...a,ink:undefined},b]),[]);
 });
 
 test("a stale drawing records only state flags from the matching synthetic owner",async ()=>{

@@ -31,7 +31,9 @@ function signature(lesson) {
   return lesson.turns.map(t => ({
     turn:t.index,role:t.role,action:t.action,version:t.version,attempts:t.attempts,
     delivery:t.delivery,http:t.http,frame:t.frame,seen:t.seen,earlierScreens:t.earlierScreens,
-    ...(t.ink && { ink:[t.ink.before,t.ink.after,t.ink.sharing] }),
+    // The simulator applies normalized strokes to these dimensions. A
+    // different page can place the same stroke outside the visible paper.
+    ...(t.ink && { ink:[t.ink.before,t.ink.after,t.ink.sharing,t.ink.width,t.ink.height] }),
     ...(t.dynamics && { heard:t.dynamics.heard }),
     errors:t.rejections?.map(r=>r.code),
     attached:t.words ? lesson.saved.find(s=>s.version===t.version)?.drawingAttached : undefined,

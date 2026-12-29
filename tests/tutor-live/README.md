@@ -71,6 +71,8 @@ Each successful session batch writes `.data/outputs/tutor-live/RUN/report.html` 
 
 A completed run means the test ran and the evaluator supplied a valid judgment. An ineffective lesson can still complete. Check the first uncued learner response, assisted reasoning and later independent attempts. Separate the decision to draw, provider proposal, receipt, visible accuracy, persistence into the next question, journal attachment and actual teaching use. A retired visual may be correct after a question change. Read the corresponding screens. The offline report flags a drop of more than 95% from at least 200 colored pixels in the portrait writing area before the next reply. This cue can miss monochrome or moved work. Neither a drop nor an app retirement notice changes the evaluator’s score. Compare the same cases across changes and repeat them. A single ordinal rating cannot establish a causal effect.
 
+On iPad the report also flags a sharp drop in purple pixels across two captured frames on the same sheet after learner ink. It skips deliberate edits such as erasure or undo. Compare the linked frames before drawing conclusions. Scrolling, zoom or other purple drawings can trigger the cue, and marks missing from the first frame or a small change can escape detection. It does not affect scores.
+
 ## Reproduce a specific failure
 
 ```sh
@@ -80,7 +82,7 @@ node tests/tutor-live/status.mjs reproduction
 
 Use a completed dynamic slot with its recorded device type. Replay starts a fresh simulator and database. It reuses that slot’s decisions and planner outputs with the same course. It checks actor order, dialogue and the exercise and parent supplied to the planner. Changed context or an unrecorded request stops playback. No live roles, alternate answers or new quality scores are involved.
 
-A match means the observed behavior repeated, including any failures. The new `replay.json` compares the actual delivery, HTTP outcomes, journal, attachments and stop reason. It includes a list of rejected turns. For a conversation-related 409, `atResponse` gives the expected and saved versions and a bounded set of flags from a read of the same synthetic session as the response was sent. These observations can narrow the cause of the refusal. They are separate from the original response and may race a later turn. Open `frames/` to compare screenshots visually. Timing and pixels can vary. A mismatch exits nonzero and can also mean the product improved. Check `failure-1.json` for early divergence. Replay cannot be included in a teaching comparison.
+A match means the observed behavior repeated, including any failures. The new `replay.json` compares the actual delivery, HTTP outcomes, journal, attachments, stroke receipts, writing dimensions and stop reason. It includes a list of rejected turns. For a conversation-related 409, `atResponse` gives the expected and saved versions and a bounded set of flags from a read of the same synthetic session as the response was sent. These observations can narrow the cause of the refusal. They are separate from the original response and may race a later turn. Open `frames/` to compare screenshots visually. Timing and pixels can vary. A mismatch exits nonzero and can also mean the product improved. Check `failure-1.json` for early divergence. Replay cannot be included in a teaching comparison.
 
 ## Scripted reliability checks
 
