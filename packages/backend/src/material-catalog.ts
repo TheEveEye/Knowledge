@@ -21,6 +21,15 @@ const unavailable = () => new DomainError("MATERIAL_UNAVAILABLE", "This selectio
 const distinct = <T>(a: T[]) => [...new Set(a)];
 const goalRef = ({ id, version, title }: LearningObjective) => ({ id, version, title });
 const active = (r: LibraryEntity) => !r.isRetired;
+// The layout reader records the position of printed underlines. No
+// handwriting or arbitrary annotation can use that metadata channel.
+function plainTypesetting(p: MaterialPart) {
+  const marks = p.reading?.marks;
+  if (!marks) return true;
+  return p.reading?.method === "layout" &&
+    /^Underlines(?: \[\d+,\d+,\d+,\d+\](?: “[^”]+”)?)+$/u.test(marks) &&
+    [...marks.matchAll(/“([^”]+)”/gu)].every(([,word]) => p.text.includes(word!));
+}
 // Clearing a link does not restore the old givens. Supplied keys are
 // safe again only when the learner restores the original reading.
 const obsoleteKey = (parts: MaterialPart[]) => parts.some(p => p.visibility === "open" && p.correction) &&
@@ -348,7 +357,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     if (!m || m.structure !== 3 || !entry?.item.lesson || entry.item.task || entry.item.issue ||
         entry.item.hasCorrectionSource || m.missingContext || m.startsMidSection ||
         m.parts.length !== entry.parts.length || m.links.some(l => ["uses","requires","continues"].includes(l.relation))) return false;
-    return m.parts.every(p => canCitePart(p,m) && !p.reading?.marks && !p.labelOption && !p.correctionFrom &&
+    return m.parts.every(p => canCitePart(p,m) && plainTypesetting(p) && !p.labelOption && !p.correctionFrom &&
       ["body","heading","given","table","row"].includes(p.reading?.role ?? "body"));
   }
   // Only the student list needs a whole-subject preview check. Resolving

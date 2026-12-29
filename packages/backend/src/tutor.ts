@@ -153,11 +153,14 @@ export class TutorService {
   async readings(userID: string, id: string, options: {choices?: "1" | undefined; preview?: string | undefined} = {}) {
     return this.db.transaction(async tx => {
       const row = await this.session(userID,id,tx);
-      const { objective, settings, sourcePin } = storedLesson(row);
+      const { objective, settings, sourcePin, current } = storedLesson(row);
       if (!settings.reading || !sourcePin || settings.sourceIDs.length || settings.topicID || settings.conceptID ||
           settings.reading.id !== objective.reading?.id || settings.reading.version !== objective.reading.version) throw stale();
       await ownedSubject(tx,userID,row.subjectId);
-      const book = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin,row.finished ? {} : options);
+      const closed = row.finished || current.wrapped;
+      if (closed && options.preview) throw additionUnavailable();
+      const book = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin,closed ? {} : options);
+      if (closed && options.choices) return { version:row.version, readingVersion:objective.version, ...book, choices:[] };
       return { version: row.version, readingVersion: objective.version, ...book };
     },readOnly);
   }

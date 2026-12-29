@@ -191,6 +191,19 @@ test("private, grading and hint columns govern the whole table before mapping, i
   assert.match(JSON.stringify(guideWindows(ragged)), /Water evaporates/);
 });
 
+test("a new guide section or an edit cannot make a partial table look complete", async () => {
+  const text = "Place | Depth\n--- | ---\nWest | 10 m\nEast | 200 m\nWhich site is deeper?";
+  const rows = await assemble(text,[section(1,"table"),section(3,"table"),section(4,"question",{needs:[3]})]);
+  assert.equal(rows.length,2);
+  const [table,exercise] = rows;
+  assert.deepEqual(table.parts.map(p => p.text),["Place | Depth","West | 10 m","East | 200 m"]);
+  assert.equal(exercise.links[0].targetID,table.id);
+  assert.throws(() => reviseMaterial(rows,{id:table.id,splitAt:table.parts.at(-1).segmentID}), {code:"INVALID_SPLIT"});
+  const [limited] = await assemble(text,[section(1,"table"),section(3,"solution"),section(4,"question")]);
+  assert.ok(limited.missingContext && limited.issue);
+  assert.doesNotMatch(JSON.stringify(publicReading({item:limited,parts:limited.parts})),/200 m/);
+});
+
 test("comparisons bind to exact evidence, notices are reviewable and doubtful groups stay flagged", async () => {
   const [notice,letter,record,task] = await assemble("Due Tuesday\nLetter by Sato\nEntry by Chan\nWhat can you conclude?",
     [section(1,"notice"),section(2,"account",{ author: "Sato", compare:[3] }),

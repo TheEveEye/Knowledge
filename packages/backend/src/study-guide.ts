@@ -247,6 +247,24 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
       privateParent.set(part.segmentID, row);
       return false;
     });
+    // A window or suggested section may start inside a printed table.
+    // Only rejoin consecutive, open rows of that very table. A private
+    // row, prompt, or separate dependency must not hitch a ride.
+    while (span.length && !section.needs.length && ["table","reading","context","reference"].includes(section.role)) {
+      const { part, n } = span[0]!;
+      const parent = part.reading?.role === "row" && part.reading.parentID;
+      const table = parent && bySegment.get(parent);
+      if (!table || !table.selected || table !== byLine.get(n-1) || part.role !== "table") break;
+      const tail = table.parts.at(-1)?.reading;
+      if (!(tail?.role === "table" && table.parts.at(-1)?.segmentID === parent ||
+          tail?.role === "row" && tail.parentID === parent)) break;
+      const concern = part.concern ?? checks.get(n);
+      table.parts.push({ ...part, ...(concern && { concern }) });
+      table.issue ??= concern ?? null;
+      byLine.set(n,table);
+      bySegment.set(part.segmentID,table);
+      span.shift();
+    }
     const first = span[0];
     if (!first) continue;
     const role = section.role;
@@ -285,6 +303,13 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
       byLine.set(line.n, item);
       bySegment.set(line.part.segmentID, item);
     }
+  }
+  for (const { part } of [...lines,...held]) {
+    if (part.reading?.role !== "row" || !part.reading.parentID) continue;
+    const table = bySegment.get(part.reading.parentID);
+    if (!table || table === bySegment.get(part.segmentID)) continue;
+    table.missingContext = true;
+    table.issue ??= "This table is incomplete. Check the original before using it.";
   }
   for (const [item, { needs, related, compare }] of links) {
     if (!item.selected) continue;

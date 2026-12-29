@@ -324,7 +324,8 @@ test("the reading picker rejects tasks, protection, dependencies, ambiguous stru
         linked.push(row);
         return row;
       };
-      const good = add({ text:"The harbor is shallow." });
+      const good = add({ text:"The harbor is shallow.", reading:{role:"body",method:"layout",
+        marks:"Underlines [101,200,124,200] “harbor”"} });
       add().parts.push({ ...m.parts[0], segmentID:"private", visibility:"private", role:"work" });
       add().parts.push({ ...m.parts[0], segmentID:"key", visibility:"answer", role:"solution" });
       add({role:"assignment"});
@@ -332,6 +333,8 @@ test("the reading picker rejects tasks, protection, dependencies, ambiguous stru
       add({reading:{role:"instruction",method:"layout"}});
       add({reading:{role:"row",method:"layout",cells:["1","2"]}});
       add({reading:{role:"body",method:"layout",marks:"note"}});
+      add({reading:{role:"body",method:"layout",marks:"Underlines [1,2,3,2] “not a printed word”"}});
+      add({reading:{role:"body",method:"vision",marks:"Underlines [1,2,3,2]"}});
       add({}, {structure:2});
       add({correction:"CANARY"});
       add({concern:"uncertain"});
@@ -342,7 +345,14 @@ test("the reading picker rejects tasks, protection, dependencies, ambiguous stru
     await f.open();
     const choices = (await f.readings({choices:"1"})).choices;
     assert.equal(choices.length,base === "reading" ? 1 : 0);
-    if (choices.length) assert.equal((await f.readings({preview:choices[0].id})).preview.parts[0].text,"The harbor is shallow.");
+    if (choices.length) {
+      const { preview } = await f.readings({preview:choices[0].id});
+      assert.equal(preview.parts[0].text,"The harbor is shallow.");
+      assert.doesNotMatch(JSON.stringify(preview),/Underlines/);
+      await f.turn("ask","End this session.");
+      assert.deepEqual((await f.readings({choices:"1"})).choices,[]);
+      await assert.rejects(f.readings({preview:choices[0].id}),{code:"READING_UNAVAILABLE"});
+    }
   }
 });
 

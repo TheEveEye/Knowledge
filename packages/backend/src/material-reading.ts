@@ -605,6 +605,9 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   }
   if (edit.splitAt) {
     const at = item.parts.findIndex(p => p.segmentID === edit.splitAt);
+    if (item.parts.slice(at).some(p => p.reading?.role === "row" &&
+        item.parts.slice(0,at).some(before => before.segmentID === p.reading?.parentID)))
+      throw new DomainError("INVALID_SPLIT", "Keep a table with all its rows.");
     if (at < 1 || item.parts[at]?.visibility !== "open" || item.parts[at]?.label ||
         item.parts.some(p => p.visibility === "answer" || p.visibility === "hint") ||
         item.parts.slice(at).some(p => p.visibility !== "open" && !p.reading?.parentID) ||
