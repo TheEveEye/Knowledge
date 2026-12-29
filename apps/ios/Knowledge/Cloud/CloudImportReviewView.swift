@@ -20,6 +20,7 @@ struct CloudImportReviewView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var reviewingItem: MaterialReviewSelection?
     @State private var sectionError: String?
+    @State private var confirmingDiscard = false
     // Share the passage-review lock with the editor, including across windows.
     private var sectionKey: String {
         CloudImportEditor.Review.passage("section-selection").actionKey(for: importID)
@@ -54,6 +55,10 @@ struct CloudImportReviewView: View {
         return library.busyActions.contains {
             $0 == "import-control-" + id || $0 == "changeFunding-" + id || $0.hasPrefix("job-\(id)-")
         }
+    }
+    private var canDiscard: Bool {
+        !committing && !changingSections && !hasPendingSave && !rechecking && !acknowledging &&
+        !changingJob && editor?.chatEditing != true && !library.busyActions.contains("deleteDraft-" + importID)
     }
     private var reviewVersion: Int? {
         guard draft.text("status") == "review", draft.value("draft") != .null else { return nil }
@@ -173,7 +178,7 @@ struct CloudImportReviewView: View {
             } else if draft != .null {
                 ToolbarItem(placement: .topBarTrailing) {
                     ImportDraftActionsMenu(onDiscard: discard, isDiscarding: library.busyActions.contains("deleteDraft-" + importID))
-                        .disabled(committing || rechecking || acknowledging || changingJob || editor?.chatEditing == true || library.busyActions.contains("deleteDraft-" + importID))
+                        .disabled(!canDiscard)
                 }
             }
             if draft.text("status") == "review" {
@@ -248,6 +253,7 @@ struct CloudImportReviewView: View {
         let missingStart = isGuide && materials.contains { $0.value("startsMidSection").flag }
         let canGoBack = missingStart && (pages?.first ?? 1) > 1
         let selectable = isGuide && materials.contains(where: StudySectionChoices.canChoose)
+        let noticesOnly = !hasSelection && !missingStart && !materials.isEmpty && materials.allSatisfy { $0.text("role") == "notice" }
         return Section {
             VStack(alignment: .leading, spacing: 6) {
                 Text(sourceTitle).font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -267,6 +273,10 @@ struct CloudImportReviewView: View {
                 }
                 if materials.isEmpty {
                     Text("No material was found. Check the original or try importing a clearer copy.")
+                } else if noticesOnly {
+                    Text("No study sections found").font(.headline)
+                    Text("This looks like an announcement. If your study material is in another file, import that file. If we missed something, open an item below to change its kind and include it.")
+                        .font(.subheadline)
                 } else if selectable && !hasSelection {
                     Text("Check the sections you want to save.").font(.subheadline)
                 } else if !missingStart && !selectable && !hasSelection && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
@@ -296,6 +306,11 @@ struct CloudImportReviewView: View {
                         .foregroundStyle(Color(uiColor: .label))
                 }
                 .accessibilityHint("Opens the full source, which may contain answers")
+            }
+            if noticesOnly {
+                Button("Discard Draft", systemImage: "trash", role: .destructive) { confirmingDiscard = true }
+                    .disabled(!canDiscard)
+                    .modifier(DiscardDraftConfirmation(isPresented: $confirmingDiscard, onDiscard: discard))
             }
         } footer: {
             if materials.contains(where: { !$0.value("startsMidSection").flag && $0.value("parts").array.contains(where: ReviewReading.hidden) }) {
@@ -338,7 +353,7 @@ struct CloudImportReviewView: View {
     }
 
     private func discard() {
-        guard !acknowledging else { return }
+        guard canDiscard else { return }
         library.discardDraft(importID, version: draft.value("version")) {
             editor?.close()
             dismiss()
