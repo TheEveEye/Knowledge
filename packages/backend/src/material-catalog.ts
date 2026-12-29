@@ -3,6 +3,7 @@ import type { CorrectionSource, LearningObjective, LibraryEntity, MaterialDelive
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
+import { displayCells } from "./document-tables.js";
 import { containsTask, eligibleGivens, independent, inseparable, interpretMaterial, isPrompt,
   materialID, previewText, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
@@ -298,7 +299,12 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
         const { marks: _marks, links: _links, ...reading } = p.reading;
         return { ...p, reading };
       }), help };
-      return { item, parts: visible, help };
+      return { item, parts: visible.map(p => {
+        if (!p.correction || !p.reading?.cells) return p;
+        const { cells: _original, ...reading } = p.reading;
+        const cells = displayCells(p);
+        return { ...p, reading: { ...reading, ...(cells && { cells }) } };
+      }), help };
     });
   }
   function search(query: string) {

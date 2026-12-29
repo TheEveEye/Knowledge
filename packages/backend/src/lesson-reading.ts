@@ -1,4 +1,5 @@
 import type { MaterialDelivery, MaterialDraft, MaterialPart, MaterialSummary } from "@knowledge/contracts";
+import { displayCells } from "./document-tables.js";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
 import { materialWarnings, solutionWarning } from "./material-warnings.js";
 
@@ -72,10 +73,21 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
         !support?.some(p => p.sourceID === note.sourceID && p.segmentID === note.segmentID) ||
         support.reduce((n,p) => n + p.text.length,line.correction.length) > 560)
       return { kind:"reading", parts:[] };
-    const header = line.reading?.role === "row" && open.find(p => p.sourceID === line.sourceID &&
+    if (line.reading?.role !== "row") return { kind:"update", parts:[...support.map(ref),ref(line)] };
+    // A comparison needs the other rows in the same table. Keep the
+    // original order and never show a clipped or ambiguous subset.
+    const header = open.find(p => p.sourceID === line.sourceID &&
       p.segmentID === line.reading?.parentID && p.reading?.role === "table" && !p.correction);
-    if (line.reading?.role === "row" && (!header || header.text.length > 160)) return { kind:"reading", parts:[] };
-    return { kind:"update", parts: [...support.map(ref), ...header ? [ref(header)] : [], ref(line)] };
+    const width = header?.reading?.cells?.length ?? 0;
+    if (!header || width < 2 || width > 5) return { kind:"reading", parts:[] };
+    const rows = parts.filter(p => p.sourceID === line.sourceID && p.reading?.role === "row" &&
+      p.reading.parentID === header.segmentID);
+    if (rows.length > 9 || !rows.includes(line) ||
+        rows.some(p => !open.includes(p) || p.role !== line.role || p.concern || p.reading?.uncertainty ||
+          displayCells(p)?.length !== width) ||
+        [...support,header,...rows].reduce((n,p) => n + (p.correction ?? p.text).length,0) > 720)
+      return { kind:"reading", parts:[] };
+    return { kind:"update", parts:[...support.map(ref),ref(header),...rows.map(ref)] };
   }
   const figure = focalFigure(open,focus.segmentID);
   const exercise = isPrompt(item.role);
@@ -135,8 +147,8 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
     const uncertain = p.concern || reading?.uncertainty;
     const focus = p.focus && !context && !correction && !uncertain && !label && !isPrompt(item.role) &&
       !isPrompt(role) && text.includes(p.focus) ? p.focus : undefined;
-    const cells = reading?.cells;
-    const table = !correction && cells && (reading.role === "table" || reading.role === "row") &&
+    const cells = displayCells(p);
+    const table = cells && (reading?.role === "table" || reading?.role === "row") &&
       cells.every(c => !c || text.includes(c) || text.includes(c.replace(/\s+/gu," ")));
     return { sourceID, segmentID, page, role, text, visibility: "open",
       ...(p.addition && { addition: p.addition }), ...(context && { context: true }), ...(label && { label: true }), ...(correction && { correction }),

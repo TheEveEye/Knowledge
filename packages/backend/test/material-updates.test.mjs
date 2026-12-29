@@ -6,6 +6,7 @@ import { materialEdit, reviseMaterial, savedMaterialEdit } from "../dist/materia
 import { reviseSavedReading } from "../dist/material-corrections.js";
 import { withdrawnEvidence } from "../dist/material-evidence.js";
 import { publicReading } from "../dist/lesson-reading.js";
+import { displayCells } from "../dist/document-tables.js";
 import { lessonSources, resolveReading } from "../dist/lesson-sources.js";
 import { readingGoal, startReading } from "../dist/source-lesson.js";
 import { entities, sources, subjects } from "../dist/schema.js";
@@ -105,7 +106,8 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   assert.equal(cat.mayQuote(table.parts[1]),false);
   assert.equal(cat.mayQuote(note.parts[0]),true);
   assert.deepEqual(task.reference,{kind:"update",parts:[{sourceID:errata,segmentID:"line"},
-    {sourceID:errata,segmentID:"scope"},{sourceID:sheet,segmentID:"head"},{sourceID:sheet,segmentID:"line"}]});
+    {sourceID:errata,segmentID:"scope"},{sourceID:sheet,segmentID:"head"},{sourceID:sheet,segmentID:"line"},
+    {sourceID:sheet,segmentID:"south"}]});
   const scope = { intent:"study",items:[task],sourceIDs:task.sourceIDs };
   assert.throws(() => cat.deliver({ ...scope,sourceIDs:[sheet] }),{ code:"MATERIAL_UNAVAILABLE" });
   const [delivery] = cat.deliver(scope,["answer"]);
@@ -114,15 +116,18 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   const row = delivery.parts.find(p => p.segmentID === "line" && p.sourceID === sheet);
   assert.equal(row.text,old);
   assert.equal(row.correction,current);
+  assert.deepEqual(row.reading.cells,["North","8.45"]);
+  assert.deepEqual(table.parts[1].reading.cells,["North","845"]);
   const safe = publicReading(delivery);
   assert.doesNotMatch(JSON.stringify(safe),/845|CANARY/);
-  assert.equal(safe.parts.find(p => p.correction).reading.cells,undefined);
+  assert.deepEqual(safe.parts.find(p => p.correction).reading.cells,["North","8.45"]);
   const goal = readingGoal(await f.resolve(task));
   await assert.rejects(f.load(goal,[sheet]),{ code:"TUTOR_STALE" });
   const { evidence } = await f.load(goal,task.sourceIDs);
   const [reading] = evidence.readings;
   assert.deepEqual(reading.parts.filter(p => p.sourceID === errata).map(p => p.text),[explanation,qualification]);
   assert.deepEqual(reading.parts.find(p => p.text === current).basedOn,{sourceID:errata,segmentID:"line"});
+  assert.deepEqual(reading.parts.find(p => p.text === current).cells,["North","8.45"]);
   assert.doesNotMatch(JSON.stringify(evidence),/845|CANARY/);
   const selected = await f.resolve(m), opening = startReading(selected,readingGoal(selected));
   assert.match(opening.text,/8\.45.*linked update/);
@@ -178,6 +183,34 @@ test("only saved readings accept explicit, current, qualified updates and remova
   assert.equal(f.table.parts[1].correctionFrom,undefined);
   assert.ok(f.summary(f.question,restored).task);
   assert.equal(f.summary(f.note,restored).updates,undefined);
+});
+
+test("cell boundaries are recomputed from one corrected line or withheld", () => {
+  const row = { text:"A\t23\t0", reading:{ role:"row", method:"text", cells:["A","23","0"] } };
+  assert.deepEqual(displayCells({ ...row, correction:"A\t\t34" }),["A","","34"]);
+  for (const correction of ["B | A | –", "A\t9", "North\t8\n9\t11", 'North\t"8"\t9']) {
+    assert.equal(displayCells({ ...row,correction }),undefined);
+  }
+  assert.equal(displayCells({ ...row,reading:{...row.reading,method:"vision"},correction:"A\t9\t4" }),undefined);
+});
+
+test("an ambiguous or wide update uses the whole reading instead of a partial table", async () => {
+  for (const text of ["North now reads 8.45", "| North | 8 | 45 |"]) {
+    const f = await setup();
+    await f.apply(f.change(f.from,text));
+    const cat = await f.catalog(), table = f.summary(f.table,cat);
+    assert.deepEqual(table.reference,{kind:"reading",parts:[]});
+    const [delivery] = cat.deliver({ items:[table],intent:"study",sourceIDs:table.sourceIDs });
+    const corrected = delivery.parts.find(p => p.correction);
+    assert.equal(corrected.reading.cells,undefined);
+    assert.equal(corrected.correction,text);
+    assert.doesNotMatch(JSON.stringify(publicReading(delivery)),/845|CANARY/);
+  }
+  const f = await setup();
+  f.table.parts[2].text = "| South | " + "2".repeat(680) + " |";
+  await f.apply();
+  const cat = await f.catalog();
+  assert.deepEqual(f.summary(f.question,cat).reference,{kind:"reading",parts:[]});
 });
 
 test("the compact reference never truncates the supporting note", async () => {

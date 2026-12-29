@@ -1,4 +1,4 @@
-import type { SourceReading } from "@knowledge/contracts";
+import type { MaterialPart, SourceReading } from "@knowledge/contracts";
 
 type Row = Pick<SourceReading, "role" | "cells" | "marks">;
 export const divider = { method: "text", role: "annotation", marks: "Column alignment only" } as const;
@@ -31,6 +31,18 @@ function cells(line: string) {
   if (!trailing) values.push(value.trim());
   if (code || values.length < 2 || values.length > 64 || values.some(s => s.length > 1200)) return;
   return values;
+}
+
+// The imported cells describe the original line. Never copy them over
+// a learner's correction, even if some of those values still occur in it.
+export function displayCells({ text, reading, correction }: MaterialPart) {
+  const original = reading?.cells;
+  if (!correction || !original) return original;
+  if (reading.method !== "text" || reading.role !== "row" || /[\r\n]/u.test(correction) ||
+      correction.length > 1800) return;
+  const values = text.includes("|") ? cells(correction) :
+    text.includes("\t") && !/["|]/u.test(correction) ? correction.split("\t").map(s => s.trim()) : undefined;
+  if (values?.length === original.length && values.every(value => correction.includes(value))) return values;
 }
 
 // A spreadsheet pasted as plain text has tabs but no alignment row.
