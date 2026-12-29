@@ -4,13 +4,14 @@ import { assertOffline } from "../tutor-live/offline.mjs";
 import { registerHooks } from "node:module";
 
 assertOffline();
-const imports = new URL("../../packages/backend/dist/imports.js", import.meta.url).href;
+const analysis = new Set(["imports", "import-source-review"].map(name =>
+  new URL("../../packages/backend/dist/" + name + ".js", import.meta.url).href));
 const identifiers = new URL("./identifiers.mjs", import.meta.url).href;
 const vision = new URL("../../packages/backend/dist/document-vision.js", import.meta.url).href;
 const renderer = new URL("./renderer.mjs", import.meta.url).href;
 registerHooks({
   resolve(name, context, next) {
-    if (context.parentURL === imports && name === "node:crypto") {
+    if (analysis.has(context.parentURL) && name === "node:crypto") {
       return { shortCircuit: true, url: identifiers };
     }
     if (context.parentURL === vision && name === "node:child_process") {

@@ -65,13 +65,15 @@ export async function account(app, db, email, remoteAddress) {
     const res = await app.inject({ method: payload ? "POST" : "GET", url: "/api/v1" + url,
       remoteAddress, headers: { origin, authorization, ...headers }, payload });
     assert.equal(res.statusCode, 200, url + " failed " + (res.statusCode === 200 ? "" : res.body.slice(0, 400)));
-    return res.json();
+    return url.endsWith("/download") ? res.rawPayload : res.json();
   }
   return { fixture: { email, password, userId, selection }, api };
 }
 
 export async function importCourse({ app, db, manifest, output, email = "rehearsal@example.test", remoteAddress }) {
   assertOffline();
+  assert.ok(process.execArgv.includes("./tests/tutor-live/offline.mjs") &&
+    process.execArgv.includes("./tests/import-live/preload.mjs"), "Use the offline import launcher");
   assert.equal(process.env.DB_USER, "knowledge_api");
   assert.equal(process.env.SOURCE_DIRECTORY, process.env.DB_HOST + "/sources");
   assert.equal(process.env.CHATGPT_SELF_HOSTED_ENABLED, "true");
@@ -144,6 +146,10 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
       await settle(milestone);
       assert.equal((await api(route)).status, "saved", "Save did not complete");
       milestone.readyMs = Date.now() - started;
+      const source = await api("/sources/" + sourceID);
+      assert.equal(source.status, "ready");
+      assert.equal(source.digest, sha256);
+      assert.equal(digest(await api("/sources/" + sourceID + "/download")), sha256, "Original download changed");
     }
     controller.abort();
     await worker;

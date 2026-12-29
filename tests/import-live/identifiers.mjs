@@ -5,7 +5,7 @@ import { z } from "zod";
 // imports.js allocates concept and fact IDs at extraction. Production later
 // sorts equal-position evidence by UUID, which changes positional model keys.
 // Record the actual ID stream during initial analysis. Replay it in that
-// one module only. Auth, ownership, leases and other operations stay fresh.
+// analysis scope only. Auth, ownership, leases and other operations stay fresh.
 let active;
 export function issuedIDs() { return active?.ids.length ?? 0; }
 

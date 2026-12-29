@@ -66,3 +66,20 @@ test("only the import ID stream is replayed, and it must be exhausted exactly", 
   await assert.rejects(collectIDs([], async () => entityID()), /Unexpected/);
   assert.ok(!ids.includes(entityID()));
 });
+
+test("the image presented to a role is pinned to the inline bytes", async t => {
+  const root = directory(t), dir = join(root, "1"), options = post(randomUUID());
+  const request = JSON.parse(options.body);
+  request.text.format.name = "knowledge_document_reading";
+  request.input[0].content = [
+    { type: "input_text", text: "{}" },
+    { type: "input_image", image_url: "data:image/jpeg;base64,/9j/2Q==" },
+  ];
+  const waiting = exchange(root, {}, {}).handle(endpoint, { ...options, body: JSON.stringify(request) });
+  const image = pending(dir).input[0].content[1].image_url;
+  assert.equal(image.file, "page-1.jpg");
+  writeFileSync(join(dir, image.file), "changed");
+  assert.throws(() => reply(dir, {}), /image changed/);
+  writeFileSync(join(dir, "reply.json"), "{}");
+  await assert.rejects(waiting, /image changed/);
+});

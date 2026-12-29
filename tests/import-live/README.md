@@ -37,9 +37,10 @@ fs.writeFileSync(root + "/replay.json", JSON.stringify({ ...require(root + "/imp
 JS
 bash tests/import-live/local.sh "$lab/replay.json" "$lab/replayed"
 node --test tests/import-live/exchange.test.mjs tests/tutor-live/offline.test.mjs
+bash tests/import-live/smoke.sh
 ```
 
-Replay repeats upload, worker validation, review and persistence. It consumes only matching recorded requests, including the production instructions, schemas and image hashes. A test preload records UUIDs allocated by the import module during initial analysis because they break ties when sorting evidence. Replay reinstates those IDs only inside that module and translates references to fresh source IDs. Unmatched, missing, changed and unused turns fail the run. The digest identifies a recording, not its author. Use only trusted local files. A changed import implementation may need fresh roles.
+Replay repeats upload, worker validation, review and persistence. It consumes only matching recorded requests, including the production instructions, schemas and image hashes. A test preload records UUIDs allocated by the import and source-review modules during initial analysis because they break ties when sorting evidence. Replay reinstates those IDs only inside those modules and translates references to fresh source IDs. Unmatched, missing, changed and unused turns fail the run. Verify the recording’s provenance separately from its digest. Use only trusted local files. A changed import implementation may need fresh roles.
 
 ## Read the evidence
 
