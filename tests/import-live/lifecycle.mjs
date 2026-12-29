@@ -260,6 +260,24 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   assert.deepEqual(entries.find(m => m.id === item.id), originalItem);
   assert.equal(entries.find(m => m.id === addition.id).fields.parts[0].sourceID, full.sourceID);
   assert.deepEqual(calls.slice(initial), Array(4).fill("harbors"));
+
+  // Discard the parent first. A provenance ID on the child job must
+  // neither keep the old upload nor invalidate the child's own PDF.
+  const parent = await submit(op());
+  await completed(parent.jobID);
+  const child = await api(imports, { ...wider, ...op(), sourceID: parent.sourceID });
+  await completed(child.jobID);
+  for (const row of [parent, child]) {
+    const [stored] = await db.select().from(t.sources).where(eq(t.sources.id, row.sourceID));
+    const url = "/sources/" + row.sourceID, draft = "/imports/" + row.importID;
+    assert.deepEqual(await api(url + "/download"), pdf);
+    const result = await request("DELETE", draft, change((await api(draft)).version));
+    assert.equal(result.sourceDeleted, true);
+    await request("GET", url, undefined, 404, "NOT_FOUND");
+    const queued = await db.select().from(t.fileCleanup).where(eq(t.fileCleanup.storageKey, stored.storageKey));
+    assert.equal(queued.length, 1);
+  }
+  assert.deepEqual(await api(source + "/download"), pdf);
 }
 
 try {

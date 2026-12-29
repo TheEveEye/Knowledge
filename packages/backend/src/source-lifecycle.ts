@@ -9,6 +9,8 @@ export async function removeUnusedImportSource(tx: Transaction, userId: string, 
   if (!source) return false;
   // Match the complete JSON string value, not a UUID substring. Conservatively retain
   // any reference, including retired knowledge, immutable versions and learning history.
+  // An import's rereadOf is provenance only. Its independent copy already
+  // has its own bytes, so it must not keep an abandoned upload alive.
   const reference = '%"' + sourceID + '"%';
   const [usage] = await tx.select({ retained: sql<boolean>`
     EXISTS(SELECT 1 FROM ${imports} WHERE ${imports.userId}=${userId} AND
@@ -29,7 +31,8 @@ export async function removeUnusedImportSource(tx: Transaction, userId: string, 
       AND ${studyResources.requirement}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${pendingDecisions} WHERE ${pendingDecisions.userId}=${userId} AND ${pendingDecisions.state}::text LIKE ${reference})
     OR EXISTS(SELECT 1 FROM ${jobs} WHERE ${jobs.userId}=${userId} AND ${jobs.kind}<>'extract' AND
-      (${jobs.input}::text LIKE ${reference} OR ${jobs.checkpoint}::text LIKE ${reference}))
+      ((CASE WHEN ${jobs.kind}='import' THEN ${jobs.input} - 'rereadOf' ELSE ${jobs.input} END)::text LIKE ${reference}
+        OR ${jobs.checkpoint}::text LIKE ${reference}))
   ` }).from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID))).limit(1);
   if (!usage || usage.retained) return false;
   // Removing source extraction jobs fences any late extraction/checkpoint writes.
