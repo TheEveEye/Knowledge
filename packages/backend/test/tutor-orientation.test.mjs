@@ -72,8 +72,7 @@ test("only a fresh graded voice orientation asks for an example in place of its 
     { readingLesson: true, readingOpening: "question" }]) assert.doesNotMatch(instruction(change), /short.*case/);
 });
 
-test("a requested verbal problem has one complete wording in the model schema, board and conversation", async () => {
-  const task = "Suppose you can visit three sites along a river. How would you choose sites to represent the entire river?";
+async function requestProblem(task, conflict = false) {
   const settings = { mode: "topic", question: "", sourceIDs: [], selection: { funding: "api", model: "test" } };
   const lesson = newLesson(settings, noCase, topic(noCase));
   const { board, work } = lesson.current;
@@ -86,11 +85,11 @@ test("a requested verbal problem has one complete wording in the model schema, b
     calls.push({ kind, schema });
     const body = { targetIndices: [0], boardEvidenceIndices: [], partialBoardIndices: [], pointer: null,
       board: { kind: "prompt" }, caseKind: "practice", text: task, helpedIndices: [], citationIndices: [0], supplemental: true };
-    if (calls.length === 1) Object.assign(body.board, { instructions: "A conflicting version.", title: "Hidden details" });
+    if (conflict && calls.length === 1) Object.assign(body.board, { instructions: "A conflicting version.", title: "Hidden details" });
     return { text: JSON.stringify(body) };
   } };
   const reply = await teach(ai, randomUUID(), settings.selection, context, new AbortController().signal);
-  assert.equal(calls.length, 2, "reject a second source of verbal instructions");
+  assert.equal(calls.length, conflict ? 2 : 1);
   assert.equal(calls[0].kind, "tutor_turn");
   assert.equal(reply.text, task);
   assert.equal(reply.board.instructions, task);
@@ -103,4 +102,21 @@ test("a requested verbal problem has one complete wording in the model schema, b
   assert.equal(next.current.board.instructions, task);
   assert.deepEqual(observations, []);
   assert.equal(openings.offerFirstCase(next), false);
+}
+
+test("a requested verbal problem has one complete wording in the model schema, board and conversation", async () => {
+  await requestProblem("Suppose you can visit three sites along a river. How would you choose sites to represent the entire river?", true);
+});
+
+test("a requested case may include a final direction to justify a choice or use a given", async () => {
+  await requestProblem("Only three river sites fit your budget. Which sites would you sample? Explain how you chose them.");
+  await requestProblem("How much time should you allow per site? Use a rate of 3.5 samples per hour.");
+  for (const task of [
+    "Which sample would you select? How does that change the mean?",
+    "Does that make sense? Explain how you chose them.",
+    "Which sample is closer? The first one is correct.",
+    "Which sample is closer? Explain why. The first is closer.",
+    "Which sample is closer? Now name three independent rivers.",
+    "The best sample is upstream. What is the best sample? Explain your choice.",
+  ]) await assert.rejects(requestProblem(task), error => error.code === "INVALID_AI_RESPONSE");
 });

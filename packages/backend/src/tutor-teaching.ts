@@ -1094,7 +1094,8 @@ function bind(context: TutorContext, candidates: Candidate[], submitted: ReturnT
   draft = avoidRepeatedTask(context, candidate, draft, language);
   const returning = context.detour !== null && ["understood", "moveOn", "wrap"].includes(draft.move);
   const response = draft.move === "wrap" ? conclusion(context, draft, language) : draft.text;
-  const text = withLearnerHandoff(response, draft.move === "wrap" || returning, draft.suggestion?.question, draft.board?.instructions);
+  const newProblem = context.action === "next" && draft.board?.kind === "prompt" && draft.move !== "probe" && !draft.assessments.length;
+  const text = withLearnerHandoff(response, draft.move === "wrap" || returning, draft.suggestion?.question, draft.board?.instructions, newProblem);
   draft = { ...draft, text };
   if (draft.move === "probe" && (draft.helpedIndices.length || draft.edit || draft.pointer || draft.board)) {
     invalid("Probe one current criterion without a hint, board change or pointer. If a clue is needed, teach with stay and record the affected helpedIndices.");

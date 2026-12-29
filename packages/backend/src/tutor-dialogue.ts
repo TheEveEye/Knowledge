@@ -1,4 +1,4 @@
-import { correctionToSpeech, repeatsDisclosure, requestedSkill, tutorCue } from "./tutor-conversation.js";
+import { correctionToSpeech, qualifiedProblem, repeatsDisclosure, requestedSkill, tutorCue } from "./tutor-conversation.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { activeQuestion, isSpokenTask } from "./tutor-live-question.js";
 import { spokenTaskVersion } from "./tutor-live-support.js";
@@ -49,7 +49,7 @@ const lookup = /^(?:(?:so|now|and|then|also|nun)[, ]+)*(?:what|which|who|name|id
  * question alone doesn't supply its answer. Require a single earlier
  * assertion that contains the identifying clues and an additional fact. */
 function supplied(prompt: string) {
-  const parts = sentences(prompt);
+  const parts = sentences(qualifiedProblem(prompt) ?? prompt);
   const question = plain(parts.pop() ?? "");
   const request = anchors(question);
   const copy = asksToCopy.test(question);
@@ -88,7 +88,8 @@ function disclosureContext(prompt: string, history: readonly Turn[]) {
 }
 
 export function asksForSuppliedAnswer(prompt: string, history: readonly Turn[] = []): boolean {
-  return asksToCopy.test(plain(sentences(prompt).at(-1) ?? "")) || supplied(disclosureContext(prompt, history)).length > 0;
+  return asksToCopy.test(plain(sentences(qualifiedProblem(prompt) ?? prompt).at(-1) ?? "")) ||
+    supplied(disclosureContext(prompt, history)).length > 0;
 }
 
 /** Even a poor prompt can elicit a novel explanation. Only exclude an

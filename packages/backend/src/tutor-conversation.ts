@@ -176,9 +176,17 @@ function handoff(text: string) {
   return !!verb && !!object && commands.has(verb);
 }
 
+// A short qualifier can follow a problem, e.g. “Use g = 9.8 m/s².”
+// Keep it in every presentation but check the question itself for echoes.
+export function qualifiedProblem(text: string) {
+  const parts = /^(.+[?？؟])\s+((?:explain|justify|use|show|erklär|erkläre|begründe|verwende|zeige)\s+[^?？؟\n;；]{1,96})$/isu.exec(text);
+  if (!parts || /[.!。！](?!\d|$)/u.test(parts[2]!) || !oneQuestion(parts[1]!)) return;
+  return parts[1]!;
+}
+
 /** Validate what will actually be spoken. The client adds a practice
  * invitation or restores a paused prompt separately, never both. */
-export function withLearnerHandoff(text: string, closing: boolean, invitation: string | undefined, boardTask?: string) {
+export function withLearnerHandoff(text: string, closing: boolean, invitation: string | undefined, boardTask?: string, newProblem = false) {
   const line = text.trim();
   if (closing || invitation !== undefined) {
     if (questions(line)) throw new DomainError("INVALID_TUTOR_REPLY", "Use a specific conclusion without a question. Any invitation or returning prompt is spoken separately.");
@@ -188,6 +196,11 @@ export function withLearnerHandoff(text: string, closing: boolean, invitation: s
     return line;
   }
   if (handoff(line)) return line;
+  if (newProblem) {
+    const problem = qualifiedProblem(line);
+    if (problem && handoff(problem)) return line;
+    throw new DomainError("INVALID_TUTOR_REPLY", "Put all givens and constraints first. End text with one specific task or question. Leave nothing after the question mark.");
+  }
   // An otherwise valid response may contain the next action only in the
   // new board's instructions. Make that same action audible without a retry.
   const instruction = boardTask?.trim();
