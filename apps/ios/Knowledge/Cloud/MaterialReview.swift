@@ -40,11 +40,19 @@ enum ReviewReading {
         ["uses", "continues"].contains(link.text("relation"))
     }
 
+    nonisolated static func proposedSetup(_ link: CloudJSON) -> Bool {
+        link.value("onlySegments").flag && link.text("origin") == "inferred"
+    }
+
+    static let setupWarning = "Review the shared information before using this task."
+
     static func concern(_ item: CloudJSON) -> String? {
         if item.value("startsMidSection").flag {
             return "This could continue a previous reading or answer. Include the page with its heading to study it."
         }
-        guard let issue = item.value("issue").string, !issue.isEmpty else { return nil }
+        guard let issue = item.value("issue").string, !issue.isEmpty else {
+            return item.value("links").array.contains(where: proposedSetup) ? setupWarning : nil
+        }
         if issue == answerWarning { return issue }
         if protectedTitle(item) || item.value("parts").array.contains(where: { hidden($0) && $0.text("concern") == issue }) {
             return "Check the hidden text against the original."

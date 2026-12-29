@@ -79,6 +79,9 @@ struct MaterialDetail: View {
                 List {
                     if intent == "study", items.count == 1, let item = items.first {
                         ReadingTutorLink(item: item)
+                        if item.value("links").array.contains(where: ReviewReading.proposedSetup) {
+                            Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = true }
+                        }
                     }
                     if delivered.count == 2 && regular {
                         Section {

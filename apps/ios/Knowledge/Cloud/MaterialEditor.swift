@@ -20,6 +20,7 @@ struct MaterialEditor: View {
     @State private var role: String
     @State private var included: Bool
     @State private var links: [CloudJSON]
+    @State private var approveGivens = false
     @State private var confirmed = false
     @State private var revealed = Set<String>()
     @State private var revealTitle = false
@@ -153,7 +154,8 @@ struct MaterialEditor: View {
                     }
                     ForEach(others, id: \.cloudID) { m in
                         linkToggle(ReviewReading.title(m), relation, m.cloudID)
-                            .disabled(["uses", "continues"].contains(relation) && ReviewReading.protectedTitle(m) &&
+                            .disabled(["uses", "continues"].contains(relation) &&
+                                      (ReviewReading.protectedTitle(m) || ["question","assignment"].contains(m.text("role"))) &&
                                       !links.contains { $0.text("targetID") == m.cloudID && $0.text("relation") == relation })
                     }
                 }
@@ -179,6 +181,14 @@ struct MaterialEditor: View {
 
     private var excludedContext: [CloudJSON] {
         contextItems.filter { !$0.value("selected").flag }
+    }
+
+    private var proposedSetup: [CloudJSON] { links.filter(ReviewReading.proposedSetup) }
+
+    private var completeContext: [CloudJSON] {
+        contextItems.filter { other in
+            other.value("selected").flag && !links.contains { $0.value("onlySegments").flag && $0.text("targetID") == other.cloudID }
+        }
     }
 
     private var needsContext: Bool {
@@ -207,7 +217,7 @@ struct MaterialEditor: View {
     }
 
     @ViewBuilder private var contextPreview: some View {
-        let included = contextItems.filter { $0.value("selected").flag }
+        let included = completeContext
         if !included.isEmpty {
             Section("Supporting material") {
                 ForEach(included, id: \.cloudID) { other in
@@ -244,7 +254,7 @@ struct MaterialEditor: View {
                 linksRow
             }
         }
-        if let issue, !ReviewReading.missingContext(item) {
+        if let issue, issue != ReviewReading.setupWarning, !ReviewReading.missingContext(item) {
             Section {
                 Label(issue, systemImage: issue == ReviewReading.answerWarning ? "eye.slash" : "exclamationmark.triangle")
                 if issue != ReviewReading.answerWarning {
@@ -341,11 +351,16 @@ struct MaterialEditor: View {
                     } else { details }
                 }
                 checks
+                if !proposedSetup.isEmpty && !needsContext {
+                    SharedSetupReview(links: proposedSetup, draft: editor == nil ? nil : candidates, approved: $approveGivens)
+                        .id(proposedSetup)
+                }
                 contextPreview
                 ForEach(parts, id: \.self) { part in readingSection(part) }
                 if editor != nil && item.value("priorVersion") == .null { boundaries }
-                if !needsContext && contextItems.isEmpty { Section { linksRow } }
+                if !needsContext && completeContext.isEmpty { Section { linksRow } }
             }
+            .onChange(of: proposedSetup) { approveGivens = false }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(editor == nil ? "Edit material" : "Review material")
             .task(id: role) {
@@ -449,6 +464,7 @@ struct MaterialEditor: View {
         if !join.isEmpty { values["join"] = .string(join) }
         if !split.isEmpty { values["splitAt"] = .string(split) }
         if confirmed { values["confirm"] = .bool(true) }
+        if approveGivens && !proposedSetup.isEmpty { values["approveGivens"] = .bool(true) }
         if included && !labelChoices.isEmpty {
             values["labels"] = .array(candidates.flatMap { $0.value("parts").array }.compactMap { part in
                 guard let choice = labelChoices[part.text("segmentID")] else { return nil }
