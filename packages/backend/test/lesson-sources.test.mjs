@@ -56,6 +56,27 @@ test("a long task can show its own short setup without promoting a method, a par
   assert.notEqual((await make([task,setupLine,key])).item.reference?.kind,"setup");
 });
 
+test("the setup can be a short earlier context section explicitly used by this question in the same file", async () => {
+  const task = reading("prompt", [part("q","Which arrival comes first?",{ role:"question" })],
+    { order:2,links:[link("uses","start","inferred")] });
+  const stem = part("given","Two hikers leave from the same point at noon.", {
+    role:"context", reading:{ role:"body",method:"text",parentID:null }
+  });
+  const earlier = reading("start",[stem],{ role:"context",order:1,author:null });
+  const {item,load} = await setup([task,earlier]);
+  assert.deepEqual(item.reference,{ kind:"setup", parts:[{sourceID:"one",segmentID:"given"}] });
+  assert.equal((await load()).evidence.readings[0].parts[0].text,stem.text);
+  for (const change of [{role:"reading"},{role:"example"},{order:3},{issue:"Check this."},
+    {author:"Another account"},{parts:[stem,part("a","PROTECTED",{role:"solution",visibility:"answer"})]},
+    {parts:[{...stem,correction:"changed"}]},{parts:[{...stem,reading:{...stem.reading,method:"vision"}}]},
+    {parts:[{...stem,role:"reading"}]},{parts:[{...stem,text:"An answer? Think again."}]}]) {
+    assert.notEqual((await setup([task,{...earlier,...change}])).item.reference?.kind,"setup",JSON.stringify(change));
+  }
+  const cross = {...earlier,sourceID:"two",parts:[{...stem,sourceID:"two"}]};
+  assert.notEqual((await setup([{...task,links:[link("uses","start")]},cross])).item.reference?.kind,"setup");
+  assert.notEqual((await setup([{...task,links:[link("continues","start")]},earlier])).item.reference?.kind,"setup");
+});
+
 test("the opening identifies both complete accounts in public order, without steps, answers or neighbors", async () => {
   const prompt = reading("prompt", [
     part("q","Does the report support the letter?",{role:"question"}),

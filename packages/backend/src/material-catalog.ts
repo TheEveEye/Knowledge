@@ -228,9 +228,13 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       }
     }
     if (canStartReading(item, parts)) {
+      const reference = readingReference(item, parts, context);
+      if (reference?.kind === "setup") {
+        for (const p of reference.parts) premises.add(key(p.sourceID,p.segmentID));
+        required.set(m.id,premises);
+      }
       if (fitsReading({ item,parts,help:[] },premises)) {
         item.lesson = true;
-        const reference = readingReference(item, parts, context);
         if (reference) item.reference = reference;
       } else item.lessonNotice = readingLimit;
     }

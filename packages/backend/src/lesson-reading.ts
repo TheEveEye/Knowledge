@@ -100,14 +100,19 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
   const accounts = exercise && context.length > 0 && context.every(m => m.role === "account" && direct(m));
   if (!table && !accounts) {
     if (!exercise || (!context.length && open.reduce((n,p) => n + p.text.length + 1,0) <= 361)) return;
-    // The question can fit on the board without its setup. Keep a short
-    // local stem with it. Never surface a worked example, another
-    // reading, the text after the question or an isolated line of a table.
+    // A stem can sit before the question or in its own short, earlier
+    // context section. Never turn a related reading or method into a hint.
     const first = open.findIndex(p => isPrompt(p.role) && p.reading?.role !== "heading");
     const stem = open.slice(0,Math.max(0,first)).filter(p => p.reading?.role !== "heading");
-    if (!context.length && !item.issue && stem.length && stem.length <= 6 &&
+    const setup = context[0];
+    const local = !context.length;
+    const given = context.length === 1 && setup?.role === "context" && !setup.author && direct(setup) &&
+      setup.order < item.order && item.sourceIDs.length === 1 && !setup.startsMidSection &&
+      setup.parts.every(p => p.visibility === "open" && p.role === "context" && p.reading?.method !== "vision" &&
+        !/[?？؟]/u.test(p.text)) && stem.every(p => p.context);
+    if ((local || given) && !item.issue && stem.length && stem.length <= 6 &&
         stem.reduce((n,p) => n + p.text.length,0) <= 720 && stem.every(p =>
-          !p.context && !p.label && !p.addition && !p.concern && !p.correction && !p.reading?.uncertainty &&
+          !p.label && !p.addition && !p.concern && !p.correction && !p.reading?.uncertainty &&
           !p.reading?.marks && !p.reading?.cells && !inseparable(p) && !/[?？؟]\s*$/u.test(p.text) &&
           ["reading","context"].includes(p.role) && ["body","given"].includes(p.reading?.role ?? ""))) {
       return { kind:"setup", parts:stem.map(ref) };
