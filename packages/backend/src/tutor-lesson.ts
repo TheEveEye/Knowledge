@@ -35,6 +35,9 @@ export const tutorStartSchema = focus.extend({
   ...style.shape, operationID: uuid, selection: selectionSchema, mode: z.enum(["topic", "problem", "gaps"]),
   question: text(3000).transform(s => s.trim()), gapCriterionID: key.nullable(),
   reading,
+  // A link from a section to one verified skill. This selects a goal,
+  // never grants permission to use the section as evidence.
+  skill: z.strictObject({ id: uuid, version: key, objectiveVersion: key }).optional(),
   askByVoice: z.literal(true).optional(),
   // Frozen at launch. Live reconnects and guided handoffs inherit it.
   voiceVersion: z.enum([...liveTeacherVersions, "c21", "baseline", "experimental", "c30"]).optional(),
@@ -49,6 +52,8 @@ export const tutorStartSchema = focus.extend({
   graph: problemGraphSchema.optional(),
 }).refine(value => (!value.audioReview || !value.sourceIDs.length)
   && (!value.reading || (value.mode === "topic" && noCurriculum(value) && !value.question && !value.guidedTopic && !value.continueFrom && !value.gapCriterionID))
+  && (!value.skill || (value.mode === "topic" && !!value.objectiveID && !value.topicID && !value.conceptID &&
+    !value.sourceIDs.length && !value.guidedTopic && !value.continueFrom && !value.question))
   && (!value.askByVoice || (value.mode === "problem" && !value.question && !value.sourceIDs.length))
   && (!value.guidedTopic || (value.mode === "topic" && !value.continueFrom && !value.question && !value.gapCriterionID))
   && (!(value.sketch || value.graph) || value.mode === "problem") && (!value.continueFrom || (value.mode === "topic" && Boolean(value.objectiveID)))
@@ -80,7 +85,7 @@ export const tutorTurnSchema = mutationSchema.extend({
   .transform(t => ({ ...t, draft:t.draft ?? "" }));
 export type TutorStart = z.output<typeof tutorStartSchema>;
 export type TutorTurn = z.output<typeof tutorTurnSchema>;
-export type TutorSettings = Omit<TutorStart, "operationID" | "selection" | "objectiveID" | "sketch" | "graph" | "diagnostics" | "audioReview" | "askByVoice">;
+export type TutorSettings = Omit<TutorStart, "operationID" | "selection" | "objectiveID" | "skill" | "sketch" | "graph" | "diagnostics" | "audioReview" | "askByVoice">;
 type Prompt = { version: number; text: string; citations: Evidence[]; supplemental: boolean };
 type Support = "notes" | "hint" | "explanation" | "practice" | "step" | "comparison" | "slope" | "clue";
 type SupportByCriterion = Record<string, Support[]>;
@@ -443,7 +448,7 @@ export function problemOpening(objective: LearningObjective, sketch: boolean, gr
 
 export function newLesson(input: TutorStart, objective: LearningObjective, reply: TutorReply): TutorLesson {
   if (!reply.board) throw new DomainError("INVALID_TUTOR_BOARD", "Tutor couldn't prepare an activity. Try again.", 502);
-  const { selection, operationID: _operation, objectiveID, askByVoice, sketch, graph: _graph, diagnostics: _diagnostics, audioReview: _review, ...settings } = input;
+  const { selection, operationID: _operation, objectiveID, skill: _skill, askByVoice, sketch, graph: _graph, diagnostics: _diagnostics, audioReview: _review, ...settings } = input;
   if (!settings.sourceIDs.length) settings.voiceVersion ??= "c21";
   else delete settings.voiceVersion;
   const current = activity(reply.board, reply, 1, sketch);

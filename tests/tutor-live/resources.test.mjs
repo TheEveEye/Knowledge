@@ -222,6 +222,38 @@ test("Study supplies the guided lesson without leaking a key or the transfer exe
       assert.equal(retry.json().code, "TUTOR_STALE");
       assert.deepEqual(await journal(first), turns);
     });
+    await suite.test("an assessed skill opens only from its current section and objective", async () => {
+      const { lesson, resource } = courses.scale;
+      const remoteAddress = "127.0.0.2";
+      const f = await makeFixture(app, db, lesson, { email: "skill@example.test", resource, remoteAddress });
+      const login = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin }, remoteAddress,
+        payload: { email: f.email, password: f.password } });
+      assert.equal(login.statusCode, 200);
+      const headers = { origin, authorization: "Bearer " + login.headers["set-auth-token"] };
+      const subject = "/api/v1/subjects/" + f.subjectId;
+      const { items } = (await app.inject({ url: subject + "/materials", headers })).json();
+      const selected = items.find(row => row.editable && row.objectives.some(g => g.id === f.objectiveID));
+      const skill = { id: selected.id, version: selected.version, objectiveVersion: f.objectiveVersion };
+      const [{ state }] = await sessions(f);
+      const start = request => app.inject({ method: "POST", url: subject + "/tutor/sessions", headers, payload: {
+        topicID: null, conceptID: null, objectiveID: f.objectiveID, sourceIDs: [], mode: "topic",
+        selection: state.selection, question: "", gapCriterionID: null, scope: "required",
+        practice: "adaptive", feedback: "supportive", operationID: randomUUID(), skill: request,
+      } });
+      for (const mismatch of [{ id: randomUUID() }, { version: "f".repeat(64) }, { objectiveVersion: "e".repeat(64) }]) {
+        const rejected = await start({ ...skill, ...mismatch });
+        assert.equal(rejected.statusCode, 409, rejected.body);
+        assert.equal(rejected.json().code, "TUTOR_STALE");
+      }
+      const opened = await start(skill);
+      assert.equal(opened.statusCode, 200, opened.body);
+      const [{ state: result }] = await sessions({ ...f, sessionId: opened.json().sessionID });
+      assert.equal(result.objective.id, f.objectiveID);
+      assert.equal(result.objective.version, f.objectiveVersion);
+      assert.ok(result.sourcePin.items.some(p => p.id === skill.id && p.version === skill.version));
+      assert.equal(result.guide, undefined);
+      assert.equal(result.settings.skill, undefined);
+    });
     assertOffline();
     assert.equal(networkAudit().livePosts, Object.keys(courses).length * 2);
     assert.equal(networkAudit().responsePosts, 0);

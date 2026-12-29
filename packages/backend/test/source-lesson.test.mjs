@@ -20,6 +20,19 @@ const start = reading => ({ ...focus, reading, mode: "topic", gapCriterionID: nu
   selection: { funding: "chatgpt", connectionID: randomUUID(), model: "test", reasoning: "automatic" },
   scope: "required", practice: "adaptive", feedback: "supportive" });
 
+test("a skill from a file names one exact goal, without switching into a reading or a topic sequence", () => {
+  const { reading: _, ...base } = start();
+  const input = { ...base, objectiveID: "a".repeat(64),
+    skill: { id: randomUUID(), version: "b".repeat(64), objectiveVersion: "c".repeat(64) } };
+  assert.deepEqual(tutorStartSchema.parse(input), input);
+  for (const change of [{ objectiveID: null }, { skill: { id: input.skill.id, version: input.skill.version } },
+    { topicID: randomUUID() }, { conceptID: randomUUID() }, { guidedTopic: true }, { continueFrom: randomUUID() },
+    { sourceIDs: [sourceID] }, { mode: "problem" }, { mode: "gaps" }, { gapCriterionID: "d".repeat(64) },
+    { reading: { id: input.skill.id, version: input.skill.version } }, { question: "Can I change this?" }]) {
+    assert.equal(tutorStartSchema.safeParse({ ...input, ...change }).success, false, JSON.stringify(change));
+  }
+});
+
 test("direct focus requires an exact material choice and excludes filters and guided launches", () => {
   const reading = { id: randomUUID(), version: "a".repeat(64) };
   const input = start(reading);

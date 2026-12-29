@@ -149,8 +149,9 @@ export async function resolveReading(tx: Transaction, owner: string, subject: st
 }
 
 export async function resolveLessonSources(tx: Transaction, owner: string, subject: string, goal: LearningObjective,
-  sourceIDs: string[], pin?: SourcePin, criteria?: string[]) {
+  sourceIDs: string[], pin?: SourcePin, criteria?: string[], skill?: MaterialChoice & { objectiveVersion: string }) {
   const proof = hash(goal);
+  if (skill && (pin || sourceIDs.length || goal.reading || skill.objectiveVersion !== goal.version)) throw stale();
   if (pin && pin.proof !== proof) throw stale();
   const allowed = new Set(sourceIDs), citations = new Map<string,{ id: string; quote: string }[]>();
   if (goal.reading) {
@@ -166,7 +167,11 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
     const quote = readingText(e.quote);
     if (quote) citations.set(k,[...citations.get(k) ?? [],{ id: criterion.id, quote }]);
   }
-  const catalog = await materialCatalog(tx,owner,subject,true);
+  // Recheck the originating link under the subject lock before committing.
+  // An exercise can be linked to a skill without being a quotable reading.
+  const catalog = await materialCatalog(tx,owner,subject,!skill);
+  if (skill && !catalog.summaries.some(item => item.id === skill.id && item.version === skill.version &&
+    item.editable && item.canDiscuss && item.objectives.some(o => o.id === goal.id && o.version === goal.version))) throw stale();
   const { mayQuote } = catalog;
   if (pin && !pin.items.length || !citations.size && !pin) return { pin: { proof, items: [] }, matches: [], mayQuote };
   const candidates = new Map(catalog.summaries.map(item => [item.id,item]));
@@ -200,7 +205,8 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
     }
     matches.push({ item: delivered, criterionIDs, witnesses, segmentID: focus.segmentID, exclusions: catalog.exclusions(item.id),
       score: (criterionIDs.some(id => criteria?.includes(id)) ? 100 : 0) + criterionIDs.length * 5 +
-        (delivered.parts.some(p => p.role === "figure" || p.role === "example") ? 3 : 0) + (item.issue ? 0 : 1) });
+        (delivered.parts.some(p => p.role === "figure" || p.role === "example") ? 3 : 0) + (item.issue ? 0 : 1) +
+        (skill?.id === item.id ? 0.5 : 0) });
   }
   matches.sort((a,b) => b.score - a.score);
   const selected = matches.slice(0,3);

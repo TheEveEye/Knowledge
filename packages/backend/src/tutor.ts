@@ -1137,7 +1137,7 @@ export class TutorService {
         active.throwIfAborted();
         const repeated = await pinResources(tx, userID, subjectID, lesson, resourceMode(lesson.settings.voiceVersion));
         if (!("pendingGoal" in lesson)) lesson.sourcePin = (await resolveLessonSources(tx,userID,subjectID,objective,
-          input.sourceIDs,context.sources?.pin,lesson.current.targetCriterionIDs)).pin;
+          input.sourceIDs,context.sources?.pin,lesson.current.targetCriterionIDs,input.skill)).pin;
         // A compact application can be the default return exercise even
         // though it was delivered without an answer. Swap only for an
         // eligible application on the same skill before planning a handoff.
