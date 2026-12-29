@@ -5,7 +5,8 @@ import { canStartReading } from "../dist/lesson-reading.js";
 import { lessonSources, resolveReading, resolveLessonSources, reviewPassage } from "../dist/lesson-sources.js";
 import { FileStore } from "../dist/files.js";
 import { MaterialService } from "../dist/materials.js";
-import { entities, materialSessions, passages, sources, subjects } from "../dist/schema.js";
+import { objectivePolicy } from "../dist/objectives-design.js";
+import { entities, materialSessions, passages, sources, studyResources, subjects } from "../dist/schema.js";
 
 const part = (segmentID, text, changes = {}) => ({ sourceID: "one", segmentID, text, page: 1,
   role: "reading", visibility: "open", ...changes });
@@ -16,14 +17,15 @@ const link = (relation, targetID, origin = "learner") => ({ relation, targetID, 
 
 // Exercise catalog deliveries, pins and the actual serialized lesson
 // evidence together, using only in-memory approved records.
-async function setup(items, segmentID, page) {
+async function setup(items, segmentID, page, groups = []) {
   const originals = [...new Set(items.map(i => i.sourceID))].map(id => ({ id, kind: "text", digest:"digest", storageKey:"fixture", photos:null }));
   const db = {
     transaction: f => f(db),
-    select: () => ({ from: table => ({ leftJoin: () => ({ where: () => ({ orderBy: () => [] }) }), where: () => {
+    select: () => ({ from: table => ({ leftJoin: () => ({ where: () => ({ orderBy: () => groups }) }), where: () => {
       if (table === subjects) return [{ revisionId: "revision" }];
       if (table === materialSessions) return [{ state: { scope, opened: [], messages: [] }, version: 1 }];
       if (table === sources) return Object.assign(originals,{ orderBy: () => originals });
+      if (table === studyResources) return { orderBy: () => [] };
       if (table === passages && page) return page;
       assert.equal(table, entities);
       return items.map(fields => ({ record: { id: fields.id, kind: "material", isRetired: false, fields } }));
@@ -309,6 +311,30 @@ test("the ordinary curriculum path still requires a genuine current witness", as
   const updated = await load();
   assert.equal(updated.evidence,undefined);
   assert.equal(updated.mayQuote(goal.criteria[0].evidence[0]),false);
+});
+
+test("the selected skill keeps its equally relevant source ahead of examples through teaching and review", async () => {
+  const file = reading("file",[part("scale","Each centimetre represents ten kilometres.")]);
+  const examples = [1,2,3].map(n => reading("example"+n, [
+    part("scale"+n,"A distance of "+n+" cm represents "+(10*n)+" km.", { sourceID:"two",role:"example" })
+  ]));
+  const groups = [];
+  const { db, goal, item } = await setup([file,...examples],undefined,undefined,groups);
+  delete goal.reading;
+  Object.assign(goal,{ conceptID:"map", title:"Read a map scale", materialIDs:["map-scale"] });
+  goal.criteria[0].evidence = [file,...examples].map(({parts:[p]}) =>
+    ({ sourceID:p.sourceID, segmentID:p.segmentID, quote:p.text }));
+  groups.push({ id:"map", policy:objectivePolicy, status:"ready", hidden:{}, parts:[{objectives:[goal]}] });
+  const skill = { id:item.id, version:item.version, objectiveVersion:goal.version };
+  const start = selection => resolveLessonSources(db,"owner","subject",goal,[],undefined,["first"],selection);
+  assert.equal((await start()).pin.items[0].id,examples[0].id);
+  const { pin } = await start(skill);
+  assert.deepEqual(pin.items.map(i => i.id),[file.id, examples[0].id, examples[1].id]);
+  const loaded = await lessonSources(db,"owner","subject",goal,[],new AbortController().signal,pin,["first"]);
+  assert.equal(loaded.evidence.readings[0].parts[0].text,file.parts[0].text);
+  assert.equal((await reviewPassage(db,"owner","subject",goal,[],pin)).id,file.id);
+  groups[0].hidden["map-scale"] = true;
+  await assert.rejects(start(skill),{ code:"TUTOR_STALE" });
 });
 
 test("until an exercise has a target, pin the passage supporting most distinct skills inside the same reading", async () => {

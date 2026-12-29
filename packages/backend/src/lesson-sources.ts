@@ -175,6 +175,9 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   const { mayQuote } = catalog;
   if (pin && !pin.items.length || !citations.size && !pin) return { pin: { proof, items: [] }, matches: [], mayQuote };
   const candidates = new Map(catalog.summaries.map(item => [item.id,item]));
+  // For equal target and criterion coverage, keep the chosen passage
+  // ahead of other files' examples. Preserve the first pin on reload.
+  const preferred = skill?.id ?? pin?.items[0]?.id;
   const matches: (Match & { score: number })[] = [];
   for (const choice of pin?.items ?? catalog.summaries) {
     const item = candidates.get(choice.id);
@@ -203,10 +206,10 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
       if (pin) throw stale();
       continue;
     }
+    const example = delivered.parts.some(p => p.role === "figure" || p.role === "example");
+    const priority = !item.issue && preferred === item.id ? 5 : (example ? 3 : 0) + (item.issue ? 0 : 1);
     matches.push({ item: delivered, criterionIDs, witnesses, segmentID: focus.segmentID, exclusions: catalog.exclusions(item.id),
-      score: (criterionIDs.some(id => criteria?.includes(id)) ? 100 : 0) + criterionIDs.length * 5 +
-        (delivered.parts.some(p => p.role === "figure" || p.role === "example") ? 3 : 0) + (item.issue ? 0 : 1) +
-        (skill?.id === item.id ? 0.5 : 0) });
+      score: (criterionIDs.some(id => criteria?.includes(id)) ? 200 : 0) + criterionIDs.length * 10 + priority });
   }
   matches.sort((a,b) => b.score - a.score);
   const selected = matches.slice(0,3);
