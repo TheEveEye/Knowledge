@@ -9,4 +9,4 @@ assert.ok(output && runs.length,"Use node tests/tutor-live/compare.mjs NEW-REPOR
 const slots = expand(runs);
 const folder = runFolder(output);
 mkdirSync(folder,{mode:0o700});
-report(slots,join(folder,"report.html"));
+await report(slots,join(folder,"report.html"));

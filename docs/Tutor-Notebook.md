@@ -21,7 +21,9 @@ Sharing applies to the whole selected page. Only **This page and new pages** may
 
 ## Verification
 
-On macOS, `npm run test:tutor-live` runs the [local voice sessions](../tests/tutor-live/README.md) with a disposable database, synthetic speech and a real iPad simulator. To run just the compiler checks with Node 24, use `npm run build` then `node --test packages/backend/test/tutor-canvas.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
+On macOS, use the [Tutor session lab](../tests/tutor-live/README.md) for a text and screenshot lesson with independent Codex roles, the local backend and a fresh iOS Simulator. Follow the coordinator prompt in the runbook. The runner waits for role decisions and has no paid provider fallback. Compare [what appeared on screen](../tests/tutor-live/RESULTS.md) with the next question and the saved answer.
+
+`npm run test:tutor-live` by itself runs five scripted text checks. Use `-- --all` for the full scripted suite. Audio transport is a separate optional check. To run just the compiler checks with Node 24, use `npm run build` then `node --test packages/backend/test/tutor-canvas*.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
 
 - Ask for a comparison, leave a prediction blank, then highlight one cell. Verify the spoken reference matches the visible row and column.
 - Add a guide while writing. Undo Tutor’s edit. The handwriting should remain fixed. Open another page and return to check both pages.
@@ -29,4 +31,4 @@ On macOS, `npm run test:tutor-live` runs the [local voice sessions](../tests/tut
 - Request an original figure with and without a suitable source. Only a verified image can appear as an original.
 - Check visibility with a split window and an offscreen drawing. Verify that sharing stops on an existing page. Check the visible revision and its help in a later review.
 
-The compiler can check geometry and stated quantities. Deciding what to teach, whether to delegate, and whether a diagram conveys the right idea still require evaluation with real lessons.
+The compiler checks geometry and stated quantities. Simulated learners can reveal a hidden picture, a misleading label or a hint that gives the answer away. Real lessons are still needed to evaluate Live’s choices and what people learn.

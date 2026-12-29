@@ -27,7 +27,7 @@ export function readOptions(args) {
     return { validate:[...new Set(ids)].map(id => ({ id, course:catalog[id] })) };
   }
   const jobs = Number(values.jobs ?? 1), port = Number(values.port ?? 18088), turns = Number(values.turns ?? 8);
-  assert.ok(Number.isInteger(jobs) && jobs >= 1 && jobs <= 8, "Use --jobs 1 to 8");
+  assert.ok(Number.isInteger(jobs) && jobs >= 1 && jobs <= 4, "Use --jobs 1 to 4");
   assert.ok(Number.isInteger(port) && port >= 1024 && port + jobs <= 65536, "Use a free loopback port");
   const audio = values.audio ?? false;
   const course = values.teach;

@@ -117,7 +117,7 @@ test("one lesson requires valid teaching evidence separate from drawing receipts
 });
 
 test("the fleet never silently skips a case or launches audio in teaching mode", () => {
-  for (const jobs of [1,2,3,8]) {
+  for (const jobs of [1,2,3,4]) {
     const pool = lanes(readOptions(["--all","--jobs",String(jobs)]));
     assert.deepEqual(pool.flatMap(l => l.queue).sort(),scenarios.toSorted());
     for (const lane of pool) assert.ok(lane.queue.every(n => n.startsWith("phone-") === lane.type.startsWith("iPhone")));
@@ -125,7 +125,7 @@ test("the fleet never silently skips a case or launches audio in teaching mode",
   assert.equal(readOptions([]).audio,false);
   assert.equal(readOptions(["--teach","scale","review","--run","abc"]).course,"scale");
   for (const flags of [["--teach","lever","review","--audio","--run","a"],["--teach","bad","current"],
-    ["--audio","timing-replay"],["--jobs","9"],["valid","valid"],["--port","1"],["--run","../bad"]]) {
+    ["--audio","timing-replay"],["--jobs","5"],["valid","valid"],["--port","1"],["--run","../bad"]]) {
     assert.throws(() => readOptions(flags));
   }
 });

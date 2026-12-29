@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { auditSession } from "./audit.mjs";
-import { inbox, next, write } from "./exchange.mjs";
+import { inbox, next, runFolder, write } from "./exchange.mjs";
 import { displayRetirements, evidencePacket, teachingRubric } from "./quality.mjs";
 import { expand, report } from "./report.mjs";
 import { replayExchange } from "./replay.mjs";
+import { colorLoss } from "./screens.mjs";
 
 // Exercise evidence integrity independently of the simulator. The small
 // generated frames here are never used as lesson observations.
@@ -17,7 +18,7 @@ function example(t) {
   const temp = mkdtempSync(join(tmpdir(),"tutor-audit-"));
   process.chdir(temp);
   t.after(() => { process.chdir(prior); rmSync(temp,{recursive:true,force:true}); });
-  const root = join(temp,".data/outputs/tutor-live/probe");
+  const root = runFolder("probe");
   mkdirSync(join(root,"frames"),{recursive:true});
   const profile = { goal:"role",knowledge:"starting idea",behaviour:"uncertain" };
   const course = { lesson:{ title:"<script>alert(1)</script>",prompt:"Why?",quote:"One example." },
@@ -49,7 +50,8 @@ function example(t) {
   decision("planner-1",1,{instructions:"planner prompt token",schema:{},input:[{ content:'{"validationIssues":[]}' }]},
     { mode:"create",description:"A <drawing>.",title:"Example" });
   const saved = [1,2,3,4,5].map(version=>({version,action:version===5?"finish":version===1?"start":"live"}));
-  const lesson = { opening,turns,saved,journal:[{role:"student",text:"An idea.",version:4}],attempts:[{mode:"create"}],
+  const journal = [{role:"tutor",text:"Consider this. Why?",version:3},{role:"student",text:"An idea.",version:4}];
+  const lesson = { opening,turns,saved,journal,attempts:[{mode:"create"}],
     initialVersion:1,finalVersion:5,finished:true,shutdown:true,task:course.lesson.prompt,context };
   const network = { blocked:0,postgresConnectAttempts:1,loopbackListens:1,livePosts:1,responsePosts:1 };
   const result = { mode:"single",scenario:spec.id,finished:true,turns:3,tutor:2,learner:1,learnerBudget:2,
@@ -73,6 +75,11 @@ test("all spoken decisions, screen handoffs and saved turns must agree",t=>{
     l => l.turns[0].frame="../unexpected.png",
     l => l.saved.pop(),
     l => l.journal=[],
+    l => l.saved.splice(1,1),
+    l => l.journal[0].text="Why?",
+    l => l.journal[0].text="Consider this. Consider this. Why?",
+    l => l.journal[0].role="student",
+    l => l.journal.pop(),
     l => l.context=[{text:"Display unconfirmed"}],
     l => l.shutdown=false,
   ]) {
@@ -82,13 +89,27 @@ test("all spoken decisions, screen handoffs and saved turns must agree",t=>{
   }
   assert.throws(()=>audit(lesson,{...result,network:{...result.network,blocked:1}}));
   assert.throws(()=>audit(lesson,{...result,network:{...result.network,responsePosts:2}}));
-  assert.throws(()=>audit(lesson,{...result,attachments:2}));
+  for (const key of ["attachments","failures","confirmed","delegations"]) {
+    assert.throws(()=>audit(lesson,{...result,[key]:2}));
+  }
+  const split = structuredClone(lesson);
+  split.journal.splice(0,1,{role:"tutor",text:"Consider this.",version:2},{role:"tutor",text:"Why?",version:3});
+  audit(split);
   const refs = evidencePacket(root,spec,lesson);
   assert.deepEqual(refs.visualTurns,[1]);
   assert.equal(refs.timeline[0].screen,join(root,lesson.turns[0].frame));
 });
 
-test("comparison links point to real turns, escape speech and omit private role packets",t=>{
+test("a same-named frame from another session cannot stand in for what this learner saw",t=>{
+  const { root,spec,lesson,result } = example(t);
+  const input = join(inbox(root,"learner"),"001.input.json");
+  const packet = JSON.parse(readFileSync(input));
+  packet.input.screenshot = join(root,"..","wrong-slot",lesson.turns[1].frame);
+  writeFileSync(input,JSON.stringify(packet));
+  assert.throws(()=>auditSession(root,spec,lesson,result),/another slot/);
+});
+
+test("comparison links point to real turns, escape speech and omit private role packets",async t=>{
   const { root,spec,lesson,result } = example(t);
   const quality = {
     scores:Object.fromEntries(Object.keys(teachingRubric).map(k=>[k,1])),
@@ -98,16 +119,37 @@ test("comparison links point to real turns, escape speech and omit private role 
   };
   const stopped = {completed:true,network:result.network};
   for (const [file,body] of Object.entries({quality,scenario:spec,lesson,result,stopped})) write(join(root,file+".json"),body);
+  const dir = inbox(root,"evaluator");
+  mkdirSync(dir);
+  const packet = { id:1,role:"evaluator",input:evidencePacket(root,spec,lesson) };
+  write(join(dir,"001.input.json"),packet);
+  write(join(dir,"001.output.json"),{ id:1,value:quality });
+  write(join(dir,"closed.json"),{ closed:true });
   const path = join(root,"report.html");
-  report(["probe"],path);
+  await report(["probe"],path);
   const html = readFileSync(path,"utf8");
+  const data = JSON.parse(readFileSync(join(root,"comparison.json")));
+  assert.equal(data.totals.confirmed,1);
+  assert.equal(data.totals.retirementNotices,1);
+  assert.equal(data.totals.learnerScreens,2);
+  assert.equal(data.totals.feedbackToTutor,1);
+  assert.equal(data.sessions[0].visuals[0].turn,1);
+  assert.doesNotMatch(JSON.stringify(data),/data:image|script>|prompt token|starting idea|Check the response/u);
   assert.doesNotMatch(html,/<script|prompt token|https?:\/\/|file:\/\//u);
   assert.match(html,/&lt;script&gt;/u);
+  assert.equal(html.match(/<img width="4" height="4" loading="lazy"/gu)?.length,2);
   assert.equal(html.match(/data:image\/png;base64/g)?.length,2);
   for (const [,anchor] of html.matchAll(/href="#([^"]+)"/gu)) assert.ok(html.includes('id="'+anchor+'"'));
-  assert.throws(()=>report(["probe"],path));
+  await assert.rejects(()=>report(["probe"],path));
   write(join(root,"run.json"),{complete:false,results:[{name:"probe",scenario:"example",passed:true}]});
   assert.throws(()=>expand(["probe"]));
+  // A modified review or evidence packet must fail even when each
+  // would be structurally valid on its own.
+  writeFileSync(join(root,"quality.json"),JSON.stringify({...quality,nextChange:"Alternate judgment."}));
+  await assert.rejects(()=>report(["probe"],path),/Rating diverged/);
+  packet.input.timeline[0].words = "A different lesson.";
+  writeFileSync(join(dir,"001.input.json"),JSON.stringify(packet));
+  await assert.rejects(()=>report(["probe"],path),/evidence changed in timeline/);
 });
 
 test("technical replay cannot improvise a missing turn or apply a proposal to different work",async t=>{
@@ -152,6 +194,33 @@ test("short keys can appear in paths, IDs and genuine answers without exposing a
   const next = { input:[{ content:'{"id":"4","conversation":[{"text":"4"}]}' }] };
   assert.equal(participantInput(next,pulse,history),next);
   assert.throws(()=>participantInput({input:[{answer:4}]},pulse,history));
+});
+
+test("the paper check distinguishes loss before reply from changed chrome, a new page and normal clearing",async t=>{
+  const root = mkdtempSync(join(tmpdir(),"tutor-paper-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for (const height of [150,218]) {
+    const canvas = createCanvas(100,height);
+    const c = canvas.getContext("2d");
+    const save = name => writeFileSync(join(root,name),canvas.toBuffer("image/png"));
+    c.fillStyle = "white";
+    c.fillRect(0,0,100,height);
+    save("blank.png");
+    c.fillStyle = "red";
+    c.fillRect(0,0,100,15);
+    save("header.png");
+    c.fillStyle = "blue";
+    c.fillRect(30,Math.floor(height/2),30,10);
+    save("work.png");
+    const a = { index:1,role:"tutor",delivery:"confirmed",frame:"work.png" };
+    const b = { index:2,role:"tutor",frame:"blank.png" };
+    const test = (...turns) => colorLoss(root,turns);
+    assert.deepEqual(await test(a,b),[{confirmed:1,observed:2,before:300,after:0}]);
+    assert.deepEqual(await test({...a,frame:"header.png"},b),[]);
+    assert.deepEqual(await test(a,{...b,frame:"work.png"}),[]);
+    assert.deepEqual(await test(a,{...b,delivery:"confirmed"}),[]);
+    assert.deepEqual(await test(a,{role:"learner"},b),[]);
+  }
 });
 
 test("a stale drawing records only state flags from the matching synthetic owner",async ()=>{

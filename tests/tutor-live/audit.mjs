@@ -8,10 +8,34 @@ import { inbox } from "./exchange.mjs";
 
 const load = path => JSON.parse(readFileSync(path,"utf8"));
 const stem = i => String(i).padStart(3,"0");
-const view = path => "frames/" + basename(path);
+
+// Production may combine consecutive captions from the same speaker.
+// Check the words and ownership at each committed boundary. Timestamps,
+// empty delegations and waits are not spoken dialogue.
+function checkJournal(lesson) {
+  const spoken = lesson.turns.filter(t => t.words);
+  const normalize = s => s.normalize("NFC").trim().replace(/\s+/gu," ");
+  let consumed = 0;
+  for (const m of lesson.journal) {
+    const start = consumed;
+    while (spoken[consumed]?.version <= m.version) consumed++;
+    const group = spoken.slice(start,consumed);
+    assert.ok(group.length && group.at(-1).version === m.version,"Unexpected journal entry");
+    assert.ok(group.every(t => (t.role === "learner" ? "student" : "tutor") === m.role),
+      "Journal speaker changed");
+    assert.equal(normalize(m.text),normalize(group.map(t => t.words).join(" ")),
+      "Saved dialogue diverged from the participant responses at version " + m.version);
+  }
+  assert.equal(consumed,spoken.length,"Dialogue missing from the journal");
+}
 
 export function auditSession(root, spec, lesson, result) {
   const { network } = result;
+  const view = path => {
+    const frame = "frames/" + basename(path);
+    assert.ok(path === join(root,frame),"Learner screen came from another slot");
+    return frame;
+  };
   assert.ok(result.mode === "single" && result.finished && lesson.finished && lesson.shutdown);
   assert.equal(result.scenario,spec.id);
   assert.equal(result.audio,"unavailable");
@@ -22,6 +46,11 @@ export function auditSession(root, spec, lesson, result) {
   assert.equal(network.responsePosts,lesson.attempts.length);
   assert.equal(result.turns,lesson.turns.length);
   assert.equal(result.plans,lesson.attempts.length);
+  assert.equal(result.stop,lesson.stopReason);
+  assert.equal(result.delegations,lesson.turns.filter(t=>t.action==="delegate").length);
+  assert.equal(result.confirmed,lesson.turns.filter(t=>t.delivery==="confirmed").length);
+  assert.equal(result.failures,lesson.turns.filter(t=>t.delivery && t.delivery!=="confirmed").length);
+  assert.ok(lesson.saved.every((v,i)=>v.version===lesson.initialVersion+i),"Missing or reordered journal version");
   assert.equal(result.attachments,lesson.saved.filter(v => v.drawingAttached).length);
   assert.equal(lesson.saved.at(-1)?.action,"finish");
   assert.equal(lesson.saved.at(-1)?.version,lesson.finalVersion);
@@ -77,7 +106,10 @@ export function auditSession(root, spec, lesson, result) {
       }
       assert.ok(t.frame,"Tutor turn missing a simulator frame");
     }
-    if (t.delivery) receipt = t.delivery;
+    if (t.delivery) {
+      assert.ok(t.frame,"A visual outcome requires a screen");
+      receipt = t.delivery;
+    }
     if (t.words) transcript.push({role:t.role,words:t.words});
     else if (t.action === "wait") transcript.push({role:t.role,action:"wait"});
     if (t.frame) {
@@ -104,6 +136,7 @@ export function auditSession(root, spec, lesson, result) {
         description:text(plan.value.description), repair:issues.map(text) });
     }
   }
+  checkJournal(lesson);
   assert.equal(counts["tutor-1"],result.tutor);
   assert.equal(counts.learner,result.learner);
   assert.equal(counts["planner-1"],result.plans);
