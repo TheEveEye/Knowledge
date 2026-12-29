@@ -107,6 +107,8 @@ export type TutorRecognition = {
 };
 
 export type TutorReply = {
+  /** Local orientation with no assigned problem or assessment. */
+  firstCase?: true;
   // Server-only, optional teaching aid. Never part of generated output.
   supportingGraph?: TutorBoard;
   constructionCriterionIDs?: string[];
@@ -264,7 +266,11 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
     !context.detour && !context.sessionIntent && !submitted.practiceRequest && !context.work?.strokes.length &&
     !requiresTreatmentEvaluation(candidates[0]!.goal) && !recommendsCare(context.message, board.instructions, candidates[0]!.goal) &&
     (surface === "diagram" || !surface && /\b(?:draw|sketch|illustrate|visuali[sz]e|zeichne\w*)\b/iu.test(context.message));
-  const native = boardDraft(!!context.activityControls, false, surface, !!context.workspaceControls);
+  // Only the spoken message is displayed for a verbal case. Asking for
+  // separate instructions let essential givens disappear at binding time.
+  const surfaces = boardDraft(!!context.activityControls, true, surface, !!context.workspaceControls);
+  const verbal = z.strictObject({ kind: z.literal("prompt") });
+  const native = surface ? surfaces : z.union([verbal, surfaces]);
   const drawingBoard = z.strictObject({ kind: z.literal("drawing"), plan: canvasPlan.extend({ mode: z.literal("create") }) });
   const display = drawing ? z.union([drawingBoard, native]) : native;
   const fields = draftSchema.shape;
@@ -308,6 +314,8 @@ function turnOptions(context: TutorContext, submitted: Submission, candidates: C
       probeIndex: null, targetIndices: [], boardEvidenceIndices: [], partialBoardIndices: [],
       board: null, pointer: null, edit: null, visualRequest: "", caseKind: "practice", assessments: [],
       ...proposal, ...(plan && { board: null }),
+      ...(verbal.safeParse(proposal.board).success && { board: { kind: "prompt", title: "Question",
+        instructions: limited(proposal.text, 360, "verbal task including all givens") } }),
     });
     if (plan) {
       if (!drawing || !board || draft.move !== "stay" || draft.edit || draft.pointer ||

@@ -465,7 +465,7 @@ private struct TutorLessonView: View {
                             && lesson.suggestion == nil && voice.media.source == nil {
                     let next: TutorAction = lesson.detour == nil ? .next : .resume
                     let title = next == .resume ? "Return to problem" :
-                        offerExample && lesson.settings.reading != nil ? "Give me a case to try" :
+                        offerExample && (lesson.settings.reading != nil || lesson.history.count == 1) ? "Give me a case to try" :
                         offerExample ? "Try a new example" : "New example"
                     Button { model.leave(next) } label: {
                         ActionProgressLabel(title: title,

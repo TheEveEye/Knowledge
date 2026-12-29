@@ -11,6 +11,7 @@ import { rateComparison, varyGraph } from "./tutor-graph-variants.js";
 import { criterionCurve, curveOpening, rateQuestion } from "./tutor-math-visual.js";
 import { practicePriority } from "./tutor-progress.js";
 import type { TutorContext, TutorReply } from "./tutor-teaching.js";
+import type { TutorLesson } from "./tutor-lesson.js";
 import type { OpeningTrace } from "./tutor-diagnostic-trace.js";
 
 // Shuffling labels can reverse an instruction that refers to their positions.
@@ -74,10 +75,11 @@ function questionsFor(goal: LearningObjective, criterion: ObjectiveCriterion, to
   if (oneQuestion(task) && !leadingQuestion(task)) return { direct: task };
   const rate = rateQuestion(criterion.meaning, task);
   if (rate && reviewLanguage({ objective: goal }) === "en") return { direct: rate };
-  // Preserve the original language for action phrases we can't reword.
+  // An unfamiliar capability may be an assertion, including its answer.
+  // Only a checked activity or a usable question can be read verbatim.
   const action = /^(define|explain|describe|identify|recognize|discuss|summari[sz]e|classify|compare|distinguish|differentiate|contrast|calculate|compute|solve|derive|evaluate|apply|analy[sz]e|use|predict|interpret|model|illustrate|demonstrate|justify|assess|determine|outline|relate|show|state|represent|give) (.+)$/iu.exec(task);
   if (!action) {
-    if (reviewLanguage({ objective: goal }) !== "en") return { direct: task + "." };
+    if (reviewLanguage({ objective: goal }) !== "en") return { direct: "" };
     return { direct: topic ? "How would you explain " + topic + " in your own words?" : "", broad: true };
   }
   const skill = action[2]!.replace(/^(?:a |the )?(?:noted|stated|reported|listed) /iu, "");
@@ -161,7 +163,8 @@ function questionsFor(goal: LearningObjective, criterion: ObjectiveCriterion, to
   }
   const sequence = /^(?:the )?(?:timing and position|place|position|role) of (.{2,65}?) (?:within|in) (.{2,65})$/iu.exec(skill);
   if (sequence) return { direct: "Where does " + sequence[1] + " fit in " + sequence[2] + "?" };
-  if (/^(?:calculate|compute|solve|derive|determine|apply|use)$/iu.test(action[1]!) && task.length < 145) {
+  if (/^(?:calculate|compute|solve|derive|determine|apply|use)$/iu.test(action[1]!) && task.length < 145 &&
+      subjectPhrase(skill) && !/\b(?:because|therefore|hence|using|since|that|by|so)\b|[=<>]/iu.test(skill)) {
     const procedure = action[1]!.toLowerCase() + " " + action[2];
     return { direct: "What’s the first step you’d take to " + procedure + "?",
       application: "How would you check your work if you had to " + procedure + "?" };
@@ -182,19 +185,25 @@ function questionsFor(goal: LearningObjective, criterion: ObjectiveCriterion, to
   return { direct: "" };
 }
 
-// An orientation prompt has no formal board targets. The conversation
-// can still establish evidence against the verified objective.
-function clarification(goal: LearningObjective, topic: string) {
-  const label = topic && subjectPhrase(topic) ? "“" + topic + "”" : "";
+// No usable case was prepared. Invite a choice instead of asking the
+// learner to explain an unnamed idea or repeating the assessment key.
+function clarification(goal: LearningObjective) {
   switch (reviewLanguage({ objective: goal })) {
-    case "de": return "Wie würdest du die Grundidee mit eigenen Worten erklären?";
-    case "es": return "¿Cómo explicarías la idea principal con tus propias palabras?";
-    case "fr": return "Comment expliquerais-tu l’idée principale avec tes propres mots ?";
-    case "it": return "Come spiegheresti l’idea principale con parole tue?";
-    case "pt": return "Como você explicaria a ideia principal com suas próprias palavras?";
-    default: return label ? "How would you explain " + label + " in your own words?" :
-      "How would you explain the main idea in your own words?";
+    case "de": return "Möchtest du mit einem kurzen Beispiel anfangen oder zuerst etwas fragen?";
+    case "es": return "¿Quieres empezar con un ejemplo breve o prefieres hacer una pregunta?";
+    case "fr": return "Tu veux commencer par un exemple ou poser une question d’abord ?";
+    case "it": return "Vuoi iniziare con un breve esempio o preferisci fare una domanda?";
+    case "pt": return "Quer começar com um exemplo curto ou fazer uma pergunta primeiro?";
+    default: return "Would you like to try a short example or ask a question first?";
   }
+}
+
+export function offerFirstCase(lesson: TutorLesson) {
+  const { current, settings, history } = lesson;
+  return current.firstCase === true && current.prompt.version === 1 && history.length === 1 &&
+    history[0]?.action === "start" && settings.mode === "topic" && !settings.reading &&
+    !("pendingGoal" in lesson) && !lesson.liveRoot && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
+    !current.wrapped && !current.draft && !current.work.strokes.length && current.board.kind === "prompt";
 }
 
 type Opportunity = { task: ObjectiveActivity; focus: ObjectiveCriterion; supplemental: boolean; board?: TutorBoard;
@@ -474,5 +483,6 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
     selected(firstValid(options, goal, prompt => prompt !== lastPrompt), "alternate fallback") ??
     selected(firstValid(options, goal, () => true), "repeated fallback") ??
     selected(firstValid(prepared, goal, () => true, observation), "repeated prepared case") ??
-    selected(opening({ task: verbal(clarification(goal, topic), goal, focus), focus, supplemental: false }, goal, false), "clarification fallback");
+    selected({ ...opening({ task: verbal(clarification(goal), goal, focus), focus, supplemental: false }, goal, false),
+      firstCase: true as const }, "clarification fallback");
 }

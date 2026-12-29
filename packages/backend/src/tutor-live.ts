@@ -190,6 +190,12 @@ function openingInstruction(context: JSONObject) {
       ? "Identify only the selected example by its setup. Leave later steps and the result to the learner. " : "") +
       "Ask the supplied board question once. Then listen.";
   }
+  if (context.mode === "topic" && context.firstCase === true) {
+    return start + "Greet them and name the decision they can learn to make using these notes, without giving the answer. " +
+      "The screen offers a choice, not a problem. Begin with one short hypothetical case grounded in the supplied material. " +
+      "Make the situation and all needed givens clear. Ask for one decision and its reason, then listen. " +
+      "If a necessary premise is missing, ask about it instead. Do not recite the choice, title, rubric or solution.";
+  }
   if (context.voiceVersion === "c21") return c21Greeting(context, language);
   if (context.mode === "topic" && usesLiveTeacher(context.voiceVersion)) {
     if (context.voiceVersion === tutor023) {

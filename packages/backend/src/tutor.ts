@@ -24,7 +24,7 @@ import { reviewPractice } from "./tutor-practice.js";
 import { voiceRecap } from "./tutor-voice-recap.js";
 import { difficultyGuidance, learningDifficulties } from "./tutor-difficulty.js";
 import { teach, type TutorContext, type TutorReply } from "./tutor-teaching.js";
-import { practiceExample, topicOpening } from "./tutor-opening.js";
+import { offerFirstCase, practiceExample, topicOpening } from "./tutor-opening.js";
 import { exampleAfterHelp, requestsExample, textExample, textHelp } from "./tutor-resource-selection.js";
 import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
@@ -635,7 +635,7 @@ export class TutorService {
         nextGoal,
         wrapped: Boolean(current.wrapped), instructionActive: current.instructionActive !== false,
         canShowStep: !row.finished && !outdated && !closing && canShowStep(lesson),
-        ...(!row.finished && !outdated && !closing && (settings.reading ? offerReadingCase(lesson) : exampleAfterHelp(lesson)) &&
+        ...(!row.finished && !outdated && !closing && (settings.reading ? offerReadingCase(lesson) : offerFirstCase(lesson) || exampleAfterHelp(lesson)) &&
           { canTryExample: true }),
         acceptsConstruction: Boolean(current.lineCheck && !current.checkedConstruction && current.instructionActive !== false && !row.finished),
         sharedConstruction: current.checkedConstruction?.version ?? null,
@@ -1580,6 +1580,7 @@ export class TutorService {
     const connection = await this.ai.createTutorVoiceSession(userID, sdp, {
       opening, resuming, natural, voiceVersion, guided: Boolean(lesson.guide), brief, shortOpening: deferPlan,
       ...(settings.reading && { readingLesson: true, readingOpening: readingOpening(lesson.objective) }),
+      ...(opening && offerFirstCase(lesson) && { firstCase: true }),
       ...(course?.evidence && { courseSources: course.evidence }),
       ...(course?.image && { courseFigure: "data:image/jpeg;base64," + course.image.toString("base64") }),
       ...(opening && lesson.introducePrerequisite && { introducePrerequisite: true }),

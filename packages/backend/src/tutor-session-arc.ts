@@ -350,7 +350,11 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   const phase = teachingPhase(lesson, checks, finalGoal, progress);
   const ongoing: SessionArc = { phase, outcome };
   if (phase === "orientation" && !lesson.liveRoot && !outdated && !("pendingGoal" in lesson)) {
-    const preview = lessonPlan(lesson, reviewLanguage(lesson) ?? "en", true);
+    // The verified one-line outcome can orient a single skill too. The
+    // broader session outcome may fall back to an answer-bearing title.
+    const preview = lessonPlan(lesson, reviewLanguage(lesson) ?? "en", true) ??
+      (!lesson.settings.sourceIDs.length && !lesson.settings.reading && lesson.settings.mode === "topic" &&
+        !lesson.detour && !lesson.suspended && !lesson.suggestion && lesson.material?.outcome);
     if (preview) ongoing.preview = preview;
   }
   const last = history.at(-1);

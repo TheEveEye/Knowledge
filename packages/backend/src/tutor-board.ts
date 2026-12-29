@@ -238,7 +238,7 @@ export function boardInstructions(activities: boolean, options: { visual?: boole
   const { surface, edits } = options;
   const can = (kind: Surface) => !surface || surface === kind;
   return [
-    !surface && !options.visual && "Use prompt for a verbal case (text is the task, ≤360 characters). Use a visual when it helps the learner decide.",
+    !surface && !options.visual && "For a verbal task set board to {kind: 'prompt'}. Put every given, constraint and the question together in text (≤360 characters). Use a visual when it helps the learner decide.",
     "Keep instructions self-contained. Preserve work and hide requested answers. Plain labels. Use Unicode or LaTeX inside \\(…\\) for notation, no code, macros or links.",
     can("canvas") && "Canvas supports freehand drawing.",
     (!surface || ["steps", "equation", "passage", "diagram"].includes(surface)) && "Steps, notation, passages and fixed diagrams select whole items. Selection alone cannot show reasoning.",

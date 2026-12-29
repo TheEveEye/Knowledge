@@ -93,6 +93,7 @@ type Visual = {
   supportingGraph?: TutorBoard;
   lastShared?: BoardSnapshot;
   targetCriterionIDs?: string[];
+  firstCase?: true;
   boardEvidenceCriterionIDs?: string[];
   constructionCriterionIDs?: string[];
   lineCheck?: TutorReply["lineCheck"];
@@ -337,6 +338,7 @@ function activity(board: TutorBoard, reply: TutorReply, version: number, strokes
   if (strokes) work.strokes = strokes;
   return { board, work, lastShared: boardSnapshot(board, work, version), episodeID: board.id, caseKind: reply.caseKind, prompt: prompt(reply, version),
     draft: "", assistedCriterionIDs: reply.helpedCriterionIDs, targetCriterionIDs: reply.targetCriterionIDs,
+    ...(reply.firstCase && { firstCase: true }),
     boardEvidenceCriterionIDs: reply.boardEvidenceCriterionIDs,
     ...(reply.constructionCriterionIDs && { constructionCriterionIDs: reply.constructionCriterionIDs }),
     ...(reply.lineCheck && { lineCheck: reply.lineCheck }),

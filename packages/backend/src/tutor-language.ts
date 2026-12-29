@@ -38,7 +38,7 @@ const languages = {
   },
   fr: {
     name: "French", native: "français",
-    words: "le la les des du une un sur pour avec dans est sont tu vous je ils qui que quel quelle comment pourquoi ce cet cette ces et ou mais aussi autre pourrait décrit explique montre identifie reconnaît essaie réponse exemple",
+    words: "le la les des du une un au aux sur pour avec dans est sont tu vous je il elle on nous ils elles qui que quel quelle comment pourquoi ce cet cette ces et ou mais aussi autre pourrait décrit explique montre identifie reconnaît essaie réponse exemple",
     shown: "Ta réponse montre que tu as compris ce point.", partial: "Ta réponse couvre une partie de ce point.",
     open: "Ce point reste à clarifier.", next: "Essaie un autre exemple et justifie ta réponse.",
     alternative: "La formulation de la question a pu influencer ta réponse.", check: "Comment expliquerais-tu cela avec un autre exemple ?",
