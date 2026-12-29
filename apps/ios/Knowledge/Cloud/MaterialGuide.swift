@@ -12,11 +12,7 @@ extension CloudJSON {
     }
 
     var materialLocation: String {
-        let pages = materialPages
-        guard let first = pages.first, let last = pages.last else { return "" }
-        if first == last { return "Page \(first)" }
-        if last - first == pages.count - 1 { return "Pages \(first)–\(last)" }
-        return "Pages " + pages.map { String($0) }.joined(separator: ", ")
+        ReviewReading.pageLabel(materialPages)
     }
 
     var guideSource: String { materialSources.first ?? "" }
@@ -179,7 +175,11 @@ private struct ReadingSection: Identifiable {
             let collection = item.text("collection")
             let path = collection.components(separatedBy: " › ")
             let heading = chapters && path.count > 1 ? path[0] : collection.isEmpty ? item.materialLocation : collection
-            if let last = result.indices.last, result[last].heading == heading, (chapters || result[last].items.count < 12) {
+            // A long module still has one place in the outline. Only use
+            // arbitrary batches for text with no headings or page numbers.
+            if let last = result.indices.last, result[last].heading == heading,
+               result[last].items.first?.guideSource == item.guideSource,
+               chapters || !heading.isEmpty || result[last].items.count < 12 {
                 result[last].items.append(item)
             } else {
                 result.append(.init(id: item.cloudID, heading: heading, items: [item]))
@@ -238,13 +238,15 @@ struct MaterialGuideRows: View {
         let titles = items.map { $0.text("title") }
         let name = title.isEmpty ? (titles.first ?? "") : title
         let examples = titles.filter { $0 != name }.prefix(2).joined(separator: " · ")
+        let location = ReviewReading.pageLabel(Set(items.flatMap(\.materialPages)).sorted())
+        let detail = ["\(items.count) sections", location == name ? "" : location].filter { !$0.isEmpty }
         return VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.headline)
             if !examples.isEmpty {
                 Text(examples).font(.subheadline)
                     .lineLimit(size.isAccessibilitySize ? nil : 2)
             }
-            Text("\(items.count) selections").font(.footnote).foregroundStyle(.secondary)
+            Text(detail.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
     }
