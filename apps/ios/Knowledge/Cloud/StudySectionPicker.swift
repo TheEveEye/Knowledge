@@ -26,6 +26,7 @@ struct StudySectionSummary: View {
     let items: [CloudJSON]
     let matches: [CloudJSON]
     let searching: Bool
+    @Binding var includedOnly: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -34,25 +35,55 @@ struct StudySectionSummary: View {
         let count = sections.count(where: { $0.value("selected").flag })
         let all = visible.allSatisfy { $0.value("selected").flag }
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        if !visible.isEmpty {
+        if !sections.isEmpty && (!matches.isEmpty || includedOnly) {
             layout {
-                Text("\(count) of \(sections.count) included")
+                let summary = Text("\(count) of \(sections.count) included")
                     .font(.subheadline.weight(.semibold))
                     .accessibilityLabel("\(count) of \(sections.count) study sections included")
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
-                Button {
-                    choices.set(!all, for: visible)
-                } label: {
-                    Group {
-                        if searching { Text(all ? "Exclude matches" : "Include matches") }
-                        else { Text(all ? "Clear all" : "Include all") }
+                if includedOnly {
+                    Button {
+                        includedOnly = false
+                    } label: {
+                        Label(searching ? "Back to results" : "Show all", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+                } else if count > 0 {
+                    Button {
+                        includedOnly = true
+                    } label: {
+                        Label {
+                            summary.underline()
+                        } icon: {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .accessibilityHint("Shows all included sections in this draft")
+                } else {
+                    summary
                 }
-                .buttonStyle(.borderless)
-                .accessibilityHint(searching ? "Changes only matching study sections" : "Changes only new study sections")
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+                if includedOnly {
+                    summary
+                } else if !visible.isEmpty {
+                    Button {
+                        choices.set(!all, for: visible)
+                    } label: {
+                        Group {
+                            if searching { Text(all ? "Exclude matches" : "Include matches") }
+                            else { Text(all ? "Clear all" : "Include all") }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .accessibilityHint(searching ? "Changes only matching study sections" : "Changes only new study sections")
+                }
             }
+            .buttonStyle(.borderless)
+            .fixedSize(horizontal: false, vertical: true)
+            .tint(.primary)
         }
     }
 }
@@ -68,7 +99,7 @@ struct StudySectionToggle: View {
         } label: {
             Image(systemName: included ? "checkmark.circle.fill" : "circle")
                 .font(.title2)
-                .foregroundStyle(included ? Color.accentColor : Color.secondary)
+                .foregroundStyle(included ? Color.primary : Color.secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }

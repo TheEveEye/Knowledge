@@ -46,6 +46,7 @@ struct MorePDFPages: View {
             } footer: {
                 Text("Start at a section heading. After analysis, choose which sections to save.")
             }
+            .tint(.primary)
             .disabled(!configured || creating || previewRequest != nil)
             if previewRequest != nil { ProgressView("Opening PDF…") }
             if creating { ProgressView("Creating draft…") }

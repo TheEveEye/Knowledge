@@ -49,6 +49,7 @@ nonisolated struct ImportPDF: Sendable {
 
 struct PDFPagePicker: View {
     private enum Choice { case all, one, range }
+    private enum Field: String { case page = "Page", first = "First page", last = "Last page" }
 
     let data: Data
     let total: Int
@@ -58,6 +59,11 @@ struct PDFPagePicker: View {
     @State private var choice: Choice
     @State private var start: String
     @State private var end: String
+    @State private var single: String?
+    @FocusState private var focused: Field?
+    @State private var pageSelection: TextSelection?
+    @State private var firstSelection: TextSelection?
+    @State private var lastSelection: TextSelection?
 
     init(data: Data, total: Int, current: PDFReadingPages?, onChoose: @escaping (PDFReadingPages) -> Void) {
         self.data = data
@@ -68,11 +74,24 @@ struct PDFPagePicker: View {
         _choice = State(initialValue: current.map { $0.whole ? .all : $0.first == $0.last ? .one : .range } ?? .all)
     }
 
-    private var selection: PDFReadingPages? {
-        let first = choice == .all ? 1 : Int(start) ?? 0
-        let last = choice == .all ? total : choice == .one ? first : Int(end) ?? 0
-        return PDFReadingPages(first: first, last: last, total: total)
+    // A one-page draft starts at the range's first page, but edits stay independent.
+    private var singlePage: Binding<String> {
+        Binding(get: { single ?? start }, set: { single = $0 })
     }
+
+    private var selection: PDFReadingPages? {
+        switch choice {
+        case .all:
+            return PDFReadingPages(first: 1, last: total, total: total)
+        case .one:
+            guard let page = Int(singlePage.wrappedValue) else { return nil }
+            return PDFReadingPages(first: page, last: page, total: total)
+        case .range:
+            guard let first = Int(start), let last = Int(end) else { return nil }
+            return PDFReadingPages(first: first, last: last, total: total)
+        }
+    }
+
     private var options: some View {
         Picker("Pages", selection: $choice) {
             Text("All").tag(Choice.all)
@@ -87,12 +106,25 @@ struct PDFPagePicker: View {
                 Section {
                     if typeSize.isAccessibilitySize { options.pickerStyle(.menu) }
                     else { options.pickerStyle(.segmented) }
-                    if choice != .all {
-                        numberField(choice == .one ? "Page" : "First page", $start)
-                        if choice == .range { numberField("Last page", $end) }
+                    if choice == .one {
+                        numberField(.page, singlePage, $pageSelection)
+                    } else if choice == .range {
+                        numberField(.first, $start, $firstSelection)
+                        numberField(.last, $end, $lastSelection)
                     }
                     if selection == nil {
-                        InlineErrorMessage(message: "Enter page numbers from 1 to \(total) in reading order.")
+                        if choice == .range, let first = Int(start), let last = Int(end),
+                           first <= total, last >= 1, first > last {
+                            InlineErrorMessage(message: "The last page must be \(first) or later.")
+                            Button("Use page \(first) only") {
+                                focused = nil
+                                single = start
+                                choice = .one
+                            }
+                            .tint(.primary)
+                        } else {
+                            InlineErrorMessage(message: "Enter a page number from 1 to \(total).")
+                        }
                     }
                 } header: {
                     Text("\(total) pages in this PDF").textCase(nil)
@@ -134,7 +166,8 @@ struct PDFPagePicker: View {
         }
     }
 
-    private func numberField(_ name: String, _ text: Binding<String>) -> some View {
+    private func numberField(_ field: Field, _ text: Binding<String>, _ highlight: Binding<TextSelection?>) -> some View {
+        let name = field.rawValue
         let step = Binding(get: { min(total, max(1, Int(text.wrappedValue) ?? 1)) },
                            set: { text.wrappedValue = String($0) })
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
@@ -142,8 +175,16 @@ struct PDFPagePicker: View {
             Text(name).accessibilityHidden(true)
             HStack(spacing: 12) {
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                TextField(name, text: text)
-                    .keyboardType(.numberPad)
+                TextField(name, text: text, selection: highlight)
+                    // The floating iPad number pad can cover the next field and its error.
+                    .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
+                    .focused($focused, equals: field)
+                    .onChange(of: focused == field) { _, editing in
+                        let value = text.wrappedValue
+                        highlight.wrappedValue = editing ? TextSelection(range: value.startIndex..<value.endIndex) : nil
+                    }
+                    .submitLabel(field == .first ? .next : .done)
+                    .onSubmit { focused = field == .first ? .last : nil }
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .textFieldStyle(.roundedBorder)

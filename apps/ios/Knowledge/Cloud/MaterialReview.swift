@@ -86,6 +86,7 @@ struct MaterialReviewSection: View {
     let query: String
     var choices: StudySectionChoices? = nil
     let select: (CloudJSON) -> Void
+    @State private var includedOnly = false
 
     static func matches(_ item: CloudJSON, query: String) -> Bool {
         let term = query.trimmed
@@ -130,15 +131,21 @@ struct MaterialReviewSection: View {
     var body: some View {
         let excluded = Dictionary(items.filter { !$0.value("selected").flag }.map { ($0.cloudID, $0) },
                                   uniquingKeysWith: { first, _ in first })
-        let matches = items.filter { Self.matches($0, query: query) }
+        let searching = !query.trimmed.isEmpty
+        // The count covers the whole draft, including choices outside the search.
+        // Resolve missing links against the full exclusion set above in both views.
+        let matches = items.filter { includedOnly ? $0.value("selected").flag : Self.matches($0, query: query) }
         let rows = matches.filter {
             // The overview already explains the opening fragment and offers earlier pages.
-            choices == nil || !query.trimmed.isEmpty || !$0.value("startsMidSection").flag
+            choices == nil || (searching && !includedOnly) || !$0.value("startsMidSection").flag
         }.map { Row($0, excluded: excluded) }
         if let choices {
-            StudySectionSummary(choices: choices, items: items, matches: matches, searching: !query.trimmed.isEmpty)
+            StudySectionSummary(choices: choices, items: items, matches: matches, searching: searching, includedOnly: $includedOnly)
+                .onChange(of: query) { includedOnly = false }
         }
-        if query.trimmed.isEmpty {
+        // A short selection already shows each missing link and action
+        // in place. Reserve the summary for problems further down the list.
+        if (!searching || includedOnly) && (choices == nil || rows.count > 3) {
             let flagged = rows.filter { $0.needsReview && (choices == nil || $0.missing) }
             if let first = flagged.first(where: \.missing) ?? flagged.first {
                 Section {
@@ -159,7 +166,7 @@ struct MaterialReviewSection: View {
             let study = rows.filter { StudySectionChoices.canChoose($0.item) }
             let other = rows.filter { !StudySectionChoices.canChoose($0.item) }
             if !study.isEmpty {
-                Section("Study sections") {
+                Section(includedOnly ? "Included study sections" : "Study sections") {
                     ForEach(study) { row in
                         HStack(alignment: .top, spacing: 6) {
                             StudySectionToggle(choices: choices, item: row.item)
@@ -169,7 +176,7 @@ struct MaterialReviewSection: View {
                 }
             }
             if !other.isEmpty {
-                Section("Other material") {
+                Section(includedOnly ? "Other included material" : "Other material") {
                     ForEach(other) { row in detail(row) }
                 }
             }
@@ -213,8 +220,11 @@ struct MaterialReviewSection: View {
                         .frame(minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.borderless)
+                .tint(.primary)
             } else {
-                Button("Review “\(title)”") { select(target) }.buttonStyle(.borderless)
+                Button("Review “\(title)”") { select(target) }
+                    .buttonStyle(.borderless)
+                    .tint(.primary)
             }
         }
     }

@@ -293,6 +293,7 @@ struct CloudImportReviewView: View {
                     selection.panel = .source(nil)
                 } label: {
                     Label("View source", systemImage: "doc.text")
+                        .foregroundStyle(Color(uiColor: .label))
                 }
                 .accessibilityHint("Opens the full source, which may contain answers")
             }

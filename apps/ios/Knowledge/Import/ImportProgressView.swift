@@ -72,6 +72,7 @@ struct ImportProgressView: View {
                 Section {
                     if progress.previews.isEmpty {
                         Button("Read the source", systemImage: "doc.text") { openSource(nil) }
+                            .tint(.primary)
                     }
                     ForEach(progress.previews) { item in
                         Button {
