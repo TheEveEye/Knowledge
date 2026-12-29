@@ -82,7 +82,7 @@ test("a table must fit with an unbroken header and all rows and a figure must ma
   selected.parts[2].reading.parentID = "title";
   assert.equal((await setup([selected])).item.reference.kind,"original");
   selected.role = "example";
-  assert.equal((await setup([selected])).item.reference,undefined);
+  assert.deepEqual((await setup([selected])).item.reference,{kind:"original",parts:[]});
 });
 
 test("a reviewed prompt gets only open givens, active corrections and qualified uncertainty", async () => {

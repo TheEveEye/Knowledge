@@ -143,9 +143,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         const jobValues = await tx.select(jobDisplayColumns).from(jobs).where(and(eq(jobs.userId, owner), eq(jobs.subjectId, id))).orderBy(asc(jobs.id));
         const decisionValues = await tx.select({ id: pendingDecisions.id, subjectID: pendingDecisions.subjectId, importID: pendingDecisions.importId, state: pendingDecisions.state, version: pendingDecisions.version }).from(pendingDecisions).where(and(eq(pendingDecisions.userId, owner), eq(pendingDecisions.subjectId, id))).orderBy(asc(pendingDecisions.id));
         const dashboard = await recall.dashboard(owner, id, null, tx, entries, subject);
+        const catalog = await materialCatalog(tx, owner, id);
         return { subject: { id: subject.id, name: subject.name, version: subject.version, revisionID: subject.revisionId, createdAt: subject.createdAt.toISOString(), updatedAt: subject.updatedAt.toISOString() },
           entries: entries ?? null, sources: sourceValues.map(sourceDTO),
-          materials: (await materialCatalog(tx, owner, id)).summaries,
+          materials: await catalog.studySummaries(),
           drafts: draftValues.map(draft => ({ ...draft, status: draft.status as ImportDraft["status"], createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString() })),
           jobs: jobValues.map(jobDTO), decisions: decisionValues, recall: dashboard };
       }, { isolationLevel: "repeatable read", accessMode: "read only" });

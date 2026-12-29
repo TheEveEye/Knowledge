@@ -22,7 +22,7 @@ async function setup(change = {}) {
   const owners = [{ revisionId: "revision" }];
   const originals = [{ id: sourceID, kind: "pdf", digest: "digest", storageKey: "key", photos: null }];
   const page = [{ id: "f", text: part.text, reading: structuredClone(part.reading) }];
-  let active = 0;
+  let active = 0, pageReads = 0;
   const db = {
     async transaction(f, options) {
       assert.equal(options.accessMode,"read only");
@@ -32,7 +32,10 @@ async function setup(change = {}) {
     select: () => ({ from: table => ({ leftJoin: () => ({ where: () => ({ orderBy: () => [] }) }), where: () => {
       if (table === subjects) return owners;
       if (table === sources) return Object.assign(originals,{ orderBy: () => originals });
-      if (table === passages) return page;
+      if (table === passages) {
+        pageReads++;
+        return page.map(row => ({ sourceID, page: 1, ...row }));
+      }
       assert.equal(table,entities);
       return entries.map(fields => ({ record: { id: fields.id, kind: "material", isRetired: false, fields } }));
     } }) }),
@@ -43,8 +46,35 @@ async function setup(change = {}) {
   const request = await body();
   const controller = new AbortController();
   const load = (render, input = request, signal = controller.signal) => service.figure("owner","subject",input,signal,render);
-  return { db, entry, entries, owners, originals, page, body, request, load, controller, active: () => active };
+  const search = async (q = "") => {
+    pageReads = 0;
+    const { items } = await service.search("owner","subject",q);
+    return { items, pageReads };
+  };
+  return { db, entry, entries, owners, originals, page, body, request, load, controller, search, active: () => active };
 }
+
+test("the student list checks candidate page metadata in batches without reading files or promising refused previews", async t => {
+  const file = t.mock.method(FileStore.prototype,"bytes",async () => { throw Error("list tried to open a file"); });
+  const { entry, entries, page, request, search } = await setup();
+  entries.push({ ...entry,id: other, title: "Angles", parts: [{ ...drawing, segmentID: "g", page: 2 }] });
+  page.push({ id: "g", text: drawing.text, reading: drawing.reading, page: 2 });
+  page.push({ id: "r", text: "private", reading: { role: "response", region: [0,0,50,50] } });
+  let result = await search();
+  assert.equal(result.pageReads,1);
+  assert.deepEqual(result.items.map(i => i.reference),[
+    { kind: "original", parts: [] },
+    { kind: "figure", parts: [{ sourceID, segmentID: "g" }] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result),/private|"region"|"diagram"/u);
+  assert.equal(result.items[0].version,request.version);
+  page.pop();
+  assert.equal((await search("Sketch")).items[0].reference.kind,"figure");
+  page[0].sourceID = other;
+  assert.deepEqual((await search("Sketch")).items[0].reference,{ kind: "original", parts: [] });
+  assert.deepEqual(await search("missing"),{ items: [], pageReads: 0 });
+  assert.equal(file.mock.callCount(),0);
+});
 
 test("a figure preview returns only a rotated bounded JPEG and a partial flag", async t => {
   const fixture = await setup();

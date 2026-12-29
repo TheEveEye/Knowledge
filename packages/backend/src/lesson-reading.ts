@@ -64,6 +64,9 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
   if (figure && !figure.correction) {
     return { kind: "figure", parts: [ref(figure)] };
   }
+  // Do not suggest starting from detached labels or silently pick
+  // one sketch when the relationship between drawings is unclear.
+  if (open.some(p => !p.context && p.role === "figure")) return { kind: "original", parts: [] };
   const direct = (m: MaterialDraft) => item.links.some(l => l.targetID === m.id && l.relation === "uses");
   const table = !exercise && (item.role === "table" || focus.reading?.role === "table") ||
     exercise && context.length === 1 && context[0]!.role === "table" && direct(context[0]!);

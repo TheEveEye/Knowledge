@@ -67,7 +67,8 @@ export class MaterialService {
   async search(owner: string, subject: string, query: string) {
     return this.db.transaction(async tx => {
       const row = await ownedSubject(tx, owner, subject);
-      return { revisionID: row.revisionId, items: (await materialCatalog(tx, owner, subject)).search(query) };
+      const catalog = await materialCatalog(tx,owner,subject);
+      return { revisionID: row.revisionId, items: await catalog.studySummaries(query) };
     }, readOnly);
   }
   async edit(owner: string, subjectID: string, operationID: string, version: number, edit: MaterialEdit) {

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import type { MaterialDelivery, MaterialPart } from "@knowledge/contracts";
 import { DomainError, hash, requireValue } from "./core.js";
 import type { Database, Transaction } from "./database.js";
@@ -86,7 +86,7 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
   } };
 }
 
-async function selectVisual(db: Database | Transaction, owner: string, subject: string, item: MaterialDelivery,
+function candidate(item: MaterialDelivery,
   segmentID: string | undefined, intent: "material" | "lesson" | "preview", exclusions: Exclusion[] = []) {
   if (item.item.task || isPrompt(item.item.role) || item.parts.some(p =>
       inseparable(p) || isPrompt(p.role) || p.reading?.role === "question") ||
@@ -103,7 +103,13 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   const p = segmentID ? candidates.find(q => q.segmentID === targetID && !q.context) :
     candidates.find(q => q.role === "figure") ?? candidates[0];
   if (!p?.page || p.concern || p.reading?.uncertainty) return;
-  const page = p.page, sourceID = p.sourceID;
+  return { p, page: p.page, sourceID: p.sourceID, item, intent, guarded, exclusions };
+}
+
+type Candidate = NonNullable<ReturnType<typeof candidate>>;
+type PageRow = Pick<typeof passages.$inferSelect, "id" | "text" | "reading">;
+const pageFields = { id: passages.id, text: passages.text, reading: passages.reading };
+function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Candidate, rows: PageRow[]) {
   // For a standalone preview, a neighboring passage in the same item
   // has no pixel permission. Only include the sketch and its own labels.
   const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q))
@@ -111,8 +117,6 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   const inSketch = (q: MaterialPart) => p.role !== "figure" || q === p ||
     !q.context && q.reading?.parentID === p.segmentID && q.reading.role === "body" &&
     !q.concern && !q.reading.uncertainty;
-  const rows = await db.select({ id: passages.id, text: passages.text, reading: passages.reading }).from(passages)
-    .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
   const byID = new Map(rows.map(row => [row.id, row]));
   if (!byID.has(p.segmentID) || rows.some(row => markedVisual(row.reading) ||
       row.reading?.role === "response" || row.reading?.role === "deleted")) return;
@@ -186,10 +190,54 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
         q.visibility === "open" && q.reading?.parentID === p.segmentID && q.text === row.text)) return;
     denied.push([x-8,y-8,r+8,b+8]);
   }
+  return { p, page, sourceID, complete, pixels, denied, box, turn, region, rows, issue: item.item.issue };
+}
+
+// Only a hint for choosing a reading. Check all requested pages within
+// the same catalog snapshot without opening files. Never use these
+// results to serve pixels. Each preview and lesson proves its own crop.
+export async function previewCandidates(tx: Transaction, owner: string, subject: string,
+  requests: { item: MaterialDelivery; sourceID: string; segmentID: string; exclusions: Exclusion[] }[]) {
+  const pending: Candidate[] = [], eligible = new Set<string>();
+  const key = (row: { sourceID: string; page: number | null }) => row.sourceID + "/" + row.page;
+  for (const { item, sourceID, segmentID, exclusions } of requests) {
+    const c = candidate(item,segmentID,"preview",exclusions);
+    if (!c || c.sourceID !== sourceID || c.p.segmentID !== segmentID || c.p.role !== "figure" ||
+        c.p.label || c.p.reading?.role !== "figure") continue;
+    pending.push(c);
+  }
+  const byPage = Map.groupBy(pending,key);
+  const pages = Array.from(byPage.values(),group => group[0]!);
+  for (let i=0; i<pages.length; i+=128) {
+    const batch = pages.slice(i,i+128);
+    const bySource = Map.groupBy(batch,row => row.sourceID);
+    const predicate = or(...Array.from(bySource, ([source, group]) =>
+      and(eq(passages.sourceId,source),inArray(passages.page,group.map(row => row.page)))));
+    const rows = await tx.select({ ...pageFields, sourceID: passages.sourceId, page: passages.page }).from(passages)
+      .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),predicate));
+    for (const [id,group] of Map.groupBy(rows,key)) {
+      for (const c of byPage.get(id) ?? []) {
+        const checked = checkPage(c,group);
+        if (checked && rectangle(checked.region) && !entirePage(checked.region)) eligible.add(c.item.item.id);
+      }
+    }
+  }
+  return eligible;
+}
+
+async function selectVisual(db: Database | Transaction, owner: string, subject: string, item: MaterialDelivery,
+  segmentID: string | undefined, intent: "material" | "lesson" | "preview", exclusions: Exclusion[] = []) {
+  const c = candidate(item,segmentID,intent,exclusions);
+  if (!c) return;
+  const { sourceID, page } = c;
+  const rows = await db.select(pageFields).from(passages)
+    .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
+  const selection = checkPage(c,rows);
+  if (!selection) return;
   const [source] = await db.select().from(sources).where(and(eq(sources.id,sourceID),eq(sources.userId,owner),
     eq(sources.subjectId,subject),eq(sources.archived,false),eq(sources.status,"ready")));
   if (!source || (source.kind !== "images" && source.kind !== "pdf")) return;
-  return { p, page, sourceID, source, complete, pixels, denied, box, turn, region, rows, issue: item.item.issue };
+  return { ...selection, source };
 }
 
 async function renderVisual(selected: Selection,

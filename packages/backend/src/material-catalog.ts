@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft, MaterialLink, MaterialPart,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, normalizeName, stringValue } from "./core.js";
@@ -8,6 +8,7 @@ import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
 import { canStartReading, readingReference } from "./lesson-reading.js";
+import { previewCandidates } from "./material-visual.js";
 import { entities, sources, studyResources } from "./schema.js";
 
 type Entry = { item: MaterialSummary; parts: MaterialPart[] };
@@ -40,7 +41,8 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   const sourceMap = new Map(originals.map(s => [s.id, s]));
   const available = new Set(sourceMap.keys());
   const records = (await tx.select({ record: entities.record }).from(entities)
-    .where(and(eq(entities.userId, owner), eq(entities.subjectId, subject), ne(entities.kind, "contribution")))).map(r => r.record);
+    .where(and(eq(entities.userId, owner), eq(entities.subjectId, subject),
+      inArray(entities.kind, ["material","placement","topic"])))).map(r => r.record);
   const materials = records.filter(r => r.kind === "material");
   const reviewed = await reviewedSources(tx, owner, subject, available, materials.map(r => stringValue(r.fields.sourceID)));
   const live = new Map<string, MaterialDraft>();
@@ -191,7 +193,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   const topics = records.filter(r => active(r) && r.kind === "topic");
   function deliver(scope: MaterialScope, opened: string[] = []): MaterialDelivery[] {
     const allowed = new Set(scope.sourceIDs), descendants = new Set([scope.topicID]);
-    for (let n = -1; n !== descendants.size;) {
+    for (let n = -1; scope.topicID && n !== descendants.size;) {
       n = descendants.size;
       for (const r of topics) if (descendants.has(stringValue(r.fields.parentID))) descendants.add(r.id);
     }
@@ -250,5 +252,20 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       visibility: p.visibility, uncertain: !!(p.concern || p.reading?.uncertainty || p.reading?.marks),
     })) ?? [];
   }
-  return { summaries, deliver, search, sourceMap, references, mayQuote, exclusions };
+  // Only the student list needs a whole-subject preview check. Resolving
+  // one reading for Tutor never scans other readings' page metadata.
+  async function studySummaries(query = ""): Promise<MaterialSummary[]> {
+    const listed = search(query);
+    const requests = listed.flatMap(({ id, version, reference, sourceIDs }) => {
+      if (reference?.kind !== "figure") return [];
+      const target = reference.parts[0], kind = target && sourceMap.get(target.sourceID)?.kind;
+      if (!target || (kind !== "pdf" && kind !== "images")) return [];
+      const [item] = deliver({ items: [{ id, version }], sourceIDs, intent: "tutor" });
+      return [{ ...target, item: item!, exclusions: exclusions(id) }];
+    });
+    const eligible = await previewCandidates(tx,owner,subject,requests);
+    return listed.map(item => item.reference?.kind === "figure" && !eligible.has(item.id)
+      ? { ...item, reference: { kind: "original", parts: [] } } : item);
+  }
+  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions };
 }

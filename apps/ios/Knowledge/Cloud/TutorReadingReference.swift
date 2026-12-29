@@ -24,7 +24,7 @@ struct TutorReadingReference: View {
 
     var body: some View {
         if kind == "original" {
-            fallback("This task uses a drawing. Check it in the original, which may also show answers.")
+            fallback("Check the drawing in the original. It may also show answers.")
         } else if kind == "reading" || failed {
             fallback("Use the full reading for the supporting details.")
         } else {
