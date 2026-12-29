@@ -5,7 +5,7 @@ import { practiceAnswerHidden } from "../../packages/backend/dist/tutor-material
 // timestamp or schema. The caller constructs history only from the actual
 // decisions. A learner can legitimately say the exact reference answer.
 export function participantInput(packet,course,spoken = []) {
-  const { transcript,screenshot,earlierScreens,format,schema,...content } = packet;
+  const { transcript,screenshot,earlierScreens,sharedPage,format,schema,...content } = packet;
   if (transcript) assert.deepEqual(transcript,spoken,"Unexpected dialogue in the participant packet");
   const lines = [];
   function inspect(value) {
@@ -28,10 +28,12 @@ export function participantInput(packet,course,spoken = []) {
     }
   }
   inspect(content);
+  const probe = course.resource.transfer;
+  if (probe) assert.ok(!lines.some(line=>line.includes(probe.prompt)), "Withheld transfer question in participant packet");
   for (const criterion of course.criteria) {
     assert.ok(!lines.some(line=>line.includes(criterion)),"Withheld criteria in role input");
   }
-  for (const key of [course.resource.openingAnswer,course.resource.application.answer]) {
+  for (const key of [course.resource.openingAnswer,course.resource.application.answer,...(probe ? [probe.answer] : [])]) {
     const alreadySpoken = spoken.some(t => t.words && !practiceAnswerHidden(key,t.words));
     assert.ok(alreadySpoken || practiceAnswerHidden(key,...lines),"Withheld answer in role input");
   }

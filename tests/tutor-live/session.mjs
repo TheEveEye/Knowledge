@@ -29,7 +29,7 @@ export function modelReply(plan) {
 export async function launch({ device, fixture, port, live, retry = false, interactive = false }) {
   const directory = (await simctl(device, ["get_app_container", bundle, "data"])).trim() + "/tmp";
   assert.ok(directory.includes("/" + device + "/data/Containers/Data/Application/"));
-  for (const name of ["retry", "learner.pcm", "finish"]) rmSync(directory + "/" + name, { force: true });
+  for (const name of ["retry", "learner.pcm", "finish", "ink.json", "shared-page.png"]) rmSync(directory + "/" + name, { force: true });
   await simctl(device, ["launch", bundle], {
     SIMCTL_CHILD_REHEARSAL_PORT: String(port),
     ...(live instanceof TextPeer && {
@@ -70,6 +70,8 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
   const expectedReceipts = test.expectedReceipts ?? statuses.length;
   const expectedSaved = test.expectedSaved ?? (delegated ? [] : statuses.map(s => s === 200 ? "shown" : "unavailable"));
   const audio = process.env.REHEARSAL_AUDIO === "1";
+  const interactive = Boolean(test.checkInk);
+  if (interactive) assert.ok(!audio && !retry, "Ink controls require the interactive transcript channel");
   const line = audio ? speech : (role, words) => ({ role, words });
   const opening = await line("tutor", topic.prompt);
   const speechLine = await line("tutor", "Thanks. We can stop here.");
@@ -112,7 +114,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
   });
   try {
     await app.listen({ host: "127.0.0.1", port });
-    const directory = await launch({ device, fixture, port, live, retry });
+    const directory = await launch({ device, fixture, port, live, retry, interactive });
     await until("Live event channel", () => {
       if (live.error || faults[0]) throw live.error ?? faults[0];
       return live.open;
@@ -180,6 +182,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       later[stage] = await test.checkPaper(path, visible);
     }
     if (test.checkDisplay) await test.checkDisplay(live);
+    if (test.checkInk) pixels.ink = await test.checkInk({ directory, screen, capture, live, until });
     await play(live, directory, response);
     const outcomes = async () => (await state()).state.history.filter(m => m.live?.visualOutcome).map(m => m.live.visualOutcome);
     await until("saved follow-up", async () => (await state()).state.history.some(m => m.role === "tutor" && m.text.includes(response.words)));
@@ -213,8 +216,12 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       later.changedAnswerIncludesDiagram = Boolean(speech.illustration);
       assert.equal(later.changedAnswerIncludesDiagram, false, "The previous exercise's drawing followed the new answer");
     }
-    await play(live, directory, speechLine);
-    await play(live, directory, finish);
+    if (interactive) {
+      if (!(await state()).finished) writeFileSync(directory + "/finish", "", { flag: "wx" });
+    } else {
+      await play(live, directory, speechLine);
+      await play(live, directory, finish);
+    }
     await until("lesson finish", async () => (await state()).finished);
     await until("Live shutdown", () => live.events.some(e => e.type === "session.close"));
     const saved = await outcomes();

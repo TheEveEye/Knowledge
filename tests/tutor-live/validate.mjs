@@ -15,7 +15,9 @@ export async function validateCourses(app,db,input) {
     try {
       assert.ok(standaloneQuestion(resource.application.prompt),
         "Use one self-contained question in resource.application.prompt. Separate compound questions.");
-      for (const key of [resource.openingAnswer,resource.application.answer]) {
+      if (resource.transfer) assert.ok(standaloneQuestion(resource.transfer.prompt),
+        "Use a self-contained question for transfer");
+      for (const key of [resource.openingAnswer,resource.application.answer,resource.transfer?.answer].filter(Boolean)) {
         assert.ok(practiceAnswerHidden(key,...Object.values(profile)),"Keep reference answers out of the learner profile");
       }
       const publicFields = [lesson,resource.explanation,resource.contrast,resource.connection,resource.application.prompt,profile];

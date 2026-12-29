@@ -8,6 +8,9 @@ import { assertOffline, networkAudit } from "./offline.mjs";
 import { scenario, scenarioName } from "./scenario.mjs";
 import { makeFixture } from "./fixture.mjs";
 import { loadReplay, replayExchange } from "./replay.mjs";
+import { labConfig } from "./lab.mjs";
+import { createLearnerState } from "./learner-state.mjs";
+import { runPanel } from "./panel.mjs";
 import { learnerBudget, visitLesson } from "./teach.mjs";
 
 export async function single(args) {
@@ -15,6 +18,10 @@ export async function single(args) {
   const root = runFolder(run);
   const spec = JSON.parse(readFileSync(join(root,"scenario.json"),"utf8"));
   const course = scenario.parse(spec.course);
+  const lab = spec.lab && labConfig.parse(spec.lab);
+  const learner = lab && createLearnerState(course.profile,lab.seed,!!lab.includeEditSpeech);
+  const { transfer,...resource } = course.resource;
+  if (lab) assert.ok(transfer,"Missing lab probe");
   const id = scenarioName.parse(spec.id);
   assert.equal(process.env.REHEARSAL_AUDIO,"0");
   assert.equal(process.env.AI_API_DAILY_REQUEST_LIMIT,"1");
@@ -22,15 +29,15 @@ export async function single(args) {
   mkdirSync(join(root,"frames"));
   const source = args.replay && loadReplay(args.replay);
   if (source) {
-    assert.deepEqual(source.spec,{ id,course });
+    assert.deepEqual(source.spec,{ id,course,...(lab && { lab }) });
     assert.equal(source.turns,learnerBudget);
   }
   const exchange = source ? replayExchange(source) : createExchange(root);
   let completed = false;
   try {
     await app.listen({ host:"127.0.0.1",port });
-    const fixture = await makeFixture(app,db,course.lesson,{ resource:course.resource });
-    const lesson = await visitLesson({ ...args, fixture, visit:1, root, exchange, course });
+    const fixture = await makeFixture(app,db,course.lesson,{ resource });
+    const lesson = await visitLesson({ ...args, fixture, visit:1, root, exchange, course, lab, learner, pad:spec.device.startsWith("iPad") });
     write(join(root,"lesson.json"),lesson);
     assert.ok(lesson.finished && lesson.shutdown);
     assert.equal(lesson.task,course.lesson.prompt);
@@ -50,6 +57,18 @@ export async function single(args) {
       attachments:lesson.saved.filter(v => v.drawingAttached).length,
     };
     write(join(root,"result.json"),result);
+    if (learner) {
+      const trajectory = learner.snapshot();
+      write(join(root,"learner-state.json"),trajectory);
+      if (!source) {
+        const panel = await runPanel({root,course:{ ...course,resource },lesson,exchange,transfer,trajectory});
+        write(join(root,"panel.json"),panel);
+        const { axes,transfer:outcome,resolutions,...rating } = panel.final;
+        write(join(root,"quality.json"),rating);
+        assertOffline();
+        assert.deepEqual(networkAudit(),network,"Unexpected traffic during assessment");
+      }
+    }
     if (source) exchange.verify(root,lesson);
     console.log("Finished local session",run,JSON.stringify(result));
     completed = true;

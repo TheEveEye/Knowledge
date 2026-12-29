@@ -54,6 +54,23 @@ export const textOffer = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 111", "a=rtpmap:11
 export class TextPeer extends ScriptedPeer {
   key = randomUUID();
   sent = 0;
+  // Model an interruption of the existing connection. Never issue a new
+  // admission or bypass the app's single-session close semantics.
+  pauseTransport() {
+    assert.ok(this.open && !this.buffered);
+    this.channel.pause();
+    this.buffered = [];
+  }
+  resumeTransport() {
+    const queued = this.buffered;
+    this.buffered = undefined;
+    this.channel.resume();
+    for (const event of queued) super.emit(event);
+  }
+  emit(event) {
+    if (this.buffered) this.buffered.push(event);
+    else super.emit(event);
+  }
   get open() { return this.channel?.readyState === WebSocket.OPEN; }
   constructor(server) {
     super();

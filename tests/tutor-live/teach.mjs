@@ -1,7 +1,7 @@
 // Run one interactive lesson at the Live event boundary. Local operators
 // answer scoped files, without scripted Tutor or learner decisions.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
@@ -10,6 +10,9 @@ import { nextLesson } from "./resources.mjs";
 import { assertOffline, networkAudit, setLocalResponder } from "./offline.mjs";
 import { createExchange, runFolder, write } from "./exchange.mjs";
 import { launch, modelReply, simctl, terminate } from "./session.mjs";
+import { strategies } from "./lab.mjs";
+import { applyInk, sharedPage, inkFormat } from "./ink.mjs";
+import { playTurn } from "./dynamics.mjs";
 import { play } from "./media.mjs";
 import { TextPeer, until } from "./peer.mjs";
 import { courses } from "./courses.mjs";
@@ -88,12 +91,12 @@ function routeModels(live, planner, attempts, faults) {
   });
 }
 
-export async function visitLesson({ app, device, port, pool, requests, rejected = [], root, exchange, course, fixture, visit, previous }) {
+export async function visitLesson({ app, device, port, pool, requests, rejected = [], root, exchange, course, fixture, visit, previous, lab, learner, pad }) {
   const live = new TextPeer(app.server);
   const tutor = "tutor-" + visit, planner = "planner-" + visit;
   const attempts = [], faults = [], turns = [], transcript = [];
   const firstRequest = requests.length;
-  const scoped = data => course.resource.transfer ? safeInput(data,course,visit) : participantInput(data,course,transcript);
+  const scoped = data => !lab && course.resource.transfer ? safeInput(data,course,visit) : participantInput(data,course,transcript);
   const ask = (role, data, options) => exchange.ask(role,scoped(data),options);
   routeModels(live, (input, options) => ask(planner, input, options), attempts, faults);
   const row = async () => (await pool.query(
@@ -132,21 +135,34 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       const isTutor = next === tutor;
       if (!isTutor && responses >= learnerBudget) break;
       const events = channelEvents(live);
+      // Only a valid in-app sharing receipt produces an image for Tutor.
+      // Keep that image immutable even when the learner edits the next frame.
+      const shared = isTutor && lab && pad && sharedPage(directory);
+      let page;
+      if (shared) {
+        mkdirSync(join(root,"shared"),{recursive:true,mode:0o700});
+        page = join(root,"shared",round+".png");
+        copyFileSync(shared,page);
+      }
       const packet = isTutor ? {
+        ...(page && {sharedPage:page}),
+        ...(lab && !tutorTurns && strategies[lab.strategy] && {strategy:strategies[lab.strategy]}),
         ...(tutorTurns === 0 && { format: tutorFormat, instructions, input, previous: extra }),
         transcript, updates: events.slice(cursor),
       } : {
         ...(responses === 0 && { format: learnerFormat, profile: course.profile }),
+        ...(learner && {state:learner.prompt(),...(pad && {inkFormat})}),
         visit, transcript, earlierScreens: pendingFrames.slice(0,-1), screenshot: frame,
       };
       if (isTutor) { cursor = events.length; tutorTurns++; }
-      const choice = await ask(next, packet);
+      const { observation,...choice } = await ask(next, packet);
       const entry = { index: round, role: isTutor ? "tutor" : "learner", ...choice };
       if (!isTutor && frame) {
         entry.seen = "frames/" + frame.split("/").at(-1);
         entry.earlierScreens = pendingFrames.slice(0,-1).map(s => "frames/" + s.split("/").at(-1));
         pendingFrames = [];
       }
+      if (!isTutor && learner) learner.record({...entry,transcript},observation);
       turns.push(entry);
       const turnFile = join(root, "turns", visit + "-" + String(round).padStart(2, "0") + ".json");
       if (choice.action === "finish") {
@@ -158,17 +174,27 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       const before = await row(), mark = channelEvents(live).length;
       const beforePlans = attempts.length, beforeRequests = requests.length, beforeRejects = rejected.length;
       const who = isTutor ? "tutor" : "student";
-      if (choice.words) {
-        // The caption protocol concatenates deltas. A new complete
-        // utterance from the same speaker needs a word boundary.
-        const words = transcript.at(-1)?.role === entry.role ? " " + choice.words : choice.words;
-        const [packet] = await play(live, directory, { role: who, words });
-        entry.startMs = packet.start_ms;
-        entry.endMs = packet.end_ms;
-        transcript.push({ role: entry.role, words: choice.words });
-      } else if (choice.action === "wait") {
-        live.sent += 200;
-        transcript.push({ role: entry.role, action: "wait" });
+      const writing = !isTutor && !["wait","say"].includes(choice.action);
+      if (writing) {
+        assert.ok(lab && pad);
+        entry.ink = await applyInk(directory,choice);
+      }
+      let heard = choice.words;
+      if (choice.words || choice.action === "wait") {
+        const words = choice.words && transcript.at(-1)?.role === entry.role ? " " + choice.words : choice.words;
+        if (lab) {
+          const timing = await playTurn(live,{role:who,words,index:round,history:transcript},lab.dynamics);
+          entry.dynamics = timing;
+          entry.startMs = timing.startMs;
+          entry.endMs = timing.endMs;
+          heard = timing.heard.trim();
+        } else if (words) {
+          const [event] = await play(live, directory, { role: who, words });
+          entry.startMs = event.start_ms;
+          entry.endMs = event.end_ms;
+        } else live.sent += 200;
+        if (heard) transcript.push({role:entry.role,words:heard});
+        if (choice.action === "wait") transcript.push({role:entry.role,action:"wait"});
       }
       if (choice.action === "delegate") {
         const id = randomUUID();
@@ -176,7 +202,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
           delegation: { id, target: "client" } });
         await wait("client delegation acknowledgment", () => live.events.some(e => e.delegation_id === id));
       }
-      if (choice.words) {
+      if (heard) {
         await wait("actual journal entry", async () => {
           const saved = await row();
           return saved.finished || saved.version > before.version && saved.state.history.some(m =>
@@ -188,7 +214,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       const updates = () => channelEvents(live).slice(mark);
       // A deliberate delegation can also result in a non-visual action or
       // refusal. Never synthesize a receipt, a page, or a spoken response.
-      if (choice.action === "delegate" || last.live?.requestedVisual && choice.words ||
+      if (choice.action === "delegate" || last.live?.requestedVisual && heard ||
           updates().some(e => /Visual pending/.test(e.text)) || attempts.length > beforePlans) {
         const started = performance.now();
         try {
@@ -208,8 +234,14 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       entry.attempts = attempts.length - beforePlans;
       entry.http = requests.slice(beforeRequests);
       if (rejected.length > beforeRejects) entry.rejections = rejected.slice(beforeRejects);
-      entry.version = (await row()).version;
-      if (isTutor || entry.delivery) {
+      const committed = await row();
+      entry.version = committed.version;
+      if (lab) {
+        const display = committed.state.voiceDisplay;
+        entry.paper = {version:display?.page?.version ?? display?.promptVersion ?? committed.state.current.prompt.version,
+          retired:!!display?.retired, activeQuestion:!!display?.question};
+      }
+      if (isTutor || entry.delivery || writing) {
         frame = await picture(device, root, visit + "-" + String(round).padStart(2, "0"));
         entry.frame = "frames/" + frame.split("/").at(-1);
         pendingFrames.push(frame);

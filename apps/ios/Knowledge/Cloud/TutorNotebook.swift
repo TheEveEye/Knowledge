@@ -49,6 +49,22 @@ final class TutorInkPage {
     }
 
     var tool = Tool.pen
+    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+    @ObservationIgnored weak var rehearsalCanvas: PKCanvasView?
+
+    // Replay the same delegate transaction as a completed Pencil stroke.
+    // The canvas and its coordinator must both still own this paper.
+    func rehearse(_ drawing: PKDrawing, tool: Tool) -> Bool {
+        guard let canvas = rehearsalCanvas, canvas.window != nil,
+              let handler = canvas.delegate as? TutorNotebookInk.Coordinator,
+              handler.parent.page === self, !handler.drawing, canvas.drawing == ink else { return false }
+        self.tool = tool
+        handler.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = drawing
+        handler.canvasViewDidEndUsingTool(canvas)
+        return ink == drawing
+    }
+    #endif
     private(set) var ink = PKDrawing() {
         didSet { markedSketch = nil }
     }
@@ -632,6 +648,9 @@ private struct TutorNotebookInk: UIViewRepresentable {
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         let handler = context.coordinator
         handler.parent = self
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        if TutorRehearsalEvents.interactive { page.rehearsalCanvas = canvas }
+        #endif
         let policy: PKCanvasViewDrawingPolicy = UIPencilInteraction.prefersPencilOnlyDrawing ? .pencilOnly : .anyInput
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
         if canvas.contentSize != size { canvas.contentSize = size }

@@ -15,6 +15,7 @@ const options = readOptions(process.argv.slice(2));
 if (options.help) {
   console.log([
     "npm run test:tutor-live -- --session CASE[,CASE] --run NAME [--jobs 1..4] [--turns 2..20] [--phone] [--port FIRST] [--config FILE]",
+    "Add --lab [--strategies standard,contrast,faded] [--timing clean|natural|disrupted|PROFILE] [--cadence] [--seed N] [--speed 0..100] for independent probes and judges.",
     "Use --list or --validate CASE[,CASE] with optional --config FILE to check the cases.",
     "A session waits for independent Codex roles. Read tests/tutor-live/README.md for the coordinator prompt.",
     "node tests/tutor-live/status.mjs NAME",
@@ -189,7 +190,9 @@ async function worker({ queue,type,device }, index) {
         console.log("PASS technical replay of",replay,"including its observed failures. No teaching evaluation.");
       } else if (sessions) {
         assert.ok(report.finished && report.mode === "single");
-        const judgment = await inspectLesson(folder,cancel.signal);
+        const judgment = sessions[name].lab
+          ? JSON.parse(readFileSync(join(folder,"quality.json"),"utf8"))
+          : await inspectLesson(folder,cancel.signal);
         console.log("PASS",name,"independent evaluation",judgment.findings.length,"findings");
       } else if (course) assert.ok(report.reports.length === 2 && report.reports.every(v => v.finished));
       else assert.ok(report.finished && report.shutdownReceived && report.transport === (audio ? "webrtc" : "transcript"));
@@ -224,9 +227,10 @@ try {
     assert.equal(probe.status,1,"Use a free loopback port with --port");
   }
   buildBackend();
-  if (sessions) validate(Object.values(sessions));
+  if (sessions) validate(Object.values(sessions).map(({id,course})=>({id,course})));
   execFileSync(process.execPath,["--test","packages/backend/test/tutor-*.test.mjs","tests/tutor-live/offline.test.mjs",
-    "tests/tutor-live/exchange.test.mjs","tests/tutor-live/audit.test.mjs"],{stdio:"inherit"});
+    "tests/tutor-live/exchange.test.mjs","tests/tutor-live/audit.test.mjs",
+    ...["panel","dynamics","calibrate","curriculum","ink","learner-state","report","lab"].map(n=>"tests/tutor-live/"+n+".test.mjs")],{stdio:"inherit"});
   if (audio) {
     // Probe in an isolated child. Do not retain native peer threads in
     // the scheduler, which has to exit on its own after all runs finish.

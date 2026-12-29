@@ -20,7 +20,7 @@ for (const name of names) {
     const turns = exists("result.json") ? JSON.parse(readFileSync(join(root,"result.json"))).turns :
       exists("turns") ? readdirSync(join(root,"turns")).filter(n => n.endsWith(".json")).length : 0;
     const pending = [];
-    for (const role of ["learner","tutor-1","planner-1","evaluator"]) {
+    for (const role of ["learner","tutor-1","planner-1","evaluator","evaluator-1","evaluator-2","adjudicator"]) {
       const directory = inbox(root,role);
       if (!existsSync(directory) || existsSync(join(directory,"closed.json"))) continue;
       const files = readdirSync(directory);

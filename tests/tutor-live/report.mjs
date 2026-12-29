@@ -10,12 +10,64 @@ import { checkQuality, displayRetirements, evidencePacket, teachingRubric } from
 import { reportStyle } from "./style.mjs";
 import { auditSession } from "./audit.mjs";
 import { colorLoss } from "./screens.mjs";
+import { verifyPanel } from "./panel.mjs";
+import { labConfig } from "./lab.mjs";
 
 const escape = s => String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
   .replaceAll('"',"&quot;").replaceAll("'","&#39;");
 const title = k => k.replace(/[A-Z]/gu,c => " " + c.toLowerCase()).replace(/^./u,c => c.toUpperCase());
 const read = (root,name) => JSON.parse(readFileSync(join(root,name + ".json"),"utf8"));
 const sum = (list,key) => list.reduce((n,r) => n + r.result[key],0);
+
+// Keep repeats distinct. Match once per strategy contrast in run-name order,
+// never choosing a partner on the basis of its score, stop or transcript.
+export function strategyPairs(list) {
+  const groups = [];
+  for (const row of list.filter(r=>r.spec.lab).toSorted((a,b)=>a.run.localeCompare(b.run,"en"))) {
+    const { spec,device,result,state } = row;
+    const key = [spec.id,spec.course,spec.lab.seed,spec.lab.dynamics,!!spec.lab.includeEditSpeech,state.initial,device,result.learnerBudget];
+    let group = groups.find(g=>isDeepStrictEqual(g.key,key));
+    if (!group) {
+      group = {key, standard:[], contrast:[], faded:[]};
+      groups.push(group);
+    }
+    group[spec.lab.strategy].push(row);
+  }
+  const pairs = [];
+  for (const g of groups) {
+    for (const [a,b] of [[g.standard,g.contrast],[g.standard,g.faded],[g.contrast,g.faded]]) {
+      for (let i=0;i<Math.min(a.length,b.length);i++) {
+        const left = a[i], right = b[i];
+        const deltas = Object.fromEntries(Object.keys(teachingRubric).map(axis=>{
+          const x = left.rating.scores[axis], y = right.rating.scores[axis];
+          return [axis,x == null || y == null ? null : y-x];
+        }));
+        const builds = [left.spec.build,right.spec.build];
+        const sameRevision = builds.every(s=>s?.revision && !s.modified) && builds[0].revision===builds[1].revision;
+        pairs.push({from:left.run,to:right.run,sameCleanRevision:Boolean(sameRevision),deltas,
+          transfer:[left.panel.final.transfer.outcome,right.panel.final.transfer.outcome]});
+      }
+    }
+  }
+  return pairs;
+}
+
+function pairGuide(list,pairs) {
+  const lab = list.filter(r=>r.spec.lab);
+  if (!lab.length) return "";
+  const label = run => {
+    const {strategy,seed} = lab.find(r=>r.run===run).spec.lab;
+    return '<a href="#session_'+run+'">'+escape(strategy)+' · '+run+'</a> (seed '+escape(seed)+')';
+  };
+  const unmatched = lab.filter(r=>!pairs.some(p=>p.from===r.run || p.to===r.run));
+  return '<div class="guide"><h3>Matched strategy comparisons</h3>'+
+    '<p class="note">Same scenario, starting state, seed, dynamics, device and turn budget. Repeats pair in run name order for each contrast. Changes are second minus first on a 0–2 scale. Independent choices and realized disruptions can differ. These observations cannot establish a causal effect.</p>'+
+    pairs.map(p=>'<details open><summary>'+label(p.from)+' → '+label(p.to)+'</summary>'+
+      '<p>Transfer · '+p.transfer.map(escape).join(' → ')+(p.sameCleanRevision?'':' · <span class="problem">Matching clean revisions unverified</span>')+'</p>'+
+      '<div class="deltas">'+Object.entries(p.deltas).map(([k,v])=>'<span>'+title(k)+' <b>'+
+        (v===null?'—':v>0?'+'+v:v)+'</b></span>').join('')+'</div></details>').join('')+
+    (unmatched.length?'<p>Without a matched strategy · '+unmatched.map(r=>label(r.run)).join(', ')+'</p>':'')+'</div>';
+}
 
 async function inspect(run) {
   const root = runFolder(run);
@@ -27,6 +79,14 @@ async function inspect(run) {
   assert.deepEqual(stopped.network,result.network,"Provider counters changed after the session");
   const audit = auditSession(root,spec,lesson,result);
   audit.colorLoss = await colorLoss(root,lesson.turns);
+  if (spec.lab) {
+    labConfig.parse(spec.lab);
+    const panel = await verifyPanel(root,spec,lesson);
+    const { axes,transfer,resolutions,...rating } = panel.final;
+    assert.ok(isDeepStrictEqual(rating,read(root,"quality")),"Rating diverged from the panel");
+    const state = read(root,"learner-state");
+    return { run,root,lesson,spec,result,rating,audit,device:spec.device,panel,state };
+  }
   const evidence = evidencePacket(root,spec,lesson);
   const dir = inbox(root,"evaluator");
   const packet = read(dir,"001.input"), reply = read(dir,"001.output");
@@ -82,6 +142,14 @@ function comparison(list) {
   const rows = metrics.map(([key,descriptor]) => '<tr><th title="'+escape(descriptor)+'">'+title(key)+'</th>'+
     list.map(({rating}) => '<td class="s'+rating.scores[key]+'">'+(rating.scores[key] ?? "—")+'</td>').join("")+'</tr>').join("");
   const facts = [
+    ...(list.some(r=>r.panel) ? [
+      ["Strategy",r=>escape(r.spec.lab?.strategy ?? "—")],
+      ["Seed",r=>escape(r.spec.lab?.seed ?? "—")],
+      ["Transfer",r=>escape(r.panel?.final.transfer.outcome ?? "—")],
+      ["Observer disagreements",r=>r.panel?.disagreements.length ?? "—"],
+      ["Altered transcripts",r=>r.panel ? r.lesson.turns.filter(altered).length : "—"],
+      ["Learner notebook actions",r=>r.panel ? r.lesson.turns.filter(t=>t.ink).length : "—"],
+    ] : []),
     ["Turns",r => r.result.turns],
     ["Learner screens / captured",r => r.audit.learnerScreens+" / "+r.audit.screens],
     ["Resource update received",r => r.audit.resource ? "Yes" : "No"],
@@ -99,9 +167,86 @@ function comparison(list) {
   const hint = list.length > 1 ?
     '<p class="note compare-help">Select a title to see the lesson. Scroll sideways to compare more sessions on smaller screens.</p>' : '';
   return hint+'<div class="scroll" tabindex="0" role="region" aria-label="Session comparison"><table><thead><tr><th>Session</th>'+headers+'</tr></thead><tbody>'+facts+
-    '</tbody><tbody><tr class="rubric"><th>Teaching scores</th>'+headers+'</tr>'+rows+'</tbody></table></div><p class="note">2 good evidence · 1 mixed · 0 material problem · — no opportunity. Compare the same scenario and profile across fresh runs before drawing conclusions. Scores describe teaching. Each judgment is one independent reading.</p>'+
+    '</tbody><tbody><tr class="rubric"><th>Teaching scores</th>'+headers+'</tr>'+rows+'</tbody></table></div><p class="note">2 good evidence · 1 mixed · 0 material problem · — no opportunity. Compare the same scenario and profile across fresh runs before drawing conclusions. Scores describe teaching. '+
+    (list.some(r=>r.panel) ? 'Lab scores use the adjudication when observers disagree and the first observer when they agree.' : 'Each judgment is one independent reading.')+'</p>'+
     '<details><summary>Scoring guide</summary>'+metrics.map(([k,d]) => '<p><b>'+title(k)+'</b> '+escape(d)+'</p>').join("")+'</details>';
 }
+const altered = t => Boolean(t.words && t.dynamics && t.dynamics.heard.trim()!==t.words.trim());
+
+function labEvidence({panel,state,spec},links) {
+  if (!panel) return "";
+  const { transfer,judgments,disagreements,final } = panel;
+  const cite = ref => ref ? links(ref.turns)+' '+escape(ref.evidence) : '—';
+  const axes = Object.entries(final.axes).map(([key,ref])=>'<li><b>'+title(key)+' · '+
+    (final.scores[key] ?? "—")+'</b> '+cite(ref)+'</li>').join("");
+  const votes = judgments.map((vote,i)=>'<details><summary>Observer '+(i+1)+' · '+escape(vote.transfer.outcome)+'</summary>'+
+    '<p>'+cite(vote.transfer)+'</p><ul>'+Object.entries(vote.axes).map(([key,ref])=>
+      '<li><b>'+title(key)+' · '+(vote.scores[key] ?? "—")+'</b> '+cite(ref)+'</li>').join("")+
+    vote.decisions.map(d=>'<li>'+links([d.turn])+' '+escape(d.trigger)+' · '+escape(d.effect)+' · '+escape(d.evidence)+'</li>').join("")+
+    ["leakage","missedVisuals","unnecessaryVisuals"].map(k=>'<li>'+title(k)+' · '+(links(vote[k])||"none")+'</li>').join("")+
+    '</ul></details>').join("");
+  const path = state.trajectory.map(({index,status,state:s,observation,ignored})=>'<li>'+links([index])+
+    ' · '+escape(status)+' · confidence '+escape(s.confidence)+' · attention '+escape(s.attention)+
+    (observation ? '<br>'+escape(observation.evidence.source)+' · “'+escape(observation.evidence.quote)+'”<br>'+
+      Object.entries(observation).filter(([k])=>k!=="evidence").map(([k,v])=>escape(k)+' · '+escape(v)+
+        (ignored?.includes(k)?' (ignored)':'')).join('<br>') : '')+'</li>').join("");
+  return '<h3>Transfer after shutdown · '+escape(final.transfer.outcome)+'</h3>'+
+    '<p>'+escape(transfer.prompt)+'</p><p><b>Learner</b> '+escape(transfer.response.words ?? "Declined")+'</p>'+
+    '<p><b>Withheld reference</b> '+escape(spec.course.resource.transfer.answer)+'</p>'+
+    (transfer.exposed?'<p class="problem">The question appeared in the lesson transcript.</p>':'')+
+    '<aside>'+cite(final.transfer)+'</aside><h3>Two independent observers · '+disagreements.length+' disagreements</h3>'+
+    (disagreements.length?'<ul>'+disagreements.map(key=>'<li><b>'+escape(key)+'</b> '+cite(final.resolutions[key])+'</li>').join("")+'</ul>':'')+
+    '<details><summary>Final evidence by teaching score</summary><ul>'+axes+'</ul></details>'+votes+
+    '<details><summary>Private learner trajectory</summary><p class="note">Simulated impressions only. Confidence '+
+    escape(state.initial.confidence)+' → '+escape(state.current.confidence)+' · attention '+escape(state.initial.attention)+
+    ' → '+escape(state.current.attention)+' on a 1–5 scale. These reports cannot establish mastery.</p><ul>'+path+'</ul></details>';
+}
+
+function turnEvidence(t) {
+  const {ink,dynamics} = t;
+  const events = dynamics?.events?.map(e=>escape(e.type)+' at '+escape(e.atMs)+' ms') ?? [];
+  for (const p of dynamics?.packets ?? []) {
+    if (p.dropped || p.retransmission || p.delayMs) events.push('Packet '+escape(p.id)+' · '+
+      (p.dropped?'dropped':p.retransmission?'retransmitted':'delayed')+' at '+escape(p.atMs)+' ms');
+  }
+  return (ink?'<p><b>Notebook · '+escape(t.action)+'</b> · '+escape(ink.before)+' → '+escape(ink.after)+
+    ' strokes · '+(ink.sharing?'shared':'private')+'</p>':'')+
+    (altered(t)?'<p class="problem"><b>Simulated transcript</b> '+escape(dynamics.heard || "No words received")+'</p>':'')+
+    (events.length?'<details><summary>Simulated timing · '+events.length+' events</summary><p>'+events.join(' · ')+'</p></details>':'');
+}
+
+// Flag a change of paper with visible work. It may be intentional,
+// so never infer deletion or penalize teaching from this flag alone.
+export function paperChanges(turns) {
+  const events = [];
+  let work;
+  for (const t of turns) {
+    if (t.ink) work = t.ink.after ? {turn:t.index,strokes:t.ink.after,version:t.paper?.version} : undefined;
+    if (work?.version != null && t.paper?.version != null && work.version !== t.paper.version) {
+      events.push({ ...work, changed:t.index, to:t.paper.version });
+      work = undefined;
+    }
+  }
+  return events;
+}
+
+function agreement(list) {
+  const panels = list.map(s=>s.panel).filter(Boolean);
+  if (!panels.length) return;
+  const counts = {sessions:panels.length,adjudicated:0,transferMatches:0,axisMatches:0,axes:0,bothUnscored:0};
+  for (const panel of panels) {
+    const [a,b] = panel.judgments;
+    counts.adjudicated += Number(!!panel.adjudication);
+    counts.transferMatches += Number(a.transfer.outcome === b.transfer.outcome);
+    for (const key of Object.keys(teachingRubric)) {
+      if (a.scores[key] === null && b.scores[key] === null) { counts.bothUnscored++; continue; }
+      counts.axes++;
+      counts.axisMatches += Number(a.scores[key] === b.scores[key]);
+    }
+  }
+  return counts;
+}
+
 function sessionCard(session) {
   const { root,run,lesson,result,rating,spec,device,audit } = session;
   const build = spec.build ? ' · '+escape(spec.build.revision || "local")+(spec.build.modified?" + local changes":"") : '';
@@ -109,7 +254,9 @@ function sessionCard(session) {
   const links = refs => refs.map(i => '<a href="#'+run+'-t'+i+'">T'+i+'</a>').join(" · ");
   const findings = rating.findings.map(f => '<li>'+links(f.turns)+' '+escape(f.evidence)+'</li>').join("");
   const retired = displayRetirements(lesson.turns);
+  const changes = paperChanges(lesson.turns);
   const details = lesson.turns.map(t => {
+    const change = changes.find(event=>event.changed === t.index);
     const id = run+'-t'+t.index;
     const evidence = rating.decisions.find(d => d.turn === t.index);
     const proposals = audit.proposals.filter(p => p.turn === t.index);
@@ -120,6 +267,8 @@ function sessionCard(session) {
     const save = t.words && lesson.saved.find(v => v.version === t.version);
     const retirement = retired.find(v => v.retired === t.index);
     const loss = audit.colorLoss.find(v=>v.observed===t.index);
+    const paperCue = change ? '<p class="problem">Paper changed after '+change.strokes+' strokes at '+
+      links([change.turn])+'. Check whether the task changed and whether the learner still needed that work.</p>' : '';
     const cue = loss ? '<p class="problem">Colored pixels in the writing area dropped from '+loss.before+
       ' at '+links([loss.confirmed])+' to '+loss.after+' before the next reply. Check both screens. A task change may explain it.</p>' : '';
     const checks = [t.action === "delegate" && "Client handoff", t.delivery && "Display " + t.delivery,
@@ -130,6 +279,7 @@ function sessionCard(session) {
         v.atResponse?.observations?.join(", ")].filter(Boolean).join(" · ")).join(", "),
       t.version && "Journal v" + t.version,
       t.earlierScreens?.length && "Earlier " + t.earlierScreens.map(s => "T" + Number(s.slice(9,11))).join(", "),
+      t.paper && "Paper v"+t.paper.version+(t.paper.retired ? " (retired)" : t.paper.activeQuestion ? " (active)" : ""),
       save?.drawingAttached && "Attached “" + save.display + "”", t.seen && "Current screen T" + Number(t.seen.slice(9,11)),
       rating.leakage.includes(t.index) && "Answer leakage", rating.missedVisuals.includes(t.index) && "Missed opportunity",
       rating.unnecessaryVisuals.includes(t.index) && "Unnecessary visual"].filter(Boolean);
@@ -142,28 +292,33 @@ function sessionCard(session) {
       assert.equal(png.toString("ascii",12,16),"IHDR");
       const size = 'width="'+png.readUInt32BE(16)+'" height="'+png.readUInt32BE(20)+'"';
       const data = png.toString("base64");
-      frame = '<details '+(t.delivery || retirement || loss ? 'open' : '')+'><summary>iOS screen at T'+t.index+
+      frame = '<details '+(t.delivery || retirement || loss || t.ink ? 'open' : '')+'><summary>iOS screen at T'+t.index+
         '</summary><img '+size+' loading="lazy" alt="Simulator screen at turn '+t.index+'" src="data:image/png;base64,'+data+'"></details>';
+    }
+    if (audit.tutorViews?.includes(t.index)) {
+      const shared = readFileSync(join(root,"shared",t.index+".png")).toString("base64");
+      frame += '<details><summary>Page actually shared with Tutor before T'+t.index+
+        '</summary><img loading="lazy" alt="Shared paper before turn '+t.index+'" src="data:image/png;base64,'+shared+'"></details>';
     }
     const observation = evidence ? '<aside><b>'+title(evidence.trigger)+' · '+title(evidence.effect)+'</b> '+escape(evidence.evidence)+'</aside>' : '';
     return '<article id="'+id+'" class="'+t.role+'"><div class="tag">T'+t.index+' · '+title(t.role)+'</div><div><p>'+
-      escape(t.words ?? (t.action === "finish" ? "Selected Finish" : t.action === "wait" ? "Waited" : "Delegated without speaking"))+
-      '</p><small>'+escape(checks.join(" · "))+'</small>'+observation+cue+plans+frame+'</div></article>';
+      escape(t.words ?? (t.ink ? "Worked silently" : t.action === "finish" ? "Selected Finish" : t.action === "wait" ? "Waited" : "Delegated without speaking"))+
+      '</p><small>'+escape(checks.join(" · "))+'</small>'+(session.panel?turnEvidence(t):'')+observation+paperCue+cue+plans+frame+'</div></article>';
   }).join("");
   return '<section id="session_'+run+'"><a href="#top" class="back">Top ↑</a><div class="tag">'+run+' · '+escape(spec.id)+
     '</div><h2>'+escape(opening.title)+'</h2><p class="task">'+escape(lesson.task)+'</p><p class="note">'+result.turns+
     ' turns · '+result.learnerBudget+' learner decisions allowed · '+escape(result.stop)+' · journal v'+lesson.finalVersion+' · session closed'+
-    (device?' · '+escape(device):'')+build+'</p>'+
+    (device?' · '+escape(device):'')+build+(spec.lab?' · '+escape(spec.lab.strategy)+' · seed '+escape(spec.lab.seed):'')+'</p>'+
     '<details><summary>Scenario and hidden profile</summary><p>'+escape(opening.quote)+'</p><p>'+
     escape([profile.goal,profile.knowledge,profile.behaviour].join(" "))+'</p><p><b>Withheld criteria</b></p><ul>'+
-    criteria.map(c => '<li>'+escape(c)+'</li>').join("")+'</ul></details><h3>Independent observations</h3><ul>'+
+    criteria.map(c => '<li>'+escape(c)+'</li>').join("")+'</ul></details>'+labEvidence(session,links)+'<h3>Independent observations</h3><ul>'+
     findings+'</ul><aside><b>Next change</b> '+escape(rating.nextChange)+'</aside><h3>Turn evidence</h3>'+details+'</section>';
 }
 
 // Machine-readable comparison. Keep individual judgments and reference
 // numbers. No prose, hidden profiles, prompts, model replies or images.
-function comparisonData(list) {
-  const sessions = list.map(({ run,spec,result,rating,lesson,audit,device }) => {
+function comparisonData(list,pairs) {
+  const sessions = list.map(({ run,spec,result,rating,lesson,audit,device,panel }) => {
     const { decisions,missedVisuals,unnecessaryVisuals,leakage } = rating;
     const counts = {
       turns:result.turns, tutor:result.tutor, learner:result.learner,
@@ -180,6 +335,20 @@ function comparisonData(list) {
       blocked:result.network.blocked,
     };
     return { run,scenario:spec.id,device,build:spec.build,learnerBudget:result.learnerBudget,stop:result.stop,
+      ...(panel && {lab:{
+        strategy:spec.lab.strategy,seed:spec.lab.seed,transfer:panel.final.transfer.outcome,exposed:panel.transfer.exposed,
+        disagreements:panel.disagreements,adjudicated:Boolean(panel.adjudication),
+        observers:panel.judgments.map(j=>({scores:j.scores,transfer:j.transfer.outcome})),
+        citations:Object.fromEntries(Object.entries(panel.final.axes).map(([key,v])=>[key,v?.turns ?? null])),
+        transferTurns:panel.final.transfer.turns,
+        alteredTranscripts:lesson.turns.filter(altered).map(t=>t.index),
+        tutorViews:audit.tutorViews ?? [],
+        paperChanges:paperChanges(lesson.turns),
+        paper:lesson.turns.filter(t=>t.paper).map(t=>({turn:t.index,...t.paper})),
+        notebook:lesson.turns.filter(t=>t.ink).map(({index,action,ink})=>({
+          turn:index,action,before:ink.before,after:ink.after,sharing:ink.sharing,
+        })),
+      }}),
       matchingCases:list.filter(r => r.run!==run && JSON.stringify(r.spec.course)===JSON.stringify(spec.course)).map(r=>r.run),
       counts,scores:rating.scores,missedVisuals,unnecessaryVisuals,leakage,colorLoss:audit.colorLoss,
       visuals:decisions.map(({turn,trigger,effect}) => {
@@ -189,7 +358,7 @@ function comparisonData(list) {
   });
   const totals = {};
   for (const {counts} of sessions) for (const [k,v] of Object.entries(counts)) totals[k]=(totals[k] ?? 0)+v;
-  return { kind:"independent-single-sessions",audio:"unavailable",totals,sessions };
+  return { kind:"independent-single-sessions",audio:"unavailable",totals,sessions,agreement:agreement(list),...(sessions.some(s=>s.lab) && {pairs}) };
 }
 
 export async function report(runs, destination) {
@@ -197,6 +366,8 @@ export async function report(runs, destination) {
   const list = [];
   for (const run of runs) list.push(await inspect(run));
   const count = list.length;
+  const pairs = strategyPairs(list);
+  const votes = agreement(list);
   const intro = '<!doctype html><html lang="en"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width, initial-scale=1">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">'+
@@ -207,7 +378,10 @@ export async function report(runs, destination) {
     '<p>Independent Codex roles chose each response. The app ran on iOS Simulator against local PostgreSQL. All '+
     count+' Live handshakes and '+sum(list,"plans")+' planning requests were handled locally. No unexpected provider traffic was observed by the Node guard.</p>'+
     '<p class="note">Audio unavailable. The results describe these exchanges, without establishing GPT Live behavior, human learning or voice latency.</p>'+
-    reviewLinks(list)+comparison(list);
+    (votes ? '<p>Before adjudication, observers agreed on '+votes.axisMatches+' of '+votes.axes+
+      ' teaching ratings and '+votes.transferMatches+' of '+votes.sessions+' transfer judgments. Both left '+
+      votes.bothUnscored+' dimensions unscored. '+votes.adjudicated+' sessions needed adjudication. Agreement cannot establish accuracy.</p>' : '')+
+    reviewLinks(list)+pairGuide(list,pairs)+comparison(list);
   const data = join(dirname(destination),"comparison.json");
   assert.ok(!existsSync(data) && !existsSync(destination),"Choose a fresh output name");
   // A full batch can exceed Node's maximum string size. Embed one
@@ -222,7 +396,7 @@ export async function report(runs, destination) {
     } finally { closeSync(fd); }
     linkSync(temp,destination);
   } finally { unlinkSync(temp); }
-  write(data,comparisonData(list));
+  write(data,comparisonData(list,pairs));
   console.log("Evidence report",destination);
 }
 

@@ -4,26 +4,81 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { planTurn } from "./dynamics.mjs";
 import { inbox } from "./exchange.mjs";
+import { inkAction, receipt as inkReceipt } from "./ink.mjs";
+import { labConfig, strategies } from "./lab.mjs";
+import { createLearnerState } from "./learner-state.mjs";
 
 const load = path => JSON.parse(readFileSync(path,"utf8"));
 const stem = i => String(i).padStart(3,"0");
+
+// Keep the role's original decision for attribution. Only the caption
+// delivered by the transport can become shared speech or journal evidence.
+const heard = turn => turn.dynamics ? turn.dynamics.heard.trim() : turn.words;
+
+function checkScreen(path) {
+  const bytes = readFileSync(path);
+  assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a","Expected a PNG screen");
+}
+
+function checkTransport(t, transcript, sent, config) {
+  if (!config || !(t.words || t.action === "wait")) {
+    assert.equal(t.dynamics,undefined);
+    return sent;
+  }
+  const words = t.words && transcript.at(-1)?.role === t.role ? " " + t.words : t.words;
+  const role = t.role === "tutor" ? "tutor" : "student";
+  const plan = planTurn(sent,{role,words,index:t.index,history:transcript},config);
+  // Wall clock observations vary but every packet, drop, retransmission,
+  // pause and scheduled offset must follow the configured seed.
+  const planned = value => JSON.parse(JSON.stringify(value,(k,v) => k === "elapsedMs" ? undefined : v));
+  assert.ok(t.dynamics && isDeepStrictEqual(planned(t.dynamics),planned(plan)),"Caption trace diverged");
+  assert.equal(t.startMs,plan.startMs);
+  assert.equal(t.endMs,plan.endMs);
+  return plan.nextSent;
+}
+
+function checkInk(t,value,ids,wasSharing) {
+  const { observation,...choice } = value;
+  inkAction.parse(choice);
+  assert.ok(t.frame,"Missing learner ink screen");
+  assert.deepEqual(t.strokes,value.strokes);
+  assert.deepEqual(t.box,value.box);
+  const {id,before,after,sharing} = inkReceipt.parse(t.ink);
+  assert.ok(!ids.has(id),"Reused ink receipt");
+  ids.add(id);
+  if (t.action === "ink") assert.equal(after,before+t.strokes.length);
+  if (t.action === "erase") assert.ok(after < before);
+  if (t.action === "clear") assert.equal(after,0);
+  if (t.action === "share" || t.action === "unshare") {
+    assert.equal(before,after);
+    assert.equal(sharing,t.action === "share");
+  } else assert.ok(!sharing || wasSharing,"Private ink shared without permission");
+  return sharing;
+}
 
 // Production may combine consecutive captions from the same speaker.
 // Check the words and ownership at each committed boundary. Timestamps,
 // empty delegations and waits are not spoken dialogue.
 function checkJournal(lesson) {
-  const spoken = lesson.turns.filter(t => t.words);
+  const spoken = lesson.turns.filter(heard);
   const normalize = s => s.normalize("NFC").trim().replace(/\s+/gu," ");
   let consumed = 0;
   for (const m of lesson.journal) {
     const start = consumed;
     while (spoken[consumed]?.version <= m.version) consumed++;
     const group = spoken.slice(start,consumed);
-    assert.ok(group.length && group.at(-1).version === m.version,"Unexpected journal entry");
+    // A later transcript correction (e.g. marking overlapped speech
+    // uncertain) can revise the same row between two lab decisions.
+    const committed = group.at(-1);
+    assert.ok(committed && (committed.version === m.version ||
+      (committed.dynamics && m.version > committed.version &&
+       lesson.saved.some(r=>r.version === m.version && r.action === "live"))),"Unexpected journal entry");
     assert.ok(group.every(t => (t.role === "learner" ? "student" : "tutor") === m.role),
       "Journal speaker changed");
-    assert.equal(normalize(m.text),normalize(group.map(t => t.words).join(" ")),
+    assert.equal(normalize(m.text),normalize(group.map(heard).join(" ")),
       "Saved dialogue diverged from the participant responses at version " + m.version);
   }
   assert.equal(consumed,spoken.length,"Dialogue missing from the journal");
@@ -64,6 +119,11 @@ export function auditSession(root, spec, lesson, result) {
     return { input:input.input, value:reply.value };
   };
   const transcript = [];
+  const lab = spec.lab && labConfig.parse(spec.lab);
+  const memory = lab && createLearnerState(spec.course.profile,lab.seed,!!lab.includeEditSpeech);
+  const tutorViews = [];
+  const inkIds = new Set();
+  let sharing = false, sent = 0;
   let pending = [], current, previousVersion = lesson.initialVersion;
   let cursor = 0, receipt, delivered = 0;
   for (const [i,t] of lesson.turns.entries()) {
@@ -74,11 +134,21 @@ export function auditSession(root, spec, lesson, result) {
     assert.deepEqual(input.transcript,transcript,"Participant history diverged from actual speech");
     assert.equal(value.action,t.action);
     assert.equal(value.words,t.words);
+    sent = checkTransport(t,transcript,sent,lab?.dynamics);
+    assert.ok(!Object.hasOwn(t,"observation"),"Private observation in lesson");
     if (t.role === "learner") {
       if (counts.learner === 1) assert.deepEqual(input.profile,spec.course.profile);
-      assert.ok(!input.instructions && !input.updates && !input.rubric);
+      assert.ok(!input.instructions && !input.updates && !input.rubric && !input.sharedPage);
       assert.equal(view(input.screenshot),current);
       assert.equal(t.seen,current);
+      if (memory) {
+        assert.ok(isDeepStrictEqual(input.state,memory.prompt()),"Learner received a different private state");
+        memory.record({...t,transcript},value.observation);
+      }
+      if (!["say","wait","finish"].includes(t.action)) {
+        assert.ok(memory && input.inkFormat && spec.device.startsWith("iPad"));
+        sharing = checkInk(t,value,inkIds,sharing);
+      } else assert.equal(t.ink,undefined);
       const earlier = (input.earlierScreens ?? []).map(view);
       assert.deepEqual(earlier,t.earlierScreens ?? []);
       if (spec.batch || input.earlierScreens) assert.deepEqual(earlier,pending.slice(0,-1),
@@ -89,7 +159,16 @@ export function auditSession(root, spec, lesson, result) {
       }
       pending = [];
     } else {
-      assert.ok(!input.profile && !input.rubric && !input.criteria);
+      assert.ok(!input.profile && !input.rubric && !input.criteria && !input.state && !input.observation);
+      assert.equal(input.strategy,lab && counts[role] === 1 ? strategies[lab.strategy] : undefined);
+      assert.equal(t.ink,undefined);
+      if (sharing && !input.sharedPage && input.updates.some(u=>/Sharing stopped/u.test(u.text))) sharing = false;
+      assert.equal(input.sharedPage,sharing ? join(root,"shared",t.index+".png") : undefined,
+        "Tutor page disagrees with sharing receipt");
+      if (input.sharedPage) {
+        checkScreen(input.sharedPage);
+        tutorViews.push(t.index);
+      }
       if (counts[role] === 1) {
         assert.equal(input.instructions,lesson.opening.instructions);
         assert.deepEqual(input.input,lesson.opening.input);
@@ -110,24 +189,24 @@ export function auditSession(root, spec, lesson, result) {
       assert.ok(t.frame,"A visual outcome requires a screen");
       receipt = t.delivery;
     }
-    if (t.words) transcript.push({role:t.role,words:t.words});
+    const words = heard(t);
+    if (words) transcript.push({role:t.role,words});
     else if (t.action === "wait") transcript.push({role:t.role,action:"wait"});
     if (t.frame) {
       assert.equal(t.frame,"frames/1-" + String(t.index).padStart(2,"0") + "-view.png");
-      const bytes = readFileSync(join(root,t.frame));
-      assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a","Expected a PNG screen");
+      checkScreen(join(root,t.frame));
       rendered.add(t.frame);
       current = t.frame;
       pending.push(t.frame);
     }
-    if (t.words) {
+    if (words) {
       assert.ok(t.version > previousVersion && lesson.saved.some(v => v.version === t.version),
         "Spoken turn has no new journal version");
     }
     if (t.version) previousVersion = t.version;
     for (let j=0;j<t.attempts;j++) {
       const plan = packet("planner-1");
-      assert.ok(plan.input.instructions && plan.input.schema && plan.input.input && !plan.input.profile);
+      assert.ok(plan.input.instructions && plan.input.schema && plan.input.input && !plan.input.profile && !plan.input.state);
       assert.equal(plan.value.mode,lesson.attempts[counts["planner-1"]-1].mode);
       const issues = JSON.parse(plan.input.input[0].content).validationIssues;
       assert.ok(Array.isArray(issues) && issues.every(s => typeof s === "string"));
@@ -140,11 +219,24 @@ export function auditSession(root, spec, lesson, result) {
   assert.equal(counts["tutor-1"],result.tutor);
   assert.equal(counts.learner,result.learner);
   assert.equal(counts["planner-1"],result.plans);
+  if (memory) {
+    assert.ok(isDeepStrictEqual(load(join(root,"learner-state.json")),memory.snapshot()),"Private trajectory diverged");
+    // This one post-session reply is intentionally outside both the turn
+    // budget and the saved journal. No key, hints or screen are allowed.
+    const { input,value } = packet("learner");
+    assert.equal(input.kind,"transfer");
+    assert.equal(input.prompt,spec.course.resource.transfer.prompt);
+    assert.deepEqual(Object.keys(input).sort(),["format","kind","prompt"]);
+    assert.ok(value.action === "say" || value.action === "finish");
+    const { transfer } = load(join(root,"panel.json"));
+    assert.equal(transfer.prompt,input.prompt);
+    assert.deepEqual(transfer.response,value,"Transfer reply diverged");
+  }
   for (const [role,count] of Object.entries(counts)) {
     const files = readdirSync(inbox(root,role));
-    assert.ok(files.includes("closed.json"),"A participant is still active");
+    assert.equal(load(join(inbox(root,role),"closed.json")).closed,true,"A participant is still active");
     for (const suffix of [".input.json",".output.json"]) assert.equal(files.filter(f => f.endsWith(suffix)).length,count);
   }
-  return { screens:rendered.size, learnerScreens:shared.size, proposals, delivered,
+  return { ...(tutorViews.length && {tutorViews}), screens:rendered.size, learnerScreens:shared.size, proposals, delivered,
     resource:lesson.context.slice(0,cursor).some(u => u.text.includes("availableResource")) };
 }

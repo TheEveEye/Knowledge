@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { auditSession } from "./audit.mjs";
+import { dynamicsConfig, planTurn } from "./dynamics.mjs";
 import { inbox, next, runFolder, write } from "./exchange.mjs";
+import { inkFormat } from "./ink.mjs";
+import { createLearnerState } from "./learner-state.mjs";
 import { displayRetirements, evidencePacket, teachingRubric } from "./quality.mjs";
 import { expand, report } from "./report.mjs";
 import { replayExchange } from "./replay.mjs";
@@ -56,8 +59,89 @@ function example(t) {
   const network = { blocked:0,postgresConnectAttempts:1,loopbackListens:1,livePosts:1,responsePosts:1 };
   const result = { mode:"single",scenario:spec.id,finished:true,turns:3,tutor:2,learner:1,learnerBudget:2,
     delegations:1,confirmed:1,failures:0,plans:1,attachments:0,audio:"unavailable",network };
-  return { root,spec,lesson,result };
+  return { root,spec,lesson,result,decision };
 }
+
+test("lab reconciles dropped captions, private memory, sharing and one separate probe",t=>{
+  const { root,spec,lesson,result,decision } = example(t);
+  const dynamics = dynamicsConfig({seed:11,tutor:{dropRate:1},student:{degradeRate:1,repeatRate:1}});
+  spec.lab = {seed:11,dynamics,strategy:"standard"};
+  spec.device = "iPad";
+  spec.course.resource = {transfer:{prompt:"A new question?",answer:"A withheld key."}};
+  const state = createLearnerState(spec.course.profile,11);
+  const [first,second,learner] = lesson.turns;
+  const edit = (role,name,change) => {
+    const path = join(inbox(root,role),name+".json");
+    const item = JSON.parse(readFileSync(path));
+    change(item);
+    writeFileSync(path,JSON.stringify(item));
+  };
+  first.dynamics = planTurn(0,first,dynamics);
+  second.dynamics = planTurn(first.dynamics.nextSent,second,dynamics);
+  first.version = second.version = 1;
+  edit("tutor-1","002.input",p=>p.input.transcript=[]);
+  edit("learner","001.input",p=>Object.assign(p.input,{transcript:[],state:state.prompt(),inkFormat}));
+  const observation = { evidence:{source:"learner",quote:"Unsupported claim."},confidence:"up" };
+  edit("learner","001.output",p=>Object.assign(p.value,{action:"share",observation}));
+  Object.assign(learner,{action:"share",version:2,frame:"frames/1-03-view.png",
+    ink:{id:"87b31de1-f33b-43f3-a093-475ea4df5bd2",before:1,after:1,width:800,height:900,sharing:true},
+    dynamics:planTurn(second.dynamics.nextSent,{...learner,role:"student"},dynamics)});
+  learner.startMs = learner.dynamics.startMs;
+  learner.endMs = learner.dynamics.endMs;
+  state.record({...learner,transcript:[]},observation);
+  const words = learner.dynamics.heard;
+  assert.notEqual(words,learner.words);
+  lesson.journal = [{role:"student",text:words,version:2}];
+  lesson.saved = [lesson.saved[0],lesson.saved[1],{version:3,action:"finish"}];
+  lesson.finalVersion = 3;
+  const sharedPage = join(root,"shared","4.png");
+  mkdirSync(join(root,"shared"));
+  const transcript = [{role:"learner",words}];
+  const wait = {index:4,role:"tutor",frame:"frames/1-04-view.png",version:2,
+    ...decision("tutor-1",3,{transcript,sharedPage,updates:[]},{action:"wait"})};
+  wait.dynamics = planTurn(learner.dynamics.nextSent,wait,dynamics);
+  for (const path of [sharedPage,join(root,learner.frame),join(root,wait.frame)]) {
+    writeFileSync(path,createCanvas(4,4).toBuffer("image/png"));
+  }
+  transcript.push({role:"tutor",action:"wait"});
+  const finish = {index:5,role:"learner",seen:wait.frame,earlierScreens:[learner.frame],
+    ...decision("learner",2,{transcript,screenshot:join(root,wait.frame),earlierScreens:[join(root,learner.frame)],
+      state:state.prompt()},{action:"finish"})};
+  state.record({...finish,transcript});
+  lesson.turns.push(wait,finish);
+  Object.assign(result,{turns:5,tutor:3,learner:2});
+  write(join(root,"learner-state.json"),state.snapshot());
+  const prompt = spec.course.resource.transfer.prompt;
+  const response = decision("learner",3,{kind:"transfer",prompt,format:[]},{action:"finish"});
+  write(join(root,"panel.json"),{transfer:{prompt,response}});
+  const audit = (l=lesson) => auditSession(root,spec,l,result);
+  assert.equal(audit().screens,4);
+  for (const corrupt of [
+    l=>l.turns[2].dynamics.packets.pop(),
+    l=>l.turns[2].endMs++,
+    l=>l.turns[2].dynamics.heard=learner.words,
+    l=>l.journal[0].text=learner.words,
+    l=>l.turns[2].ink.sharing=false,
+    l=>l.turns[2].observation=observation,
+    l=>delete l.turns[2].frame,
+    l=>delete l.turns[3].dynamics,
+  ]) {
+    const copy = structuredClone(lesson);
+    corrupt(copy);
+    assert.throws(()=>audit(copy));
+  }
+  edit("tutor-1","002.input",p=>p.input.sharedPage=sharedPage);
+  assert.throws(()=>audit(),/sharing receipt/);
+  edit("tutor-1","002.input",p=>delete p.input.sharedPage);
+  edit("learner","003.input",p=>p.input.answer=spec.course.resource.transfer.answer);
+  assert.throws(()=>audit());
+  edit("learner","003.input",p=>delete p.input.answer);
+  edit("learner","002.input",p=>p.input.state.state.confidence=0);
+  assert.throws(()=>audit(),/private state/);
+  edit("learner","002.input",p=>p.input.state=state.prompt());
+  edit("learner","001.output",p=>p.value.observation.confidence="down");
+  assert.throws(()=>audit(),/trajectory/);
+});
 
 test("all spoken decisions, screen handoffs and saved turns must agree",t=>{
   const { root,spec,lesson,result } = example(t);
@@ -157,6 +241,8 @@ test("technical replay cannot improvise a missing turn or apply a proposal to di
   const create = () => replayExchange({slot:"probe",root,lesson});
   const first = { transcript:[] };
   const planner = { input:[{ content:'{"validationIssues":[]}' }] };
+  const lab = replayExchange({slot:"probe",root,lesson,spec:{lab:{}}});
+  await assert.rejects(lab.ask("tutor-1",{...first,sharedPage:"unexpected.png"}),/Different page sharing/);
   const mismatch = create();
   await assert.rejects(mismatch.ask("learner",first),/sequence changed/);
   const changed = create();

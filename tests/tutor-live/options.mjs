@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { courses } from "./courses.mjs";
 import { runFolder } from "./exchange.mjs";
 import { readScenarios } from "./scenario.mjs";
+import { labConditions } from "./lab.mjs";
 import { loadReplay } from "./replay.mjs";
 
 const base = ["valid","repair","rejected","retry","delegate"];
@@ -13,17 +14,22 @@ export const scenarios = base.concat(readdirSync(new URL("./cases/", import.meta
 export function readOptions(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     help: { type:"boolean" }, all: { type:"boolean" }, audio: { type:"boolean" }, jobs: { type:"string" }, list: { type:"boolean" },
+    cadence:{type:"boolean"}, lab:{ type:"boolean" }, strategies:{type:"string"}, timing:{ type:"string" }, seed:{ type:"string" }, speed:{ type:"string" },
     session: { type:"string" }, replay: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
     run: { type:"string" }, teach: { type:"string" }, port: { type:"string" }, turns: { type:"string" },
   } });
+  const custom = ["strategies","timing","seed","speed","cadence"].some(k=>values[k] !== undefined);
+  assert.ok(!custom || values.lab && values.session,"Use lab options with --lab --session");
+  assert.ok(!values.lab || values.session || values.validate || values.list, "Use --lab with single sessions or validation");
   if (values.help) return { help:true };
   if (values.list) return { list:true, catalog:readScenarios(values.config) };
   if (values.validate != null) {
-    assert.ok(!positionals.length && Object.keys(values).every(key => ["validate","config"].includes(key)),
+    assert.ok(!positionals.length && Object.keys(values).every(key => ["validate","config","lab"].includes(key)),
       "Use --validate CASE[,CASE] with optional --config");
-    const catalog = readScenarios(values.config);
+    const catalog = readScenarios(values.config,values.lab);
     const ids = values.validate.split(",");
     assert.ok(ids.length <= 64 && ids.every(id => Object.hasOwn(catalog,id)), "See --list for scenarios");
+    if (values.lab) assert.ok(ids.every(id=>catalog[id].resource.transfer),"Missing transfer exercise");
     return { validate:[...new Set(ids)].map(id => ({ id, course:catalog[id] })) };
   }
   const jobs = Number(values.jobs ?? 1), port = Number(values.port ?? 18088), turns = Number(values.turns ?? 8);
@@ -45,12 +51,15 @@ export function readOptions(args) {
     assert.ok(!audio && !values.all && !course && !positionals.length && values.run && run.length <= 59,
       "Use --session CASE[,CASE] --run NAME with optional --config, --turns, --jobs or --phone");
     assert.ok(Number.isInteger(turns) && turns >= 2 && turns <= 20, "Use --turns 2 to 20");
-    const catalog = readScenarios(values.config);
-    const ids = values.session.split(",");
+    const catalog = readScenarios(values.config,values.lab);
+    const arms = values.lab ? labConditions(values) : [undefined];
+    const ids = values.session.split(",").flatMap(id=>arms.map(()=>id));
     assert.ok(ids.length <= 64 && ids.every(id => Object.hasOwn(catalog,id)), "See --list for scenarios");
     const sessions = Object.fromEntries(ids.map((id,i) => {
       const slot = ids.length === 1 ? run : run + "-" + String(i+1).padStart(2,"0");
-      return [slot,{ id, course:catalog[id] }];
+      const lab = arms[i % arms.length];
+      if (lab) assert.ok(catalog[id].resource.transfer, "Lab scenarios require a withheld transfer exercise");
+      return [slot,{ id, course:catalog[id], ...(lab && { lab }) }];
     }));
     return { audio, jobs, port, turns, run, root, sessions, names:Object.keys(sessions), phone:!!values.phone };
   }

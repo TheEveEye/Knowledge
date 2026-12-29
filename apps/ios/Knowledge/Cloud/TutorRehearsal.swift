@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
 import SwiftUI
+import PencilKit
 @preconcurrency import WebRTC
 
 /// A loopback-only event channel for transcript and screenshot tests. The
@@ -24,6 +25,10 @@ import SwiftUI
         session = URLSession(configuration: .ephemeral, delegate: KnowledgeRedirectPolicy(), delegateQueue: nil)
         socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = 1_000_000
+        if Self.interactive {
+            try? FileManager.default.removeItem(at: Self.pageURL)
+            try? FileManager.default.removeItem(at: RehearsalInk.request)
+        }
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(128))
         outgoing = continuation
         socket.resume()
@@ -53,7 +58,23 @@ import SwiftUI
         return true
     }
 
+    // The local peer has no video sender. Only admit frames submitted by
+    // production sharing, never a screenshot of the whole learner interface.
+    static let pageURL = FileManager.default.temporaryDirectory.appendingPathComponent("shared-page.png")
+    private var pageSharing = false
+
+    func setPageSharing(_ enabled: Bool) {
+        pageSharing = enabled
+        try? FileManager.default.removeItem(at: Self.pageURL)
+    }
+
+    func publishPage(_ image: CGImage) throws {
+        guard pageSharing, let png = UIImage(cgImage: image).pngData() else { throw URLError(.cannotCreateFile) }
+        try png.write(to: Self.pageURL, options: .atomic)
+    }
+
     func close() {
+        if Self.interactive { setPageSharing(false) }
         outgoing.finish()
         reader?.cancel()
         writer?.cancel()
@@ -81,6 +102,9 @@ struct TutorRehearsalView: View {
             // the experiment reaches its turn budget. Never add fake speech.
             let finish = FileManager.default.temporaryDirectory.appendingPathComponent("finish")
             while !Task.isCancelled, !model.lesson.finished {
+                if FileManager.default.fileExists(atPath: RehearsalInk.request.path) {
+                    await RehearsalInk.handle(model)
+                }
                 if model.canRequestFinish, FileManager.default.fileExists(atPath: finish.path) {
                     try? FileManager.default.removeItem(at: finish)
                     model.requestFinish()
@@ -140,6 +164,106 @@ struct TutorRehearsalView: View {
                 status = error.localizedDescription
             }
         }
+    }
+}
+
+@MainActor private struct RehearsalInk: Decodable {
+    static let request = FileManager.default.temporaryDirectory.appendingPathComponent("ink.json")
+    let id: UUID
+    let action: String
+    let strokes: [[[CGFloat]]]?
+    let box: [CGFloat]?
+
+    static func handle(_ model: TutorSessionController) async {
+        guard let data = try? Data(contentsOf: request), data.count < 500_000,
+              let command = try? JSONDecoder().decode(Self.self, from: data) else { return }
+        let id = command.id.uuidString.lowercased()
+        let url = request.deletingLastPathComponent().appendingPathComponent(id + ".json")
+        var result: [String: Any] = ["id": id, "error": true]
+        defer {
+            try? FileManager.default.removeItem(at: request)
+            try? JSONSerialization.data(withJSONObject: result).write(to: url, options: .atomic)
+        }
+        guard model.usesNotebook, model.canShareBoard, model.canDraw else { return }
+        let surface = model.surfaceID
+        let page = model.notebook.page(for: model.notebookKey)
+        guard !page.writing, let canvas = page.rehearsalCanvas, canvas.window != nil,
+              canvas.drawing == page.ink else { return }
+        let size = canvas.contentSize
+        let before = page.ink.strokes.count
+        let sharing = model.voice.sharingSurface == surface && !model.voice.boardIdle
+        let frame = TutorRehearsalEvents.pageURL
+        switch command.action {
+        case "share":
+            if !sharing { model.updateBoardSharing(manual: true) }
+        case "unshare":
+            if sharing { model.voice.stopSharing() }
+        default:
+            guard command.edit(page, size: size) else { return }
+            // SwiftUI publishes the updated snapshot on the next render pass.
+            if sharing { try? FileManager.default.removeItem(at: frame) }
+        }
+        let expected = command.action == "share" || (sharing && command.action != "unshare")
+        let drawing = page.ink
+        // Let the real view update and the notebook's 700 ms quiet period
+        // settle. Refuse a stale page, mismatched canvas or absent frame.
+        do {
+            try await Task.sleep(for: .milliseconds(850))
+            for _ in 0..<40 {
+                guard surface == model.surfaceID, canvas.window != nil, page.ink == drawing else { return }
+                if canvas.drawing == drawing, expected == (model.voice.sharingSurface == surface && !model.voice.boardIdle),
+                   expected == FileManager.default.fileExists(atPath: frame.path),
+                   !expected || model.voice.boardTransmitting {
+                    result = ["id": id, "before": before, "after": drawing.strokes.count,
+                              "width": size.width, "height": size.height, "sharing": expected]
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        } catch { return }
+    }
+
+    private func edit(_ page: TutorInkPage, size: CGSize) -> Bool {
+        func position(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x * size.width / 1000, y: y * size.height / 1000)
+        }
+        let original = page.ink
+        switch action {
+        case "ink":
+            guard let strokes, (1...32).contains(strokes.count), strokes.allSatisfy({ path in
+                (2...128).contains(path.count) && path.contains(where: { $0 != path.first }) &&
+                    path.allSatisfy { $0.count == 2 && $0.allSatisfy { (0...1000).contains($0) } }
+            }) else { return false }
+            for path in strokes {
+                let points = path.enumerated().map { index, pair in
+                    PKStrokePoint(location: position(pair[0], pair[1]), timeOffset: Double(index) / 60,
+                                  size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                }
+                let stroke = PKStroke(ink: PKInk(.pen, color: .systemPurple),
+                                      path: PKStrokePath(controlPoints: points, creationDate: .now))
+                guard page.rehearse(PKDrawing(strokes: page.ink.strokes + [stroke]), tool: .pen) else { return false }
+            }
+        case "erase":
+            guard let box, box.count == 4, box.allSatisfy({ (0...1000).contains($0) }),
+                  box[0] < box[2], box[1] < box[3] else { return false }
+            let origin = position(box[0], box[1])
+            let end = position(box[2], box[3])
+            let region = CGRect(x: origin.x, y: origin.y, width: end.x - origin.x, height: end.y - origin.y)
+            let kept = original.strokes.filter { stroke in
+                guard stroke.renderBounds.intersects(region) else { return true }
+                return !stroke.path.interpolatedPoints(by: .distance(1)).contains { point in
+                    region.insetBy(dx: -point.size.width / 2, dy: -point.size.height / 2)
+                        .contains(point.location.applying(stroke.transform))
+                }
+            }
+            guard kept.count < original.strokes.count,
+                  page.rehearse(PKDrawing(strokes: kept), tool: .eraser) else { return false }
+        case "undo": page.undo()
+        case "redo": page.redo()
+        case "clear": page.clear()
+        default: return false
+        }
+        return original != page.ink
     }
 }
 

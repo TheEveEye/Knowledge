@@ -1,6 +1,6 @@
 # Tutor session lab
 
-[Verified runs and teaching findings](RESULTS.md) · [Compare runs](#compare-runs) · [Replay a failure](#reproduce-a-specific-failure)
+[Single-session experiments with independent judges](LAB.md) · [Caption calibration](CALIBRATION.md) · [Verified runs and teaching findings](RESULTS.md) · [Compare runs](#compare-runs) · [Replay a failure](#reproduce-a-specific-failure)
 
 Run a single teaching session on a fresh iOS Simulator. Independent Codex roles make the decisions. The learner gets a private starting profile, actual dialogue and screenshots. Tutor gets the production Live instructions, course readings, released resources, conversation and app updates. A planner receives the real notebook request only if the app makes one. After the app closes, an independent evaluator compares the screens, replies and journal against the withheld evidence.
 

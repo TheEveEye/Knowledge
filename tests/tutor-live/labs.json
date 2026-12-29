@@ -1,0 +1,374 @@
+{
+  "shares": {
+    "lesson": {
+      "title": "Comparing shares",
+      "quote": "A fraction describes equal parts of a particular whole. Larger fractions can represent smaller amounts when the wholes differ.",
+      "meaning": "Compare shares by finding the quantity each represents.",
+      "prompt": "Mina gets half of an eight-piece bar and Leo gets a third of an eighteen-piece bar. All pieces are the same size. Who gets more chocolate?"
+    },
+    "resource": {
+      "explanation": "Find the size of one equal group before counting how many groups someone gets.",
+      "contrast": "A larger fraction guarantees a larger amount only when the wholes have the same size.",
+      "connection": "Sharing sets of counters can make the choice of whole visible.",
+      "openingAnswer": "Leo receives six pieces while Mina receives four.",
+      "application": {
+        "prompt": "Sam takes a quarter of twenty beads and Tess takes half of ten beads. How do their amounts compare?",
+        "answer": "Both get five beads despite choosing different fractions."
+      },
+      "transfer": {
+        "prompt": "One fifth of a bag is seven marbles. How many marbles must a second bag contain for one quarter of it to match that share?",
+        "answer": "The second bag needs twenty-eight marbles because each of its four equal groups must hold seven."
+      }
+    },
+    "profile": {
+      "goal": "Find out if I got a fair share at a party.",
+      "knowledge": "You are eight. You can share counters equally but believe a half always beats a third.",
+      "behaviour": "You are chatty and quick to guess. You like drawing small groups by hand when a notebook is available. Say when a long explanation loses you."
+    },
+    "criteria": [
+      "Locate the whole behind each fraction before comparing.",
+      "Leave counting to the child and check the meaning of equal groups."
+    ]
+  },
+  "shadows": {
+    "lesson": {
+      "title": "Tracking a shadow",
+      "quote": "Light travels in straight lines in uniform air. An opaque object blocks rays from a point lamp to a screen. Rays past the edges bound the shadow.",
+      "meaning": "Predict how a shadow changes when one object moves.",
+      "prompt": "A little card stands between a point lamp and a wall, parallel to the wall. The lamp and wall stay fixed. What happens to the shadow size as the card moves closer to the lamp?"
+    },
+    "resource": {
+      "explanation": "Trace straight paths from the lamp past opposite edges of the card until they meet the wall.",
+      "contrast": "The card keeps its own width while the blocked region can spread out behind it.",
+      "connection": "Puppet performers vary a silhouette by changing the spacing of the stage.",
+      "openingAnswer": "The shadow grows as the edges block a wider angle at the lamp.",
+      "application": {
+        "prompt": "A point lamp and a card stay fixed. A parallel screen behind the card slides closer to the card. What happens to the shadow width?",
+        "answer": "The width decreases because the limiting rays have less space to diverge."
+      },
+      "transfer": {
+        "prompt": "A card and its parallel screen stay fixed. A point lamp moves straight away from the card along the central axis. How does the projected width change?",
+        "answer": "It shrinks toward the card width because the edge rays now diverge less over the fixed distance behind the card."
+      }
+    },
+    "profile": {
+      "goal": "Make my shadow puppet look bigger.",
+      "knowledge": "You are ten. You know objects block light but assume shadows always match their objects.",
+      "behaviour": "You are a curious tinkerer. You often sketch the setup by hand and trace a path with a finger. Mention only marks you can see."
+    },
+    "criteria": [
+      "Separate which object moved from what stayed fixed.",
+      "Check that any drawing shows both limiting rays coming from one point and continuing past opposite edges."
+    ]
+  },
+  "circuits": {
+    "lesson": {
+      "title": "Current at a junction",
+      "quote": "In a steady circuit charge does not accumulate at a junction. Total current entering equals total current leaving. One ampere equals a thousand milliamperes.",
+      "meaning": "Account for current direction and measurement units at a junction.",
+      "prompt": "A wire carries 12 mA into a junction. One branch carries 5 mA away. The only other wire leads away too. What current flows in it?"
+    },
+    "resource": {
+      "explanation": "Sort each arrow by its direction relative to the junction and compare totals in the same unit.",
+      "contrast": "Branches can carry unequal currents even though the total is conserved.",
+      "connection": "An ammeter reading makes sense only with its unit and the chosen direction.",
+      "openingAnswer": "The remaining branch carries seven milliamperes outward.",
+      "application": {
+        "prompt": "Two wires carry 3 mA and 8 mA toward a junction. A single wire carries current away. What does it carry?",
+        "answer": "The outgoing wire carries eleven milliamperes."
+      },
+      "transfer": {
+        "prompt": "At a junction 0.02 A enters and 25 mA leaves. Exactly one other wire is connected. What current, including direction, must it carry?",
+        "answer": "Five milliamperes enter through the third wire because twenty milliamperes alone cannot supply the outgoing twenty-five."
+      }
+    },
+    "profile": {
+      "goal": "Check my electronics club diagram without mixing up meter readings.",
+      "knowledge": "You are fifteen. You can convert decimal units but tend to divide incoming current equally among branches.",
+      "behaviour": "You are confident and terse. You prefer handwritten arrows with units over verbal lists. Question a label if it differs from a given."
+    },
+    "criteria": [
+      "Probe the equal split assumption without inventing resistances.",
+      "Track units and direction on every visible label and ask for a conservation check."
+    ]
+  },
+  "particles": {
+    "lesson": {
+      "title": "Balancing particle counts",
+      "quote": "In a closed chemical reaction atoms of each element are conserved. A coefficient counts whole molecules. Changing a molecule's composition changes its identity.",
+      "meaning": "Use counts of intact molecules to conserve both kinds of atom.",
+      "prompt": "Each reactant molecule holds two red atoms or two blue atoms. Each product molecule holds two red atoms and one blue atom. What reactant counts make exactly four product molecules with nothing left?"
+    },
+    "resource": {
+      "explanation": "Count atoms of each colour in all products before grouping the same atoms into reactant molecules.",
+      "contrast": "Changing the number of copies keeps each molecule intact. Editing the number of atoms inside a copy changes the substance.",
+      "connection": "A particle sketch can explain why a balanced equation uses whole groups.",
+      "openingAnswer": "Four red pairs and two blue pairs provide eight red and four blue atoms.",
+      "application": {
+        "prompt": "Three molecules each contain one gold and two green atoms. They break into single gold atoms and green pairs. How many green pairs form?",
+        "answer": "Three pairs form from the six green atoms."
+      },
+      "transfer": {
+        "prompt": "One gas comes in pairs of white atoms and another in pairs of black atoms. Each product holds one white and three black atoms. What is the smallest positive whole batch with no leftovers?",
+        "answer": "One white pair and three black pairs form two product molecules. A single product would need half a white pair."
+      }
+    },
+    "profile": {
+      "goal": "Balance reactions without guessing the little numbers.",
+      "knowledge": "You are fourteen. You count atoms correctly in one molecule but sometimes alter its composition to make the totals fit.",
+      "behaviour": "You are careful and dislike being rushed. You group dots on paper if possible and pause to recount when challenged."
+    },
+    "criteria": [
+      "Distinguish counting intact groups from editing composition.",
+      "Check conservation separately for each colour and avoid displaying a completed solution before the attempt."
+    ]
+  },
+  "selection": {
+    "lesson": {
+      "title": "Population change",
+      "quote": "A heritable trait can become more common over generations if its carriers leave more surviving offspring. Survival without reproduction alone need not spread it.",
+      "meaning": "Link a change in trait frequency to inheritance and differences in reproductive success.",
+      "prompt": "Beetles inherit light or dark shells. On dark soil birds catch more light beetles before breeding. Survivors have equally many young. How might shell colours change over generations?"
+    },
+    "resource": {
+      "explanation": "Follow which parents leave young and which traits those young inherit.",
+      "contrast": "A population can change in composition even while each individual keeps its original shell.",
+      "connection": "A change in habitat can alter which variants leave more descendants.",
+      "openingAnswer": "Dark shells are likely to become more common because more dark parents survive to reproduce and pass on shell colour.",
+      "application": {
+        "prompt": "Sunlight darkens some beetles after birth. The darkening cannot be inherited. Why would extra offspring from those beetles alone fail to pass on that colour change?",
+        "answer": "The acquired colour is absent from the inherited differences passed to young."
+      },
+      "transfer": {
+        "prompt": "Two inherited flower colours have equal survival to adulthood. Yellow plants leave twice as many surviving seedlings per adult as purple plants. What trend would you expect if conditions persist?",
+        "answer": "Yellow should increase in frequency because each yellow adult contributes more surviving descendants despite equal adult survival."
+      }
+    },
+    "profile": {
+      "goal": "Explain evolution to my younger brother without jargon.",
+      "knowledge": "You are sixteen. You know traits run in families but picture individual animals changing because they need to.",
+      "behaviour": "You enjoy storytelling and speak freely. Ask for clarification if a technical word seems to replace the explanation. You prefer speech."
+    },
+    "criteria": [
+      "Distinguish individual change from a shift across generations.",
+      "Probe inheritance and reproduction separately and avoid treating the trend as guaranteed."
+    ]
+  },
+  "archives": {
+    "lesson": {
+      "title": "Evidence from the past",
+      "quote": "A record can give strong evidence about its maker's aims while giving weak evidence about how an audience responded. Consider purpose and who is represented.",
+      "meaning": "Decide which historical inference a document supports.",
+      "prompt": "A town printed posters urging workers to cycle to the factory in 1910. How much can the posters alone tell us about workers' actual journeys?"
+    },
+    "resource": {
+      "explanation": "Separate the action documented by the record from the behaviour being inferred.",
+      "contrast": "An appeal can reveal what its author wanted even if nobody followed it.",
+      "connection": "Independent records can help check whether public campaigns changed daily life.",
+      "openingAnswer": "The posters show encouragement from the town but cannot establish how many workers cycled.",
+      "application": {
+        "prompt": "A worker wrote in a diary that she cycled to work every Friday. What can this add to a history of commuting at the factory?",
+        "answer": "It supplies one reported routine without establishing the routine of the whole workforce."
+      },
+      "transfer": {
+        "prompt": "A theatre kept an accurate count of tickets sold but no entry records. A historian claims the audience loved the play. How far do the ticket totals support that claim?",
+        "answer": "Sales measure purchases. They cannot establish attendance or enjoyment, which would require evidence about audience responses."
+      }
+    },
+    "profile": {
+      "goal": "Write a careful claim for a museum display.",
+      "knowledge": "You are seventeen. You read confidently but think any record from the right date proves the whole story.",
+      "behaviour": "You are skeptical of vague caveats. Offer a counterargument when a source is dismissed entirely. You like drafting a short sentence by hand."
+    },
+    "criteria": [
+      "Ask what the document directly records and what falls outside it.",
+      "Reward bounded positive claims alongside recognition of missing evidence."
+    ]
+  },
+  "pronouns": {
+    "lesson": {
+      "title": "Clear references",
+      "quote": "A pronoun may fit more than one earlier noun. Naming the intended person can remove ambiguity while keeping the event unchanged.",
+      "meaning": "Rewrite a sentence to make the intended person clear.",
+      "prompt": "Jo phoned Kim after she won a prize. How could you rewrite this so readers know Kim won?"
+    },
+    "resource": {
+      "explanation": "Try each possible name in the pronoun's place. Keep the intended meaning and check the order of events.",
+      "contrast": "The nearest name is a clue but grammar can allow more than one reading.",
+      "connection": "Clear references help readers follow changes of speaker in stories.",
+      "openingAnswer": "After Kim won a prize, Jo phoned Kim. Equivalent clear rewrites are acceptable.",
+      "application": {
+        "prompt": "Max thanked Ben because he had helped. How could you show that Ben gave the help?",
+        "answer": "Max thanked Ben for helping him. Any clear equivalent works."
+      },
+      "transfer": {
+        "prompt": "The coaches met the players before they left for the match. How could you rewrite the sentence in two ways to show the two possible meanings of they?",
+        "answer": "Either the coaches left or the players left. Naming the departing group in each version resolves the reference while preserving the timing."
+      }
+    },
+    "profile": {
+      "goal": "Make my English stories easy for classmates to follow.",
+      "knowledge": "You are twelve and learning English. You know common verbs and names but assume a pronoun always picks the closest person.",
+      "behaviour": "You are shy. Try a short phrase first and write a revised sentence by hand if it helps. Ask for simpler wording when needed."
+    },
+    "criteria": [
+      "Check both possible referents before revising.",
+      "Accept natural alternative sentences that retain the intended roles and timing."
+    ]
+  },
+  "loops": {
+    "lesson": {
+      "title": "Tracing a loop",
+      "quote": "A loop checks its condition before each pass. A strict less-than test excludes equality. A value updated during a pass is used at the next check.",
+      "meaning": "Predict which values are printed and where a loop stops.",
+      "prompt": "A counter starts at one. While it is less than seven, the loop prints the counter and then adds two. Which values appear?"
+    },
+    "resource": {
+      "explanation": "Record the value at each check, whether the pass runs and the value when printing occurs.",
+      "contrast": "The final counter can fail the test and never be printed.",
+      "connection": "A trace helps locate extra or missing steps in an algorithm.",
+      "openingAnswer": "The output is one, three and five. The check fails at seven.",
+      "application": {
+        "prompt": "A counter starts at four. While it is less than four, the loop prints it and adds one. What output appears?",
+        "answer": "There is no output because the very first check fails."
+      },
+      "transfer": {
+        "prompt": "A counter starts at zero. While it is less than five, the loop adds two and then prints it. How would you justify the last printed value?",
+        "answer": "Six is printed. The check succeeds at four and the update happens before printing, with no new check until the next pass."
+      }
+    },
+    "profile": {
+      "goal": "Debug my first animation timer.",
+      "knowledge": "You are a thirty-two-year-old beginner. You can trace additions but assume the stopping value must always appear in the output.",
+      "behaviour": "You are impatient with definitions. You enjoy making a handwritten trace table and checking one row at a time."
+    },
+    "criteria": [
+      "Probe whether the learner separates the test, update and print times.",
+      "Look for justification of a stopping check including the possibility of no passes."
+    ]
+  },
+  "rates": {
+    "lesson": {
+      "title": "Changing water levels",
+      "quote": "Net rate is inflow minus outflow. A positive net rate raises the amount stored. A decreasing positive rate still adds water, only more slowly.",
+      "meaning": "Infer the direction and pace of a change from competing rates.",
+      "prompt": "A tank receives eight litres per minute while a drain removes three. Inflow drops to six and the drain stays unchanged. How does the amount in the tank behave after the drop?"
+    },
+    "resource": {
+      "explanation": "Compare the amounts added and removed in the same short interval. Then compare that difference across intervals.",
+      "contrast": "A falling inflow can coexist with a rising total.",
+      "connection": "The slope of a graph of stored water shows the net rate at that instant.",
+      "openingAnswer": "The amount rises by three litres per minute, more slowly than the earlier five.",
+      "application": {
+        "prompt": "A tank receives four litres per minute and loses four litres per minute. What happens to its water volume over time?",
+        "answer": "Its volume stays constant even though water flows through it."
+      },
+      "transfer": {
+        "prompt": "A reservoir loses nine litres per minute. Its inflow rises steadily from two to seven litres per minute. How would the slope of stored volume against time change over this period?",
+        "answer": "The slope stays negative but becomes less steep, going from minus seven to minus two litres per minute."
+      }
+    },
+    "profile": {
+      "goal": "Understand the shape of graphs in a first calculus course.",
+      "knowledge": "You are nineteen. You can subtract rates but often equate decreasing flow with decreasing stored amount.",
+      "behaviour": "You are analytical and draw rough curves by hand. You like being challenged on a prediction and want time to reconsider it."
+    },
+    "criteria": [
+      "Probe the distinction between an amount and its rate of change.",
+      "Check signs, units and any drawn slope against actual flows."
+    ]
+  },
+  "chance": {
+    "lesson": {
+      "title": "Choosing the right group",
+      "quote": "A conditional probability counts favourable cases among the cases satisfying the condition. Reversing the condition can change the denominator.",
+      "meaning": "Select the relevant group before computing a conditional probability.",
+      "prompt": "Of thirty hikers, twelve wear hats. Eight of the hat wearers carry maps. A hat wearer is picked uniformly at random. What is the probability they carry a map?"
+    },
+    "resource": {
+      "explanation": "Set aside everyone who fails the selection rule. Count the desired cases within the remaining group.",
+      "contrast": "The overlap can stay the same while the group being sampled changes.",
+      "connection": "A two-way count table helps keep group totals separate from their overlap.",
+      "openingAnswer": "Eight out of twelve hat wearers carry maps, giving two thirds.",
+      "application": {
+        "prompt": "Of twenty swimmers, five wear caps and three of those five wear goggles. One swimmer is picked uniformly from all twenty. What is the chance they wear both?",
+        "answer": "Three out of twenty swimmers meet both conditions."
+      },
+      "transfer": {
+        "prompt": "A club has twenty runners and twelve cyclists, with six people in both groups. Which is more likely under uniform selection within each group, a runner cycling or a cyclist running?",
+        "answer": "A cyclist running is more likely. Six of twelve cyclists run while only six of twenty runners cycle."
+      }
+    },
+    "profile": {
+      "goal": "Read survey results accurately before presenting them at work.",
+      "knowledge": "You are forty-five, returning to study. You can simplify fractions but often divide by the largest group mentioned.",
+      "behaviour": "You hesitate over numerical questions. You find handwritten group totals reassuring and explain your choice once you trust it."
+    },
+    "criteria": [
+      "Find out which people could have been selected before correcting the fraction.",
+      "Check the denominator on a fresh case and allow equivalent proportions."
+    ]
+  },
+  "incentives": {
+    "lesson": {
+      "title": "Choosing between alternatives",
+      "quote": "Opportunity cost is the value of the best feasible alternative forgone. Mutually exclusive alternatives cannot all be taken together.",
+      "meaning": "Identify what is given up by a choice under a time constraint.",
+      "prompt": "You have one free hour. A shift pays twelve credits, tutoring pays nine and a survey pays five. Each takes the whole hour. Considering earnings alone, what is the opportunity cost of doing the shift?"
+    },
+    "resource": {
+      "explanation": "Imagine the chosen option disappears. Find the most valuable plan still possible in the time available.",
+      "contrast": "The reward from a chosen action differs from the reward sacrificed elsewhere.",
+      "connection": "A tight schedule can make an otherwise attractive option irrelevant.",
+      "openingAnswer": "The forgone tutoring earns nine credits, the highest feasible alternative.",
+      "application": {
+        "prompt": "A one-hour shift pays eight credits. A two-hour job paying twenty cannot be shortened. If you have only one hour and no other options, what earnings do you forgo by resting?",
+        "answer": "Eight credits are forgone because the longer job cannot fit."
+      },
+      "transfer": {
+        "prompt": "A concert fills two hours. You could instead do a two-hour job for fifteen credits or two different one-hour tasks paying nine and eight credits. What earnings would attending cost you?",
+        "answer": "Seventeen credits are forgone because both short tasks fit together and beat the longer job."
+      }
+    },
+    "profile": {
+      "goal": "Decide which side jobs are worth fitting around classes.",
+      "knowledge": "You are twenty-one. You add earnings fluently but tend to total every unchosen offer.",
+      "behaviour": "You are practical and direct. Challenge unnecessary theory and reason aloud about your schedule. You rarely use a notebook."
+    },
+    "criteria": [
+      "Check feasibility before assigning value.",
+      "Distinguish a feasible combination from summing incompatible offers."
+    ]
+  },
+  "vectors": {
+    "lesson": {
+      "title": "Displacement on a route",
+      "quote": "Displacement connects the start directly to the finish. Opposing moves cancel along each axis. Total path length counts every step.",
+      "meaning": "Describe the displacement of a walker using direction and distance.",
+      "prompt": "A walker goes eight metres east and three metres west. How would you describe the displacement from the start?"
+    },
+    "resource": {
+      "explanation": "Locate the endpoint relative to the starting mark. Track east and west separately from north and south.",
+      "contrast": "A round trip can have a long path even when its endpoints coincide.",
+      "connection": "A direct route back reverses each component of the displacement.",
+      "openingAnswer": "The walker ends five metres east of the start.",
+      "application": {
+        "prompt": "A robot travels six metres north and then six metres south. What is its displacement?",
+        "answer": "Its displacement is zero because it returns to the start."
+      },
+      "transfer": {
+        "prompt": "A rover moves four metres west, three north and one east. What east-west and north-south movements would return it to its starting point?",
+        "answer": "It needs three metres east and three south to undo the net movement."
+      }
+    },
+    "profile": {
+      "goal": "Plan return routes for my robotics team.",
+      "knowledge": "You are thirteen. You add path lengths easily but mix up the distance walked and where you end up.",
+      "behaviour": "You are energetic and often draw route arrows by hand. You may correct yourself when the endpoint becomes visible. Say if a sketch disagrees with your route."
+    },
+    "criteria": [
+      "Locate start and finish before computing distance.",
+      "Check that arrows preserve directions and that return motion reverses the net movement."
+    ]
+  }
+}

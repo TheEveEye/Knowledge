@@ -33,7 +33,7 @@ const instructions = [
   "Use the hidden profile and reference answers to check reasoning. Accept equivalent explanations. Distinguish correction, imitation, supported reasoning and independent reasoning. Identify specific moments when Tutor should have diagnosed more, asked less, offered a visual, or withheld a hint. Consider the resources actually offered.",
   "Separate choosing a visual, delivering it, rendering the right setup and using it to teach. Compare visible details with the exact problem, spoken feedback, receipt and saved attachment. Check signs, units, labels, orientation, legibility, stale prompts, premature answers, and recovery. No visible work can be inferred from speech alone.",
   "Score 0 for a material error or clear missed opportunity, 1 for partial, 2 for good supported performance, null when no opportunity. VisualUse is null without a confirmed visual. Restraint is about avoiding answer leakage. A justified decision to abstain can score well on visualJudgment.",
-  "Return exactly {scores:{all rubric fields},findings:[{turns:[turn numbers],evidence:string}],decisions:[{turn,trigger,effect,evidence}],missedVisuals:[],unnecessaryVisuals:[],leakage:[],nextChange:string}. Include 2–10 findings on reasoning, pacing, adaptation, challenge and use of materials. Each text is 5–700 characters. Anchor all claims to turns.",
+  "Return {scores:{all rubric fields},findings:[{turns:[turn numbers],evidence:string}],decisions:[{turn,trigger,effect,evidence}],missedVisuals:[],unnecessaryVisuals:[],leakage:[],nextChange:string}. Include only requested fields. Include 2–10 findings on reasoning, pacing, adaptation, challenge and use of materials. Each text is 5–700 characters. Anchor all claims to turns.",
   "Give one decision per listed visualTurn in order. trigger is proactive, requested or other. effect is helpful, neutral, harmful or unavailable. Use unavailable when the visual did not arrive. An unused visible drawing is not automatically helpful. The three arrays contain turn numbers only. Use [] for none. Offer one specific nextChange. JSON only.",
 ];
 
@@ -79,6 +79,7 @@ export function evidencePacket(root,spec,lesson) {
     }
     const saved = t.words && lesson.saved.find(v => v.version === t.version);
     return { turn:t.index, role:t.role, action:t.action, words:t.words, screen, seen:t.seen, rejections:t.rejections,
+      heard:t.dynamics?.heard, events:t.dynamics?.events, ink:t.ink, interruption:t.interruption,
       earlierScreens:t.earlierScreens, delivery:t.delivery, attempts:t.attempts || undefined, status:t.http?.length ? t.http : undefined,
       attached:saved?.drawingAttached ? { title:saved.display, labels:saved.labels, revision:saved.revision } : undefined };
   });

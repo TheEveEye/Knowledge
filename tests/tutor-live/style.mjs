@@ -15,6 +15,9 @@ h3{margin-top:1.7em;font-size:1.15rem}
 .guide h3{margin:0 0 .55em;font-size:1em}.guide ul{padding:0;list-style:none;margin:0}
 .guide li{margin:.23em 0;font-size:.92em}.guide b{display:inline-block;min-width:15.5em}
 .guide a{display:inline-block}.guide b,summary,small{overflow-wrap:anywhere}.problem{color:#8e341c}.tag,h2,p,aside,li,th{overflow-wrap:anywhere}
+.deltas{display:flex;flex-wrap:wrap;gap:.45em;font-size:.86rem}
+.deltas span{padding:.25em .6em;border-radius:6px;background:white}
+.deltas span b{min-width:0;margin-inline-start:.35em;font-variant-numeric:tabular-nums}
 a,summary{color:var(--green);text-underline-offset:.2em;cursor:pointer;font-weight:600}
 a.back{float:right;font-size:.86rem}
 .scroll{overflow:auto;background:white;border-radius:14px;border:1px solid var(--line);margin:2em 0 .9em}

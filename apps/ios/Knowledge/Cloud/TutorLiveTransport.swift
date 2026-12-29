@@ -585,6 +585,12 @@ import UIKit
 
     func setSharing(_ enabled: Bool) {
         guard phase != .closing, phase != .closed else { return }
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        if let rehearsal, TutorRehearsalEvents.interactive {
+            rehearsal.setPageSharing(enabled)
+            return
+        }
+        #endif
         guard enabled else {
             video?.stop()
             video = nil
@@ -599,7 +605,19 @@ import UIKit
         video = stream
     }
 
-    func submitFrame(_ image: CGImage) { video?.submit(image) }
+    func submitFrame(_ image: CGImage) {
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        if let rehearsal, TutorRehearsalEvents.interactive {
+            guard phase == .active else { return }
+            do {
+                try rehearsal.publishPage(image)
+                receive("transport.videoOutbound", .object([:]))
+            } catch { videoFailed() }
+            return
+        }
+        #endif
+        video?.submit(image)
+    }
 
     @discardableResult func send(_ event: CloudJSON) -> Bool {
         #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL

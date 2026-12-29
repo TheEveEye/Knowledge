@@ -8,12 +8,14 @@ assert.ok(run && role && ["next", "peek", "reply","brief"].includes(action),
 const root = runFolder(run);
 if (action === "brief") {
   const directions = {
-    "tutor-1":"Act only as Live Tutor. Use the supplied policy, app context and dialogue. Decide when to speak, wait or delegate. Do not invent actions.",
-    learner:"React only as this learner. Use tools.view_image to inspect every earlierScreens entry in order, then screenshot, before responding. Follow the private profile. Finish when appropriate.",
+    "tutor-1":"Act only as Live Tutor. Use the supplied policy, app context and dialogue. Decide when to speak, wait or delegate. Do not invent actions. Inspect sharedPage with tools.view_image whenever supplied. Follow the optional teaching strategy within the supplied policy.",
+    learner:"React only as this learner. Use tools.view_image to inspect every earlierScreens entry in order, then screenshot, before responding. Follow the private profile. Finish when appropriate. Keep this role available after Finish for any independent question. Follow state guidance and report changes in observation.",
     "planner-1":"Act only as the notebook planner. Return a proposal following the production request and schema. Work promptly. Budget roughly two minutes total for a drawing and any repair.",
+    ...Object.fromEntries(["evaluator-1","evaluator-2","adjudicator"].map(name=>[name,
+      "Judge this single lesson independently. Read every supplied screen using tools.view_image. Follow the packet rubric and JSON schema. Correct schema errors. Finish once your judgment is saved."])),
     evaluator:"Independently evaluate the teaching. Inspect EVERY supplied screen with tools.view_image. Follow the evidence packet and rubric, cite turn numbers and return the specified JSON. End when the judgment is saved.",
   };
-  assert.ok(Object.hasOwn(directions,role),"Choose one of tutor-1, learner, planner-1 or evaluator");
+  assert.ok(Object.hasOwn(directions,role),"Choose a lesson participant or evaluation role");
   const node = "'" + process.execPath.replaceAll("'","'\\''") + "'";
   const base = node + " tests/tutor-live/role.mjs " + run + " " + role;
   console.log([

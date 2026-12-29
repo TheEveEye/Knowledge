@@ -4,6 +4,25 @@
 
 **A successful display receipt is insufficient evidence that a learner can use the picture.** The most useful check in these runs was following the same drawing from the decision to draw through the next question, screenshot, learner response and saved attachment. Two confirmed pictures disappeared before a reply. Two follow-up questions hit a reproducible refusal even though the app and server agreed on the journal version.
 
+## Single-session teaching experiments
+
+[Run the experiment](LAB.md) with `--lab`. Six new iPad sessions used isolated Codex roles, local APIs, disposable PostgreSQL and the real app. All six ended through Finish and produced a separate probe and two reviews. The local guard handled six simulated handshakes and three planner responses. No billable requests were made. There were 61 turns and 48 simulator screens. These were development runs on a modified checkout, with different configurations between pairs.
+
+| Run | Evidence | Finding |
+| --- | --- | --- |
+| river-lab, shares, two strategies | Both T2 learner captions overlapped by 200 ms. Both T3 handoffs received “Display unconfirmed” with zero planner calls. Both T5 drawings started with eight learner strokes and T7 started again from zero. | The original question was retired after uncertain speech. A page switch is a plausible explanation for the missing work. The probe reused a calculation. Observers judged one response assisted and one independent. Treat both as weak evidence. |
+| delta-lab, shares, same two strategies | Clean timing. Both T3 diagrams arrived. In one session the learner added marks at T5 and T7. In the other, ten strokes were explicitly shared at T7 and accurately described at T8. | The revised probe changed the quantities. Both learners independently reasoned to 28. Both Tutors scored 1/2 for challenge. Leave the choice of divisions and the explanation of equal groups to the learner. No measured strategy advantage in this pair. |
+| summit-lab-01, shadows | Four original strokes, a confirmed proactive diagram, two more strokes, then six shared at T7. Tutor used the upper ray at T8. | The learner solved the independent probe. The session ended before the learner explained the whole shadow change on the original task. |
+| summit-lab-02, archives | T3 supplied a counterexample early. T4 recorded 22 strokes and an overlap. The retired paper at v1 changed to v7 at T5. T6 shared a blank page. | Ask for a counterexample before giving one. The learner solved the separate source-evidence task. Changing the exercise can explain fresh paper. An edit receipt cannot establish that the work is still visible. |
+
+The two observers agreed on all 51 scored dimensions and six transfer categories. Three dimensions had no opportunity. No session required a third judge. A separate conflicting-vote fixture checks the adjudication path. The observers used the same model family and often suggested similar changes. This measures consistency within this sample and cannot establish agreement with a human teacher. The delivery comparison also changed the probe and used fresh agents. It cannot isolate the effect of overlap.
+
+The first reporting pass rejected revised journal versions. The audit now permits a later saved Live revision between spoken decisions and still requires the correct speaker and complete reconciled words. Rechecking the original artifacts passed. The first pairs also treated observations accompanying pen edits as unsupported. The final two runs verified that spoken evidence accompanying edits updates private memory. A silent mark alone cannot do that.
+
+Two strict technical replays of the optics session on fresh simulators reproduced the nine decisions, journal, persisted actions and shutdown. The shared page PNG and learner state matched byte for byte. The second replay enforced these checks automatically. No new teaching scores were generated.
+
+Separate technical checks passed for `board-ink`, `board-brook` and `timing-reason`. All 12 new cases passed local preparation and session reads. The calibration input was the synthetic demo. No real session exports, microphone recordings, cloud models or physical devices were used.
+
 ## Follow-up verification
 
 The ten lessons below are the baseline. The follow-up used the same local backend, native iOS renderer and offline guard. Each row describes a different check.

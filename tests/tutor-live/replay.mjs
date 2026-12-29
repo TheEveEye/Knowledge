@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
+import { labConfig } from "./lab.mjs";
 import { auditSession } from "./audit.mjs";
 import { inbox, runFolder, write } from "./exchange.mjs";
 import { scenario, scenarioName } from "./scenario.mjs";
@@ -22,13 +23,15 @@ export function loadReplay(slot) {
   assert.ok(["iPhone-16-Pro","iPad-Pro-11-inch-M5-12GB"].includes(spec.device),
     "Replay requires a recorded device type");
   return { slot,root,lesson,turns,phone:spec.device.startsWith("iPhone"),
-    spec:{ id:scenarioName.parse(spec.id),course:scenario.parse(spec.course) } };
+    spec:{ id:scenarioName.parse(spec.id),course:scenario.parse(spec.course),...(spec.lab && {lab:labConfig.parse(spec.lab)}) } };
 }
 
 function signature(lesson) {
   return lesson.turns.map(t => ({
     turn:t.index,role:t.role,action:t.action,version:t.version,attempts:t.attempts,
     delivery:t.delivery,http:t.http,frame:t.frame,seen:t.seen,earlierScreens:t.earlierScreens,
+    ...(t.ink && { ink:[t.ink.before,t.ink.after,t.ink.sharing] }),
+    ...(t.dynamics && { heard:t.dynamics.heard }),
     errors:t.rejections?.map(r=>r.code),
     attached:t.words ? lesson.saved.find(s=>s.version===t.version)?.drawingAttached : undefined,
   }));
@@ -56,6 +59,14 @@ export function replayExchange(source) {
     const key = role === "planner-1" ? "input" : "transcript";
     assert.ok(Array.isArray(input[key]) && isDeepStrictEqual(request.input[key],input[key]),
       "Changed " + role + " context at turn " + expected.turn + ". No recorded decision can apply.");
+    if (source.spec?.lab) {
+      if (role === "learner") assert.deepEqual(input.state,request.input.state,"Different simulated learner state");
+      if (role === "tutor-1") {
+        assert.equal(!!input.sharedPage,!!request.input.sharedPage,"Different page sharing");
+        if (input.sharedPage) assert.ok(readFileSync(input.sharedPage).equals(readFileSync(request.input.sharedPage)),
+          "Different shared image. Refusing to reuse a response to other work.");
+      }
+    }
     return response.value;
   }
   function verify(root,run) {
@@ -66,6 +77,8 @@ export function replayExchange(source) {
     const checks = {
       allDecisions:cursor === sequence.length,
       turns:isDeepStrictEqual(expected,actual),
+      ...(source.spec?.lab && {memory:readFileSync(join(root,"learner-state.json")).equals(
+        readFileSync(join(source.root,"learner-state.json")))}),
       journal:isDeepStrictEqual(lesson.journal,source.lesson.journal),
       saved:isDeepStrictEqual(lesson.saved,source.lesson.saved),
       stop:lesson.stopReason === source.lesson.stopReason && lesson.finalVersion === source.lesson.finalVersion,
