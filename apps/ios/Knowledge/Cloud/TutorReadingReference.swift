@@ -4,7 +4,7 @@ import SwiftUI
 /// projection of this edition before showing any of its content.
 struct TutorReadingReference: View {
     let item: CloudJSON
-    let lesson: TutorSession
+    let model: TutorSessionController
     let notebook: Bool
     let offerOriginal: Bool
     let openReading: () -> Void
@@ -16,7 +16,7 @@ struct TutorReadingReference: View {
     private var reference: CloudJSON { item.value("reference") }
     private var kind: String {
         if reference != .null { return reference.text("kind") }
-        return lesson.objective.reading?.showPassage == true ? "passage" : "comparison"
+        return model.lesson.objective.reading?.showPassage == true ? "passage" : "comparison"
     }
     private var title: String {
         if kind == "comparison" { return "Compare the accounts" }
@@ -110,6 +110,7 @@ struct TutorReadingReference: View {
     }
 
     private func fetch() async {
+        let lesson = model.lesson
         guard library.loadedSubjectID == lesson.subjectID, TutorReading(item) == lesson.settings.reading else {
             failed = true
             return

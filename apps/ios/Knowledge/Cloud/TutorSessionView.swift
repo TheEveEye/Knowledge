@@ -206,6 +206,14 @@ private struct TutorChangedReading: View {
     }
 }
 
+// Build each part in its own SwiftUI body. Constructing the notebook,
+// conversation and board inline exhausted the main stack on iPad even
+// when the active branch contained no board.
+private struct TutorWorkspaceSection<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+}
+
 private struct TutorLessonView: View {
     let model: TutorSessionController
     let reviewingEarlierGoal: Bool
@@ -416,9 +424,9 @@ private struct TutorLessonView: View {
     private var activeWorkspace: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: model.usesNotebook ? 8 : 20) {
-                status
+                TutorWorkspaceSection { status }
                 if let item = referenceItem {
-                    TutorReadingReference(item: item, lesson: lesson, notebook: model.usesNotebook, offerOriginal: !inCall) {
+                    TutorReadingReference(item: item, model: model, notebook: model.usesNotebook, offerOriginal: !inCall) {
                         panel = .reading
                     }
                     .id(lesson.objective.version)
@@ -428,17 +436,21 @@ private struct TutorLessonView: View {
                 }
                 if inCall {
                     TutorCallWorkspace(model: model)
-                    if let overview = model.overview {
-                        TutorTopicOverview(model: model, sheet: overview)
-                            .id(overview.board.id)
+                    TutorWorkspaceSection {
+                        if let overview = model.overview {
+                            TutorTopicOverview(model: model, sheet: overview)
+                                .id(overview.board.id)
+                        }
                     }
-                    if model.usesNotebook {
-                        notebook.id(model.surfaceID)
-                    } else if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
+                    TutorWorkspaceSection {
+                        if model.usesNotebook {
+                            notebook.id(model.surfaceID)
+                        } else if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
+                    }
                     if model.editable { practiceOffer }
                 } else {
-                    if !separateConversation { conversation }
-                    activity
+                    if !separateConversation { TutorWorkspaceSection { conversation } }
+                    TutorWorkspaceSection { activity }
                 }
                 if showActivityChoices, let next = model.offeredGoal {
                     Button { model.advanceGoal(next) } label: {
@@ -464,7 +476,7 @@ private struct TutorLessonView: View {
                     .controlSize(.large)
                     .disabled(!model.canAct || model.tooLong)
                 }
-                if !model.isClosing && model.action != .finish { recommendation }
+                if !model.isClosing && model.action != .finish { TutorWorkspaceSection { recommendation } }
             }
             .coordinateSpace(.named("sessionContent"))
             .padding(.horizontal)
@@ -511,14 +523,14 @@ private struct TutorLessonView: View {
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         if separateConversation {
-                            conversationColumn
+                            TutorWorkspaceSection { conversationColumn }
                             Divider()
                         }
                         if splitNotebook && conversationFirst {
                             notebookConversation
                             Divider()
                         }
-                        activeWorkspace
+                        TutorWorkspaceSection { activeWorkspace }
                         if splitNotebook && !conversationFirst {
                             Divider()
                             notebookConversation
