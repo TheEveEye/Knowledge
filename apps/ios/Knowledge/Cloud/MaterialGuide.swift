@@ -1,6 +1,12 @@
 import SwiftUI
 
 extension CloudJSON {
+    var readingName: String {
+        let title = text("title")
+        guard let pages = PDFReadingPages(value("readingPages")) else { return title }
+        return title + " · " + pages.label
+    }
+
     var materialPages: [Int] {
         Set(value("pages").array.map(\.int).filter { $0 > 0 }).sorted()
     }
@@ -188,6 +194,75 @@ struct MaterialGuideRows: View {
     }
 }
 
+/// Only group readings from identical originals. Every row still opens
+/// a distinct source ID, with its own approvals and corrections.
+struct StudyGuideLinks<Link: View>: View {
+    let sources: [CloudJSON]
+    let groups: [String: [CloudJSON]]
+    @ViewBuilder let link: (CloudJSON, StudyGuideLabel) -> Link
+
+    private struct Original: Hashable {
+        let name: String
+        let key: String
+
+        init(_ source: CloudJSON) {
+            name = source.text("title")
+            let digest = source.text("digest")
+            key = digest.isEmpty ? source.cloudID : source.text("kind") + "/" + digest
+        }
+    }
+
+    var body: some View {
+        let ordered = sources.sorted { $0.text("createdAt") > $1.text("createdAt") }
+        let readings = Dictionary(grouping: ordered, by: Original.init)
+        let singles = ordered.filter { readings[Original($0)]?.count == 1 }
+        let multiple = ordered.filter { source in
+            let batch = readings[Original(source)] ?? []
+            return batch.count > 1 && batch.first?.cloudID == source.cloudID
+        }
+        ForEach(multiple, id: \.cloudID) { original in
+            Section {
+                let batch = readings[Original(original)] ?? []
+                let counts = Dictionary(grouping: batch, by: \.readingName)
+                ForEach(batch, id: \.cloudID) { source in
+                    let pages = PDFReadingPages(source.value("readingPages"))
+                    let title = pages?.label ?? (source.text("kind") == "pdf" ? "Full PDF" : "Full reading")
+                    let repeated = (counts[source.readingName]?.count ?? 1) > 1
+                    let date = CloudDates.date(source.text("createdAt"))
+                    link(source, StudyGuideLabel(title: title, detail: repeated ? date?.formatted(date: .abbreviated, time: .shortened) : nil,
+                                                 items: groups[source.cloudID] ?? []))
+                }
+            } header: { Text(original.text("title")).textCase(nil) }
+        }
+        if !singles.isEmpty {
+            Section("By source") {
+                ForEach(singles, id: \.cloudID) { source in
+                    link(source, StudyGuideLabel(title: source.text("title"),
+                                                 detail: PDFReadingPages(source.value("readingPages"))?.label,
+                                                 items: groups[source.cloudID] ?? []))
+                }
+            }
+        }
+    }
+}
+
+struct StudyGuideLabel: View {
+    let title: String
+    let detail: String?
+    let items: [CloudJSON]
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+                Text(items.guidePreview)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        } icon: { Image(systemName: "doc.text") }
+    }
+}
+
 struct MaterialGuideResults: View {
     let items: [CloudJSON]
     let intent: String
@@ -203,24 +278,10 @@ struct MaterialGuideResults: View {
             SourceStudyGuide(sourceID: source.cloudID, items: groups[source.cloudID] ?? [],
                              sourceName: source.text("title"), suggestLesson: false)
         } else if browsing && sources.count > 1 {
-            Section("By source") {
-                ForEach(sources, id: \.cloudID) { source in
-                    let rows = groups[source.cloudID] ?? []
-                    NavigationLink {
-                        MaterialBrowser(initialSource: source.cloudID, intent: intent)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text(source.text("title"))
-                                if let pages = PDFReadingPages(source.value("readingPages")) {
-                                    Text(pages.label).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Text(rows.guidePreview)
-                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        } icon: { Image(systemName: "doc.text") }
-                    }
-                }
+            StudyGuideLinks(sources: sources, groups: groups) { source, label in
+                NavigationLink {
+                    MaterialBrowser(initialSource: source.cloudID, intent: intent)
+                } label: { label }
             }
         } else {
             ForEach(sources, id: \.cloudID) { source in

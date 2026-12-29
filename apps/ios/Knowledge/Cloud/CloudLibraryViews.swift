@@ -273,7 +273,7 @@ extension CloudLibraryStore {
     }
 }
 private enum SubjectDetail: Hashable {
-    case concept(UUID), topic(UUID), source(String), chat
+    case concept(UUID), topic(UUID), source(String), guide(String), chat
 }
 
 private extension EnvironmentValues {
@@ -487,6 +487,12 @@ struct CloudSubjectView: View {
             }
         case .source(let id):
             CloudSourcePassagesView(sourceID: id)
+        case .guide(let id):
+            if sources.contains(where: { $0.cloudID == id }) {
+                MaterialBrowser(initialSource: id, intent: "study")
+            } else {
+                ContentUnavailableView("Guide unavailable", systemImage: "book.closed")
+            }
         case .topic(let id):
             MaterialTopicView(topicID: id)
         case .chat:
@@ -510,7 +516,13 @@ struct CloudSubjectView: View {
         let concepts = index.concepts
         let topics = hierarchy.topics
         let items = library.subjectMaterials
-        let matchingSources = sources.filter { query.isEmpty || $0.text("title").localizedStandardContains(query) }
+        let groups = Dictionary(grouping: items, by: \.guideSource)
+        let guides = query.isEmpty && concepts.isEmpty ? sources.filter { groups[$0.cloudID] != nil } : []
+        let bySource = guides.count > 1
+        let matchingSources = sources.filter { source in
+            if bySource && groups[source.cloudID] != nil { return false }
+            return query.isEmpty || source.text("title").localizedStandardContains(query)
+        }
         if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
             let suggestion = items.suggestedReading
             if let suggestion {
@@ -521,6 +533,20 @@ struct CloudSubjectView: View {
                 let singleGuide = sources.count == 1 && concepts.isEmpty
                 if singleGuide {
                     Section("Study guide") { MaterialGuideRows(items: items) }
+                } else if bySource {
+                    StudyGuideLinks(sources: guides, groups: groups) { source, label in
+                        SubjectDetailLink(detail: .guide(source.cloudID)) { label }
+                            .swipeActions(allowsFullSwipe: false) {
+                                if library.supportsMaterials && source.text("status") == "ready" {
+                                    SourceArchiveButton(source: source)
+                                }
+                            }
+                    }
+                    let known = Set(guides.map(\.cloudID))
+                    let others = items.filter { !known.contains($0.guideSource) }
+                    if !others.isEmpty {
+                        Section("Materials") { MaterialGuideRows(items: others) }
+                    }
                 } else if concepts.isEmpty {
                     MaterialGuideResults(items: items, intent: "study", topicID: nil, browsing: true)
                 }
@@ -595,7 +621,7 @@ struct CloudSubjectView: View {
             Section("Sources") {
                 ForEach(matchingSources, id: \.cloudID) { source in
                     SubjectDetailLink(detail: .source(source.text("id"))) {
-                        Label(source.text("title"), systemImage: "doc.text")
+                        Label(source.readingName, systemImage: "doc.text")
                     }
                     .swipeActions(allowsFullSwipe: false) {
                         if library.supportsMaterials && source.text("status") == "ready" {
@@ -611,7 +637,7 @@ struct CloudSubjectView: View {
                 DisclosureGroup("Archived sources") {
                     ForEach(archived, id: \.cloudID) { source in
                         HStack {
-                            Text(source.text("title"))
+                            Text(source.readingName)
                             Spacer()
                             SourceArchiveButton(source: source)
                         }

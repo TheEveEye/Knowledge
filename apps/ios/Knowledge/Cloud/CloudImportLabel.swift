@@ -4,7 +4,12 @@ struct CloudImportLabel: View {
     let draft: CloudJSON
     @Environment(CloudLibraryStore.self) private var library
     private var summary: CloudJSON { library.allDrafts.first { $0.text("id") == draft.text("id") } ?? draft }
-    private var title: String { summary.value("sourceTitle").string ?? library.sources.first { $0.text("id") == draft.text("sourceID") }?.text("title") ?? "Import" }
+    private var title: String {
+        let source = library.sources.first { $0.cloudID == draft.text("sourceID") }
+        let name = summary.value("sourceTitle").string ?? source?.text("title") ?? "Import"
+        let pages = PDFReadingPages(summary.value("readingPages")) ?? source.flatMap { PDFReadingPages($0.value("readingPages")) }
+        return pages.map { name + " · " + $0.label } ?? name
+    }
     private var isDiscarding: Bool { library.busyActions.contains("deleteDraft-" + draft.text("id")) }
     private var status: String {
         if summary.text("jobStatus") == "cancelled" { return "Import cancelled" }
