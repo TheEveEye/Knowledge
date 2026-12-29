@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import SwiftUI
-import QuickLook
 import PhotosUI
 
 nonisolated enum CloudSourceReader {
@@ -156,38 +155,16 @@ struct CloudSourcePassagesView: View {
     @Environment(CloudLibraryStore.self) private var library
     @State private var reader = SourcePassageReader()
     private var source: CloudJSON { reader.source }
-    @State private var original: SourcePreviewFile?
-    @State private var downloadError: String?
-    @State private var openingPage: Int?
+    @State private var request: SourcePreviewRequest?
 
     var body: some View {
         let title = source.value("title").string ?? library.sources.first { $0.text("id") == sourceID }?.text("title") ?? "Source"
-        SourceDetailContent(title: title, reader: reader, focus: focus, quote: quote, openingPage: openingPage) { page in
-            openingPage = page ?? 0
-            downloadError = nil
+        SourceDetailContent(title: title, reader: reader, focus: focus, quote: quote,
+                            openingPage: request.map { $0.page ?? 0 }) { page in
+            request = SourcePreviewRequest(sourceID: sourceID, page: page)
         }
         .id(sourceID)
         .loadPassages(sourceID, into: reader)
-        .task(id: openingPage) {
-            guard let page = openingPage else { return }
-            defer { openingPage = nil }
-            do {
-                let file = try await library.downloadSource(sourceID, page: page == 0 ? nil : page)
-                try Task.checkCancellation()
-                guard library.activeSubjectID == UUID(uuidString: source.text("subjectID")) else { return }
-                original = file
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { downloadError = error.localizedDescription } }
-        }
-        .errorAlert("Open original", message: $downloadError)
-        .quickLookPreview(Binding(
-            get: { original?.url },
-            set: { url in
-                if url == nil {
-                    original?.remove()
-                    original = nil
-                }
-            }
-        ))
+        .modifier(SourcePreview(request: $request, enabled: source.cloudID == sourceID))
     }
 }

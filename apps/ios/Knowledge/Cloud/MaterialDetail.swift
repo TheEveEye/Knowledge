@@ -1,4 +1,3 @@
-import QuickLook
 import SwiftUI
 
 struct MaterialDetail: View {
@@ -11,6 +10,7 @@ struct MaterialDetail: View {
     // another session, offering edits or exposing a second Tutor launch.
     var referenceOnly = false
     @Environment(CloudLibraryStore.self) private var library
+    @State private var original: SourcePreviewRequest?
     @State private var presentation = CloudJSON.null
     @State private var failure: String?
     @State private var retry = 0
@@ -85,7 +85,7 @@ struct MaterialDetail: View {
                             HStack(alignment: .top, spacing: 20) {
                                 ForEach(delivered, id: \.self) { entry in
                                     VStack(alignment: .leading) {
-                                        MaterialReading(entry: entry, intent: intent, focus: focus(entry))
+                                        MaterialReading(entry: entry, intent: intent, focus: focus(entry), original: $original)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }.buttonStyle(.borderless)
@@ -93,7 +93,7 @@ struct MaterialDetail: View {
                     } else {
                         ForEach(delivered, id: \.self) { entry in
                             Section {
-                                MaterialReading(entry: entry, intent: intent, focus: focus(entry))
+                                MaterialReading(entry: entry, intent: intent, focus: focus(entry), original: $original)
                             } header: {
                                 let item = entry.value("item")
                                 Text([materialKind(item.text("role")), item.text("collection")].filter { !$0.isEmpty }.joined(separator: " · ")).textCase(nil)
@@ -113,6 +113,7 @@ struct MaterialDetail: View {
         }
         .navigationTitle(referenceOnly ? "Reading" : items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
         .navigationSubtitle(scopeName)
+        .modifier(SourcePreview(request: $original, enabled: active))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: retry) {
             guard presentation == .null, active else { return }
@@ -315,6 +316,7 @@ private struct MaterialReading: View {
     let entry: CloudJSON
     let intent: String
     let focus: String?
+    @Binding var original: SourcePreviewRequest?
 
     var body: some View {
         let item = entry.value("item")
@@ -326,7 +328,7 @@ private struct MaterialReading: View {
         }
         if let issue = item.value("issue").string { Text(issue).foregroundStyle(.secondary) }
         if intent != "practice" {
-            MaterialOriginals(parts: parts, browsePassages: intent == "study")
+            MaterialOriginals(parts: parts, browsePassages: intent == "study", request: $original)
         }
         if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
         ForEach(parts.filter { !$0.value("label").flag || $0.text("segmentID") == focus }, id: \.self) { p in
@@ -390,12 +392,13 @@ private struct MaterialReading: View {
 private struct MaterialOriginals: View {
     let parts: [CloudJSON]
     let browsePassages: Bool
+    @Binding var request: SourcePreviewRequest?
     @Environment(CloudLibraryStore.self) private var library
     var body: some View {
         let passages = parts.filter { $0.value("addition") == .null }
         let grouped = Dictionary(grouping: passages) { $0.text("sourceID") }
         ForEach(library.sources.filter { grouped[$0.cloudID] != nil }, id: \.cloudID) { source in
-            MaterialOriginal(source: source, local: grouped[source.cloudID] ?? [], browsePassages: browsePassages)
+            MaterialOriginal(source: source, local: grouped[source.cloudID] ?? [], browsePassages: browsePassages, request: $request)
         }
     }
 }
@@ -404,11 +407,7 @@ private struct MaterialOriginal: View {
     let source: CloudJSON
     let local: [CloudJSON]
     let browsePassages: Bool
-    @Environment(CloudLibraryStore.self) private var library
-    @State private var original: SourcePreviewFile?
-    @State private var request: Int?
-    @State private var failure: String?
-
+    @Binding var request: SourcePreviewRequest?
     var body: some View {
         let pages = Set(local.map { $0.value("page").int }.filter { $0 > 0 }).sorted()
         DisclosureGroup {
@@ -441,23 +440,10 @@ private struct MaterialOriginal: View {
                 }
             }
         }
-        .task(id: request) {
-            guard let request else { return }
-            defer { if self.request == request { self.request = nil } }
-            do {
-                let file = try await library.downloadSource(source.cloudID, page: request == 0 ? nil : request)
-                try Task.checkCancellation()
-                original = file
-            } catch {
-                if !Task.isCancelled { failure = error.localizedDescription }
-            }
-        }
-        .errorAlert("Open original", message: $failure)
-        .quickLookPreview(Binding(get: { original?.url }, set: { if $0 == nil { original = nil } }))
     }
 
     private func open(page: Int?) -> some View {
-        let target = page ?? 0
+        let target = SourcePreviewRequest(sourceID: source.cloudID, page: page)
         return Button { request = target } label: {
             ActionProgressLabel(title: page.map { "Open photo \($0)" } ?? "Open original file",
                                 systemImage: page == nil ? "doc" : "photo", isBusy: request == target)

@@ -1,4 +1,46 @@
 import Foundation
+import QuickLook
+import SwiftUI
+
+struct SourcePreviewRequest: Equatable {
+    let sourceID: String
+    let page: Int?
+}
+
+/// Keep Quick Look and its file at the screen level. A lazy list can
+/// discard the row that initiated the download as the preview opens.
+struct SourcePreview: ViewModifier {
+    @Binding var request: SourcePreviewRequest?
+    let enabled: Bool
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var original: SourcePreviewFile?
+    @State private var failure: String?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: enabled ? request : nil) {
+                guard enabled, let request else { return }
+                defer { if self.request == request { self.request = nil } }
+                do {
+                    let file = try await library.downloadSource(request.sourceID, page: request.page)
+                    try Task.checkCancellation()
+                    original = file
+                } catch is CancellationError { }
+                catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            }
+            .onChange(of: enabled) { _, available in
+                if !available {
+                    request = nil
+                    original = nil
+                }
+            }
+            .errorAlert("Open original", message: $failure)
+            .quickLookPreview(Binding(
+                get: { original?.url },
+                set: { if $0 == nil { original = nil } }
+            ))
+    }
+}
 
 /// Quick Look uses the filename for both its title and the system share sheet.
 /// Keep identifiers in a private directory, never in the student's filename.
