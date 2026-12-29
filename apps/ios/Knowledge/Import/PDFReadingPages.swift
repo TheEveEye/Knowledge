@@ -60,6 +60,7 @@ struct PDFPagePicker: View {
     @State private var start: String
     @State private var end: String
     @State private var single: String?
+    @State private var finding: Field?
     @FocusState private var focused: Field?
     @State private var pageSelection: TextSelection?
     @State private var firstSelection: TextSelection?
@@ -129,15 +130,25 @@ struct PDFPagePicker: View {
                 } header: {
                     Text("\(total) pages in this PDF").textCase(nil)
                 } footer: {
-                    Text("Use the PDF page numbers, which may differ from the printed ones. Start at a heading so Tutor has the setup.")
+                    Text("Use PDF page numbers, which may differ from the printed ones. Start at a heading so Tutor has the setup.")
+                }
+                Section {
+                    if choice == .range {
+                        find("Find the first page", field: .first)
+                        find("Find the last page", field: .last)
+                    } else {
+                        find("Browse or search the PDF", field: .page)
+                    }
+                } footer: {
+                    Text("Search runs on this device. The original can show answers and personal notes.")
                 }
                 if let selection {
                     Section {
                         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                         layout {
-                            PageThumbnail(data: data, page: selection.first)
+                            PagePreview(data: data, page: selection.first)
                             if selection.first != selection.last {
-                                PageThumbnail(data: data, page: selection.last)
+                                PagePreview(data: data, page: selection.last)
                             }
                         }
                         .listRowBackground(Color.clear)
@@ -145,13 +156,24 @@ struct PDFPagePicker: View {
                     } header: {
                         Text(selection.label).textCase(nil)
                     } footer: {
-                        Text("Original pages can show answers. Knowledge saves the full PDF and analyzes only the pages you choose.")
+                        Text("Knowledge saves the full PDF and analyzes only the pages you choose.")
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Pages to study")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $finding) { field in
+                PDFPageFinder(data: data, total: total, title: field == .page ? "Choose a page" : "Choose \(field.rawValue.lowercased())") { page in
+                    switch field {
+                    case .page:
+                        single = String(page)
+                        choice = .one
+                    case .first: start = String(page)
+                    case .last: end = String(page)
+                    }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -164,6 +186,13 @@ struct PDFPagePicker: View {
                 }
             }
         }
+    }
+
+    private func find(_ name: String, field: Field) -> some View {
+        Button(name, systemImage: "magnifyingglass") {
+            focused = nil
+            finding = field
+        }.tint(.primary)
     }
 
     private func numberField(_ field: Field, _ text: Binding<String>, _ highlight: Binding<TextSelection?>) -> some View {
@@ -197,12 +226,33 @@ struct PDFPagePicker: View {
     }
 }
 
-private struct PageThumbnail: View {
+private struct PagePreview: View {
     let data: Data
     let page: Int
+    @State private var enlarged = false
+
+    var body: some View {
+        Button { enlarged = true } label: {
+            PageThumbnail(data: data, page: page)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Enlarge page \(page)")
+        .buttonStyle(.plain)
+        .sheet(isPresented: $enlarged) {
+            DiagramDetail(title: "Page \(page)", original: true) {
+                PageThumbnail(data: data, page: page, height: nil, caption: false)
+            } details: { EmptyView() }
+        }
+    }
+}
+
+struct PageThumbnail: View {
+    let data: Data
+    let page: Int
+    var height: CGFloat? = 246
+    var caption = true
     @Environment(\.displayScale) private var scale
     @State private var rendered: (page: Int, image: CGImage?)?
-    private let height: CGFloat = 246
 
     var body: some View {
         VStack(spacing: 8) {
@@ -215,15 +265,18 @@ private struct PageThumbnail: View {
                     } else { Text("Preview unavailable").foregroundStyle(.secondary) }
                 } else { ProgressView() }
             }
-            .frame(maxWidth: .infinity, minHeight: 104, maxHeight: height)
-            Text("Page \(page)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: min(104, height ?? 104), maxHeight: height)
+            if caption {
+                Label("Page \(page)", systemImage: "plus.magnifyingglass")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         .accessibilityElement(children: .combine)
         .task(id: page) {
             // Wait out rapid typing and repeated stepper taps.
             do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
             let image = await CloudSourceRegion.render(data: data, page: page, isPhoto: false,
-                                                       maximum: Int((height * scale).rounded(.up)))
+                                                       maximum: height.map { Int(($0 * scale).rounded(.up)) } ?? 1800)
             if !Task.isCancelled { rendered = (page, image) }
         }
     }

@@ -90,3 +90,16 @@ Once ready, `signin.json` provides temporary login details for an empty account 
 - Numbered directories contain requests, replies and rendered images. `failed.json` captures worker or API errors. Keep all evidence outside Git, including protected source content and answers.
 
 The stripped launcher preloads the [offline transport guard](../tutor-live/offline.mjs) before the app. A sealed placeholder token exercises the account and admission checks. Only the local structured import responder accepts it. The import CLI needs no TCP listener. For images, a narrowly scoped module hook replaces the two external conversion commands in document-vision with PDF.js and canvas in-process. Production page routing, instructions and validation still run. Pixels may differ from production converters. HEIC is unsupported in this fixture. The guard covers Node transports, without an account billing audit or isolation of native libraries.
+
+## Check page selection on macOS
+
+This check compiles the on-device index with a generated three-page PDF and a local bookmark. It uses no files from a learner.
+
+```sh
+dir=$(mktemp -d)
+xcrun swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
+  apps/ios/Knowledge/Import/PDFPageIndex.swift tests/import-live/CheckPageIndex.swift -o "$dir/pages"
+"$dir/pages"
+```
+
+In the app, choose a PDF, open **Pages to study** and browse or search. Try a word, a bookmark, a physical page number, then an image-only PDF. Check the first and last thumbnails against the original. Cancelling leaves the previous selection unchanged. Choosing an interval should keep the entire file available for download and limit the guide to those pages. The local search reads no more than 1,000 pages and indexes at most one million UTF-16 code units of page text. There is no local OCR. Test page scope separately with the [import lifecycle check](lifecycle.mjs).
