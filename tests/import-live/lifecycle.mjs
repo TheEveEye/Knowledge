@@ -24,6 +24,8 @@ const { createDatabase } = await import("../../apps/api/dist/db/client.js");
 const { createApp } = await import("../../apps/api/dist/app.js");
 const { revisionSnapshot } = await import("../../packages/backend/dist/library.js");
 const { FileStore } = await import("../../packages/backend/dist/files.js");
+const { AIService } = await import("../../packages/backend/dist/ai.js");
+const { DomainError } = await import("../../packages/backend/dist/core.js");
 const { runWorker } = await import("../../packages/backend/dist/worker.js");
 const t = await import("../../packages/backend/dist/schema.js");
 const config = loadConfig(), { db, pool } = createDatabase(config), app = createApp(config);
@@ -122,7 +124,24 @@ async function client(name) {
     if (code) assert.equal(res.json().code, code);
     return res.json();
   }
-  return { api, request, selection };
+  return { api, request, selection, userID: fixture.userId };
+}
+
+// Two local refusals must both clear admission with a daily allowance
+// of one. No SDP or text should reach even the scripted transport.
+async function withheldVoice(userID) {
+  const offer = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 111", "a=rtpmap:111 opus/48000/2",
+    "m=video 9 UDP/TLS/RTP/SAVPF 97", "a=sendonly", "a=rtpmap:97 H264/90000",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel"].join("\r\n");
+  const service = new AIService(db,pool);
+  const deny = async () => { throw new DomainError("TUTOR_STALE", "Reading changed.",409); };
+  for (let index = 0; index < 2; index++) {
+    await assert.rejects(service.createTutorVoiceSession(userID,offer,{ readingLesson:true },
+      new AbortController().signal,4,undefined,deny),{code:"TUTOR_STALE"});
+  }
+  const rows = await db.select().from(t.aiRequests).where(eq(t.aiRequests.userId,userID));
+  assert.deepEqual(rows.map(row => [row.status,row.funding]),[["withheld","api"],["withheld","api"]]);
+  assert.equal(networkAudit().livePosts,0);
 }
 
 function start() {
@@ -434,7 +453,26 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
   assert.deepEqual(updated.items, [...menu.items, preview]);
   assert.deepEqual(updated.choices, []);
   await history(sessionID, main.title, true);
-  await edit({ id: choice.id, title: "Revised boarding notice" });
+  // An admission can wait for an allowance lock. Edit the added passage
+  // after real admission and before dispatch, from a second API request.
+  const admit = AIService.prototype.admit;
+  let reservation;
+  AIService.prototype.admit = async function (...args) {
+    const requestID = await admit.apply(this,args);
+    if (args[2] === "tutor_exchange") {
+      reservation = requestID;
+      await edit({ id: choice.id, title: "Revised boarding notice" });
+    }
+    return requestID;
+  };
+  try {
+    await request("POST", turns, { ...change(after.version), action: "ask", boardID: after.board.id,
+      work: after.work, message: "How early should I board?" }, 409, "TUTOR_STALE");
+  } finally { AIService.prototype.admit = admit; }
+  assert.ok(reservation);
+  const [withheld] = await db.select().from(t.aiRequests).where(eq(t.aiRequests.id,reservation));
+  assert.equal(withheld.status,"withheld");
+  assert.equal(withheld.inputTokens + withheld.outputTokens,0);
   assert.deepEqual(pin((await catalog()).get(main.id)), pin(main));
   await history(sessionID);
   for (const path of [session, book]) await request("GET", path, undefined, 409, "TUTOR_STALE");
@@ -511,7 +549,7 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
 
 try {
   const { api, request, selection } = await client("owner");
-  const { request: other } = await client("neighbor");
+  const { request: other, userID: neighbor } = await client("neighbor");
   const { subject: { id } } = await api("/subjects", { ...op(), name: "Coastal navigation" });
   const base = "/subjects/" + id, materials = base + "/materials";
   const head = async () => (await db.select().from(t.subjects).where(eq(t.subjects.id, id)))[0];
@@ -715,8 +753,10 @@ try {
   await selectedPages({ api, request, other, selection, base, materials, save });
   await updatedReading({ api, request, other, base, materials, upload, save, head, launch, history });
   const ledger = await db.select().from(t.aiRequests);
-  assert.equal(ledger.length, calls.length);
+  assert.equal(ledger.filter(row => row.status !== "withheld").length, calls.length);
+  assert.equal(ledger.filter(row => row.status === "withheld").length, 1);
   assert.deepEqual(ledger.filter(row => row.funding === "api").map(row => row.model), [replacement.model]);
+  await withheldVoice(neighbor);
   assert.deepEqual(await db.select().from(t.objectiveGroups), []);
   assert.deepEqual(await db.select().from(t.recallMaterials), []);
 } finally {

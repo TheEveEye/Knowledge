@@ -150,6 +150,21 @@ export class TutorService {
       "This Tutor session is unavailable.");
   }
 
+  // Admission and a rejected response can each take long enough for an
+  // edit on another device. Check again at dispatch without holding locks
+  // across a provider request. A visual can survive intervening speech.
+  private readingCheck(row: Row, lesson: TutorLesson, visual?: (saved: Row) => TutorLesson) {
+    const { userId, subjectId, id, version } = row;
+    return () => this.db.transaction(async tx => {
+      const saved = await this.session(userId,id,tx);
+      if (!visual) available(saved,version);
+      const current = visual ? visual(saved) : storedLesson(saved);
+      if (saved.subjectId !== subjectId || !current.settings.reading || !lesson.sourcePin ||
+          current.sourcePin?.proof !== lesson.sourcePin.proof) throw stale();
+      await checkObjective(tx,userId,subjectId,current);
+    },readOnly);
+  }
+
   async readings(userID: string, id: string, options: {choices?: "1" | undefined; preview?: string | undefined} = {}) {
     return this.db.transaction(async tx => {
       const row = await this.session(userID,id,tx);
@@ -323,7 +338,8 @@ export class TutorService {
         const notes = requestsOverview(lesson, illustrationAnchor(lesson, input)) && lesson.selection.funding === "chatgpt" &&
           lesson.selection.connectionID ? await this.db.transaction(tx => overviewNotes(tx, row, lesson), readOnly) : undefined;
         const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes,
-          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly), () => loadCrop(active));
+          () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly), () => loadCrop(active),
+          lesson.settings.reading ? this.readingCheck(row,lesson,check) : undefined);
         const proposal = sealIllustration(this.ai.vault, row, lesson, input.streamID, sheet);
         return async tx => {
           const saved = await this.session(userID, id, tx);
@@ -1269,7 +1285,7 @@ export class TutorService {
       } else if (settings.reading && ["voice", "ask", "answer", "check", "hint", "explain", "next"].includes(action)) {
         if (!lesson.sourcePin) throw stale();
         const sources = await lessonSources(this.db, userID, subjectID, objective, settings.sourceIDs, active, lesson.sourcePin);
-        reply = await discussReading(this.ai, userID, lesson, turn, heard, sources, active);
+        reply = await discussReading(this.ai, userID, lesson, turn, heard, sources, active, this.readingCheck(row,lesson));
       } else if (action !== "save" && action !== "finish" && action !== "return" && action !== "restore" && action !== "preferences") {
         await checkObjective(this.db, userID, subjectID, lesson);
         const history = await attempts(this.db, userID, { subjectID, sourceIDs: settings.sourceIDs, objective });
@@ -1567,7 +1583,7 @@ export class TutorService {
       board: describeWork(current.board, current.work), currentPrompt: setup ?? heard.question,
       instructionActive: !setup && !heard.spoken && current.instructionActive !== false,
       history: heard.history,
-    }, signal, dcid, voiceOptions);
+    }, signal, dcid, voiceOptions, settings.reading ? this.readingCheck(row,lesson) : undefined);
     // A recorder failure must never abandon a billable peer or trigger a
     // second handshake. Missing consent on this device skips the attachment.
     const recordingAttached = await this.recordings.capture.connect(userID, row.subjectId, lesson.liveRoot ?? row.id,

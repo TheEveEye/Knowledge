@@ -263,7 +263,8 @@ const response = z.strictObject({
 });
 
 export async function discussReading(ai: AIService, userID: string, lesson: TutorLesson, turn: TutorTurn,
-  heard: { question: string; history: { role: string; text: string }[] }, sources: LessonInput, signal: AbortSignal) {
+  heard: { question: string; history: { role: string; text: string }[] }, sources: LessonInput, signal: AbortSignal,
+  beforeSend: () => Promise<void>) {
   const { objective, selection, settings } = lesson;
   if (!sources.evidence) throw new DomainError("TUTOR_STALE", "Reopen this section from the subject.", 409);
   const next = turn.action === "next";
@@ -298,6 +299,6 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
       }
       prompt(value.text);
     }
-  }, sources.image);
+  }, sources.image, beforeSend);
   return { ...ungraded(objective, text, next), supplemental: next || supplemental };
 }

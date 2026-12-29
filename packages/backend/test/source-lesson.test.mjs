@@ -83,15 +83,21 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
       Object.assign(sessions[0], patch);
     } }) }),
   };
+  const admission = {};
   const ai = {
     vault: new CredentialVault(),
-    createTutorVoiceSession: async (_user, _sdp, context) => {
+    createTutorVoiceSession: async (_user, _sdp, context, _signal, _dcid, _options, beforeSend) => {
+      admission.wait?.();
+      await beforeSend?.();
       voices.push(tutorLiveSession(context));
       return { sessionID: "peer" };
     },
-    respond: async (user, selection, kind, instructions, messages) => {
+    respond: async (user, selection, kind, instructions, messages, _schema, _signal, _background, _delta, _tools, beforeSend) => {
+      admission.wait?.();
+      await beforeSend?.();
       const input = JSON.parse(messages[0].content);
       requests.push({ user, selection, kind, instructions, input });
+      if (admission.rejectFirst && requests.length === 1) return { text: "{}" };
       const text = input.action === "next" ? "What if the orbital radius doubles?" : "How do you expect distance to affect the period?";
       return { text: JSON.stringify({ text, supplemental: true }) };
     },
@@ -127,7 +133,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
       action, message, boardID: current.board.id, work: current.work, ...extra }), signal);
   };
-  return { open, view, readings, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item };
+  return { open, view, readings, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item, admission };
 }
 
 test("study previews prefer a question to its drawing labels and omit worked calculations", async () => {
@@ -342,6 +348,39 @@ test("a voice peer must reconnect to append speech after a reading is added on a
   await f.phrase("When should I arrive?");
   await assert.rejects(outdated(),{code:"TUTOR_LIVE_EXPIRED"});
   assert.equal(f.sessions[0].version,version + 1);
+});
+
+test("after admission and before every dispatch Tutor rechecks even a newly added passage", async () => {
+  for (const phase of ["text","voice","repair","unrelated"]) {
+    let update;
+    const f = await fixture("reading","The train leaves at noon.",(m,linked) => {
+      m.structure = 3;
+      m.parts.length = 1;
+      update = { ...m.parts[0], segmentID:"note", text:"Boarding closes ten minutes before departure." };
+      linked.push({ ...m, id: randomUUID(), order: 1, parts:[update] });
+    });
+    await f.open();
+    const { choices: [choice] } = await f.readings({choices:"1"});
+    await f.turn("save","",{draft:"",addReading:{...choice, reviewed:true}});
+    const repair = ["repair","unrelated"].includes(phase);
+    f.admission.rejectFirst = repair;
+    f.admission.wait = () => {
+      if (repair && !f.requests.length) return;
+      f.head.revisionId = randomUUID();
+      if (phase !== "unrelated") update.visibility = "private";
+    };
+    const result = phase === "voice" ? f.voice(false) : f.turn("ask","When must I be there?");
+    if (phase === "unrelated") {
+      await result;
+      assert.equal(f.requests.length,2);
+      assert.deepEqual(f.requests[0].input.courseSources,f.requests[1].input.courseSources);
+    } else {
+      await assert.rejects(result,{ code:"TUTOR_STALE" });
+      assert.equal(f.requests.length,Number(repair));
+      assert.equal(f.voices.length,0);
+      assert.equal(f.sessions[0].version,2);
+    }
+  }
 });
 
 test("the reading picker rejects tasks, protection, dependencies, ambiguous structure and clipped additions", async () => {

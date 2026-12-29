@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { JSONObject } from "@knowledge/contracts";
 import type { AIService, CredentialVault } from "./ai.js";
 import { DomainError, hash } from "./core.js";
 import { canvasInstructions, canvasPlan, canvasPlanner, fromSketch } from "./tutor-canvas.js";
@@ -445,9 +446,12 @@ export function prepareIllustration(vault: CredentialVault, row: Binding, lesson
 
 export async function designIllustration(ai: AIService, row: Binding, lesson: TutorLesson, input: IllustrationRequest,
   signal: AbortSignal, notes?: Awaited<ReturnType<typeof overviewNotes>>, loadFigures?: () => ReturnType<typeof sketchFigures>,
-  loadReference?: () => Promise<Buffer | undefined>): Promise<{
+  loadReference?: () => Promise<Buffer | undefined>, beforeSend?: () => Promise<void>): Promise<{
     sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" | "Topic overview";
   }> {
+  const draw = <T extends z.ZodType>(policy: string, context: JSONObject, schema: T, image?: Buffer) =>
+    structured(ai, row.userId, lesson.selection, "tutor_visual", policy, context, schema, signal,
+      false, 2, undefined, undefined, image, beforeSend);
   const message = illustrationAnchor(lesson, input);
   const originalFigure = asksForCourseFigure(message.text);
   // Source requests bypass the ordinary drawing shortcuts. Respect a
@@ -528,22 +532,21 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     const members = overviewMembers(notes, message.text);
     const schema = overviewDraft(notes, members).transform(({ board, helpedIndices }) =>
       withVisualHelp(bind({ board, edit: null, pointer: null }, parent), targetIDs, helpedIndices));
-    const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", overviewInstructions,
+    const sheet = await draw(overviewInstructions,
       { topic: lesson.guide?.title ?? context.topic, request: message.text, exercise: context.exercise,
-        history: history.slice(-2), notes, ...(members && { requiredNoteIndices: members }), targets: targetData }, schema, signal, false, 2);
+        history: history.slice(-2), notes, ...(members && { requiredNoteIndices: members }), targets: targetData }, schema);
     return { sheet: { ...sheet, topicOverview: true }, origin: "Topic overview" };
   }
   if (steps) {
     const purpose = stepPurpose(message);
     if (purpose !== "walkthrough") {
       const worked = purpose === "demonstration";
-      const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", referenceInstructions(worked),
+      const sheet = await draw(referenceInstructions(worked),
         { ...context, targets: targetData },
-        reference.transform(value => referenceSheet(value, targetIDs, worked)), signal, false, 2);
+        reference.transform(value => referenceSheet(value, targetIDs, worked)));
       return { sheet, origin: "Generated visual" };
     }
-    const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", stepInstructions,
-      context, walkthrough.transform(firstStep), signal, false, 2);
+    const sheet = await draw(stepInstructions, context, walkthrough.transform(firstStep));
     return { sheet, origin: "Generated visual" };
   }
   const request = input.sketchControls ? drawingRequest(message.text) : undefined;
@@ -602,12 +605,12 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
       if (plan.help !== "givens" && targetIDs.length) sheet.suppliedCriterionIDs = [...new Set([...(inherited ?? []), ...targetIDs])];
       return sheet;
     });
-    const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", canvasInstructions,
+    const sheet = await draw(canvasInstructions,
       { exercise, speaker: message.role, request: message.text, conversation: recent, quantities: planner.quantities,
         action: input.delegated ? "Tutor delegated this notebook action. Use the current explanation and task." : "Requested display",
         ...(background && { originalBoard: background }), ...(document && { parent: document.objects }),
         ...(figures.length && { referenceFigures: figures }),
-        referenceAvailable: !!source }, schema, signal, false, 2, undefined, undefined, source);
+        referenceAvailable: !!source }, schema, source);
     return { sheet, origin: "Generated visual" };
   }
   if (originalFigure) throw new DomainError("TUTOR_FIGURE_UNAVAILABLE", "The original figure needs an active notebook page.", 409);
@@ -633,7 +636,6 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     ? visual.extend({ edit: boardEditSchema.extend({ kind: z.enum(context.availableEdit) }).nullable() })
         .transform(value => result(value, value.edit))
     : visual.transform(value => result(value, null));
-  const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", policy,
-    canHelp ? { ...context, targets: targetData } : context, schema, signal, false, 2);
+  const sheet = await draw(policy, canHelp ? { ...context, targets: targetData } : context, schema);
   return { sheet, origin: "Generated visual" };
 }
