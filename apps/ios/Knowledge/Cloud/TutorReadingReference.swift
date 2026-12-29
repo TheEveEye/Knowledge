@@ -4,7 +4,7 @@ import SwiftUI
 /// projection of this edition before showing any of its content.
 struct TutorReadingReference: View {
     let item: CloudJSON
-    let subjectID: UUID
+    let lesson: TutorSession
     let notebook: Bool
     let openReading: () -> Void
     @Environment(CloudLibraryStore.self) private var library
@@ -13,8 +13,9 @@ struct TutorReadingReference: View {
     @State private var failed = false
 
     private var reference: CloudJSON { item.value("reference") }
-    private var kind: String { reference.text("kind") }
+    private var kind: String { reference == .null ? "comparison" : reference.text("kind") }
     private var title: String {
+        if kind == "comparison" { return "Compare the accounts" }
         let first = reference.value("parts").array.first?.text("sourceID")
         let name = library.sources.first { $0.cloudID == first }?.text("title") ?? "Reading"
         if kind == "update" { return "Linked update · " + name }
@@ -79,7 +80,7 @@ struct TutorReadingReference: View {
                 Label(name.map { "Your correction · " + $0 } ?? "Your correction", systemImage: "pencil")
                     .font(.subheadline.weight(.medium))
                 if change.value("reading").text("role") == "row" {
-                    table(rows.filter { $0.part.text("sourceID") == change.text("sourceID") })
+                    ReadingTable(rows: rows.filter { $0.part.text("sourceID") == change.text("sourceID") })
                 } else {
                     Text(change.text("text")).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
@@ -87,7 +88,7 @@ struct TutorReadingReference: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if kind == "table" {
-            table(rows)
+            ReadingTable(rows: rows)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows) { row in
@@ -103,41 +104,21 @@ struct TutorReadingReference: View {
         }
     }
 
-    private func table(_ rows: [ReadingLine]) -> some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
-                ForEach(rows) { row in
-                    let cells = row.part.value("reading").value("cells").array
-                    GridRow {
-                        ForEach(cells.indices, id: \.self) { i in
-                            Text(cells[i].string ?? "")
-                                .fontWeight(row.id == rows.first?.id ? .semibold : .regular)
-                        }
-                        if !row.part.text("correction").isEmpty {
-                            Image(systemName: "pencil").accessibilityLabel("Your correction")
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .font(.callout)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-    }
-
     private func fetch() async {
-        guard library.loadedSubjectID == subjectID, let reading = TutorReading(item) else { failed = true; return }
-        let path = "/api/v1/subjects/" + subjectID.uuidString.lowercased() + "/materials/open"
-        let scope = CloudJSON.object(["items": .array([reading.json]),
-                                      "sourceIDs": item.value("sourceIDs"), "intent": .string("tutor")])
+        guard library.loadedSubjectID == lesson.subjectID, TutorReading(item) == lesson.settings.reading else {
+            failed = true
+            return
+        }
         do {
-            let response = try await library.client.json(path, method: "POST", body: scope, timeout: 18)
+            let response = try await library.client.json(lesson.readingsPath, timeout: 18)
             try Task.checkCancellation()
-            guard library.loadedSubjectID == subjectID, reading.item(in: library.subjectMaterials) != nil,
-                  let delivery = response.value("items").array.first,
-                  delivery.value("item").cloudID == item.cloudID,
-                  delivery.value("item").text("version") == reading.version else { failed = true; return }
-            let parts = delivery.value("parts").array
+            guard let readings = lesson.readings(response, in: library), let first = readings.first else { failed = true; return }
+            if kind == "comparison" {
+                lines = comparison(readings)
+                failed = lines == nil
+                return
+            }
+            let parts = first.entry.value("parts").array
             let all = kind == "figure" ? ReadingLine.group(parts, focus: nil) : parts.map { ReadingLine(part: $0) }
             let selected = reference.value("parts").array
             let resolved = selected.compactMap { target in
@@ -146,7 +127,9 @@ struct TutorReadingReference: View {
                     row.part.text("segmentID") == target.text("segmentID") && row.part.text("visibility") == "open"
                 }
             }
-            guard !resolved.isEmpty, resolved.count == selected.count,
+            guard !resolved.isEmpty, resolved.count == selected.count, !resolved.contains(where: {
+                $0.part.value("excerpt").flag || $0.part.value("textOnly").flag
+            }),
                   kind != "table" || resolved.allSatisfy({ !$0.part.value("reading").value("cells").array.isEmpty }) else {
                 failed = true
                 return
@@ -173,6 +156,24 @@ struct TutorReadingReference: View {
         } catch {
             if !Task.isCancelled { failed = true }
         }
+    }
+
+    // Keep both short accounts next to the question. Longer documents
+    // and passages needing interpretation stay in the full reader.
+    private func comparison(_ readings: [TutorSectionReading]) -> [ReadingLine]? {
+        guard let first = readings.first,
+              let second = readings.first(where: { $0.entry.text("relation") == "compares" && $0.item.text("role") == "account" })
+        else { return nil }
+        let pair = [first, second]
+        guard pair.allSatisfy({ !$0.entry.value("excerpt").flag && $0.item.text("issue").isEmpty }) else { return nil }
+        let parts = pair.flatMap { $0.entry.value("parts").array }
+        let rows = parts.map { ReadingLine(part: $0) }
+        guard !rows.isEmpty, rows.count <= 10, Set(rows.map(\.id)).count == rows.count,
+              parts.reduce(0, { $0 + $1.text("text").count }) <= 720,
+              parts.allSatisfy({ $0.text("visibility") == "open" && $0.text("correction").isEmpty &&
+                  $0.text("concern").isEmpty && !$0.value("context").flag &&
+                  ["heading", "body", ""].contains($0.value("reading").text("role")) }) else { return nil }
+        return rows
     }
 }
 

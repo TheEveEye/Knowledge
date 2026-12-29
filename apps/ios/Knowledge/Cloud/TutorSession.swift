@@ -337,6 +337,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let finished: Bool
     let outdated: Bool
     let settings: Settings
+    let readingItems: [TutorReading]?
     let objective: CloudLearningObjective
     let board: TutorBoard
     var work: TutorBoardWork

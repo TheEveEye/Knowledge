@@ -226,6 +226,9 @@ test("the lesson book and both Tutor channels share the ordered, edition-checked
   });
   await f.open();
   const panel = await f.readings();
+  const lesson = await f.view();
+  assert.equal(panel.readingVersion,lesson.objective.version);
+  assert.deepEqual(lesson.readingItems,panel.items.map(({ item: { id,version } }) => ({ id,version })));
   assert.equal(panel.version,1);
   assert.deepEqual(panel.items.map(r => [r.item.id,r.relation]),[[f.item.id,undefined],[companion,"compares"]]);
   assert.doesNotMatch(JSON.stringify(panel),/CANARY/u);

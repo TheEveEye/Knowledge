@@ -198,47 +198,72 @@ private struct StudyResourceSection: View {
 struct ReadingTable: View {
     let headings: [String]
     let rows: [[String]]
+    // Imported tables keep the original column order and empty cells.
+    // Index zero is the header. Each change stays next to its row.
+    var correctedLines: Set<Int>? = nil
 
     private var columns: Range<Int> {
         0..<max(headings.count, rows.map(\.count).max() ?? 0)
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-                GridRow {
-                    ForEach(columns, id: \.self) { i in
-                        Text(heading(i)).font(.subheadline.weight(.medium))
-                    }
+        if correctedLines != nil {
+            ScrollView(.horizontal) {
+                grid.font(.callout).textSelection(.enabled)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                grid.fixedSize(horizontal: true, vertical: false)
+                stacked
+            }
+            .textSelection(.enabled)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: correctedLines == nil ? 20 : 14, verticalSpacing: 10) {
+            GridRow {
+                ForEach(columns, id: \.self) { i in
+                    Text(heading(i)).font(.subheadline.weight(.medium))
                 }
-                .accessibilityHidden(true)
-                Divider().gridCellUnsizedAxes(.horizontal)
-                ForEach(rows.indices, id: \.self) { row in
-                    GridRow {
-                        ForEach(columns, id: \.self) { column in
-                            let value = cell(row, column)
-                            Text(value).accessibilityLabel("\(heading(column)), \(value)")
-                        }
+                change(0)
+            }
+            .accessibilityHidden(correctedLines?.contains(0) != true)
+            Divider().gridCellUnsizedAxes(.horizontal)
+            ForEach(rows.indices, id: \.self) { row in
+                GridRow {
+                    ForEach(columns, id: \.self) { column in
+                        let value = cell(row, column)
+                        Text(verbatim: value).accessibilityLabel("\(heading(column)), \(value.isEmpty ? "Blank" : value)")
+                    }
+                    change(row + 1)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    @ViewBuilder private func change(_ index: Int) -> some View {
+        if correctedLines?.contains(index) == true {
+            Image(systemName: "pencil").accessibilityLabel("Your correction")
+        }
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(rows.indices, id: \.self) { row in
+                if row > 0 { Divider() }
+                ForEach(columns, id: \.self) { column in
+                    VStack(alignment: .leading) {
+                        Text(heading(column)).font(.subheadline.weight(.medium))
+                        Text(cell(row, column))
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(rows.indices, id: \.self) { row in
-                    if row > 0 { Divider() }
-                    ForEach(columns, id: \.self) { column in
-                        VStack(alignment: .leading) {
-                            Text(heading(column)).font(.subheadline.weight(.medium))
-                            Text(cell(row, column))
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
         }
-        .textSelection(.enabled)
-        .padding(.vertical, 4)
     }
 
     private func heading(_ index: Int) -> String {
@@ -248,7 +273,7 @@ struct ReadingTable: View {
 
     private func cell(_ row: Int, _ column: Int) -> String {
         let values = rows[row]
-        guard values.indices.contains(column), !values[column].isEmpty else { return "Blank" }
+        guard values.indices.contains(column), correctedLines != nil || !values[column].isEmpty else { return "Blank" }
         return values[column]
     }
 }

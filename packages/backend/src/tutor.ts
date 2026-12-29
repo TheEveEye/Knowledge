@@ -158,7 +158,7 @@ export class TutorService {
           settings.reading.id !== objective.reading?.id || settings.reading.version !== objective.reading.version) throw stale();
       await ownedSubject(tx,userID,row.subjectId);
       const items = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin);
-      return { version: row.version, items };
+      return { version: row.version, readingVersion: objective.version, items };
     },readOnly);
   }
 
@@ -555,6 +555,7 @@ export class TutorService {
       }
       return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated,
         settings: { ...settings, ...voiceProtocol(settings.voiceVersion) },
+        ...(settings.reading && !outdated && { readingItems: lesson.sourcePin!.items.map(({ id, version }) => ({ id, version })) }),
         objective: outdated ? { ...objective, criteria: objective.criteria.map(c => ({ ...c, evidence: [] })) } : objective,
         ...(spoken && { voiceRecap: spoken }),
         sessionArc: arc, guidedTopic: guided ? { title: guided.title, steps: guided.steps, earlier: guided.earlier } : null,

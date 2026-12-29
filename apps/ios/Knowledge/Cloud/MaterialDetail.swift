@@ -258,7 +258,7 @@ struct MaterialDetail: View {
     }
 
     @ViewBuilder private var conversation: some View {
-        let selection = library.selection(for: "tutor").forTutor
+        let selection = library.selection(for: "chat").forTutor
         let messages = state.value("messages").array
         let options = related
         if !options.isEmpty {
@@ -275,11 +275,12 @@ struct MaterialDetail: View {
         }
         Section {
             TextField("Ask about this selection", text: $message, axis: .vertical)
-            action("ask", "Send", "arrow.up.circle").disabled(message.trimmed.isEmpty || !TutorStartController.configured(selection, in: library))
-        }
-        Section {
             LabeledContent("Funding", value: library.aiSelectionSummary(selection.json))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             if !TutorStartController.configured(selection, in: library) { Text("Connect AI in Account to send a question.").foregroundStyle(.secondary) }
+            action("ask", "Send", "arrow.up.circle", selection: selection)
+                .disabled(message.trimmed.isEmpty || !TutorStartController.configured(selection, in: library))
         }
     }
 
@@ -294,7 +295,8 @@ struct MaterialDetail: View {
         }
     }
 
-    private func action(_ kind: String, _ label: String, _ icon: String, item: CloudJSON? = nil) -> some View {
+    private func action(_ kind: String, _ label: String, _ icon: String, item: CloudJSON? = nil,
+                        selection: CloudSelection? = nil) -> some View {
         let key = item?.cloudID ?? kind
         return Button {
             working = key
@@ -309,7 +311,14 @@ struct MaterialDetail: View {
                     var input: [String: CloudJSON] = ["expectedVersion": presentation.value("version"), "action": .string(kind)]
                     if let item { input["item"] = .object(["id": item.value("id"), "version": item.value("version")]) }
                     if kind == "ask" || kind == "respond" { input["text"] = .string(sent) }
-                    if kind == "ask" { input["selection"] = library.selection(for: "tutor").forTutor.json }
+                    if kind == "ask" {
+                        guard let selection, selection.json == library.selection(for: "chat").forTutor.json,
+                              TutorStartController.configured(selection, in: library) else {
+                            failure = "Your AI settings changed. Check the funding before sending again."
+                            return
+                        }
+                        input["selection"] = selection.json
+                    }
                     let result = try await library.mutate(path + "/sessions/" + presentation.cloudID, fields: input, streaming: kind == "ask")
                     presentation = result
                     if message == sent && (kind == "ask" || kind == "respond") { message = "" }
@@ -359,7 +368,9 @@ struct MaterialReading: View {
     var body: some View {
         let parts = entry.value("parts").array
         let byline = item.text("author")
-        if !byline.isEmpty { Text(byline).font(.headline) }
+        if !byline.isEmpty, !parts.contains(where: { !$0.value("context").flag && $0.text("text").trimmed == byline }) {
+            Text(byline).font(.headline)
+        }
         if let first = parts.first(where: { !$0.value("context").flag }), !first.text("text").hasPrefix(item.text("title")) {
             if item.text("role") != "table" { Text(item.text("title")).font(.headline) }
         }
@@ -371,17 +382,14 @@ struct MaterialReading: View {
             MaterialOriginals(parts: parts, browsePassages: intent == "study", request: $original)
         }
         if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
-        ForEach(ReadingLine.group(parts, focus: focus)) { line in
+        ForEach(ReadingLine.blocks(parts, focus: focus)) { line in
             let p = line.part
             if let author = p.value("contextAuthor").string, !p.text("text").hasPrefix(author) {
                 Text(author).font(.headline)
             }
             let reading = p.value("reading")
             if !p.text("correction").isEmpty {
-                let source = p.value("correctionFrom").text("sourceID")
-                let name = parts.contains { $0.text("sourceID") == source } ? library.readingName(source) : nil
-                Label(name.map { "Your correction · " + $0 } ?? "Your correction", systemImage: "pencil")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                correction(p, in: parts)
             }
             if let concern = p["concern"]?.string ?? reading["uncertainty"]?.string, !concern.isEmpty {
                 Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
@@ -402,7 +410,13 @@ struct MaterialReading: View {
                     .id([item.cloudID, item.text("version"), line.id])
             }
             let cells = reading.value("cells").array
-            if !cells.isEmpty {
+            if !line.tableRows.isEmpty {
+                ReadingTable(rows: [line] + line.tableRows)
+                ForEach(line.tableRows.filter { !$0.part.text("correction").isEmpty }) { row in
+                    correction(row.part, in: parts)
+                    originalWording(row.part)
+                }
+            } else if !cells.isEmpty {
                 HStack(alignment: .firstTextBaseline) {
                     ForEach(cells.indices, id: \.self) { i in
                         Text(cells[i].string ?? "").frame(maxWidth: .infinity, alignment: .leading)
@@ -418,15 +432,16 @@ struct MaterialReading: View {
                     LabeledContent(p.text("correction").isEmpty ? "Label" : "Corrected label", value: literal)
                 } else if !byline.isEmpty && !p.value("context").flag && literal.hasPrefix(byline + ": ") {
                     Text(String(literal.dropFirst(byline.count + 2))).textSelection(.enabled)
+                } else if ["equation", "step"].contains(reading.text("role")) && p.text("correction").isEmpty {
+                    TutorBoardText(literal, equation: true)
+                        .textSelection(.enabled)
                 } else {
                     Text(reading.text("role") == "heading" ? literal.readingHeading : literal)
                         .fontWeight(reading.text("role") == "heading" ? .semibold : .regular)
                         .textSelection(.enabled)
                 }
             }
-            if intent == "study", !p.text("correction").isEmpty, p.text("text") != p.text("correction") {
-                DisclosureGroup("Original wording") { Text(p.text("text")).textSelection(.enabled) }
-            }
+            originalWording(p)
             if intent != "practice", let diagram = reading["diagram"]?.string, !diagram.isEmpty {
                 DisclosureGroup("AI interpretation · May contain answers") {
                     Text("Check the figure against the original for labels and measurements.")
@@ -434,6 +449,25 @@ struct MaterialReading: View {
                     Text(diagram).textSelection(.enabled)
                 }
             }
+        }
+    }
+
+    private func correction(_ part: CloudJSON, in parts: [CloudJSON]) -> some View {
+        let source = part.value("correctionFrom").text("sourceID")
+        let name = library.readingName(part.text("sourceID"))
+        let note = parts.contains { $0.text("sourceID") == source } ? library.readingName(source) : nil
+        return Label {
+            VStack(alignment: .leading) {
+                Text(name.map { "Your correction · " + $0 } ?? "Your correction").fontWeight(.medium)
+                if let note { Text("Based on " + note) }
+            }
+        } icon: { Image(systemName: "pencil") }
+        .font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func originalWording(_ part: CloudJSON) -> some View {
+        if intent == "study", !part.text("correction").isEmpty, part.text("text") != part.text("correction") {
+            DisclosureGroup("Original wording") { Text(part.text("text")).textSelection(.enabled) }
         }
     }
 }

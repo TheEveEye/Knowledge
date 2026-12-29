@@ -11,6 +11,7 @@ struct ReadingLine: Identifiable {
 
     let part: CloudJSON
     var labels: [DiagramLabel] = []
+    var tableRows: [ReadingLine] = []
     var id: String { Self.key(part) }
 
     private static func key(_ part: CloudJSON) -> String {
@@ -39,6 +40,36 @@ struct ReadingLine: Identifiable {
             }
         }
         return lines
+    }
+
+    // Keep a header and its rows in one grid. A marked line, a selected
+    // quote or an irregular row still needs its own context and controls.
+    static func blocks(_ parts: [CloudJSON], focus: String?) -> [ReadingLine] {
+        var blocks: [ReadingLine] = []
+        for line in group(parts, focus: focus) {
+            let p = line.part, row = p.value("reading")
+            if let last = blocks.indices.last, row.text("role") == "row",
+               blocks[last].id == p.text("sourceID") + "/" + row.text("parentID"),
+               blocks[last].part.value("reading").text("role") == "table",
+               blocks[last].part.text("visibility") == "open", p.text("visibility") == "open",
+               !row.value("cells").array.isEmpty,
+               row.value("cells").array.count == blocks[last].part.value("reading").value("cells").array.count,
+               p.text("segmentID") != focus, p.text("contextAuthor").isEmpty,
+               p.text("concern").isEmpty, row.text("uncertainty").isEmpty, !p.value("excerpt").flag {
+                blocks[last].tableRows.append(line)
+            } else {
+                blocks.append(line)
+            }
+        }
+        return blocks
+    }
+}
+
+extension ReadingTable {
+    init(rows: [ReadingLine]) {
+        let data = rows.map { $0.part.value("reading").value("cells").array.map { $0.string ?? "" } }
+        let corrections = rows.indices.filter { !rows[$0].part.text("correction").isEmpty }
+        self.init(headings: data.first ?? [], rows: Array(data.dropFirst()), correctedLines: Set(corrections))
     }
 }
 
@@ -94,10 +125,12 @@ struct MaterialDiagram: View {
                     DiagramDetail(title: name) {
                         picture(image)
                     } details: {
+                        scopeNotice
                         if partial { partialWarning(clipped) }
                         diagramLabels
                     }
                 }
+                scopeNotice
                 if partial { partialWarning(clipped) }
             case .unavailable:
                 Label(name, systemImage: "photo")
@@ -130,6 +163,13 @@ struct MaterialDiagram: View {
             } catch {
                 if !Task.isCancelled { state = .failed }
             }
+        }
+    }
+
+    @ViewBuilder private var scopeNotice: some View {
+        if part.value("textOnly").flag {
+            Label("Tutor has the text only. You can use this drawing for comparison.", systemImage: "text.page")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

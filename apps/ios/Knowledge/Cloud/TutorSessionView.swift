@@ -95,8 +95,8 @@ struct TutorSessionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: library.displayedRevisionID) { _, revision in
             guard available, revision != nil, let controller,
-                  let reading = controller.lesson.settings.reading,
-                  reading.item(in: library.subjectMaterials) == nil else { return }
+                  let readings = controller.lesson.readingItems,
+                  readings.contains(where: { $0.item(in: library.subjectMaterials) == nil }) else { return }
             controller.invalidateReading()
         }
         .task(id: available ? retry : -1) {
@@ -364,7 +364,11 @@ private struct TutorLessonView: View {
               lesson.detour == nil, model.illustration == nil, model.voiceReference == nil,
               !inCall || !model.exerciseHidden, lesson.board.kind == "prompt",
               lesson.history.first?.text == lesson.board.instructions,
-              let item = reading.item(in: library.subjectMaterials), item.value("reference") != .null else { return nil }
+              let item = reading.item(in: library.subjectMaterials) else { return nil }
+        if item.value("reference") == .null {
+            guard item.text("role") == "account", item.value("links").array.contains(where: { $0.text("relation") == "compares" })
+            else { return nil }
+        }
         return item
     }
 
@@ -409,10 +413,10 @@ private struct TutorLessonView: View {
             VStack(alignment: .leading, spacing: model.usesNotebook ? 8 : 20) {
                 status
                 if let item = referenceItem {
-                    TutorReadingReference(item: item, subjectID: lesson.subjectID, notebook: model.usesNotebook) {
+                    TutorReadingReference(item: item, lesson: lesson, notebook: model.usesNotebook) {
                         panel = .reading
                     }
-                    .id(item.text("version"))
+                    .id(lesson.objective.version)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         referenceHeight = height
                     }
