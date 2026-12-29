@@ -228,13 +228,15 @@ test("a protected calculation follows its explicit setup and keeps its continuat
     ["heading", "Another method", null],
     ["equation", "Estimate", "e"],
   ].map(([role, text, parentID], i) => ({ id: "abcdef"[i], text, page: 1, section: null,
-    reading: { role, parentID, method: "vision" } })));
+    reading: { role, parentID, method: "vision", ...(i === 3 && { uncertainty: "SECRET changed sign here" }) } })));
   const [window] = guideWindows(input);
   assert.doesNotMatch(JSON.stringify(window), /SECRET|FINAL/);
   const next = window.lines.find(l => l.text === "Another method").n;
   const [one,two] = assembleGuide(input, [{ sections: [section(1,"example"),section(next,"example")] }]);
   assert.deepEqual(one.parts.map(p => p.segmentID), ["a","b","c","d"]);
+  assert.equal(one.issue, "Check the supplied solution before relying on it.");
   assert.deepEqual(two.parts.map(p => p.segmentID), ["e","f"]);
+  assert.equal(two.issue, null);
   assert.doesNotMatch(JSON.stringify(publicReading({ item: one, parts: one.parts })), /SECRET|FINAL/);
 });
 

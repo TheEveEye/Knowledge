@@ -230,6 +230,18 @@ test("approved conditions and attribution stay intact, uncertain claims are chec
   assert.doesNotMatch((await long.view()).board.instructions, /condition/u);
 });
 
+test("a flagged answer starts from the givens without sending learners to a key", async () => {
+  const f = await fixture("question", "Find the missing angle.", fields => {
+    fields.issue = "Check the supplied solution before relying on it.";
+    fields.parts[1].reading = { role: "solution", method: "vision", uncertainty: "CANARY missing term", parentID: null };
+  });
+  await f.open();
+  const view = await f.view();
+  assert.match(view.board.instructions, /solution may contain a mistake.*givens.*\nFind the missing angle/u);
+  assert.doesNotMatch(JSON.stringify(view), /CANARY|missing term/u);
+  assert.doesNotMatch(view.board.instructions, /original/u);
+});
+
 test("the default voice policy and API-funded typed help keep the reading and style", async () => {
   const f = await fixture();
   delete f.input.voiceVersion;

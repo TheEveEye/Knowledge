@@ -4,6 +4,7 @@ import type { AIService } from "./ai.js";
 import { DomainError, hash } from "./core.js";
 import type { LessonInput, readingResolver, resolveReading, SourcePin } from "./lesson-sources.js";
 import { inseparable, isFigureLocator, isPrompt } from "./material-reading.js";
+import { solutionWarning } from "./material-warnings.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
 import type { TutorLesson, TutorTurn } from "./tutor-lesson.js";
@@ -132,6 +133,11 @@ function originalTask({ parts, item }: MaterialDelivery, page: string) {
     p.role === "reading" && p.reading?.role !== "heading"));
   const questions = text(lines.filter(asked));
   const complete = [task, questions && text(body), questions].find(t => t && t.length <= 360);
+  if (item.issue === solutionWarning && !parts.some(p => p.concern && !worked(p))) {
+    const verify = "The supplied solution may contain a mistake. Work from the givens first.";
+    if (complete) return complete.length + verify.length < 360 ? verify + "\n" + complete : complete;
+    return verify + " Which detail in the question" + page + " sets the first constraint?";
+  }
   if (item.issue || parts.some(p => p.concern && !worked(p))) {
     const verify = "Check the wording and supporting details against the original" + page + " before answering.";
     return complete && complete.length + verify.length < 360 ? verify + "\n" + complete : verify;

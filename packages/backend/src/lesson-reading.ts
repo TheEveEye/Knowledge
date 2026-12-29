@@ -1,6 +1,6 @@
 import type { MaterialDelivery, MaterialDraft, MaterialPart, MaterialSummary } from "@knowledge/contracts";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
-import { materialWarnings } from "./material-warnings.js";
+import { materialWarnings, solutionWarning } from "./material-warnings.js";
 
 const eligible = (role: MaterialPart["role"]) => visibility(role) === "open" && role !== "notice" && role !== "original";
 const content = (p: MaterialPart) => p.reading?.role !== "blank" && !!(p.correction ?? p.text).trim();
@@ -95,7 +95,7 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
 const caution = "Check this reading against the original before relying on it.";
 // Keep known public caveats actionable. Never relay arbitrary review notes.
 const warnings = new Set([
-  ...Object.values(materialWarnings), "Check the supplied solution before relying on it.",
+  ...Object.values(materialWarnings), solutionWarning,
   "This reading covers one case. Check which assumptions apply to a new case.",
   "Check where this continuation belongs.", "Choose the relevant table.",
   "Check the following passage for more instructions.", "Check the reference against the original.",

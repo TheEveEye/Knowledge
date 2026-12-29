@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { MaterialDraft, MaterialLink, MaterialPart, ReadingPages, SourcePassage } from "@knowledge/contracts";
-import { cautionTypes, materialWarnings } from "./material-warnings.js";
+import { cautionTypes, materialWarnings, solutionWarning } from "./material-warnings.js";
 import { DomainError } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
 import { inseparable, interpretMaterial, isPrompt, materialID, previewText, visibility } from "./material-reading.js";
@@ -299,7 +299,10 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
         target.parts.some(p => isPrompt(p.role)) || part.visibility === "private") ? target : undefined);
     if (host) {
       host.parts.push(part);
-      if (part.concern && part.visibility === "answer") host.issue ??= "Check the supplied solution before relying on it.";
+      // The transcription can flag a step held out of the guide. Never
+      // copy that private doubt (which can include the result) to a title,
+      // public warning or Tutor prompt.
+      if (part.visibility === "answer" && (part.concern || part.reading?.uncertainty)) host.issue ??= solutionWarning;
       withheld.set(part.segmentID, host);
     } else {
       const item: MaterialDraft = { id: materialID(sourceID, part.segmentID), title: "Protected material", order,
