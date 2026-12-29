@@ -128,10 +128,12 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
 
 // Only the opening projection leaves this module. Retain the original
 // delivery internally for visual masking and exact revision checks.
-function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice, additional?: Addition) {
+function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice, additional?: Addition,
+  previewReading?: true) {
   const { matches, items, sourceIDs } = readingMatches(index,choice,additional);
   const { selectedRows } = packReadings(matches,true);
   return { delivery: projectedReading(selectedRows[0]!,"opening"), items, sourceIDs, additional,
+    ...(previewReading && { book: selectedRows.map(row => projectedReading(row,"book")) }),
     companions: selectedRows.slice(1).map(row => ({ relation: row.match.relation!,
       segmentID: row.match.segmentID, delivery: projectedReading(row,"opening") })) };
 }
@@ -140,8 +142,8 @@ function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, 
 // One read snapshot can validate all of the recent session pins.
 export function readingResolver(tx: Transaction, owner: string, subject: string) {
   let index: ReturnType<typeof readingIndex> | undefined;
-  return async (choice: MaterialChoice, additional?: Addition) =>
-    resolveIndexedReading(await (index ??= readingIndex(tx,owner,subject)),choice,additional);
+  return async (choice: MaterialChoice, additional?: Addition, previewReading?: true) =>
+    resolveIndexedReading(await (index ??= readingIndex(tx,owner,subject)),choice,additional,previewReading);
 }
 
 export async function resolveReading(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {

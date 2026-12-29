@@ -39,6 +39,9 @@ test("direct focus requires an exact material choice and excludes filters and gu
   assert.deepEqual(tutorStartSchema.parse(input), input);
   const catalog = { ...focus, reading, query: "" };
   assert.deepEqual(tutorCatalogSchema.parse(catalog), catalog);
+  assert.equal(tutorCatalogSchema.parse({ ...catalog, previewReading:true }).previewReading,true);
+  assert.equal(tutorCatalogSchema.safeParse({ ...focus, query:"", previewReading:true }).success,false);
+  assert.equal(tutorStartSchema.safeParse({ ...input, reading:undefined, readingVersion:"a".repeat(64) }).success,false);
   for (const change of [{ reading: { ...reading, version: "x" } }, { reading: { ...reading, segmentID: "x" } },
     { reading: { ...reading, id: "x" } }, { topicID: reading.id }, { conceptID: reading.id },
     { sourceIDs: [reading.id] }, { objectiveID: reading.version }]) {
@@ -121,6 +124,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   const { summaries: [item] } = await materialCatalog(db, owner, subject, true);
   const input = start({ id, version: item.version });
   const catalog = () => service.catalog(owner, subject, { ...focus, query: "", reading: input.reading });
+  const preview = () => service.catalog(owner,subject,{ ...focus, query:"", reading:input.reading, previewReading:true });
   const open = () => service.start(owner, subject, tutorStartSchema.parse(input), signal);
   const view = () => service.presentation(owner, sessions[0].id);
   const readings = options => service.readings(owner, sessions[0].id, options);
@@ -146,7 +150,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
       action, message, boardID: current.board.id, work: current.work, ...extra }), signal);
   };
-  return { open, view, readings, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item, admission };
+  return { open, view, readings, catalog, preview, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item, admission };
 }
 
 test("study previews prefer a question to its drawing labels and omit worked calculations", async () => {
@@ -279,6 +283,34 @@ test("the lesson book and both Tutor channels share the ordered, edition-checked
   await assert.rejects(f.readings(),{code:"TUTOR_STALE"});
 });
 
+test("the optional preview exposes the same book and an unseen companion change cannot enter the new lesson", async () => {
+  let note;
+  const f = await fixture("question","How many fares were paid?",(m,linked) => {
+    note = { ...m, id:randomUUID(), order:1, role:"reference", parts:[
+      { ...m.parts[0], segmentID:"fares", role:"reading", text:"Two people shared a single ticket." },
+      m.parts[1],m.parts[2]
+    ] };
+    linked.push(note);
+    m.links = [{ relation:"related", targetID:note.id, origin:"inferred" }];
+  });
+  assert.equal((await f.catalog()).readingPreview,undefined);
+  const preview = (await f.preview()).readingPreview;
+  assert.deepEqual(preview.items.map(i => i.parts.map(p => p.text)),[[f.part.text],[note.parts[0].text]]);
+  assert.doesNotMatch(JSON.stringify(preview),/CANARY/u);
+  f.input.readingVersion = preview.readingVersion;
+  note.parts[0].text = "Three people shared a single ticket.";
+  await assert.rejects(f.open(),{code:"TUTOR_STALE"});
+  assert.equal(f.sessions.length,0);
+  const current = (await f.preview()).readingPreview;
+  assert.notEqual(current.readingVersion,preview.readingVersion);
+  f.input.readingVersion = current.readingVersion;
+  await f.open();
+  assert.equal((await f.view()).settings.readingVersion,undefined);
+  assert.deepEqual((await f.readings()).items,current.items);
+  assert.deepEqual((await f.view()).objective.reading,current.scope);
+  assert.equal(f.requests.length + f.voices.length,0);
+});
+
 test("one reviewed addition stays in the same lesson, with the original task, draft and complete approved passages", async () => {
   let note;
   const f = await fixture("reading","Two bells were heard at noon.",(m,linked) => {
@@ -345,6 +377,10 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
   assert.equal(typed[2].parts[0].text,note.parts[0].text);
   assert.doesNotMatch(JSON.stringify([typed,f.voices]), /CANARY/u);
   assert.equal((await f.catalog()).sessions.length,1);
+  const newLesson = await f.preview();
+  assert.equal(newLesson.sessions.length,1);
+  assert.deepEqual(newLesson.readingPreview.items,original);
+  assert.equal(newLesson.readingPreview.readingVersion,before.objective.version);
   note.parts[0].visibility = "private";
   f.head.revisionId = "protection changed";
   assert.equal((await f.catalog()).sessions.length,0);

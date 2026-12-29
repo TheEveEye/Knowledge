@@ -465,10 +465,19 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
   const main = original.get(reading.id), choice = pin(original.get(extra.id));
   const begin = { ...launch, ...op(), reading: pin(main) };
   const { subject } = await api("/subjects", { ...op(), name: "Other routes" });
+  const plan = { query:"", topicID:null, conceptID:null, objectiveID:null, sourceIDs:[], reading:begin.reading, previewReading:true };
+  await other("POST",base + "/tutor/catalog",plan,404,"NOT_FOUND");
+  await request("POST","/subjects/" + subject.id + "/tutor/catalog",plan,409,"TUTOR_STALE");
+  const { readingPreview } = await api(base + "/tutor/catalog",plan);
+  assert.deepEqual(readingPreview.items.flatMap(i => i.parts.map(p => p.text)),[timetable]);
+  begin.readingVersion = readingPreview.readingVersion;
+  await request("POST",base + "/tutor/sessions",{ ...begin, ...op(), readingVersion:"0".repeat(64) },409,"TUTOR_STALE");
   await request("POST", "/subjects/" + subject.id + "/tutor/sessions", { ...begin, ...op() }, 409, "TUTOR_STALE");
   const { sessionID } = await api(base + "/tutor/sessions", begin);
   const session = "/tutor/sessions/" + sessionID, book = session + "/readings", turns = session + "/turns";
   const before = await api(session), menu = await api(book + "?choices=1");
+  assert.deepEqual(menu.items,readingPreview.items);
+  assert.equal(before.objective.version,begin.readingVersion);
   assert.deepEqual(menu.choices, [choice]);
   const previewPath = book + "?preview=" + choice.id;
   await other("GET", previewPath, undefined, 404, "NOT_FOUND");
@@ -495,6 +504,7 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
   assert.deepEqual(after.readingItems, [pin(main), choice]);
   assert.deepEqual(updated.items, [...menu.items, preview]);
   assert.deepEqual(updated.choices, []);
+  assert.deepEqual((await api(base + "/tutor/catalog",plan)).readingPreview,readingPreview);
   await history(sessionID, main.title, true);
   // An admission can wait for an allowance lock. Edit the added passage
   // after real admission and before dispatch, from a second API request.

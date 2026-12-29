@@ -386,7 +386,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       const input = practiceTurn.parse(r.body), session = parseID(r, "sessionID");
       return studyCommand(r, reply, signal => practice.turn(userID(r), session, input, signal), practice);
     });
-    app.post("/subjects/:subjectID/tutor/catalog", async r => {
+    app.post("/subjects/:subjectID/tutor/catalog", async (r, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       const { voiceVersions } = z.object({ voiceVersions: z.string().max(512).optional() }).parse(r.query);
       const catalog = await tutor.catalog(userID(r), parseID(r, "subjectID"), tutorCatalogSchema.parse(r.body));
       if (!voiceVersions) return catalog;

@@ -233,8 +233,12 @@ export class TutorService {
       if (title) sessions.push({ ...summary, title, reading });
     }
     if (input.reading) {
-      if (!sessions.length) await resolve(input.reading);
-      return { data: { revisionID: subject!.revisionId, objectives: [], pendingConceptIDs: [] }, history, sessions };
+      // The book for a new lesson can differ from a resumable one with
+      // an extra passage. Never copy a previous session into this preview.
+      const current = input.previewReading || !sessions.length ? await resolve(input.reading,undefined,input.previewReading) : undefined;
+      const goal = current?.book && readingGoal(current);
+      return { data: { revisionID: subject!.revisionId, objectives: [], pendingConceptIDs: [],
+        ...(goal && { readingPreview:{ readingVersion:goal.version,scope:goal.reading,items:current!.book } }) }, history, sessions };
     }
     const data = await tutorCatalog(tx, userID, subjectID, following ? { ...input,
       visited: new Set(following.topicTrail), following: following.objective,
@@ -1046,7 +1050,9 @@ export class TutorService {
       if (reading) return async tx => {
         const { revisionId: revisionID } = await ownedSubject(tx, userID, subjectID);
         const resolved = await resolveReading(tx, userID, subjectID, reading);
-        const goal = readingGoal(resolved), reply = startReading(resolved, goal);
+        const goal = readingGoal(resolved);
+        if (input.readingVersion && input.readingVersion !== goal.version) throw stale();
+        const reply = startReading(resolved, goal);
         const lesson = newLesson(input, goal, reply);
         lesson.sourcePin = { revisionID, proof: hash(goal), items: resolved.items };
         active.throwIfAborted();
