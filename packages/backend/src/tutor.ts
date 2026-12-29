@@ -31,7 +31,7 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
+import { lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
 import { recentReadingFields, visibleReadingTitle } from "./recent-readings.js";
 import { checkedReadingPin, discussReading, offerReadingCase, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
@@ -148,6 +148,18 @@ export class TutorService {
   private async session(userID: string, id: string, db: Database | Transaction = this.db): Promise<Row> {
     return requireValue((await db.select().from(tutorSessions).where(sessionWhere(userID, id)))[0],
       "This Tutor session is unavailable.");
+  }
+
+  async readings(userID: string, id: string) {
+    return this.db.transaction(async tx => {
+      const row = await this.session(userID,id,tx);
+      const { objective, settings, sourcePin } = storedLesson(row);
+      if (!settings.reading || !sourcePin || settings.sourceIDs.length || settings.topicID || settings.conceptID ||
+          settings.reading.id !== objective.reading?.id || settings.reading.version !== objective.reading.version) throw stale();
+      await ownedSubject(tx,userID,row.subjectId);
+      const items = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin);
+      return { version: row.version, items };
+    },readOnly);
   }
 
   private async shortlist(tx: Transaction, userID: string, subjectID: string, input: CatalogQuery, mode: "catalog" | "start",

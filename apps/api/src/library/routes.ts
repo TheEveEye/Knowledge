@@ -408,6 +408,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       reply.header("Cache-Control", "no-store");
       return tutor.presentation(userID(r), parseID(r, "sessionID"));
     });
+    app.get("/tutor/sessions/:sessionID/readings", (r, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      return tutor.readings(userID(r), parseID(r, "sessionID"));
+    });
     app.get("/tutor/sessions/:sessionID/examples/:version", (r, reply) => {
       reply.header("Cache-Control", "no-store");
       const { version } = z.object({ version: z.coerce.number().int().positive().max(2147483647) }).parse(r.params);

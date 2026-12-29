@@ -554,7 +554,14 @@ try {
   const lesson = await api(base + "/tutor/sessions", launch);
   const session = "/tutor/sessions/" + lesson.sessionID;
   await other("GET", session, undefined, 404, "NOT_FOUND");
+  await other("GET", session + "/readings", undefined, 404, "NOT_FOUND");
   const opening = await api(session);
+  const contents = await api(session + "/readings");
+  assert.equal(contents.version, opening.version);
+  assert.equal(contents.items[0].item.id, reading.id);
+  assert.equal(contents.items[0].item.version, reading.version);
+  assert.ok(contents.items[0].parts.some(p => p.text === prompt));
+  assert.ok(!JSON.stringify(contents).includes(key));
   assert.deepEqual(opening.objective.criteria, []);
   assert.ok(JSON.stringify(opening).includes(prompt));
   assert.ok(!JSON.stringify(opening).includes(key));
@@ -610,6 +617,7 @@ try {
   await history(lesson.sessionID);
   await request("GET", session, undefined, 409, "TUTOR_STALE");
   await request("POST", session + "/turns", ask(updated, "Still there?"), 409, "TUTOR_STALE");
+  await request("GET", session + "/readings", undefined, 409, "TUTOR_STALE");
   const [stored] = await db.select().from(t.tutorSessions).where(eq(t.tutorSessions.id, lesson.sessionID));
   assert.equal(stored.version, updated.version);
   assert.equal(calls.length, 6);
@@ -635,6 +643,9 @@ try {
   const fresh = (await api(materials)).items.find(m => m.id === item.id);
   const reopened = await api(base + "/tutor/sessions", { ...launch, ...op(), reading: { id: fresh.id, version: fresh.version } });
   const current = "/tutor/sessions/" + reopened.sessionID;
+  const revised = await api(current + "/readings");
+  assert.ok(JSON.stringify(revised).includes(correction));
+  assert.ok(!JSON.stringify(revised).includes(prompt));
   const view = await api(current);
   assert.ok(JSON.stringify(view).includes(correction));
   assert.ok(!JSON.stringify(view).includes(key));

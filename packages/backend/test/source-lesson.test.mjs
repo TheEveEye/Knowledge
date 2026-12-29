@@ -101,6 +101,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   const catalog = () => service.catalog(owner, subject, { ...focus, query: "", reading: input.reading });
   const open = () => service.start(owner, subject, tutorStartSchema.parse(input), signal);
   const view = () => service.presentation(owner, sessions[0].id);
+  const readings = () => service.readings(owner, sessions[0].id);
   const voice = (greet, plan) => service.voice(owner, sessions[0].id, sessions[0].version, "sdp",
     signal, greet, true, 4, plan, false, !greet);
   const streamID = randomUUID();
@@ -118,7 +119,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
       action, message, boardID: current.board.id, work: current.work }), signal);
   };
-  return { open, view, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item };
+  return { open, view, readings, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item };
 }
 
 test("study previews prefer a question to its drawing labels and omit worked calculations", async () => {
@@ -197,6 +198,9 @@ test("the original task keeps its distant required premise on typed, Live and re
   await f.voice(false,"focused");
   const text = f.requests[0].input.courseSources;
   assert.ok(text.readings[0].excerpt);
+  const [book] = (await f.readings()).items;
+  assert.equal(book.excerpt,true);
+  assert.deepEqual(book.parts.map(p => p.text),text.readings[0].parts.map(p => p.text));
   assert.equal(text.readings[0].parts[0].text,rate);
   assert.equal(text.readings[0].parts.at(-1).text,q);
   assert.equal(f.voices.length,2);
@@ -207,6 +211,35 @@ test("the original task keeps its distant required premise on typed, Live and re
   assert.doesNotMatch(JSON.stringify([f.voices,f.requests]),/CANARY/);
 });
 
+test("the lesson book and both Tutor channels share the ordered, edition-checked open readings", async () => {
+  const companion = randomUUID();
+  let mutable;
+  const f = await fixture("account","The gate opened at noon.",(m,linked) => {
+    const section = (id,segmentID,role,text) => ({
+      ...m, id, role, parts: [{ ...m.parts[0], segmentID, role, text }, ...m.parts.slice(1)],
+    });
+    mutable = section(companion,"b","account","A witness heard the bell at one.");
+    const exercise = section(randomUUID(),"t","question","CANARY");
+    linked.push(mutable,exercise);
+    m.links = [{ relation:"compares", targetID:companion, origin:"inferred" },
+      { relation:"related", targetID:exercise.id, origin:"inferred" }];
+  });
+  await f.open();
+  const panel = await f.readings();
+  assert.equal(panel.version,1);
+  assert.deepEqual(panel.items.map(r => [r.item.id,r.relation]),[[f.item.id,undefined],[companion,"compares"]]);
+  assert.doesNotMatch(JSON.stringify(panel),/CANARY/u);
+  assert.deepEqual(f.requests,[]);
+  await f.turn("ask","Who reported the time?");
+  await f.voice(false,"focused");
+  const typed = f.requests[0].input.courseSources.readings;
+  assert.deepEqual(JSON.parse(f.voices[0].input[0].content[0].text).courseSources.readings,typed);
+  const text = items => items.map(r => r.parts.map(p => [p.sourceID,p.segmentID,p.text]));
+  assert.deepEqual(text(panel.items),text(typed));
+  mutable.parts[0].text = "A revised account.";
+  await assert.rejects(f.readings(),{code:"TUTOR_STALE"});
+});
+
 test("replaced source and altered pin block start, resume and further provider calls", async () => {
   const f = await fixture();
   await f.open();
@@ -215,10 +248,11 @@ test("replaced source and altered pin block start, resume and further provider c
   pin.items = [];
   const stale = { code: "TUTOR_STALE", statusCode: 409 };
   await assert.rejects(f.view(), stale);
+  await assert.rejects(f.readings(), stale);
   pin.items = items;
   f.head.revisionId = randomUUID();
   f.part.text = "A revised section";
-  for (const action of [f.open, f.view, f.catalog, () => f.voice(false), () => f.turn("hint")]) await assert.rejects(action(), stale);
+  for (const action of [f.open, f.view, f.readings, f.catalog, () => f.voice(false), () => f.turn("hint")]) await assert.rejects(action(), stale);
   assert.deepEqual(f.voices, []);
   assert.deepEqual(f.requests, []);
 });
@@ -242,6 +276,7 @@ test("approved conditions and attribution stay intact, uncertain claims are chec
       correction: "A train covers 10 km in 5 minutes.", reading: { role: "given", method: "text", parentID: null } });
   });
   await given.open();
+  assert.doesNotMatch(JSON.stringify(await given.readings()), /CANARY/u);
   const view = await given.view();
   assert.match(view.board.instructions, /Your correction.*10 km in 5 minutes.\nFind the average speed/u);
   assert.doesNotMatch(JSON.stringify(view), /CANARY/u);

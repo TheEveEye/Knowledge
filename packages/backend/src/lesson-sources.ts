@@ -154,16 +154,14 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
     matches: selected, mayQuote };
 }
 
-export async function lessonSources(db: Database, owner: string, subject: string, goal: LearningObjective, sourceIDs: string[],
-  signal: AbortSignal, pin?: SourcePin, criteria?: string[]): Promise<LessonInput> {
-  const resolved = await db.transaction(tx => resolveLessonSources(tx,owner,subject,goal,sourceIDs,pin,criteria),
-    { isolationLevel: "repeatable read", accessMode: "read only" });
-  if (!resolved.matches.length) return { pin: resolved.pin, mayQuote: resolved.mayQuote };
-  const readings = [];
-  let remaining = readingBudget, image: Buffer | undefined;
-  for (const [index, match] of resolved.matches.entries()) {
+// Decide which text fits once, independently of whether a converter
+// succeeds. Study in the lesson, typed turns and Live use this same plan.
+function packReadings(matches: Match[], direct: boolean) {
+  const selectedRows = [];
+  let remaining = readingBudget;
+  for (const [index, match] of matches.entries()) {
     // Leave room for both sides of a comparison. Unused room rolls over.
-    let budget = remaining - (resolved.matches.length - index - 1) * 2100;
+    let budget = remaining - (matches.length - index - 1) * 2100;
     // There is one image slot. Never fill it with a different example
     // when the learner's selected sketch is missing or withheld.
     const reading = publicReading(match.item);
@@ -177,11 +175,48 @@ export async function lessonSources(db: Database, owner: string, subject: string
       row = excerpt(selected,budget-reserve,target);
     }
     if (!row) {
-      if (!index && goal.reading) throw new DomainError("READING_TOO_LONG",readingLimit,409);
+      if (!index && direct) throw new DomainError("READING_TOO_LONG",readingLimit,409);
       continue;
     }
     const figure = target && row.parts.find(p => p.sourceID === target.sourceID && p.segmentID === target.segmentID);
+    remaining -= bytes(row) + 1 + (figure ? reserve : 0);
+    selectedRows.push({ match, reading, row, figure, reserve });
+  }
+  return { selectedRows, remaining };
+}
+
+// The student's copy uses MaterialPart for the existing reader, including
+// source navigation. Return only the lines and text in the teaching packet.
+export async function lessonReadings(tx: Transaction, owner: string, subject: string, goal: LearningObjective, pin: SourcePin) {
+  if (!goal.reading || goal.version !== hash(pin.items)) throw stale();
+  const { matches } = await resolveLessonSources(tx,owner,subject,goal,[],pin);
+  return packReadings(matches,true).selectedRows.map(({ reading, row }) => {
+    const byID = new Map(reading.parts.map(p => [key(p.sourceID,p.segmentID),p]));
+    const parts = row.parts.map(part => {
+      const original = byID.get(key(part.sourceID,part.segmentID))!;
+      const { reading: details, focus: _focus, ...rest } = original;
+      const clipped = original.text !== part.text;
+      return { ...rest, text: part.text, ...(clipped && { excerpt: true }),
+        ...(original.correction && { correction: part.text }),
+        ...(details && { reading: { ...details, cells: part.cells } }) };
+    });
+    return { ...reading, parts, relation: row.relation, excerpt: row.excerpt };
+  });
+}
+
+export async function lessonSources(db: Database, owner: string, subject: string, goal: LearningObjective, sourceIDs: string[],
+  signal: AbortSignal, pin?: SourcePin, criteria?: string[]): Promise<LessonInput> {
+  const resolved = await db.transaction(tx => resolveLessonSources(tx,owner,subject,goal,sourceIDs,pin,criteria),
+    { isolationLevel: "repeatable read", accessMode: "read only" });
+  if (!resolved.matches.length) return { pin: resolved.pin, mayQuote: resolved.mayQuote };
+  const { selectedRows, remaining } = packReadings(resolved.matches,!!goal.reading);
+  const readings = selectedRows.map(s => s.row);
+  let image: Buffer | undefined;
+  for (const { match, row, figure, reserve } of selectedRows) {
     if (figure) {
+      // Additional visual metadata can use spare space, never displace
+      // already selected text, and cannot change the active reading list.
+      const budget = bytes(row) + reserve + remaining;
       const visual = await lessonVisual(db,owner,subject,match.item,figure.segmentID,signal,undefined,match.exclusions);
       signal.throwIfAborted();
       // Check even when the converter supplied no image. A revision
@@ -209,8 +244,6 @@ export async function lessonSources(db: Database, owner: string, subject: string
         }
       }
     }
-    remaining -= bytes(row) + 1;
-    readings.push(row);
   }
   return { pin: resolved.pin, mayQuote: resolved.mayQuote, evidence: { objectiveID: goal.id, objectiveVersion: goal.version,
     proof: resolved.pin.proof, readings: asJSON(readings) }, ...(image && { image }) };
