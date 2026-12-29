@@ -246,6 +246,7 @@ struct MaterialBrowser: View {
         }
         .modifier(ImportReadingWidth())
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search text or “Page 3”")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
