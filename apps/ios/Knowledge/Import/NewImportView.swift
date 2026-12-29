@@ -257,7 +257,7 @@ struct NewImportView: View {
                     }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canStart || !TutorStartController.configured(cloudSelection, in: library))
-                    .alert("Import this material?", isPresented: $confirmingSource) {
+                    .alert(pendingObjectives ? "Prepare learning objectives?" : "Create a study guide?", isPresented: $confirmingSource) {
                         Button("Import") { prepare() }
                         Button("Keep editing", role: .cancel) {}
                     } message: {
@@ -339,9 +339,10 @@ struct NewImportView: View {
                 lines.append("Knowledge will send this material for analysis using " + library.aiSelectionSummary(analysis.json) + ".")
             }
             if pendingObjectives {
-                lines.append("After you save, prepare learning objectives with " + library.aiSelectionSummary(analysis.forTutor.json) + ".")
+                lines.append("After you save, Knowledge will use " + library.aiSelectionSummary(analysis.forTutor.json) +
+                             " to prepare skills for Tutor to assess. This uses additional AI allowance.")
             } else {
-                lines.append("You can check and correct the study guide before saving.")
+                lines.append("Review the guide before saving. Lessons from these sections are ungraded.")
             }
         }
         if hasOtherInput { lines.append("Input in the other tabs will be discarded after a successful import.") }

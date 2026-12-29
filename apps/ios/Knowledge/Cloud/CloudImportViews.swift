@@ -78,6 +78,12 @@ struct CloudImportModelPicker: View {
     var body: some View {
         Section {
             if connected {
+                choice(false, title: "Study guide",
+                       detail: "Open a question or section with Tutor after you save. Lessons are ungraded.")
+                choice(true, title: "Prepare learning objectives",
+                       detail: selectedPages ? "Choose all pages to use this option." :
+                        "Add a concept map and let Tutor check your skills. Takes longer and uses more of your AI allowance.")
+                    .disabled(selectedPages)
                 DisclosureGroup {
                     if typeSize.isAccessibilitySize { options.pickerStyle(.inline) }
                     else { options }
@@ -86,25 +92,11 @@ struct CloudImportModelPicker: View {
                         .controlSize(.large)
                         .foregroundStyle(Color(.label))
                     if let error { InlineErrorMessage(message: error) }
-                    Toggle("Prepare learning objectives", isOn: $prepareObjectives)
-                        .disabled(selectedPages)
-                    Text(selectedPages
-                         ? "Choose all pages to prepare learning objectives."
-                         : "Choose this for assessed lessons and a concept map. It takes more time and uses more of your AI allowance.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    if prepareObjectives {
-                        LabeledContent("After saving", value: library.aiSelectionSummary(selection.forTutor.json))
-                    }
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(prepareObjectives ? "Concepts and learning objectives" : "Study guide",
-                              systemImage: prepareObjectives ? "point.3.connected.trianglepath.dotted" : "book.pages")
-                            .font(.headline)
-                        Text(library.aiSelectionSummary(selection.json))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 3)
+                    LabeledContent("Analysis", value: library.aiSelectionSummary(selection.json))
+                }
+                if prepareObjectives {
+                    LabeledContent("After saving", value: library.aiSelectionSummary(selection.forTutor.json))
                 }
             } else {
                 Text(library.apiEnabled ? "Choose how to fund analysis before importing." : "Connect ChatGPT before importing.")
@@ -116,12 +108,6 @@ struct CloudImportModelPicker: View {
             }
         } header: {
             Text("How to study")
-        } footer: {
-            if connected {
-                Text(prepareObjectives
-                     ? "Check the proposed concepts and connections. Tutor will prepare learning objectives after you save."
-                     : "Check how Knowledge groups your material, then open a section with Tutor as soon as you save.")
-            }
         }
         .onChange(of: key) { error = nil }
         .onChange(of: selection.model) {
@@ -129,6 +115,30 @@ struct CloudImportModelPicker: View {
                 selection.reasoning = "automatic"
             }
         }
+    }
+
+    private func choice(_ assessed: Bool, title: String, detail: String) -> some View {
+        let selected = assessed == prepareObjectives
+        return Button {
+            prepareObjectives = assessed
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var options: some View {
