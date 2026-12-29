@@ -21,19 +21,60 @@ function tokens(s: string) {
   return words.map(word => word.length > 4 && /[^su]s$/u.test(word) ? word.slice(0,-1) : word);
 }
 
-// Spaces around signs in transcribed equations are inconsistent. Keep the
-// actual signs (including direction) and the spaces between words.
-const math = (text: string) => text.replace(/−/gu, "-").replace(/′/gu, "'")
-  .replace(/\s*([=<>+*^±≠≤≥∫-])\s*/gu, "$1");
+// NFKD followed by accent stripping turns ≠ into = and collapses powers
+// and subscripts. Match notation against the original. Only spacing at
+// operators and common typographic variants are interchangeable.
+function notation(query: string) {
+  const operator = /([\p{Sm}*^%/⁄⋅·′−-])/u;
+  const symbols = /[\p{Sm}*^%/⁄⋅·′−⁰-₟²³¹]|\p{L}\(|(?:^|\s)-|\d-\d|(?:^|\s)\p{L}-\p{L}(?:$|\s)/u.test(query);
+  if (!symbols && !/\p{N}/u.test(query)) return;
+  const literal = (text: string) => text.normalize("NFC").split(operator).map(s => s.trim()).filter(Boolean)
+    .map(t => t === "-" || t === "−" ? "[-−]" : t === "′" || t === "'" ? "['′]" :
+      t === "≠" ? "(?:≠|=\u0338)" : t.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&")).join(" ?");
+  const expression = (text: string) => {
+    const left = /^\p{N}/u.test(text) ? "(?<![+−±/⁄-] ?)(?<!\\d[.,])" : "";
+    return left + "(?<![\\p{L}\\p{M}\\p{N}_])" + literal(text) + "(?![\\p{L}\\p{M}\\p{N}_]| ?[/⁄^]|[.,]\\d)";
+  };
+  // Accept keyboard spellings for typeset symbols. Keep the written query
+  // as an alternative and always highlight the actual source characters.
+  const digits = (s: string, alphabet: string) => s.replace(/\d/g, d => alphabet[Number(d)]!);
+  const sub = (s:string) => digits(s,"₀₁₂₃₄₅₆₇₈₉");
+  const printed = query.replace(/<=/gu,"≤").replace(/>=/gu,"≥").replace(/!=/gu,"≠")
+    .replace(/\^(\d+)/gu, (_,n:string) => digits(n,"⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    .replace(/_(\d+)/gu, (_,n:string) => sub(n))
+    .replace(/(\d)\s+degrees?$/iu,"$1°");
+  const forms = new Set([query,printed]);
+  if (/^(?:[A-Z][a-z]?\d*)+[+-]?$/u.test(query)) {
+    forms.add(sub(query).replace(/\+$/u,"⁺").replace(/-$/u,"⁻"));
+  }
+  if (/^\d+(?:[.,]\d+)? u\p{L}+$/u.test(query)) {
+    forms.add(query.replace(" u"," µ")).add(query.replace(" u"," μ"));
+  }
+  // Also recognize e.g. “hz 0.64”. Preserve the case of explicit unit
+  // prefixes. milli and mega must not select one another.
+  const reverse = !symbols && /^(\p{L}+)\s+(\d+(?:[.,]\d+)?)$/u.exec(query);
+  if (reverse) {
+    const [,unit,number] = reverse;
+    forms.add(number + " " + unit);
+    if (/^\p{Ll}{2,}$/u.test(unit!)) forms.add(number + " " + unit![0]!.toUpperCase() + unit!.slice(1));
+  }
+  return new RegExp([...forms].map(expression).join("|"),"u");
+}
 
 // Locate the hit in the original spelling, never by slicing at an offset
 // from a possibly longer or shorter normalized string.
-function passageMatch(parts: MaterialPart[], needle: string, terms: Set<string>) {
+function passageMatch(parts: MaterialPart[], needle: string, terms: Set<string>, formula?: RegExp) {
   let best: { part: MaterialPart; text: string; start: number; term: string; score: number } | undefined;
   for (const part of previewLines(parts)) {
     const text = previewText(displayCells(part)?.join(" · ") ?? part.correction ?? part.text).replace(/\s+/gu, " ").trim();
+    const exact = formula?.exec(text);
+    if (exact && exact[0].length <= 100) {
+      best = { part, text, start: exact.index, term: exact[0], score: Infinity };
+      break;
+    }
+    if (formula && !terms.size) continue;
     const normalized = normalizeName(text);
-    const at = normalized.indexOf(needle);
+    const at = formula ? -1 : normalized.indexOf(needle);
     if (at >= 0 && needle.length <= 100) {
       const literal = text.slice(at, at + needle.length);
       if (normalizeName(literal) === needle) {
@@ -67,19 +108,22 @@ function passageMatch(parts: MaterialPart[], needle: string, terms: Set<string>)
 
 export function searchMaterials(query: string, summaries: MaterialSummary[], parts: (id: string) => MaterialPart[],
   sourceName: (id: string) => string | undefined) {
-  const normalized = normalizeName(query);
-  if (!normalized) return summaries;
-  const page = /^(?:page|p\.?)\s+(\d+)(?:\s+|$)/u.exec(normalized);
-  const needle = normalized.slice(page?.[0].length ?? 0);
+  const original = query.trim().replace(/\s+/gu, " ");
+  if (!original) return summaries;
+  const page = /^(?:page|p\.?)\s+(\d+)(?:\s+|$)/iu.exec(original);
+  const phrase = original.slice(page?.[0].length ?? 0);
+  const needle = normalizeName(phrase);
   const items = page ? summaries.filter(m => m.pages?.includes(Number(page[1]))) : summaries;
   if (!needle) return items;
 
   const words = tokens(needle);
   const terms = new Set(words.filter(t => !filler.has(t)));
-  // Don't turn an equation, sign, range or long pasted paragraph into
-  // a bag of words. The exact match still works for every input.
-  const formula = /[=<>+*^±≠≤≥−∫]|(?:^|\s)-|\d-\d/u.test(needle) ? math(needle) : null;
-  const broaden = terms.size > 0 && words.length <= 24 && !formula &&
+  // Only broaden a numerical query if there is ordinary language to find.
+  // Keep equations and ranges literal even when surrounded by words.
+  const formula = notation(phrase);
+  const prose = words.length > 3 && /\p{L}{3}/u.test(phrase) &&
+    !/[=<>+*^±≠≤≥−∫]|(?:^|\s)-|\d-\d/u.test(phrase);
+  const broaden = terms.size > 0 && words.length <= 24 && (!formula || prose) &&
     (words.length >= 2 || needle === words[0]);
   const frequency = new Map<string, number>();
   const hits: { item: MaterialSummary; weights: Map<string, number>; exact: number }[] = [];
@@ -90,7 +134,7 @@ export function searchMaterials(query: string, summaries: MaterialSummary[], par
     function consider(field: string | null | undefined, weight: number) {
       if (!field) return;
       const text = normalizeName(field);
-      if (text.includes(needle) || formula && math(text).includes(formula)) {
+      if (formula ? formula.test(field.replace(/\s+/gu," ")) : text.includes(needle)) {
         exact = Math.max(exact, weight + Number(text === needle));
       }
       if (!broaden) return;
@@ -110,7 +154,7 @@ export function searchMaterials(query: string, summaries: MaterialSummary[], par
       if (!part.correction) for (const cell of part.reading?.cells ?? []) consider(cell, 2);
     }
     if (!exact && !weights.size) continue;
-    if (exact || weights.size === terms.size) complete = true;
+    if (exact || (!formula && weights.size === terms.size)) complete = true;
     for (const token of weights.keys()) frequency.set(token, (frequency.get(token) ?? 0) + 1);
     hits.push({ item, weights, exact });
   }
@@ -120,7 +164,7 @@ export function searchMaterials(query: string, summaries: MaterialSummary[], par
       ranked.push({ item, group: 2, score: exact });
       continue;
     }
-    const partial = weights.size < terms.size;
+    const partial = !!formula || weights.size < terms.size;
     if (partial && weights.size < Math.max(2, Math.ceil(terms.size * 0.4))) {
       // One uncommon anchor can be enough in a short request, especially
       // within a page. An incidental occurrence in prose can't carry it.
@@ -137,7 +181,7 @@ export function searchMaterials(query: string, summaries: MaterialSummary[], par
   }
   return ranked.sort((a,b) => b.group - a.group || b.score - a.score).map(({ item }) => {
     if (!item.editable || !item.canDiscuss || needle.length < 2) return item;
-    const match = passageMatch(parts(item.id), needle, broaden ? terms : new Set());
+    const match = passageMatch(parts(item.id), needle, broaden ? terms : new Set(), formula);
     return match ? { ...item, match } : item;
   });
 }

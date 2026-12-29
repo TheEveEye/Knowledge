@@ -62,6 +62,39 @@ test("hidden work, excluded context, inseparable answer cells and superseded tex
   assert.equal(search("quartz pink")[0].id, "0");
 });
 
+test("literal science searches keep signs, case, scale and units even when accents are normally ignored", () => {
+  for (const [needle,hit,miss] of [
+    ["Δy = 0","Δy=0","Δy ≠ 0"], ["x≠y","x =\u0338 y","x = y"], ["p-q","p − q","p + q"],
+    ["z≥1","z ≥ 1","z ≥ 10"], ["a = 3","a = 3","a = 3.5"], ["1.2 Hz","1.2 Hz","11.2 Hz"],
+    ["1.2 Hz","1.2 Hz","−1.2 Hz"], ["3 m/s","3 m/s","3 m⋅s"], ["4 m/s","4 m/s","4 m/s²"],
+    ["I = MR²","I=MR²","I=mR²"], ["I = MR²","I=MR²","I=MR₂"], ["n = 2","n = 2","n = 2/5"],
+    ["sin(x) + a","sin(x)+a","sin(x) − a"], ["0.6","0.6","0.61"],
+    ["10 mA","10 mA","10 MA"], ["Q <= 4","Q ≤ 4","Q < 4"], ["5 kV","5 kV","5 KV"],
+    ["x^2 + b","x² + b","x₂ + b"], ["a_2","a₂","a²"], ["c^3","c³","c^30"],
+    ["Li+","Li⁺","Li"], ["P(A|B)","P(A|B)","P(B|A)"], ["C2H6","C₂H₆","C₂H₄"],
+    ["62 degrees","62°","62°C"], ["24 uH","24 μH","24 mH"],
+  ]) {
+    const search = collection(["Other", "Read " + miss + "."],
+      ["Relation", { text:"Use " + hit + ".", segmentID:"hit" }, { editable:true, canDiscuss:true, pages:[3] }]);
+    const results = search(needle);
+    assert.deepEqual(results.map(r=>r.id), ["1"], needle + " vs " + miss);
+    assert.equal(results[0].match?.term, hit);
+    assert.equal(search("Page 3 " + needle)[0]?.match?.term, hit);
+  }
+});
+
+test("numbers in a question still allow partial word matches, but a standalone measurement stays literal", () => {
+  const search = collection(
+    ["Interpreting the survey", "How do you calculate the change from 15 % to 20 %?"],
+    ["The starting time", "Friday's class starts at 2:30."],
+    ["Force", "The system supplies 1/6 N of force."],
+    ["Forces", "The block pulled with 12 / 6 N."],
+  );
+  assert.equal(search("how to calculate change from 15 % to 20 %?")[0]?.id, "0");
+  assert.equal(search("class Friday 2:30 when does it start?")[0]?.id, "1");
+  for (const q of ["6 N","20.05 %","1/6 m","2:35"]) assert.deepEqual(search(q), [], q);
+});
+
 test("a result locates a matching passage even when the ordinary preview and the title do not", () => {
   const search = collection(["Le rivage", [
     { segmentID: "a", text: "Look at the photo." },
