@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { TutorService } from "../dist/tutor.js";
+import { readingOpening } from "../dist/source-lesson.js";
 import { liveEventSchema } from "../dist/tutor-live-history.js";
 import { tutorLiveSession } from "../dist/tutor-live.js";
 import { tutorCatalogSchema, tutorStartSchema, tutorTurnSchema } from "../dist/tutor-lesson.js";
@@ -143,7 +144,7 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   await f.open();
   const view = await f.view();
   assert.deepEqual(view.settings.reading, f.input.reading);
-  assert.deepEqual(view.objective.reading, f.input.reading);
+  assert.deepEqual(view.objective.reading, { ...f.input.reading, kind: "question" });
   assert.deepEqual(view.objective.conceptIDs, []);
   assert.deepEqual(view.objective.criteria, []);
   assert.equal(view.board.instructions, f.part.text);
@@ -444,6 +445,10 @@ test("a verbatim concept invites a hypothetical application without privileged s
   });
   await f.open();
   const view = await f.view();
+  assert.equal(view.objective.reading.kind, "application");
+  assert.equal(readingOpening({ ...view.objective, teachingIntent: "Apply this idea." }), "application");
+  const { reading: _reading, ...curriculum } = view.objective;
+  assert.equal(readingOpening(curriculum), "source");
   assert.match(view.board.instructions, /new situation.*evaporative cooling/u);
   await f.voice(true, "focused");
   const live = f.voices[0];

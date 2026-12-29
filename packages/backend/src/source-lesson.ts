@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LearningObjective, MaterialDelivery, MaterialPart } from "@knowledge/contracts";
+import type { LearningObjective, MaterialDelivery, MaterialPart, ReadingKind } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash } from "./core.js";
 import type { LessonInput, readingResolver, resolveReading, SourcePin } from "./lesson-sources.js";
@@ -35,12 +35,11 @@ const purpose = {
   application: "Apply the focal idea in a new situation and justify the decision with a specific detail.",
   passage: "Explain a claim in your own words and test it against a different case.",
   check: "Verify the uncertain wording against the original before reasoning from it.",
-} as const;
+} satisfies Record<ReadingKind,string>;
 
 export function readingOpening(goal: LearningObjective) {
-  return goal.teachingIntent === purpose.application ? "application" :
-    goal.teachingIntent === purpose.question ? "question" :
-    goal.teachingIntent === purpose.example ? "example" : "source";
+  const kind = goal.reading?.kind;
+  return kind === "application" || kind === "question" || kind === "example" ? kind : "source";
 }
 
 // Ordinary reading starts remain instant. Offer a scenario on the
@@ -50,7 +49,7 @@ export function offerReadingCase({ settings, objective, history, current }: Tuto
   return !!settings.reading && !!objective.reading && history.length === 1 &&
     history[0]?.role === "tutor" && history[0].text === current.board.instructions &&
     current.board.kind === "prompt" && !current.draft && !current.wrapped &&
-    (objective.teachingIntent === purpose.application || objective.teachingIntent === purpose.passage);
+    (objective.reading.kind === "application" || objective.reading.kind === "passage");
 }
 
 const certain = (p: MaterialPart) => p.visibility === "open" && !p.context && !p.correction && !p.concern &&
@@ -71,7 +70,7 @@ function section({ delivery, items, companions }: Reading) {
   const name = topic(parts);
   const comparison = item.role === "account" && companions.find(c =>
     c.relation === "compares" && c.delivery.item.role === "account")?.delivery;
-  const kind: keyof typeof purpose = item.role === "example" ? "example" :
+  const kind: ReadingKind = item.role === "example" ? "example" :
     isPrompt(item.role) || asked(focus) || !name && parts.some(asked) ? "question" :
     focus.concern ? "check" : worked(focus) ? "example" :
     focus.role === "figure" || focus.role === "table" ? "data" :
@@ -86,8 +85,8 @@ function section({ delivery, items, companions }: Reading) {
 // No concept membership, marking criteria or independent work is implied.
 export function readingGoal(resolved: Reading): LearningObjective {
   const { delivery: { item }, items } = resolved;
-  const reading = { id: item.id, version: item.version };
   const { focus, name, kind } = section(resolved);
+  const reading = { id: item.id, version: item.version, kind };
   const label = focus.concern ? "Reading to check" : focus.correction ? "Corrected reading" :
     kind === "question" ? "Source task" : name ?? item.title;
   const title = focus.page == null ? label : label + " · p. " + focus.page;

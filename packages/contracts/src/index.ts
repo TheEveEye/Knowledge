@@ -224,9 +224,10 @@ export interface ObjectiveActivity {
   cases?: { prompt: string; criterionIndex: number; points: { x: number; y: number }[]; graph: GraphExercise }[] | undefined;
 }
 /** A curriculum capability. No grade, memory or learner state is implied by its existence. */
+export type ReadingKind = "question" | "example" | "data" | "accounts" | "application" | "passage" | "check";
 export interface LearningObjective {
   /** A direct reading is an ungraded focus. Its UUID identifies the reading, not a curriculum concept. */
-  reading?: MaterialChoice;
+  reading?: Pick<MaterialChoice, "id" | "version"> & { kind: ReadingKind };
   id: string; version: string; title: string; dimension: ObjectiveDimension;
   teachingIntent: string; demonstrationForms: string[];
   conceptID: string; conceptIDs: string[]; materialIDs: string[];
