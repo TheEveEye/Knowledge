@@ -61,6 +61,15 @@ struct CloudSavedImport: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    if !material.concepts.isEmpty, let job = library.currentJob(kind: "prepareObjectives") {
+                        Section {
+                            CloudJobRow(job: job)
+                        } header: {
+                            Text("Skills for this subject")
+                        } footer: {
+                            Text("You can still study a saved section with Tutor.")
+                        }
+                    }
                     SourceStudyGuide(sourceID: id, items: items)
                     ImportedMaterialSections(material: material)
                 } else {

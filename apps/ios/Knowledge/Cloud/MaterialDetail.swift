@@ -338,10 +338,7 @@ struct MaterialDetail: View {
 
     @ViewBuilder private func connections(_ item: CloudJSON) -> some View {
         let links = item.value("links").array.filter { $0.text("relation") != "assesses" }
-        let skills = item.value("objectives").array
-        if !skills.isEmpty {
-            Section("Skills") { ForEach(skills, id: \.cloudID) { Text($0.text("title")) } }
-        }
+        MaterialSkills(items: [item])
         if !links.isEmpty {
             Section("Connections") {
                 ForEach(links, id: \.self) { link in

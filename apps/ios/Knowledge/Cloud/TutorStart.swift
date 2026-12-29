@@ -104,6 +104,38 @@ nonisolated struct TutorReading: Decodable, Equatable, Sendable {
     }
 }
 
+/// The link identifies the selection the student saw. It doesn't make that
+/// selection available to Tutor or constrain the lesson to one file.
+nonisolated struct TutorSkill: Equatable, Identifiable, Sendable {
+    let id: String
+    let version: String
+    let title: String
+    let sectionID: String
+    let sectionVersion: String
+
+    static func choices(_ items: [CloudJSON]) -> [Self] {
+        var seen = Set<String>()
+        var choices: [Self] = []
+        for item in items where item.value("editable").flag && item.value("canDiscuss").flag {
+            for goal in item.value("objectives").array where seen.insert(goal.cloudID).inserted {
+                choices.append(Self(id: goal.cloudID, version: goal.text("version"), title: goal.text("title"),
+                                    sectionID: item.cloudID, sectionVersion: item.text("version")))
+            }
+        }
+        return choices
+    }
+
+    func item(in materials: [CloudJSON]) -> CloudJSON? {
+        guard let item = materials.first(where: { $0.cloudID == sectionID }),
+              Self.choices([item]).contains(self) else { return nil }
+        return item
+    }
+
+    var json: CloudJSON {
+        .object(["id": .string(sectionID), "version": .string(sectionVersion), "objectiveVersion": .string(version)])
+    }
+}
+
 nonisolated struct TutorStartCatalog: Decodable, Sendable {
     struct Session: Decodable, Identifiable, Sendable {
         let id: UUID
@@ -240,6 +272,8 @@ struct TutorStartDraft: Equatable {
     var focus: Focus
     var objectiveID: String?
     var reading: TutorReading?
+    var skill: TutorSkill?
+    var fromMaterial: Bool { reading != nil || skill != nil }
     var mode: Mode = .topic
     var gapID: TutorStartCatalog.Gap.ID?
     var sourceIDs: Set<UUID> = []
@@ -281,6 +315,10 @@ struct TutorStartDraft: Equatable {
     }
 
     func canStart(_ catalog: TutorStartCatalog) -> Bool {
+        if let skill {
+            return mode == .topic && reading == nil && focus == .init() && !restricted && gapID == nil &&
+                objectiveID == skill.id && catalog.objectives.contains { $0.id == skill.id && $0.version == skill.version }
+        }
         if reading != nil {
             return mode == .topic && focus == .init() && objectiveID == nil && gapID == nil && !restricted
         }
@@ -292,6 +330,7 @@ struct TutorStartDraft: Equatable {
     func sessionFields(catalog: TutorStartCatalog, selection: CloudSelection) -> [String: CloudJSON]? {
         guard canStart(catalog) else { return nil }
         var fields = filter.fields
+        if let skill { fields["skill"] = skill.json }
         if mode == .gaps {
             guard let gap = gap(in: catalog) else { return nil }
             fields["objectiveID"] = .string(gap.objectiveID)

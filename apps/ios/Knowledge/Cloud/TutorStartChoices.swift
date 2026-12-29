@@ -16,7 +16,7 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
             Form {
                 Section {
                     goals()
-                    if draft.reading == nil {
+                    if !draft.fromMaterial {
                         NavigationLink {
                             TutorStartSources(
                                 sources: library.sources.filter { $0.text("status") == "ready" && !$0.value("archived").flag },

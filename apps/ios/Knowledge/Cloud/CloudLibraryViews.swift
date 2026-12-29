@@ -554,9 +554,10 @@ struct CloudSubjectView: View {
                 }
             }
             let suggestion = items.suggestedReading
-            if let suggestion, !inspectingMaterial, TutorReading(suggestion) != paused?.reading {
-                let name = sources.first { $0.cloudID == suggestion.guideSource }?.readingName ?? ""
-                SuggestedReading(item: suggestion, sourceName: name)
+            if !inspectingMaterial, let sourceID = suggestion?.guideSource ?? items.last?.guideSource {
+                let name = sources.first { $0.cloudID == sourceID }?.readingName ?? ""
+                let start = suggestion.flatMap { TutorReading($0) == paused?.reading ? nil : $0 }
+                SourceLessons(items: groups[sourceID] ?? [], suggestion: start, sourceName: name)
             }
             if !items.isEmpty {
                 let singleGuide = guides.count == 1

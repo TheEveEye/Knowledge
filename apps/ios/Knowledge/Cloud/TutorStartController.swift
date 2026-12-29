@@ -187,6 +187,9 @@ final class TutorStartController {
         if let reading = start.reading {
             guard kind == .voice || kind == .text, continuing == nil, reading.item(in: library.subjectMaterials) != nil else { return }
         }
+        if let skill = start.skill {
+            guard kind == .voice || kind == .text, continuing == nil, skill.item(in: library.subjectMaterials) != nil else { return }
+        }
         actionError = nil
         conflictingJob = nil
         action = kind
@@ -241,7 +244,7 @@ final class TutorStartController {
                         }
                     }
                     if let continuing { fields["continueFrom"] = .string(continuing.uuidString.lowercased()) }
-                    else if start.mode == .topic && start.reading == nil { fields["guidedTopic"] = .bool(true) }
+                    else if start.mode == .topic && !start.fromMaterial { fields["guidedTopic"] = .bool(true) }
                 }
                 let needsTeaching = kind != .prepare && (start.mode == .gaps || continuing != nil)
                 let preparation = kind.startsVoice ? TutorLiveTransport.prepare(startedAt: tappedAt) : nil

@@ -53,17 +53,63 @@ extension Array where Element == CloudJSON {
     }
 }
 
-struct SuggestedReading: View {
-    let item: CloudJSON
+struct SourceLessons: View {
+    let items: [CloudJSON]
+    let suggestion: CloudJSON?
     var sourceName: String = ""
 
     var body: some View {
-        Section {
-            ReadingTutorLink(item: item, suggested: true)
-                .accessibilityHint("Opens Tutor setup for this selection.")
-        } header: {
-            Text(sourceName.isEmpty ? "Learn with Tutor" : "Learn with Tutor · " + sourceName)
-                .textCase(nil)
+        let skills = TutorSkill.choices(items)
+        if suggestion != nil || !skills.isEmpty {
+            Section {
+                if let suggestion {
+                    ReadingTutorLink(item: suggestion, suggested: true)
+                        .accessibilityHint("Opens Tutor setup for this selection.")
+                }
+                if !skills.isEmpty {
+                    NavigationLink {
+                        SourceSkills(skills: skills, sourceName: sourceName)
+                    } label: {
+                        StudyLabel("Check a skill · \(skills.count)", "Tutor can use a different example.", icon: "scope")
+                    }
+                }
+            } header: {
+                Text(sourceName.isEmpty ? "Learn with Tutor" : "Learn with Tutor · " + sourceName)
+                    .textCase(nil)
+            }
+        }
+    }
+}
+
+private struct SourceSkills: View {
+    let skills: [TutorSkill]
+    let sourceName: String
+    @State private var search = ""
+
+    var body: some View {
+        let visible = search.trimmed.isEmpty ? skills : skills.filter { $0.title.localizedStandardContains(search.trimmed) }
+        List(visible) { skill in TutorSkillLink(skill: skill) }
+            .overlay {
+                if visible.isEmpty { ContentUnavailableView.search(text: search) }
+            }
+            .modifier(ImportReadingWidth())
+            .navigationTitle("Check a skill")
+            .navigationSubtitle(sourceName)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "Search skills")
+            .modifier(ReadingTutorHost())
+    }
+}
+
+struct MaterialSkills: View {
+    let items: [CloudJSON]
+
+    var body: some View {
+        let skills = TutorSkill.choices(items)
+        if !skills.isEmpty {
+            Section("Check a skill with Tutor") {
+                ForEach(skills) { skill in TutorSkillLink(skill: skill) }
+            }
         }
     }
 }
@@ -84,8 +130,8 @@ struct SourceStudyGuide: View {
         let source = library.sources.first { $0.cloudID == sourceID }
         let pages = source.flatMap { PDFReadingPages($0.value("readingPages")) }
         let suggestion = suggestLesson ? local.suggestedReading : nil
-        if let suggestion {
-            SuggestedReading(item: suggestion, sourceName: pages?.label ?? sourceName)
+        if suggestLesson {
+            SourceLessons(items: local, suggestion: suggestion, sourceName: pages?.label ?? sourceName)
         }
         if !local.isEmpty {
             Section {

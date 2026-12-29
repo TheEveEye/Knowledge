@@ -359,8 +359,6 @@ struct MaterialTopicView: View {
         if let node = branch(library.conceptIndex.hierarchy.roots), let subject = library.loadedSubjectID {
             let ids = identifiers(node)
             let items = library.subjectMaterials.filter { !ids.isDisjoint(with: $0.materialTopics) }
-            let skills = Dictionary(grouping: items.flatMap { $0.value("objectives").array }, by: \.cloudID)
-                .compactMap { $0.value.first }.sorted { $0.text("title") < $1.text("title") }
             List {
                 if node.conceptCount > 0 {
                     Section("Study") {
@@ -371,9 +369,7 @@ struct MaterialTopicView: View {
                         }
                     }
                 } else { MaterialStudyLinks(items: items, topicID: topicID, topicIDs: ids) }
-                if !skills.isEmpty {
-                    Section("Skills") { ForEach(skills, id: \.cloudID) { Text($0.text("title")) } }
-                }
+                MaterialSkills(items: items)
                 if !node.children.isEmpty {
                     Section("Topics") {
                         ForEach(node.children) { child in
