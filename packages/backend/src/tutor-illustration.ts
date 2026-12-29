@@ -54,9 +54,9 @@ const context = (row: Binding, lesson: TutorLesson, stream: string) =>
   ["tutor-illustration-v1", row.userId, row.subjectId, row.id, lesson.objective.id, lesson.objective.version,
     lesson.current.episodeID, lesson.current.board.id, spokenTaskVersion(lesson), stream].join("/");
 
-// A spoken variation can replace the diagram without changing the graded
-// prompt. Bind new drawing references, including a branch or merge that
-// uses the native diagram. Overviews and restored work have their own scope.
+// A spoken variation can replace the task without changing the graded
+// prompt. A native graph or table is as specific to that page as a
+// diagram. Overviews and restored work have their own scope.
 function sketchPage(lesson: TutorLesson) {
   const display = voiceDisplay(lesson);
   if (!notebookTask(lesson, display)) throw new DomainError("TUTOR_VISUAL_CHANGED", "The page is no longer active.", 409);
@@ -64,7 +64,7 @@ function sketchPage(lesson: TutorLesson) {
 }
 
 export function sealIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, stream: string, sheet: Sheet) {
-  const drawing = sheet.board.sketch || sheet.board.kind === "diagram" && !sheet.topicOverview && !sheet.restoredAt &&
+  const drawing = sheet.board.sketch || !sheet.topicOverview && !sheet.restoredAt &&
     lesson.settings.voiceVersion === tutor023 && lesson.current.board.kind === "prompt";
   const reference = vault.seal({ ...sheet, ...(drawing && { pageVersion: sketchPage(lesson) }),
     expires: Date.now() + 12 * 60 * 60 * 1000 }, context(row, lesson, stream));
@@ -103,6 +103,7 @@ export function readIllustration(vault: CredentialVault, row: Binding, lesson: T
 // new question, delegation to another task, or a switch to shared media.
 export function illustrationAnchor(lesson: TutorLesson, input: IllustrationRequest) {
   const { current, history } = lesson;
+  const display = input.sketchControls ? voiceDisplay(lesson) : undefined;
   const index = history.findIndex(m => m.live?.phraseID === input.phraseID && m.live.streamID === input.streamID &&
     ((m.version === input.expectedVersion && m.live.revision === input.revision) ||
       m.live.visualAnchor?.receipts.some(r => r.version === input.expectedVersion && r.revision === input.revision)));
@@ -121,9 +122,10 @@ export function illustrationAnchor(lesson: TutorLesson, input: IllustrationReque
       live.withdrawn ||
       (live.uncertain && !live.visualOnly) || live.visual || live.visualOutcome || live.blocked || live.promptVersion !== input.promptVersion ||
       input.promptVersion !== spokenTaskVersion(lesson) || sessionIntent(message.text) === "finish" ||
-      (input.sketchControls && (voiceDisplay(lesson).page?.version ?? 0) > input.expectedVersion) ||
+      display?.retired || (display?.page?.version ?? 0) > input.expectedVersion ||
       history.slice(index + 1).some(m => m.live?.streamID !== input.streamID ||
-        m.live.promptVersion !== input.promptVersion || m.live.blocked || m.live.visual || (m.live.uncertain && !acknowledgment(m)) ||
+        m.live.promptVersion !== input.promptVersion || m.live.blocked || m.live.visual ||
+        ((m.live.uncertain || m.live.requestedVisual) && !acknowledgment(m)) ||
         m.live.withdrawn || (m.role === "tutor" ? isSpokenTask(m.text) :
           !live.requestedVisual || !visualTail(m.text) || teachingNeed(lesson)?.version !== message.version))) {
     throw new DomainError("TUTOR_VISUAL_CHANGED", "The conversation has moved on.", 409);
@@ -160,14 +162,28 @@ function bind(result: z.output<typeof draft>, parent: Sheet): Sheet {
     ...(!board && parent.suppliedCriterionIDs && { suppliedCriterionIDs: parent.suppliedCriterionIDs }) };
 }
 
+// Distinguish an existing course figure from a request to create an
+// original drawing. A block slides, notes can be musical, and a light
+// source can be part of the setup. Require attribution for these words.
+const figure = /\b(?:figure|image|diagram|photo(?:graph)?|picture|chart|flowchart|drawing|illustration|graph|map|plot|schematic)s?\b/iu;
+const attributedFigure = new RegExp(
+  String.raw`\b(?:(?<!\b(?:an|own|another) )original(?: [\p{L}-]+)?|source|course|imported|textbook|printed|scanned) ` + figure.source, "iu");
+const fromSource = new RegExp(figure.source +
+  String.raw` (?:that(?:['’]s| is) |shown |taken )?(?:in|from|on) (?:the |my |our |your )?source\b(?! to\b)`, "iu");
+const excludedFigure = new RegExp(String.raw`\b(?:instead of|rather than|without) (?:using|copying|showing) (?:[\p{L}-]+ ){0,3}` +
+  figure.source + "[^.,;!?]*", "giu");
 function asksForCourseFigure(request: string) {
-  return /\b(?:figure|image|diagram|photo|picture|chart|drawing|illustration|graph)s?\b/iu.test(request) &&
-    /\b(?:source|notes|textbook|imported|course (?:figure|diagram|image|graph))\b/iu.test(request);
+  const text = request.normalize("NFC").replace(/\s+/gu, " ").replace(excludedFigure, "");
+  if (figure.test(text) && (attributedFigure.test(text) || fromSource.test(text) ||
+      /\b(?:textbook|handout|worksheet|pdf|course book|(?:source|course) materials?|(?:page|slide) \d+)\b/iu.test(text) ||
+      /\b(?:lecture|class|course|lesson|study|my|our|your) (?:slides?|(?:[\p{L}-]+ )?notes)\b/iu.test(text) ||
+      /\b(?:in|from|on|off) (?:the |my |our |your |that |this |these )?(?:book|chapter|reading|printed page|presentation|course|notes|slides?)\b/iu.test(text))) return true;
+  return /\b(?:original)?(?:abbildung|schaubild|bild|diagramm|grafik|karte|zeichnung|graph(?:en)?)\b/iu.test(text) &&
+    /\b(?:original\w+|notizen|skript|lehrbuch|arbeitsblatt|pdf|(?:aus|in) (?:der )?quelle|(?:vorlesungs)?folien?)\b/iu.test(text);
 }
 
 // Preserve the original numbers, coordinates and selections for local edits.
 function directEdit(lesson: TutorLesson, message: TutorLesson["history"][number], input: IllustrationRequest, parent: Sheet): Sheet | undefined {
-  if (input.sketchControls && asksForCourseFigure(message.text)) return;
   const surface = input.sketchControls && requestedSurface(message.text, !!input.activityControls, !!input.workspaceControls);
   if (!parent.document && input.sketchControls && !input.delegated && isSketchEditRequest(message) &&
       (!surface || surface === "diagram")) {
@@ -226,10 +242,24 @@ function directEdit(lesson: TutorLesson, message: TutorLesson["history"][number]
     edit: null, pointer: null }, parent);
 }
 
+// A new spoken case can keep the same board ID. Treat it as a fresh
+// prompt for both routes, never as an edit of the previous graph, table
+// or learner work. This presentation is not installed on the lesson.
+function visualBase(lesson: TutorLesson, input: IllustrationRequest) {
+  const page = input.sketchControls ? voiceDisplay(lesson).page : undefined;
+  if (!page) return { page, base: lesson.current };
+  const board: Sheet["board"] = {
+    id: page.phraseID, kind: "prompt", title: "Question", instructions: page.text,
+    axes: null, columns: [], rows: [], items: [], points: [], edges: [], showSlopes: false,
+  };
+  return { page, base: { board, work: initialWork(board) } };
+}
+
 // Both the local graph resolver and the generator see only this exercise.
 // Keep a withdrawn announcement in the transcript, never as graph data.
-function visualHistory(lesson: TutorLesson, message: TutorLesson["history"][number]) {
-  const prior = lesson.history.slice(0, lesson.history.indexOf(message));
+function visualHistory(lesson: TutorLesson, message: TutorLesson["history"][number], pageID?: string) {
+  const start = pageID ? lesson.history.findIndex(m => m.live?.phraseID === pageID) : 0;
+  const prior = lesson.history.slice(Math.max(0, start), lesson.history.indexOf(message));
   return prior.flatMap(({ live, role, text }) => {
     if (!live || live.streamID !== message.live?.streamID || live.promptVersion !== message.live.promptVersion ||
         live.visual || live.withdrawn || live.blocked || live.uncertain) return [];
@@ -273,7 +303,10 @@ const drawingAside = /^(?:ok|okay|thanks|thank you|what do you notice|(?:it|(?:t
 function drawingRequest(text: string) {
   const normalize = (s: string) => s.toLowerCase().replace(/’/gu, "'").replace(/[,?!.:;-]/gu, " ")
     .trim().replace(/\s+/gu, " ").replace(/^(?:okay|ok|thanks) /u, "")
-    .replace(/ without (?:(?:giving|revealing|showing) )?(?:(?:the |an? )?(?:answer|solution)|solving (?:it|this|the problem))(?: please)?$/u, "");
+    // "Don't solve it" qualifies the requested help. Never strip a
+    // cancellation of the drawing itself or a change to the givens.
+    .replace(/(?:^| )(?:(?:but|and) )?(?:please )?(?:without (?:(?:giving|revealing|showing|telling)(?: me)? )?|(?:don't|do not) (?:give|reveal|show|tell)(?: me)? )(?:(?:the |an? )?(?:answer|solution))(?: please)?$/u, "")
+    .replace(/(?:^| )(?:(?:but|and) )?(?:please )?(?:without solving|(?:don't|do not) solve) (?:it|this|the problem)(?: for me)?(?: please)?$/u, "");
   const parts = text.trim().split(/(?<=[.!?:;])\s+|\s+(?=(?:can|could|would|will) you (?:please )?(?:draw|sketch|show|illustrate|visuali[sz]e)\b)/iu);
   if (parts.length > 1) for (const i of [0, parts.length - 1]) {
     const clause = normalize(parts[i]!).replace(/\bfollowing /u, "");
@@ -282,7 +315,7 @@ function drawingRequest(text: string) {
     const body = (i ? parts.slice(0, -1) : parts.slice(1)).join(" ").replace(/,$/u, "");
     if (!refersTo(command, body)) continue;
     const aside = normalize(body);
-    if (repeatQuestion.test(aside) || drawingAside.test(aside)) return { command };
+    if (!aside || repeatQuestion.test(aside) || drawingAside.test(aside)) return { command };
     return { command, body };
   }
   return { command: normalize(text) };
@@ -301,7 +334,7 @@ function notebookSketch(lesson: TutorLesson, message: TutorLesson["history"][num
   if (!task) return;
   const words = (body ?? "").toLowerCase().replace(/’/gu, "'") + " " + command;
   if (/\b(?:redraw|draw(?:ing)?|sketch|show|display|visuali[sz]e|diagram|figure|picture|schematic|illustrat\w*)\b/u.test(command) &&
-      (/\b(?:do not|don't|never|cancel|stop|you said)\b/u.test(words) ||
+      (/\b(?:do not|don't|never|cancel|(?<!\b(?:a|the) )stop|you said)\b/u.test(words) ||
        (message.role === "student" ? /\b(?:i'll|i will|let me|can i|could i|i want to) (?:draw|sketch)\b/u.test(words) :
          /^(?:(?:now|please|can you|could you|will you|would you) )*(?:draw|sketch|show me)\b/u.test(command)))) {
     throw new DomainError("TUTOR_VISUAL_UNAVAILABLE", "The drawing is left to the learner.", 409);
@@ -345,13 +378,13 @@ function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][
   const { current } = lesson;
   const original = current.board.id === parent.board.id;
   if (original && current.instructionActive === false) return;
-  if (parent.document || input.delegated || asksForCourseFigure(message.text)) return;
+  if (parent.document || input.delegated) return;
   if (input.sketchControls) {
     const sheet = notebookSketch(lesson, message, original ? undefined : parent);
     if (sheet) return sheet;
   }
   if (!input.curveControls) return;
-  const recent = visualHistory(lesson, message).findLast(m => m.role === "tutor" && isSpokenTask(m.text));
+  const recent = original ? visualHistory(lesson, message).findLast(m => m.role === "tutor" && isSpokenTask(m.text)) : undefined;
   const changed = recent && /\b(?:instead|now (?:take|use|consider)|new (?:case|function)|change (?:this|the|that) (?:curve|function|point)|different (?:curve|function|input)|replace|shift|translate)\b/iu.test(recent.text);
   if (original && changed) return;
   if (!/\b(?:pieces?|particles?|molecules?|clusters?|sort|group|arrange|rearrange|builder|drag|draggable|movable|moveable|reorder)\b/iu.test(message.text) &&
@@ -398,13 +431,14 @@ function localIllustration(lesson: TutorLesson, message: TutorLesson["history"][
 export function prepareIllustration(vault: CredentialVault, row: Binding, lesson: TutorLesson, input: IllustrationRequest) {
   try {
     const message = illustrationAnchor(lesson, input);
-    if (requestsOverview(lesson, message)) return;
+    if (asksForCourseFigure(message.text) || requestsOverview(lesson, message)) return;
+    const { page, base } = visualBase(lesson, input);
     const parent = input.parent
       ? openSheet(vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
-      : lesson.current;
+      : base;
     const steps = input.stepControls && wantsSteps(message.text);
     const sheet = directEdit(lesson, message, input, parent) ??
-      (steps ? preparedSteps(lesson, message) : localIllustration(lesson, message, parent, input));
+      (steps ? !page && !input.parent && preparedSteps(lesson, message) : localIllustration(lesson, message, parent, input));
     if (sheet) return sealIllustration(vault, row, lesson, input.streamID, sheet);
   } catch { /* A missing preview leaves the original visual request available. */ }
 }
@@ -415,6 +449,14 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     sheet: Sheet; origin: "Local edit" | "Prepared visual" | "Generated visual" | "Revealed step" | "Topic overview";
   }> {
   const message = illustrationAnchor(lesson, input);
+  const originalFigure = asksForCourseFigure(message.text);
+  // Source requests bypass the ordinary drawing shortcuts. Respect a
+  // cancellation before reading any image, including a resumed one.
+  if (originalFigure && (
+      /\b(?:do not|don['’]t|never) (?:want|use|load|copy|open|draw|sketch|display|show)\b(?! (?:me )?(?:the |an? )?(?:answer|solution)\b)/iu.test(message.text) ||
+      /\b(?:cancel|(?<!\b(?:a|the) )stop)(?: (?:it|that|drawing|please))*[.!?\s]*$/iu.test(message.text))) {
+    throw new DomainError("TUTOR_VISUAL_UNAVAILABLE", "The drawing request was cancelled.", 409);
+  }
   // A new connection can edit the authenticated Tutor layer of this
   // same page. Never rebind the old work, ink or reference for answers.
   const prior = input.resumeSketch;
@@ -436,35 +478,36 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     }
     if (saved.document && saved.board.sketch && !saved.restoredAt && !saved.remaining && !saved.work.strokes.length) {
       resumed = { ...saved, work: initialWork(saved.board) };
-    } else if (isSketchEditRequest(message) && saved.board.sketch && !saved.restoredAt && !saved.remaining && !saved.work.strokes.length) {
+    } else if (!originalFigure && isSketchEditRequest(message) && saved.board.sketch && !saved.restoredAt && !saved.remaining && !saved.work.strokes.length) {
       const sheet = editSketch(lesson, message, { board: saved.board, work: initialWork(saved.board),
         ...(saved.suppliedCriterionIDs && { suppliedCriterionIDs: saved.suppliedCriterionIDs }) });
       if (sheet) return { sheet, origin: "Local edit" };
     }
     if (!resumed && isSketchEditRequest(message)) throw new DomainError("TUTOR_VISUAL_CHANGED", "Only the previous notebook drawing can be annotated.", 409);
   }
+  const { page, base } = visualBase(lesson, input);
   const parent: Sheet = input.parent
     ? openSheet(ai.vault, row, lesson, input.streamID, input.parent.reference, input.parent.work)
-    : resumed ?? lesson.current;
+    : resumed ?? base;
   if (input.advanceLine) {
-    if (!input.parent || !input.stepControls || !/\bnext (?:line|step)\b/iu.test(message.text)) {
+    if (originalFigure || !input.parent || !input.stepControls || !/\bnext (?:line|step)\b/iu.test(message.text)) {
       throw new DomainError("TUTOR_VISUAL_CHANGED", "The step request is no longer current.", 409);
     }
     return { sheet: nextStep(lesson, message, parent), origin: "Revealed step" };
   }
-  const overview = requestsOverview(lesson, message);
-  const edit = !overview && directEdit(lesson, message, input, parent);
+  const overview = !originalFigure && requestsOverview(lesson, message);
+  const edit = !originalFigure && !overview && directEdit(lesson, message, input, parent);
   if (edit) return { sheet: edit, origin: "Local edit" };
-  const steps = !overview && !parent.document && input.stepControls && wantsSteps(message.text);
-  if (steps && !input.parent) {
+  const steps = !originalFigure && !overview && !parent.document && input.stepControls && wantsSteps(message.text);
+  if (steps && !input.parent && !page) {
     const instant = preparedSteps(lesson, message);
     if (instant) return { sheet: instant, origin: "Prepared visual" };
   }
-  if ((input.curveControls || input.sketchControls) && !steps && !overview) {
+  if (!originalFigure && (input.curveControls || input.sketchControls) && !steps && !overview) {
     const quick = localIllustration(lesson, message, parent, input);
     if (quick) return { sheet: quick, origin: "Prepared visual" };
   }
-  const history = visualHistory(lesson, message).slice(-7)
+  const history = visualHistory(lesson, message, page?.phraseID).slice(-7)
     .map(m => ({ role: m.role, text: m.text.slice(-1100).toWellFormed() }));
   // Live itself is a separate, explicit paid connection. Automatically
   // creating a visual never falls back to API funding.
@@ -472,7 +515,7 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
     throw new DomainError("TUTOR_VISUAL_CONNECTION", "Connect ChatGPT to generate a visual.", 409);
   }
   const context = {
-    purpose: lesson.objective.title, exercise: lesson.current.prompt.text,
+    purpose: lesson.objective.title, exercise: page?.text ?? lesson.current.prompt.text,
     topic: lesson.guide?.currentTopic ?? lesson.guide?.startTopic ?? "",
     speaker: message.role, request: message.text, history,
     work: describeWork(parent.board, parent.work), availableEdit: availableEdits(parent.board, parent.work),
@@ -509,7 +552,6 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
   const exercise = input.sketchControls ? notebookTask(lesson) : "";
   // Prefer specialized native controls for live functions, editable fields,
   // staged solutions and activities. Composition itself is subject neutral.
-  const originalFigure = asksForCourseFigure(message.text);
   const compose = originalFigure || !surface || surface === "diagram" || surface === "table" &&
     !/\b(?:editable|enter|fill in|select|tap|pick)\b/iu.test(message.text) || surface === "equation" && !!parent.document;
   if (compose && exercise && input.sketchControls && !parent.board.progression && !parent.restoredAt && !parent.topicOverview &&
@@ -567,6 +609,7 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
         referenceAvailable: !!source }, schema, signal, false, 2, undefined, undefined, source);
     return { sheet, origin: "Generated visual" };
   }
+  if (originalFigure) throw new DomainError("TUTOR_FIGURE_UNAVAILABLE", "The original figure needs an active notebook page.", 409);
   if (input.delegated && !exercise) throw new DomainError("TUTOR_VISUAL_CHANGED", "The page is no longer active.", 409);
   const canHelp = surface !== "canvas" && targets.length > 0;
   const policy = [

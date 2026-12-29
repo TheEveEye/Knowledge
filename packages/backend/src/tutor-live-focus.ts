@@ -23,11 +23,21 @@ export function helpRequest(text: string): "teach" | "clarify" | undefined {
       /\b(?:i'm (?:completely |really )?unfamiliar with (?:that|this|it)|das haben wir (?:noch )?nicht (?:gemacht|gelernt|behandelt))$/u.test(s)) return "teach";
 }
 
+// An idle caption can end inside a word. Keep the existing request's
+// receipt through a recognizable unfinished reason or destination. Each
+// revision is checked again from the original end, including corrections.
+const visualContinuations = [
+  "because", "since", "'cause", "so i can", "so we can", "so that i can", "so that we can", "weil",
+  "on my notebook screen", "on the notebook screen", "in my notebook", "in the notebook",
+  "on my screen", "on the screen", "on my page", "on the page", "on my board", "on the board",
+];
+
 export function extendsVisualRequest(suffix: string) {
   if (suffix.length > 240) return false;
   // Speech recognition often appends the first question's punctuation
   // together with the reason. A second question still supersedes it.
-  suffix = suffix.replace(/^[\s,.!…;:–—]*[?？؟]?[\s,.!…;:–—]*/u, "");
+  suffix = suffix.replace(/^[\s,.!…;:–—]*[?？؟]?[\s,.!…;:–—]*/u, "").toLowerCase().replace(/[’‘]/gu, "'");
+  if (suffix.length >= 3 && visualContinuations.some(phrase => phrase.startsWith(suffix))) return true;
   const tail = words(suffix);
   return !tail || /^(?:please|thanks|thank you|bitte|danke|compar(?:e|ing) (?:the|these|those) (?:two|both)|(?:(?:and )?put it )?(?:(?:in|on) )?(?:the |my )?(?:notebook(?: screen)?|screen|board|page))$/u.test(tail) ||
     /^(?:because|since|'cause|so (?:that )?(?:i|we) can|weil)\b/u.test(tail) &&

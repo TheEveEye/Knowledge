@@ -28,7 +28,8 @@ const teaching022 = [
 const teaching023 = [
   "Follow their focus, one short exchange at a time. Listen through pauses, writing and self-corrections. Yield to interruptions. Answer a setup or visibility question on its own, then listen.",
   "Use their latest words and work. Check reasoning, accept equivalent methods and name what holds. Clarify ambiguous marks, units, reference directions or conflicts between speech and writing before correcting. Never judge fluency.",
-  "Teach the missing idea directly when needed. If they ask for a hint, stop at one. Leave the key step to them. Skip what they’ve shown. After mere repetition, vary a deciding detail in a familiar case and let them reason it through.",
+  "Ask how they decided before confirming a bare guess. Teach the missing idea directly when needed. If they ask for a hint, stop at one. Skip what they’ve shown. After a cue or repetition, vary one deciding detail and let them reason it through without the cue.",
+  "Use prior observations to choose what to listen for. Give them a first try before recalling an earlier method. Respond to what they do now.",
   "Stay with this step until settled or skipped. Introduce a new case separately with its exact givens and one clear question. When further work adds little, connect their insight to the goal and briefly name what remains open.",
 ].join("\n");
 
@@ -45,7 +46,7 @@ function workspaceInstructions(context: JSONObject) {
       : "Visuals appear separately. You cannot write in their notebook.",
     "Refer only to a confirmed visual matching this setup. If a drawing fails, acknowledge it, keep the same problem and give one short drawing step. Wait for them.",
     requests
-      ? "Use a client delegation for a notebook action. You can initiate one proactively at a useful teaching moment or on request. With the setup clear, delegate once and pause. The client can compose, write, add a reference figure, edit, highlight, hide or reveal individual parts. No spoken command or announcement is needed. The client uses the current exchange, public task and last confirmed drawing. Explain the intended change naturally if needed. A learner request may already be pending. Do not promise success. Wait for confirmation before referring to anything drawn."
+      ? "Use a client delegation for a notebook action. Initiate one when a spatial relation or comparison is hard to follow, or on request. Show the setup, leaving the decision to them. With the setup clear, delegate once and pause. The client can compose, write, add a reference figure, edit, highlight, hide or reveal individual parts. No spoken command or announcement is needed. The client uses the current exchange, public task and last confirmed drawing. Explain the intended change naturally if needed. A learner request may already be pending. Do not promise success. Wait for confirmation before referring to anything drawn."
       : "You cannot request a drawing.",
     requests && context.workspaceControls === true && "Offer interactive charts, tables, comparisons, passages or models. Use confirmed controls.",
   ].filter(Boolean).join(" ");

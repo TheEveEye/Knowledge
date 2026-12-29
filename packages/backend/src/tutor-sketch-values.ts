@@ -57,8 +57,25 @@ const lengthWords = new RegExp("(?<!\\p{L})" + distances + "(?!\\p{L})", "gu");
 const qualifier = "(?:\\b(?:approximately|roughly|nearly|almost|around|about|up to|near|close to|circa|some|estimated|on average|" +
   "at (?:least|most)|(?:less|more|greater|fewer) than|(?:minimum|maximum) of|over|under|no) |[~≈±≤≥<>]\\s*)";
 export const inexactMeasure = new RegExp(qualifier + "(?=[+−-]?\\s*\\d)", "iu");
-const unit = "(?:[cmknCMKN]?M|(?:mega|giga|[mkcμn])?(?:m|n|g|l|wh?|hz|v|j|pa)|s|min|h|rad|mph|ft|in|yd|mi|lb|gallons?|" +
-  "tons?|cents?|dollars?|days?|weeks?|months?|years?|units?|°[cf]?|%)(?:\\^[+-]?\\d+)?";
+// Read symbols before folding the prose. In particular Pa, pA and PA
+// are three different units, and a bare "a" or "x" need not be a unit.
+const prefixes: Record<string, string> = {
+  quetta: "Q", ronna: "R", yotta: "Y", zetta: "Z", exa: "E", peta: "P", tera: "T", giga: "G", mega: "M",
+  kilo: "k", hecto: "h", deca: "da", deka: "da", deci: "d", centi: "c", milli: "m", micro: "μ", nano: "n",
+  pico: "p", femto: "f", atto: "a", zepto: "z", yocto: "y", ronto: "r", quecto: "q",
+};
+const measures: Record<string, string> = {
+  metre: "m", meter: "m", gram: "g", litre: "L", liter: "L", second: "s", molar: "M", mole: "mol",
+  kelvin: "K", ampere: "A", amp: "A", ohm: "Ω", volt: "V", watt: "W", joule: "J", newton: "N",
+  hertz: "Hz", pascal: "Pa", farad: "F", coulomb: "C", tesla: "T", radian: "rad", siemens: "S",
+  henry: "H", weber: "Wb", candela: "cd", lumen: "lm", lux: "lx", sievert: "Sv", gray: "Gy", becquerel: "Bq",
+};
+const spokenUnit = new RegExp("(?<!\\p{L})(?:(" + Object.keys(prefixes).join("|") + ")[ ‐‑-]?)?(" +
+  Object.keys(measures).join("|") + ")s?(?!\\p{L})", "gu");
+const prefix = "(?:da|[QRYZEPTGMkhdcmμnpfazyrq])?";
+const symbol = prefix + "(?:mol|rad|cd|Wb|Wh|Hz|Pa|lm|lx|Bq|Gy|Sv|eV|kat|sr|[mgslLMKAVWJNFTCSHΩ])";
+const unit = "(?:(?!(?:as|am)\\s+\\p{L})" + symbol + "|min|h|mph|ft|in|yd|mi|lb|gallons?|tons?|cents?|dollars?|days?|weeks?|months?|years?|units?|°[cf]?|%)(?:\\^[+-]?\\d+)?";
+const litre = new RegExp("(?<!\\p{L})(" + prefix + ")l(?!\\p{L})", "gu");
 const scalar = "\\d+(?:[.,]\\d+)?(?:e[+-]?\\d+)?";
 const amount = new RegExp("(" + qualifier + "?[+\\-]?\\s*[£€$¥]?)\\s*(" + scalar + "(?:\\s*/\\s*" + scalar + ")?" +
   "(?: (?:hundred|thousand|million|billion|(?:and a )?half|quarter)\\b)?)" +
@@ -66,37 +83,36 @@ const amount = new RegExp("(" + qualifier + "?[+\\-]?\\s*[£€$¥]?)\\s*(" + sc
 
 // Fold the prose and point names, preserving significant unit case after
 // numbers. Callers normalize spoken quantities before comparing labels.
+const labelledUnit = new RegExp("([\\d·⋅*×/]\\s*)(?:" + symbol + "|Nm)(?!\\p{L})|\\p{L}+", "gu");
 export function diagramLabelKey(text: string) {
-  return text.replace(/([\d·⋅*×/]\s*)(?:[cmknCMKN]?M|[CKN]m|[MG](?:m|N|W|Pa|J|Hz|V|g))\b|\p{L}+/gu,
-    (word, quantity: string | undefined) => quantity ? word : word.toLowerCase());
+  return text.normalize("NFC").replace(labelledUnit, (word, quantity: string | undefined) => quantity ? word : word.toLowerCase());
 }
 
 export function diagramValues(text: string) {
   // Keep case-sensitive prefixes and exponents together before folding
   // the spoken units. Neither the 3 in 1e3 m nor a rate is a bare amount.
-  const numbers = diagramNumbers(text.replace(/²/gu, "^2").replace(/³/gu, "^3").normalize("NFKC"));
+  const numbers = diagramNumbers(text.replace(/([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)/gu, "^$1").normalize("NFKC"));
   const source = diagramLabelKey(numbers.replace(/(?<!\p{L})Nm\b/gu, "N·m")
-    .replace(/(?<!\p{L})M(?=(?:m|N|W|Pa|J|Hz|V|g)\b)/gu, "mega")
-    .replace(/(?<!\p{L})G(?=(?:m|N|W|Pa|J|Hz|V|g)\b)/gu, "giga"))
+    .replace(/ per /giu, "/").replace(/(\d)\s*u(?=(?:mol|[mgsLlAFVWΩ])\b)/gu, "$1μ"))
     .replace(/\b(?:negative|minus) |−/gu, "-").replace(/\bplus /gu, "+")
     .replace(/(\d)\s*[·⋅*×]\s*10\^([+-]?\d+)/gu, "$1e$2")
     .replace(/\b(?:half|quarter) (?:a|an) /gu, f => f.startsWith("half") ? "1/2 " : "1/4 ")
     .replace(/([£€$¥]\s*\d+(?:[.,]\d+)?) in\b/gu, "$1").replace(/\bper cent\b/gu, "%")
-    .replace(/ per |⁄/gu, "/").replace(/[⋅*×]/gu, "·")
-    .replace(lengthWords, u => u.startsWith("mega") ? "megam" : shortUnit(u))
-    .replace(/nanomet(?:er|re)s?\b/gu, "nm")
-    .replace(/micromet(?:er|re)s?\b/gu, "μm").replace(/milligrams?\b/gu, "mg").replace(/millilit(?:er|re)s?\b/gu, "ml")
-    .replace(/kilograms?\b/gu, "kg").replace(/kilowatt[ -]?hours?\b/gu, "kwh").replace(/radians?\b/gu, "rad")
-    .replace(/(?:newtons?|grams?|lit(?:er|re)s?|joules?|volts?|watts?)\b/gu, u => u[0]!)
+    .replace(/⁄/gu, "/").replace(/[⋅*×]/gu, "·")
+    .replace(/kilowatt[ -]?hours?\b/gu, "kWh")
+    .replace(spokenUnit, (_, scale: string | undefined, name: string) => (scale ? prefixes[scale]! : "") + measures[name]!)
+    .replace(lengthWords, shortUnit)
+    .replace(litre, "$1L")
     .replace(/degrees?\b/gu, "°").replace(/percent\b/gu, "%")
-    .replace(/seconds?\b/gu, "s").replace(/minutes?\b/gu, "min").replace(/hours?\b/gu, "h")
+    .replace(/minutes?\b/gu, "min").replace(/hours?\b/gu, "h")
     .replace(/pounds?\b/gu, "lb").replace(/°\s*(celsius|fahrenheit|[cf])\b/gu, (_, t: string) => "°" + t[0])
-    .replace(/\b(square|cubic) ((?:mega|giga|[mckμn])?m|in|ft|yd|mi)\b/gu, (_, d: string, u: string) => u + (d === "square" ? "^2" : "^3"))
-    .replace(/(?<!\p{L})n[ .-]([cm]?m)\b/gu, "n·$1")
+    .replace(/\b(square|cubic) ((?:[MGmckμn])?m|in|ft|yd|mi)\b/gu, (_, d: string, u: string) => u + (d === "square" ? "^2" : "^3"))
+    .replace(/(?<!\p{L})N[ .-]([cm]?m)\b/gu, "N·$1")
     // Spoken compound modifiers such as "a ten-newton force" retain
     // their units. Keep minus signs, ranges and unrelated words intact.
     .replace(new RegExp("(\\d)[-‐‑](?=" + unit + "(?![\\p{L}\\d]))", "gu"), "$1 ");
-  return new Set([...source.matchAll(amount)].map(([, sign, n, u]) => (sign + n! + (u ?? "")).replace(/\s+/gu, "")));
+  return new Set([...source.matchAll(amount)].map(([, sign, n, u]) =>
+    (sign + n! + (u ?? "")).replace(/\s+/gu, "")));
 }
 
 export function givenValuesOnly(text: string, givens: Set<string>) {
@@ -147,7 +163,14 @@ export function diagramGrounding(task: string, additions: string[] = []) {
   const target = (s: string) => unknown.size > 0 && terms(s).some(w => unknown.has(w)) ||
     symbols.size > 0 && (s.toLowerCase().match(/\p{L}+/gu) ?? []).some(w => symbols.has(w));
   return (text: string, label = "", formula = false) => {
-    if (diagramClaim.test(formula ? text.replace(/[=<>]/gu, " ") : text) || turns(text).some(d => !rotations.includes(d))) return false;
+    // Describing the subdivisions of a grid is not an assertion that
+    // two quantities are equal. Keep the veto for predicates, equations
+    // and exercises that actually ask about equality or congruence.
+    let claims = formula ? text.replace(/[=<>]/gu, " ") : text;
+    if (!/\b(?:equals?|equality|same|congruent|identical)\b/iu.test(question)) {
+      claims = claims.replace(/\bequal(?=\s+(?:(?:unit|centimet(?:er|re)|millimet(?:er|re)|inch)\s+)?(?:columns|rows|squares|cells|subdivisions|intervals|parts|halves|thirds|quarters)\b)/giu, "");
+    }
+    if (diagramClaim.test(claims) || turns(text).some(d => !rotations.includes(d))) return false;
     for (const clause of text.split(/[.!?;]\s+/u)) {
       const values = diagramValues(clause);
       if ([...values].some(n => !quantities.has(n))) return false;
