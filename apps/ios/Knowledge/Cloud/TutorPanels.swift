@@ -82,12 +82,7 @@ struct TutorPanelView: View {
 
     @ViewBuilder private var content: some View {
         if panel == .reading {
-            if let item = model.lesson.settings.reading?.item(in: library.subjectMaterials) {
-                MaterialDetail(items: [item], intent: "tutor", referenceOnly: true)
-            } else {
-                ContentUnavailableView("Reading changed", systemImage: "doc.badge.clock",
-                                       description: Text("The version used in this lesson is no longer available."))
-            }
+            TutorLessonReadings(model: model)
         } else if panel == .conversation {
             TutorConversation(model: model)
         } else if panel == .progress {

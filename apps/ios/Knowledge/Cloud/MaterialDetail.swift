@@ -6,9 +6,6 @@ struct MaterialDetail: View {
     var conceptID: UUID?
     var intent = "study"
     var segmentID: String?
-    // The lesson panel opens only Tutor-visible parts, without creating
-    // another session, offering edits or exposing a second Tutor launch.
-    var referenceOnly = false
     @Environment(CloudLibraryStore.self) private var library
     @State private var original: SourcePreviewRequest?
     @State private var presentation = CloudJSON.null
@@ -113,7 +110,7 @@ struct MaterialDetail: View {
                     }
                     if intent == "study" { launches }
                     if intent == "practice" { attempt }
-                    if intent == "tutor", !referenceOnly { conversation }
+                    if intent == "tutor" { conversation }
                     if intent != "tutor", delivered.count == 1 { help }
                     if let failure { InlineErrorMessage(message: failure) }
                     if intent == "study", items.count == 1, let first = items.first { connections(first) }
@@ -122,7 +119,7 @@ struct MaterialDetail: View {
                 .modifier(ImportReadingWidth())
             }
         }
-        .navigationTitle(referenceOnly ? "Reading" : items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
+        .navigationTitle(items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
         .navigationSubtitle(scopeName)
         .modifier(ReadingTutorHost())
         .modifier(SourcePreview(request: $original, enabled: active))
@@ -132,7 +129,7 @@ struct MaterialDetail: View {
             failure = nil
             do {
                 let value: CloudJSON
-                if intent == "study" || referenceOnly {
+                if intent == "study" {
                     value = try await library.client.json(path + "/open", method: "POST", body: scope)
                 } else {
                     value = try await library.mutate(path + "/sessions", fields: ["scope": scope])
@@ -351,7 +348,7 @@ struct MaterialDetail: View {
     }
 }
 
-private struct MaterialReading: View {
+struct MaterialReading: View {
     let entry: CloudJSON
     let item: CloudJSON
     let intent: String
@@ -388,6 +385,10 @@ private struct MaterialReading: View {
             }
             if let concern = p["concern"]?.string ?? reading["uncertainty"]?.string, !concern.isEmpty {
                 Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
+            }
+            if p.value("excerpt").flag {
+                Label("Tutor has only the beginning of this passage.", systemImage: "text.quote")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             if p.text("visibility") != "open" {
                 Text(p.text("visibility") == "answer" ? "Answer" : p.text("visibility") == "private" ? "Learner work" : "Hint").font(.headline)
