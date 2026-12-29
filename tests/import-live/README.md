@@ -33,6 +33,12 @@ node tests/import-live/role.mjs "$lab/record" 1 brief
 
 The role reads one request with `next`, inspects any supplied images, and submits one JSON object with `reply` on stdin. The original 240-second request timeout applies. The worker performs validation and may request a new, independent repair. A missing reply fails locally. No script starts a model or fills in a decision. Isolation relies on scoped packets and trusted participants sharing a filesystem. Keep scenarios, assessment keys and other roles out of processor instructions.
 
+## Inspect saved materials
+
+Use `bash tests/import-live/local.sh MANIFEST.json OUTPUT [PROBES.json]` for recording or replay. To enable readback, supply a private JSON file with one query list per upload in manifest order, for example `[["ripe pear"], []]` for two files. An empty list skips searches but still checks openings. The file limit is 512 KiB, with up to 32 nonblank queries of at most 500 characters per list. Queries stay outside processor inputs and the replay digest.
+
+After each save, `readback-N.json` records the subject snapshot entries and source summaries, material previews, ordered search hit IDs including empty results, and initial Study, Tutor (when discussable) and Practice (when a task exists) deliveries. Searches cover the subject so far. Each opening uses that item's listed sources, without starting sessions or requesting help. Inconsistent previews, revisions, scopes or protected parts fail the run. Keep these files private. Timings cover in-process requests, byte counts use compact JSON and later cumulative import times include earlier checks.
+
 ## Replay
 
 After a successful run create a second manifest with the recording path and digest. Preserve the original inputs and use a fresh destination.
@@ -62,7 +68,7 @@ Run the manifest, recording and page checks after the root build with the offlin
   trap 'rm -r -- "$tmp"' EXIT
   env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" DB_HOST="$tmp" DB_NAME=postgres DB_USER=knowledge_api \
     AUTH_BASE_URL=http://127.0.0.1:19050 node --import ./tests/tutor-live/offline.mjs \
-    --test --test-isolation=none tests/import-live/course.test.mjs
+    --test --test-isolation=none tests/import-live/{course,saved}.test.mjs
 )
 ```
 

@@ -95,7 +95,7 @@ export async function account(app, db, email, remoteAddress) {
   return { fixture: { email, password, userId, selection }, api };
 }
 
-export async function importCourse({ app, db, manifest, output, email = "rehearsal@example.test", remoteAddress, existing }) {
+export async function importCourse({ app, db, manifest, output, afterSave, email = "rehearsal@example.test", remoteAddress, existing }) {
   assertOffline();
   assert.ok(process.execArgv.includes("./tests/tutor-live/offline.mjs") &&
     process.execArgv.includes("./tests/import-live/preload.mjs"), "Use the offline import launcher");
@@ -188,6 +188,7 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
       assert.equal(source.digest, sha256);
       if (file.readingPages) assert.deepEqual(source.readingPages, file.readingPages);
       assert.equal(digest(await api("/sources/" + sourceID + "/download")), sha256, "Original download changed");
+      await afterSave?.({ api, subjectId, index: i, sourceID });
     }
     controller.abort();
     await worker;
