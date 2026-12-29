@@ -59,7 +59,8 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
     for (const link of item.links) {
       if (link.relation !== relation || matches.length >= 3) continue;
       const target = byID.get(link.targetID);
-      if (!target || link.origin === "inferred" && target.sourceIDs.some(id => id !== item.sourceIDs[0])) continue;
+      if (!target || item.hasCorrectionSource || target.hasCorrectionSource ||
+          link.origin === "inferred" && target.sourceIDs.some(id => id !== item.sourceIDs[0])) continue;
       const other = select(target);
       if (!other || other.item.parts.every(p => p.context || seen.has(key(p.sourceID,p.segmentID)))) continue;
       // Suggested exercises remain available for navigation. They are
@@ -119,7 +120,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   const matches: (Match & { score: number })[] = [];
   for (const choice of pin?.items ?? catalog.summaries) {
     const item = candidates.get(choice.id);
-    if (!item || item.version !== choice.version || !item.editable || !item.canDiscuss || item.task || isPrompt(item.role) ||
+    if (!item || item.version !== choice.version || !item.editable || !item.canDiscuss || item.task || item.hasCorrectionSource || isPrompt(item.role) ||
         item.sourceIDs.some(id => allowed.size && !allowed.has(id))) {
       if (pin) throw stale();
       continue;
@@ -214,6 +215,7 @@ function project(p: MaterialPart) {
   return { sourceID: p.sourceID, segmentID: p.segmentID, page: p.page, region: p.reading?.region,
     method: p.reading?.method, structure: p.reading?.role, parentID: p.reading?.parentID, turn: p.reading?.turn,
     role: p.role, text: p.text, ...(p.correction && { origin: "learner correction", verbatim: false }),
+    ...(p.correctionFrom && { basedOn: { sourceID:p.correctionFrom.sourceID, segmentID:p.correctionFrom.segmentID } }),
     uncertainty: p.concern, context: p.context, author: p.contextAuthor, label: p.label, cells: p.reading?.cells };
 }
 
@@ -236,6 +238,7 @@ function excerpt({ item: { item, parts }, criterionIDs, segmentID, relation }: M
     row.parts.push(part);
   }
   if (row.parts.length === parts.length) return row;
+  if (item.hasCorrectionSource) return;
   row.parts = [];
   const byID = new Map(parts.map((p,i) => [key(p.sourceID,p.segmentID),i]));
   const selected = new Map<number,ReturnType<typeof project>>();

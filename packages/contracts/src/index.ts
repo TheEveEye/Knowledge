@@ -51,6 +51,8 @@ export interface MaterialLink {
   onlySegments?: true;
   origin: "source" | "inferred" | "learner";
 }
+/** Exact independent reading the learner used to amend a different file. */
+export interface CorrectionSource { id: string; version: string; sourceID: string; segmentID: string }
 export interface MaterialPart {
   concern?: string;
   /** Short, verbatim topic or method from this line for the Tutor opening. */
@@ -61,6 +63,7 @@ export interface MaterialPart {
   contextTitle?: string; contextAuthor?: string;
   sourceID: string; segmentID: string; role: MaterialRole; visibility: "open" | "hint" | "answer" | "private";
   text: string; page: number | null; reading?: SourceReading; correction?: string; context?: boolean;
+  correctionFrom?: CorrectionSource;
 }
 export interface MaterialDraft {
   structure: 2 | 3;
@@ -73,12 +76,17 @@ export interface MaterialDraft {
   protectedFields: string[]; collection: string | null;
 }
 export interface MaterialSummary {
+  /** Source updates are learner choices. Inverse links are for navigation only. */
+  canSupportCorrection?: true;
+  canReceiveCorrection?: true;
+  updates?: string[];
+  hasCorrectionSource?: true;
   /** Search response only. Some of the requested words were absent. */
   partialMatch?: boolean;
   /** True only when the reviewed reading can start a source-led lesson. */
   lesson?: boolean;
   /** Locations in this edition's public reading. Never unfiltered source text or pixels. */
-  reference?: { kind: "figure" | "accounts" | "table" | "original" | "reading";
+  reference?: { kind: "figure" | "accounts" | "table" | "original" | "reading" | "update";
     parts: Pick<MaterialPart, "sourceID" | "segmentID">[] };
   pages?: number[];
   preview?: string;

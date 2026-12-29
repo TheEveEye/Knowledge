@@ -480,6 +480,7 @@ export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
 
 const uuid = z.uuid().transform(x => x.toLowerCase());
 const goalKey = z.string().regex(/^[a-f0-9]{64}$/u);
+const correction = z.strictObject({ segmentID: z.string().min(1), text: z.string().trim().max(8000) });
 export const materialEdit = z.strictObject({
   id: uuid, title: z.string().trim().min(1).max(240).optional(), author: z.string().trim().max(180).optional(),
   role: z.enum(materialRoles).optional(), selected: z.boolean().optional(), confirm: z.boolean().optional(),
@@ -488,11 +489,19 @@ export const materialEdit = z.strictObject({
     z.strictObject({ relation: z.enum(materialRelations).exclude(["assesses"]), targetID: uuid }),
     z.strictObject({ relation: z.literal("assesses"), targetID: goalKey, targetVersion: goalKey }),
   ])).max(128).optional(),
-  corrections: z.array(z.strictObject({ segmentID: z.string(), text: z.string().trim().max(8000) })).max(128).optional(),
+  corrections: z.array(correction).max(128).optional(),
   labels: z.array(z.strictObject({ segmentID:z.string().min(1).max(200), include:z.boolean() })).min(1).max(256).optional(),
   splitAt: z.string().optional(), join: uuid.optional(),
 });
 export type MaterialEdit = z.infer<typeof materialEdit>;
+// Referencing another source requires two saved editions in one subject.
+// The import editor can correct transcription but cannot approve an update.
+export const savedMaterialEdit = materialEdit.extend({
+  corrections: z.array(correction.extend({
+    from: z.strictObject({ id:uuid, version:goalKey, sourceID:uuid, segmentID:z.string().min(1).max(200) }).nullable().optional(),
+  })).max(128).refine(rows => new Set(rows.map(row => row.segmentID)).size === rows.length).optional(),
+});
+export type SavedMaterialEdit = z.infer<typeof savedMaterialEdit>;
 export const materialSelection = z.array(z.strictObject({ id: uuid, selected: z.boolean() })).min(1).max(2000)
   .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "Choose each section once.");
 export type MaterialSelection = z.infer<typeof materialSelection>;
@@ -552,6 +561,8 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   if (!isPrompt(item.role)) item.links = item.links.filter(l => l.relation !== "assesses");
   for (const change of edit.corrections ?? []) {
     const p = requireValue(item.parts.find(p => p.segmentID === change.segmentID));
+    if (p.correctionFrom)
+      throw new DomainError("INVALID_EDIT", "Review the linked update in Study before changing this line.");
     // A proposed term belongs to the original wording. Even when the
     // correction is undone, don't resurrect a previous teaching choice.
     if (p.correction !== change.text) delete p.focus;

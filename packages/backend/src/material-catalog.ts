@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft, MaterialLink, MaterialPart,
+import type { CorrectionSource, LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft, MaterialLink, MaterialPart,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
@@ -11,6 +11,7 @@ import { canCitePart, hasReadingStructure, reviewedSources } from "./material-ev
 import { canStartReading, readingReference } from "./lesson-reading.js";
 import { previewCandidates } from "./material-visual.js";
 import { searchMaterials } from "./material-search.js";
+import { canAmend, canSupportCorrection, correctionSource, validUpdate } from "./material-corrections.js";
 import { entities, sources, studyResources } from "./schema.js";
 
 type Entry = { item: MaterialSummary; parts: MaterialPart[] };
@@ -18,6 +19,10 @@ const unavailable = () => new DomainError("MATERIAL_UNAVAILABLE", "This selectio
 const distinct = <T>(a: T[]) => [...new Set(a)];
 const goalRef = ({ id, version, title }: LearningObjective) => ({ id, version, title });
 const active = (r: LibraryEntity) => !r.isRetired;
+// Clearing a link does not restore the old givens. Supplied keys are
+// safe again only when the learner restores the original reading.
+const obsoleteKey = (parts: MaterialPart[]) => parts.some(p => p.visibility === "open" && p.correction) &&
+  parts.some(p => p.visibility === "hint" || p.visibility === "answer");
 const key = (source: string, segment: string) => source + "/" + segment;
 
 async function skills(tx: Transaction, owner: string, subject: string, available: Set<string>) {
@@ -81,13 +86,33 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     return result;
   };
   const out = new Map<string, Entry>();
+  const support = (ref: CorrectionSource) => correctionSource(live,ref);
+  const updated = new Map<string, Set<string>>();
+  const consulted = new Map<string, Set<string>>();
   for (const m of live.values()) {
     const context: MaterialDraft[] = [], seen = new Set<string>(), pending = new Set<string>();
     const excerpts = new Map<MaterialDraft, Set<string>>();
-    let missing = false, unchecked = false;
+    let missing = false, unchecked = false, staleUpdate = false;
     function collect(node: MaterialDraft) {
       if (node.missingContext || node.issue === "Required context was excluded.") missing = true;
       pending.add(node.id);
+      for (const p of node.parts) {
+        if (!p.correctionFrom) continue;
+        const note = validUpdate(node,p) ? support(p.correctionFrom) : undefined;
+        if (!note || pending.has(note.id)) {
+          staleUpdate = missing = true;
+          continue;
+        }
+        if (node === m) {
+          const targets = updated.get(note.id) ?? new Set<string>();
+          targets.add(m.id);
+          updated.set(note.id,targets);
+        }
+        if (!seen.has(note.id)) {
+          seen.add(note.id);
+          context.push(note);
+        }
+      }
       for (const link of node.links) {
         if (link.relation !== "uses" && link.relation !== "continues") continue;
         const next = live.get(link.targetID);
@@ -125,6 +150,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       pending.delete(node.id);
     }
     collect(m);
+    consulted.set(m.id,seen);
     for (const [owner, ids] of excerpts) {
       if (seen.has(owner.id)) {
         missing = true;
@@ -144,16 +170,25 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const objectives = distinct([...targets, ...m.parts.filter(p => p.visibility === "open")
       .flatMap(p => [...(witnesses.get(key(p.sourceID, p.segmentID)) ?? [])])]).map(goalRef);
     const marked = parts.some(p => p.visibility === "open" && inseparable(p));
-    const issue = unchecked ? "Review the shared information before using this task." :
+    const amended = parts.some(p => p.correctionFrom);
+    const issue = staleUpdate ? "The linked update changed or is unavailable. Check the correction in Study." :
+      unchecked ? "Review the shared information before using this task." :
       missing ? "Required context is unavailable." : marked ? "The answer may be visible in the original." :
       m.issue ?? context.find(c => c.issue)?.issue ?? null;
     const id = m.id, version = hash([m,context]);
-    const task = !issue && independent(m, parts) ? { id, version: hash([id, parts, m.role]) } : null;
+    // Supplied keys and practice checks can still reflect the prior data.
+    const task = !amended && !obsoleteKey(parts) && !issue && independent(m, parts)
+      ? { id, version: hash([id, parts, m.role]) } : null;
     const canDiscuss = !missing && !marked && m.role !== "notice" && m.parts.some(p => p.visibility === "open");
     const item: MaterialSummary = { id, version, sourceIDs, links, objectives, task, issue, editable: true,
       title: visibility(m.role) === "open" ? previewText(m.title) || "Marked material" : "Protected material", role: m.role, author: m.author,
       origin: m.protectedFields.includes("corrections") ? "learner" : "source",
       collection: m.collection && previewText(m.collection.replace(/^#{1,6}\s+/u,"")) || null, order: m.order, canDiscuss };
+    if (amended) item.hasCorrectionSource = true;
+    if (sourceMap.size > 1 && canAmend(m)) {
+      item.canReceiveCorrection = true;
+      if (canSupportCorrection(m)) item.canSupportCorrection = true;
+    }
     const visible = m.parts.filter(p => p.visibility === "open" && !p.label && !p.addition);
     if (canDiscuss && visible.length) {
       item.pages = distinct(visible.flatMap(p => p.page === null ? [] : [p.page]));
@@ -173,6 +208,14 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       if (reference) item.reference = reference;
     }
     out.set(id, { item, parts });
+  }
+
+  // Show the way back from an update or a task using that update.
+  // Navigation alone never widens the authorized reading or its pin.
+  if (updated.size) for (const [id, seen] of consulted) {
+    const targets = distinct([id,...seen].flatMap(key => [...updated.get(key) ?? []]))
+      .filter(target => target !== id && !seen.has(target) && out.get(target)?.item.canDiscuss);
+    if (targets.length) out.get(id)!.item.updates = targets;
   }
 
   // Include only the exact live proof used by Subject Study, never solutions.
@@ -241,9 +284,9 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       if (scope.intent === "tutor" && !item.canDiscuss) throw unavailable();
       if (scope.intent === "practice" && (!item.task || choice.taskVersion !== item.task.version))
         throw new DomainError("PRACTICE_UNAVAILABLE", "Open this item in Study. An independent prompt is unavailable.", 409);
-      const help = (["hint","answer"] as const).filter(h => parts.some(p => p.visibility === h));
+      const help = (["hint","answer"] as const).filter(h => !obsoleteKey(parts) && parts.some(p => p.visibility === h));
       const visible = parts.filter(p => p.visibility === "open" ||
-        (p.visibility === "private" ? scope.intent === "study" : scope.intent !== "tutor" && opened.includes(p.visibility)));
+        (p.visibility === "private" ? scope.intent === "study" : scope.intent !== "tutor" && help.includes(p.visibility) && opened.includes(p.visibility)));
       // Independent delivery has no source preview, annotation metadata or original-image payload.
       const prompt = visible.find(p => !p.context && p.visibility === "open");
       if (scope.intent === "practice") return { item: { ...item, title: (prompt?.correction ?? prompt?.text ?? "Practice").slice(0,100),
@@ -288,5 +331,5 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     return listed.map(item => item.reference?.kind === "figure" && !eligible.has(item.id)
       ? { ...item, reference: { kind: "original", parts: [] } } : item);
   }
-  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions };
+  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions, correctionSource:support };
 }

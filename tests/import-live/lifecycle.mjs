@@ -33,6 +33,9 @@ const prompt = "1. Which mark identifies the windward buoy?";
 const sheet = Buffer.from([prompt, "Answer: " + key].join("\n"));
 const log = Buffer.from(Array.from({ length: 155 }, (_, i) =>
   "Tide log " + i + " records a wind shift by the western pier.").join("\n"));
+const timetable = "The crossing to Cedar takes thirty minutes.";
+const bulletin = "The crossing to Cedar now takes forty minutes.";
+const limit = "The new time applies only to winter sailings.";
 const replacement = { funding: "api", connectionID: null, model: "fixture-retry", reasoning: "automatic" };
 const op = () => ({ operationID: randomUUID() });
 const change = version => ({ ...op(), expectedVersion: version });
@@ -63,6 +66,13 @@ setLocalResponder(async (url, options) => {
         assert.equal(input.lines.length, 1);
         calls.push("sheet");
         delta = JSON.stringify({ sections: [section(n, "Identify the buoy", "question")] });
+      } else if (text === timetable) {
+        calls.push("timetable");
+        delta = JSON.stringify({ sections: [section(n, "Cedar crossing", "reading"),
+          { ...section(n + 1, "Calculate arrival time", "question"), needs: [n] }] });
+      } else if (text === bulletin) {
+        calls.push("bulletin");
+        delta = JSON.stringify({ sections: [section(n, "Winter service", "reading")] });
       } else if (input.lines[0].page != null) {
         calls.push("harbors");
         pdfCalls.push({ raw: options.body, input });
@@ -354,6 +364,94 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   assert.deepEqual(await api(source + "/download"), pdf);
 }
 
+async function updatedReading({ api, request, other, base, materials, upload, save, head }) {
+  const start = calls.length;
+  const bytes = Buffer.from([timetable, "1. When does the winter ferry leaving at noon arrive?"].join("\n"));
+  const file = await upload("Ferry timetable", bytes);
+  await completed(file.jobID);
+  const draft = "/imports/" + file.importID;
+  const { version, draft: { materials: [reading, task] } } = await api(draft);
+  const note = await upload("Winter bulletin", Buffer.from([bulletin, limit].join("\n")));
+  await completed(note.jobID);
+  await save("/imports/" + note.importID);
+  const catalog = async () => new Map((await api(materials)).items.map(item => [item.id, item]));
+  const pin = ({ id, version }) => ({ id, version });
+  const scope = (item, intent = "study", sourceIDs = item.sourceIDs) => ({ intent, sourceIDs, items: [pin(item)] });
+  const open = async (...args) => (await api(materials + "/open", scope(...args))).items[0];
+  const unavailable = (...args) => request("POST", materials + "/open", scope(...args), 409, "MATERIAL_UNAVAILABLE");
+  const witness = [...(await catalog()).values()].find(m => m.sourceIDs[0] === note.sourceID);
+  const from = { ...pin(witness), sourceID: note.sourceID, segmentID: (await open(witness)).parts[0].segmentID };
+  const segmentID = reading.parts[0].segmentID;
+  const update = (from, text = "In winter the crossing to Cedar takes forty minutes.") =>
+    ({ id: reading.id, corrections: [{ segmentID, text, from }] });
+  await request("PATCH", draft + "/materials", { ...change(version), edit: update(from) }, 400, "INVALID_REQUEST");
+  await save(draft);
+  const edit = async (edit, ...expected) =>
+    request("PATCH", materials, { ...change((await head()).version), edit }, ...expected);
+  const original = await catalog();
+  const openOriginal = await open(original.get(reading.id));
+  assert.ok(original.get(task.id).task);
+  assert.ok(original.get(witness.id).canSupportCorrection);
+  const payload = { ...change((await head()).version), edit: update(from) };
+  await other("PATCH", materials, payload, 404, "NOT_FOUND");
+  await edit(update({ ...from, sourceID: file.sourceID }), 409, "INVALID_CORRECTION");
+  const receipt = await request("PATCH", materials, payload);
+  assert.deepEqual(await request("PATCH", materials, payload), receipt);
+  await edit(update(undefined, ""), 400, "INVALID_EDIT");
+  const linked = await catalog();
+  assert.deepEqual(linked.get(witness.id).updates, [reading.id]);
+  assert.equal(linked.get(task.id).task, null);
+  for (const { id } of [reading, task]) {
+    const current = linked.get(id);
+    await unavailable(original.get(id), "study", current.sourceIDs);
+    await unavailable(current, "study", [file.sourceID]);
+    assert.deepEqual(current.sourceIDs, [file.sourceID, note.sourceID]);
+    const study = await open(current);
+    const line = study.parts.find(p => p.sourceID === file.sourceID && p.segmentID === segmentID);
+    assert.equal(line.text, timetable);
+    assert.deepEqual(line.correctionFrom, from);
+    const tutor = await open(current, "tutor");
+    assert.deepEqual(tutor.parts.filter(p => p.sourceID === note.sourceID).map(p => p.text), [bulletin, limit]);
+    assert.equal(tutor.parts.find(p => p.sourceID === file.sourceID && p.segmentID === segmentID).text,
+      update(from).corrections[0].text);
+  }
+
+  // Both archiving the file and changing just the note's edition invalidate the
+  // saved reading and its dependent task. Study must still allow repair.
+  const archive = async archived => request("PATCH", base + "/sources/" + note.sourceID,
+    { ...change((await head()).version), archived });
+  async function stale() {
+    const items = await catalog();
+    for (const { id } of [reading, task]) {
+      await unavailable(linked.get(id));
+      const item = items.get(id);
+      assert.equal(item.canDiscuss, false);
+      await unavailable(item, "tutor");
+      assert.deepEqual(item.sourceIDs, [file.sourceID]);
+      assert.deepEqual((await open(item)).parts.find(p => p.correctionFrom).correctionFrom, from);
+    }
+    await edit(update(from), 409, "INVALID_CORRECTION");
+  }
+  await archive(true);
+  await stale();
+  await archive(false);
+  await open(linked.get(task.id), "tutor");
+  await edit({ id: witness.id, title: "Winter timetable notice" });
+  await stale();
+  const revised = { ...from, ...pin((await catalog()).get(witness.id)) };
+  await edit(update(revised));
+  const repaired = await catalog();
+  assert.deepEqual((await open(repaired.get(task.id), "tutor")).parts.find(p => p.correctionFrom).correctionFrom, revised);
+  await edit(update(null, ""));
+  const restored = await catalog();
+  await unavailable(repaired.get(task.id));
+  assert.ok(restored.get(task.id).task);
+  assert.equal(restored.get(witness.id).updates, undefined);
+  assert.deepEqual((await open(restored.get(reading.id))).parts, openOriginal.parts);
+  assert.deepEqual(await api("/sources/" + file.sourceID + "/download"), bytes);
+  assert.deepEqual(calls.slice(start), ["timetable", "bulletin"]);
+}
+
 try {
   const { api, request, selection } = await client("owner");
   const { request: other } = await client("neighbor");
@@ -511,6 +609,7 @@ try {
 
   assert.deepEqual(calls.slice(4), ["ask", "ask", "sheet"]);
   await selectedPages({ api, request, other, selection, base, materials, save });
+  await updatedReading({ api, request, other, base, materials, upload, save, head });
   const ledger = await db.select().from(t.aiRequests);
   assert.equal(ledger.length, calls.length);
   assert.deepEqual(ledger.filter(row => row.funding === "api").map(row => row.model), [replacement.model]);

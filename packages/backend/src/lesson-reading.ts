@@ -9,6 +9,10 @@ const content = (p: MaterialPart) => p.reading?.role !== "blank" && !!(p.correct
 // delivery. Withheld siblings never become a reason to open help.
 export function canStartReading(item: MaterialSummary, parts: MaterialPart[]) {
   if (!item.canDiscuss || !eligible(item.role) || !item.editable) return false;
+  // Keep the entire note and its qualifications together. The final
+  // serialized lesson enforces its own byte budget as well.
+  if (item.hasCorrectionSource && Buffer.byteLength(JSON.stringify(parts.filter(p => p.visibility === "open"))) > 8200)
+    return false;
   let focus = false;
   const figures = new Set(parts.filter(p => p.visibility === "open" && p.reading?.role === "figure")
     .map(p => p.sourceID + "/" + p.segmentID));
@@ -26,6 +30,8 @@ export function canStartReading(item: MaterialSummary, parts: MaterialPart[]) {
 export function readingFocus(parts: MaterialPart[], role: MaterialSummary["role"], segmentID?: string) {
   const local = parts.filter(p => !p.context && content(p));
   if (segmentID) return local.find(p => p.segmentID === segmentID);
+  const updated = local.find(p => p.correction && p.correctionFrom);
+  if (updated && !isPrompt(role)) return updated;
   // An illustrative question in the middle of a reading need not be
   // the exercise. Respect the approved section's instructional focus.
   const topic = local.find(p => p.focus && !isPrompt(p.role) && !p.concern && !p.correction &&
@@ -58,6 +64,19 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
   const focus = readingFocus(open,item.role);
   if (!focus) return;
   const ref = ({ sourceID, segmentID }: MaterialPart) => ({ sourceID, segmentID });
+  if (item.hasCorrectionSource) {
+    const updated = open.filter(p => p.correctionFrom);
+    const line = updated[0], note = line?.correctionFrom;
+    const support = context.find(m => m.id === note?.id)?.parts.filter(content);
+    if (updated.length !== 1 || !line?.correction || !note ||
+        !support?.some(p => p.sourceID === note.sourceID && p.segmentID === note.segmentID) ||
+        support.reduce((n,p) => n + p.text.length,line.correction.length) > 560)
+      return { kind:"reading", parts:[] };
+    const header = line.reading?.role === "row" && open.find(p => p.sourceID === line.sourceID &&
+      p.segmentID === line.reading?.parentID && p.reading?.role === "table" && !p.correction);
+    if (line.reading?.role === "row" && (!header || header.text.length > 160)) return { kind:"reading", parts:[] };
+    return { kind:"update", parts: [...support.map(ref), ...header ? [ref(header)] : [], ref(line)] };
+  }
   const figure = focalFigure(open,focus.segmentID);
   const exercise = isPrompt(item.role);
   if (exercise && open.some(p => p.role === "figure")) return { kind: "original", parts: [] };
@@ -121,6 +140,8 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
       cells.every(c => !c || text.includes(c) || text.includes(c.replace(/\s+/gu," ")));
     return { sourceID, segmentID, page, role, text, visibility: "open",
       ...(p.addition && { addition: p.addition }), ...(context && { context: true }), ...(label && { label: true }), ...(correction && { correction }),
+      ...(correction && p.correctionFrom && keys.has(p.correctionFrom.sourceID + "/" + p.correctionFrom.segmentID) &&
+        { correctionFrom: p.correctionFrom }),
       ...(contextAuthor && text.includes(contextAuthor) && { contextAuthor }),
       ...(focus && { focus }),
       ...(uncertain && { concern: warning(uncertain) }),
@@ -138,6 +159,7 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
   const author = item.author && projected.some(p => !p.context && p.text.includes(item.author!)) ? item.author : null;
   const { id, version, role, sourceIDs, order, origin, editable, canDiscuss } = item;
   return { item: { id, version, title, role, sourceIDs, order, origin, editable, canDiscuss, author,
+    ...(item.hasCorrectionSource && { hasCorrectionSource: true }),
     issue: item.issue ? warning(item.issue) : null,
     links: [], objectives: [], task: null, collection: null }, parts: projected, help: [] };
 }

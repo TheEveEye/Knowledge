@@ -44,6 +44,10 @@ function references(record: LibraryEntity): { id: string; kind: EntityKind; fiel
       : relation === "supports" || relation === "disputes" ? "fact" : "material";
     result.push({ id: stringValue(targetID), kind, field: stringValue(relation) });
   }
+  if (record.kind === "material") for (const raw of jsonArray(record.fields.parts)) {
+    const ref = jsonObject(raw).correctionFrom;
+    if (ref) result.push({ id: stringValue(jsonObject(ref).id), kind: "material", field: "correctionFrom" });
+  }
   if (record.kind === "contribution") result.push({ id: stringValue(record.fields.entityID), kind: stringValue(record.fields.entityKind) as EntityKind, field: "entityID" });
   return result;
 }

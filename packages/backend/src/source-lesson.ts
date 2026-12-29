@@ -176,6 +176,10 @@ function openingText(resolved: Reading) {
   const text = focus.text.trim();
   if (kind === "question") return originalTask(resolved.delivery, page);
   if (focus.concern) return "The wording" + page + " may be unclear. Which detail should we check against the original first?";
+  if (focus.correctionFrom) {
+    const updated = text.length <= 180 ? "You changed this line to “" + text + "”. " : "";
+    return updated + "Which detail in the linked update supports your change, and what difference does it make?";
+  }
   if (kind === "example") return exampleTask(parts, page, name);
   if (kind === "application") return "Think of a new situation where “" + name +
     "” might apply. Which detail would convince you it fits?";

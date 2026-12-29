@@ -10,7 +10,8 @@ import { snapshot, writeRevision } from "./library.js";
 import { imports, materialSessions as sessions, sources } from "./schema.js";
 import { asJSON, mutationSchema, selectionSchema, uuid } from "./structured.js";
 import { materialCatalog, validateSkills } from "./material-catalog.js";
-import { reviseMaterial, type MaterialEdit } from "./material-reading.js";
+import type { SavedMaterialEdit } from "./material-reading.js";
+import { reviseSavedReading } from "./material-corrections.js";
 
 const version = z.string().regex(/^[a-f0-9]{64}$/u);
 const figureRequest = z.strictObject({ id: uuid, version, sourceID: uuid, segmentID: z.string().min(1).max(200) });
@@ -71,7 +72,7 @@ export class MaterialService {
       return { revisionID: row.revisionId, items: await catalog.studySummaries(query) };
     }, readOnly);
   }
-  async edit(owner: string, subjectID: string, operationID: string, version: number, edit: MaterialEdit) {
+  async edit(owner: string, subjectID: string, operationID: string, version: number, edit: SavedMaterialEdit) {
     return mutation(this.db, owner, operationID, { action: "editMaterial", subjectID, version, edit }, async tx => {
       const subject = await ownedSubject(tx, owner, subjectID, true);
       expected(subject.version, version);
@@ -84,7 +85,9 @@ export class MaterialService {
       if (!original) throw new DomainError("MATERIAL_UNAVAILABLE", "Restore the original before editing this item.", 409);
       const readings = edit.approveGivens ? after.filter(r => !r.isRetired && r.kind === "material" &&
         r.fields.sourceID === sourceID) : [record];
-      const item = reviseMaterial(readings.map(r => r.fields as unknown as MaterialDraft), edit);
+      const resolve = edit.corrections?.some(c => c.from)
+        ? (await materialCatalog(tx,owner,subjectID,true)).correctionSource : undefined;
+      const item = reviseSavedReading(readings.map(r => r.fields as unknown as MaterialDraft), edit, resolve);
       if (edit.links) await validateSkills(tx, owner, subjectID, [item]);
       if (item.links.some(l => l.targetID === item.id)) throw new DomainError("INVALID_REFERENCE", "Choose another item.");
       record.protectedFields = item.protectedFields;

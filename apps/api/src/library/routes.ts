@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, draftProgress, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
 import { readImportBatch, readingPagesSchema, subjects as jobSubjects } from "@knowledge/backend";
-import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope, materialSelection } from "@knowledge/backend";
+import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope, materialSelection, savedMaterialEdit } from "@knowledge/backend";
 import { importBatchPreview } from "./import-batch.js";
 import type { ImportSaveRequest } from "@knowledge/contracts";
 import type pg from "pg";
@@ -255,7 +255,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       return materials.search(userID(r), parseID(r, "subjectID"), q.search);
     });
     app.patch("/subjects/:subjectID/materials", r => {
-      const b = mutationSchema.extend({ edit: materialEdit }).parse(r.body);
+      const b = mutationSchema.extend({ edit: savedMaterialEdit }).parse(r.body);
       return materials.edit(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion, b.edit);
     });
     app.post("/subjects/:subjectID/materials/open", r =>
