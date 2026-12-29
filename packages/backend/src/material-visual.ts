@@ -5,6 +5,7 @@ import type { Database, Transaction } from "./database.js";
 import { FileStore } from "./files.js";
 import { render } from "./document-vision.js";
 import { inseparable, isPrompt, visibility } from "./material-reading.js";
+import { readingPagesSchema } from "./reading-pages.js";
 import { passages, sources } from "./schema.js";
 
 type Box = [number, number, number, number];
@@ -14,6 +15,18 @@ function rectangle(r?: number[]): r is Box {
   return r?.length === 4 && r.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && r[0]! < r[2]! && r[1]! < r[3]!;
 }
 const entirePage = ([left,top,right,bottom]: Box) => left === 0 && top === 0 && right === 1000 && bottom === 1000;
+
+// Copies may share bytes but never a page selection. Use the reading's
+// own physical page numbers both for list hints and on each render check.
+type PageSource = Pick<typeof sources.$inferSelect, "kind" | "readingPages">;
+function permitsPage(source: PageSource | undefined, page: number) {
+  if (!source || !Number.isSafeInteger(page) || page < 1) return false;
+  const range = source.readingPages;
+  if (range == null) return source.kind === "pdf" || source.kind === "images";
+  return source.kind === "pdf" && readingPagesSchema.safeParse(range).success &&
+    page >= range.first && page <= range.last;
+}
+
 // A circled choice can be inside an otherwise perfectly located figure.
 // Descriptions can veto pixels, never authorize them. Also check the
 // original marks, which aren't present in the filtered Tutor delivery.
@@ -52,8 +65,8 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
 }
 
 type Selection = NonNullable<Awaited<ReturnType<typeof selectVisual>>>;
-function pageProof({ source, rows }: Selection) {
-  return hash([source.storageKey, source.digest, source.photos, source.kind,
+function pageProof({ source, sourceID, page, rows }: Selection) {
+  return hash([sourceID, page, source.readingPages ?? null, source.storageKey, source.digest, source.photos, source.kind,
     rows.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
 }
 
@@ -77,11 +90,9 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
   sourceID: string, segmentID: string, exclusions?: Exclusion[]) {
   const selected = await selectVisual(tx,owner,subject,item,segmentID,"preview",exclusions);
   if (!selected || selected.sourceID !== sourceID || selected.p.segmentID !== segmentID) return;
-  const { region } = selected;
-  if (!rectangle(region) || entirePage(region)) return;
   return { proof: pageProof(selected), async crop(signal: AbortSignal, renderPage = render) {
     const result = await renderVisual(selected,signal,renderPage);
-    if (result && "jpeg" in result && result.region && result.jpeg.length <= 2 * 1024 * 1024)
+    if (result && "jpeg" in result && result.jpeg.length <= 2 * 1024 * 1024)
       return { jpeg: result.jpeg.toString("base64"), partial: !!result.partial,
         ...(result.clippedLabels?.length && { clippedLabels: result.clippedLabels }) };
   } };
@@ -135,9 +146,11 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
   }
   const denied: Box[] = [];
   const region = p.reading?.region;
+  // Unrecognized margins can contain personal details even on a page
+  // with only one detected figure. All visual paths require a crop.
+  if (!rectangle(region) || entirePage(region)) return;
   const protectedIDs = new Set<string>();
   if (guarded) {
-    if (!rectangle(region) || entirePage(region)) return;
     for (const excluded of exclusions) {
       if (excluded.sourceID !== sourceID || !excluded.page) return;
       if (excluded.page !== page) continue;
@@ -150,7 +163,7 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
   let box = region, neighbor: string | undefined;
   const turn = intent === "material" ? 0 : p.reading?.turn ?? 0;
   if (intent !== "material") {
-    if (p.role !== "figure" || !rectangle(region) || ![0,90,180,270].includes(turn)) return;
+    if (p.role !== "figure" || ![0,90,180,270].includes(turn)) return;
     const present = new Set(rows.map(row => row.id));
     if (item.parts.some(q => q.sourceID === sourceID && q.page === page && !present.has(q.segmentID))) return;
     for (const row of rows) {
@@ -177,14 +190,14 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
         // question forced the crop inward. Report only public locators.
         // Estimated boxes are not evidence of exactly which ink survived.
         const label = part.reading?.region;
-        if (p.role === "figure" && part !== p && box !== region && rectangle(box) && rectangle(label) &&
+        if (p.role === "figure" && part !== p && box !== region && rectangle(label) &&
             part.text.trim().length <= 18 && part.text.trim().split(/\s+/u).length <= 3 &&
             (label[0] < box[0] || label[1] < box[1] || label[2] > box[2] || label[3] > box[3]))
           clippedLabels.push(part.segmentID);
         continue;
       }
     } else complete = false;
-    if (!rectangle(box) || !rectangle(row.reading?.region)) {
+    if (!rectangle(row.reading?.region)) {
       if (!part || intent !== "lesson") return;
       pixels = false;
       continue;
@@ -194,7 +207,7 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
     // from the cut. Check all other exclusions against the full outline.
     const adjacent = neighbor && !protectedIDs.has(row.id) &&
       (row.id === neighbor || row.reading.parentID === neighbor && row.reading.role === "body");
-    const bounds = !adjacent && rectangle(region) ? region : box;
+    const bounds = adjacent ? box : region;
     if (x >= bounds[2] + 8 || r <= bounds[0] - 8 || y >= bounds[3] + 8 || b <= bounds[1] - 8) continue;
     // A known label in the selected diagram may have locational markup.
     // Mask that rectangle as well. Never crop through work or another item.
@@ -209,13 +222,14 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
 // the same catalog snapshot without opening files. Never use these
 // results to serve pixels. Each preview and lesson proves its own crop.
 export async function previewCandidates(tx: Transaction, owner: string, subject: string,
-  requests: { item: MaterialDelivery; sourceID: string; segmentID: string; exclusions: Exclusion[] }[]) {
+  requests: { item: MaterialDelivery; sourceID: string; segmentID: string; exclusions: Exclusion[] }[],
+  sourceMap: ReadonlyMap<string, PageSource>) {
   const pending: Candidate[] = [], eligible = new Set<string>();
   const key = (row: { sourceID: string; page: number | null }) => row.sourceID + "/" + row.page;
   for (const { item, sourceID, segmentID, exclusions } of requests) {
     const c = candidate(item,segmentID,"preview",exclusions);
     if (!c || c.sourceID !== sourceID || c.p.segmentID !== segmentID || c.p.role !== "figure" ||
-        c.p.label || c.p.reading?.role !== "figure") continue;
+        c.p.label || c.p.reading?.role !== "figure" || !permitsPage(sourceMap.get(sourceID),c.page)) continue;
     pending.push(c);
   }
   const byPage = Map.groupBy(pending,key);
@@ -229,8 +243,7 @@ export async function previewCandidates(tx: Transaction, owner: string, subject:
       .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),predicate));
     for (const [id,group] of Map.groupBy(rows,key)) {
       for (const c of byPage.get(id) ?? []) {
-        const checked = checkPage(c,group);
-        if (checked && rectangle(checked.region) && !entirePage(checked.region)) eligible.add(c.item.item.id);
+        if (checkPage(c,group)) eligible.add(c.item.item.id);
       }
     }
   }
@@ -248,7 +261,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   if (!selection) return;
   const [source] = await db.select().from(sources).where(and(eq(sources.id,sourceID),eq(sources.userId,owner),
     eq(sources.subjectId,subject),eq(sources.archived,false),eq(sources.status,"ready")));
-  if (!source || (source.kind !== "images" && source.kind !== "pdf")) return;
+  if (!source || !permitsPage(source,page)) return;
   return { ...selection, source };
 }
 
@@ -278,7 +291,6 @@ async function renderVisual(selected: Selection,
     if (error instanceof DomainError && error.code === "UNREADABLE_PAGE") return fallback();
     throw error;
   }
-  if (!rectangle(box)) return { jpeg, segmentID: p.segmentID, sourceID, page };
   const { createCanvas, loadImage } = await import("@napi-rs/canvas");
   // A converter may exit successfully with a damaged JPEG. A failed
   // decoder gets the same disclosure checks as a failed converter.

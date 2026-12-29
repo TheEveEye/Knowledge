@@ -43,7 +43,7 @@ export async function validateSkills(tx: Transaction, owner: string, subject: st
 }
 
 export async function materialCatalog(tx: Transaction, owner: string, subject: string, evidenceOnly = false) {
-  const originals = await tx.select({ id: sources.id, title: sources.title, kind: sources.kind }).from(sources)
+  const originals = await tx.select({ id: sources.id, title: sources.title, kind: sources.kind, readingPages: sources.readingPages }).from(sources)
     .where(and(eq(sources.userId, owner), eq(sources.subjectId, subject), eq(sources.archived, false), eq(sources.status, "ready")))
     .orderBy(asc(sources.createdAt), asc(sources.id));
   const sourceMap = new Map(originals.map(s => [s.id, s]));
@@ -333,7 +333,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       const [item] = deliver({ items: [{ id, version }], sourceIDs, intent: "tutor" });
       return [{ ...target, item: item!, exclusions: exclusions(id) }];
     });
-    const eligible = await previewCandidates(tx,owner,subject,requests);
+    const eligible = await previewCandidates(tx,owner,subject,requests,sourceMap);
     return listed.map(item => item.reference?.kind === "figure" && !eligible.has(item.id)
       ? { ...item, reference: { kind: "original", parts: [] } } : item);
   }
