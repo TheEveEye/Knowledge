@@ -4,6 +4,7 @@ struct ReadingTutorLink: View {
     let item: CloudJSON
     var showTitle = false
     var suggested = false
+    var sourceName: String?
     @Environment(CloudLibraryStore.self) private var library
 
     @State private var selection: Selection?
@@ -36,7 +37,7 @@ struct ReadingTutorLink: View {
                     } icon: { Image(systemName: StudyTool.tutor.icon) }
                     .contentShape(.rect)
                 } else if showTitle {
-                    MaterialLabel(item: item).foregroundStyle(Color.primary)
+                    MaterialLabel(item: item, sourceName: sourceName).foregroundStyle(Color.primary)
                 } else {
                     Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
                         .foregroundStyle(Color(uiColor: .label))

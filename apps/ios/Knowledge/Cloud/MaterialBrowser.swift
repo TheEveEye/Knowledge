@@ -34,6 +34,7 @@ extension CloudJSON {
 struct MaterialLabel: View {
     let item: CloudJSON
     var showPreview = false
+    var sourceName: String?
     @Environment(\.dynamicTypeSize) private var size
     var body: some View {
         Label {
@@ -47,7 +48,7 @@ struct MaterialLabel: View {
                 if showPreview && !preview.isEmpty && !preview.hasPrefix(title) && !title.hasPrefix(preview) {
                     Text(preview).font(.callout).foregroundStyle(Color.primary)
                 }
-                Text([materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),
+                Text([sourceName ?? "", materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),
                       item.text("origin") == "generated" ? "Knowledge" : item.text("collection"), item.materialLocation]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -64,15 +65,17 @@ struct MaterialRows: View {
     var topicID: UUID?
     var conceptID: UUID?
     var intent = "study"
+    var sourceNames: [String: String] = [:]
 
     var body: some View {
         ForEach(items, id: \.cloudID) { item in
+            let source = sourceNames[item.guideSource]
             if intent == "lesson" {
-                ReadingTutorLink(item: item, showTitle: true)
+                ReadingTutorLink(item: item, showTitle: true, sourceName: source)
             } else {
                 NavigationLink {
                     MaterialDetail(items: [item], topicID: topicID, conceptID: conceptID, intent: intent)
-                } label: { MaterialLabel(item: item) }
+                } label: { MaterialLabel(item: item, sourceName: source) }
             }
         }
     }
@@ -113,7 +116,7 @@ private struct MaterialQuery: Equatable {
 
     var page: Int? {
         let words = query.lowercased().split(separator: " ")
-        guard words.count == 2, (words[0] == "page" || words[0] == "p."), let number = Int(words[1]), number > 0 else { return nil }
+        guard words.count == 2, ["page", "p.", "p"].contains(words[0]), let number = Int(words[1]), number > 0 else { return nil }
         return number
     }
 }
@@ -126,23 +129,41 @@ struct MaterialSearchResults: View {
     var intent = "study"
     var topicID: UUID?
     @Environment(CloudLibraryStore.self) private var library
-    @State private var found: (MaterialQuery, Set<String>)?
+    @State private var found: (MaterialQuery, [CloudJSON])?
     @State private var failure: String?
+
+    private func ranked(_ items: [CloudJSON]) -> some View {
+        let names = Dictionary(library.sources.map { ($0.cloudID, $0.readingName) }, uniquingKeysWith: { first, _ in first })
+        let matches = items.filter { !$0.value("partialMatch").flag }
+        let partial = items.filter { $0.value("partialMatch").flag }
+        return Group {
+            if !matches.isEmpty {
+                Section("Materials") {
+                    MaterialRows(items: matches, topicID: topicID, intent: intent, sourceNames: names)
+                }
+            }
+            if !partial.isEmpty {
+                Section("Some words match") {
+                    MaterialRows(items: partial, topicID: topicID, intent: intent, sourceNames: names)
+                }
+            }
+        }
+    }
 
     var body: some View {
         let request = MaterialQuery(subject: library.loadedSubjectID, revision: library.displayedRevisionID, query: query)
         let page = request.page
-        let rows = library.subjectMaterials.filter { item in
-            guard filter(item) else { return false }
-            if let page { return item.materialPages.contains(page) }
-            return query.isEmpty || found?.0 == request && found?.1.contains(item.cloudID) == true
-        }
+        let searching = page == nil && !query.isEmpty
+        let ordered = searching ? (found?.0 == request ? found?.1 ?? [] : []) : library.subjectMaterials
+        let rows = ordered.filter { item in filter(item) && (page.map { item.materialPages.contains($0) } ?? true) }
         Group {
-            if !rows.isEmpty {
+            if searching && !rows.isEmpty {
+                ranked(rows)
+            } else if !rows.isEmpty {
                 MaterialGuideResults(items: rows, intent: intent, topicID: topicID, browsing: browsing)
             } else if let failure {
                 InlineErrorMessage(message: failure)
-            } else if page == nil && !query.isEmpty && found?.0 != request && !library.subjectMaterials.isEmpty {
+            } else if searching && found?.0 != request && !library.subjectMaterials.isEmpty {
                 ProgressView("Searching materials…")
             } else if showEmpty && query.isEmpty {
                 ContentUnavailableView("No matching materials", systemImage: "books.vertical",
@@ -153,7 +174,7 @@ struct MaterialSearchResults: View {
         }
         .task(id: request) {
             failure = nil
-            guard page == nil, !query.isEmpty, found?.0 != request, let id = request.subject, !library.subjectMaterials.isEmpty else { return }
+            guard searching, found?.0 != request, let id = request.subject, !library.subjectMaterials.isEmpty else { return }
             do {
                 try await Task.sleep(for: .milliseconds(200))
                 var components = URLComponents()
@@ -164,7 +185,7 @@ struct MaterialSearchResults: View {
                     try await library.refresh()
                     return
                 }
-                found = (request, Set(result.value("items").array.map(\.cloudID)))
+                found = (request, result.value("items").array)
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }

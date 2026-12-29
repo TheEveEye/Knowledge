@@ -71,6 +71,8 @@ export interface MaterialDraft {
   protectedFields: string[]; collection: string | null;
 }
 export interface MaterialSummary {
+  /** Search response only. Some of the requested words were absent. */
+  partialMatch?: boolean;
   /** True only when the reviewed reading can start a source-led lesson. */
   lesson?: boolean;
   /** Locations in this edition's public reading. Never unfiltered source text or pixels. */

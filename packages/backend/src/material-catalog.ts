@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft, MaterialLink, MaterialPart,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
-import { DomainError, hash, normalizeName, stringValue } from "./core.js";
+import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
 import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
@@ -9,6 +9,7 @@ import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
 import { canStartReading, readingReference } from "./lesson-reading.js";
 import { previewCandidates } from "./material-visual.js";
+import { searchMaterials } from "./material-search.js";
 import { entities, sources, studyResources } from "./schema.js";
 
 type Entry = { item: MaterialSummary; parts: MaterialPart[] };
@@ -228,17 +229,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     });
   }
   function search(query: string) {
-    const needle = normalizeName(query);
-    if (!needle) return summaries;
-    const matches = (t: string | null | undefined) => !!t && normalizeName(t).includes(needle);
-    return summaries.filter(m => {
-      if ([m.title, m.collection, m.author, ...m.sourceIDs.map(id => sourceMap.get(id)?.title)].some(matches)) return true;
-      const parts = out.get(m.id)!.parts.filter(p => p.visibility === "open" && !p.context);
-      // An answer column can give away a whole worksheet through row matches.
-      if (parts.some(inseparable)) return false;
-      return m.pages?.some(page => matches("page " + page)) ||
-        parts.some(p => matches(p.contextAuthor) || matches(p.correction ?? p.text) || !p.correction && p.reading?.cells?.some(matches));
-    });
+    return searchMaterials(query, summaries, id => out.get(id)!.parts, id => sourceMap.get(id)?.title);
   }
   // Match a citation before constructing the filtered Tutor delivery.
   function references(id: string, citations: ReadonlyMap<string, unknown>) {
