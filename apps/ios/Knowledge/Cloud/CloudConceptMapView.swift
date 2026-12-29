@@ -377,7 +377,7 @@ private struct CloudConceptLegend: View {
 
     private func legendItem(_ mark: TutorMapMark) -> some View {
         Label {
-            Text(mark == .checked ? "Checked without help" : "In conversation without help")
+            Text(mark == .checked ? "Checked without help" : "Shown in conversation")
         } icon: {
             Circle()
                 .stroke(Color.accentColor, style: mark.stroke(radius: ringSize / 2))

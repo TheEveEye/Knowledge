@@ -112,7 +112,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
             if discussedRetention == true { return "Shown again in conversation at least a day later" }
             if discussedTransfer == true { return "Applied in conversation in a new case" }
             if (discussedIndependently ?? 0) > 0 && (result != "understood" || assisted) {
-                return "Earlier discussion without help"
+                return "Shown in an earlier discussion"
             }
             if (discussedWithHelp ?? 0) > 0 && (result != "understood" || !assisted) {
                 return "Earlier discussion with help"
@@ -169,7 +169,7 @@ nonisolated struct TutorMapActivity: Decodable, Sendable {
         if marks.contains(.retained) { return "Skill shown independently after a delay" }
         if marks.contains(.transfer) { return "Skill applied independently in a new case" }
         if marks.contains(.independent) { return "Skill shown independently" }
-        if marks.contains(.discussed), conversational.contains(id) { return "Shown in conversation without help" }
+        if marks.contains(.discussed), conversational.contains(id) { return "Shown in conversation" }
         if marks.contains(.supported) { return "Skill shown with help" }
         if marks.contains(.revisit) { return "Skill worth checking again" }
         if marks.contains(.discussed) { return "Shown in conversation" }

@@ -587,7 +587,7 @@ private func goalStatus(demonstrated: Int, assisted: Int, developing: Int, revis
                         pending: Int = 0, unresolved: Int) -> String {
     var counts: [String] = []
     if demonstrated > 0 {
-        counts.append(demonstrated == 1 ? "1 skill shown without help" : "\(demonstrated) skills shown without help")
+        counts.append(demonstrated == 1 ? "1 skill shown" : "\(demonstrated) skills shown")
     }
     if assisted > 0 { counts.append(assisted == 1 ? "1 skill shown with help" : "\(assisted) skills shown with help") }
     if revisit > 0 { counts.append("\(revisit) to revisit") }
@@ -637,7 +637,7 @@ private struct TutorGoalSummary: View {
             }
         }
         return switch step.kind {
-        case "demonstrated": step.singleTask == true ? "Shown independently on one task" : "Shown independently"
+        case "demonstrated": step.singleTask == true ? "Shown on one task" : "Skill shown"
         case "assisted": "Shown with help"
         case "developing": "Partly shown"
         case "revisit": "Worth revisiting"
@@ -727,14 +727,14 @@ private struct TutorConversationNote: View {
                 Text(note.assisted ? "Partly shown with help" : "Partly shown in conversation")
                     .font(.footnote).foregroundStyle(.secondary)
             } else if note.originalApplications?.isEmpty == false {
-                Text(mixedHelp ? "Your own application, with help on other steps" : "Applied independently")
+                Text(mixedHelp ? "Your own application, with help on other steps" : "Your own application")
                     .font(.footnote).foregroundStyle(.secondary)
             } else if mixedHelp {
                 Label("Help on some steps", systemImage: "lifepreserver").font(.footnote).foregroundStyle(.secondary)
             } else if note.assisted {
                 Label(TutorSession.supportLabel(note.support), systemImage: "lifepreserver").font(.footnote).foregroundStyle(.secondary)
             } else if model.lesson.finished && note.kind == "understood" {
-                Text(note.caseKind == "transfer" ? "Discussed a new case without help" : "Shown in conversation without help")
+                Text("Shown in conversation")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if note.caseKind == "transfer" && !note.revisit {
@@ -752,7 +752,7 @@ private struct TutorConversationNote: View {
                             let assisted = note.assistedCriterionIDs.contains(skill.id)
                             VStack(alignment: .leading) {
                                 Text(skill.meaning).font(.callout)
-                                Text(assisted ? TutorSession.supportLabel(note.supportByCriterion?[skill.id]) : "Without help")
+                                Text(assisted ? TutorSession.supportLabel(note.supportByCriterion?[skill.id]) : "Shown in conversation")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }

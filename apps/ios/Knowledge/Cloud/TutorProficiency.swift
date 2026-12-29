@@ -53,7 +53,7 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
                   after.independent, before.assisted, ["met", "understood"].contains(before.result) else { return nil }
             let support = TutorSession.supportDescription(before.support)
             let whatChanged = after.origin == "conversation" ?
-                "You later showed this in conversation without help." : "You then worked independently on a different example."
+                "You later showed this in conversation." : "You then worked independently on a different example."
             return "An earlier attempt included \(support). " + whatChanged
         }
 
@@ -75,12 +75,12 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
 
         var conversationProgress: String? {
             if discussedRetention && discussedTransfer {
-                return "In conversation you applied this in a new setting without help. You also showed it again at least a day after an earlier success."
+                return "You used this in conversation in a different setting and showed it again at least a day later."
             }
-            if discussedRetention { return "At least a day later you showed this again in conversation without help." }
-            if discussedTransfer { return "In conversation you applied this in a new situation without help." }
+            if discussedRetention { return "At least a day later you showed this again in conversation." }
+            if discussedTransfer { return "You used this idea in another example in conversation." }
             if discussedIndependently > 1 {
-                return "In conversation you showed this independently on \(discussedIndependently) different cases."
+                return "In conversation you showed this on \(discussedIndependently) different cases."
             }
             return nil
         }
@@ -106,8 +106,8 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
             if origin == "conversation" {
                 if result == "developing" { return assisted ? "Partly shown with help" : "Partly shown in conversation" }
                 if result == "revisit" { return "Question from the discussion" }
-                if originalApplication == true && independent { return "Applied independently" }
-                return assisted ? "Shown in conversation with help" : "Shown in conversation without help"
+                if originalApplication == true && independent { return "Your own application" }
+                return assisted ? "Shown in conversation with help" : "Shown in conversation"
             }
             // A task marked as transfer may already have been attempted.
             // Only the history for this skill establishes fresh transfer.
@@ -138,13 +138,13 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
             return "Shown independently"
         }
         if total > 0 && discussedIndependently == total {
-            if discussedRetention == total { return "Shown again without help in a later discussion" }
-            if discussedTransfer == total { return "Applied to a new case in conversation without help" }
-            return "Shown in conversation without help"
+            if discussedRetention == total { return "Shown again in a later discussion" }
+            if discussedTransfer == total { return "Applied in an example during discussion" }
+            return "Shown in conversation"
         }
         if independent > 0 { return "\(independent) of \(total) skills shown independently" }
         if discussedIndependently > 0 {
-            return "\(discussedIndependently) of \(total) skills shown in conversation without help"
+            return "\(discussedIndependently) of \(total) skills shown in conversation"
         }
         if supported > 0 {
             return supported == total ? "Shown with help" : "\(supported) of \(total) skills shown with help"
@@ -164,7 +164,7 @@ nonisolated struct TutorProficiency: Decodable, Sendable {
             if let developing, developing > 0 {
                 let focus = developing == 1 ? "1 skill partly shown" : "\(developing) skills partly shown"
                 if discussedIndependently == total || independent == total {
-                    return "Previously shown without help · " + focus + " on the latest attempt"
+                    return demonstrated + " · " + focus + " on the latest attempt"
                 }
                 return demonstrated + " · " + focus
             }
