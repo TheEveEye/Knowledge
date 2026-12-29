@@ -97,7 +97,7 @@ export async function structured<T extends z.ZodType>(ai: AIService, userId: str
   }
   if (kind === "reconciliation" || kind === "commit_reconciliation")
     throw new DomainError("INVALID_AI_RESPONSE", "Some concept matches couldn’t be verified. Retry to check the remaining matches. Completed groups are saved.");
-  if (kind === "document_reading" || kind === "extraction")
+  if (kind === "document_reading" || kind === "extraction" || kind === "study_guide")
     throw new DomainError("INVALID_AI_RESPONSE", "Part of the source couldn’t be read reliably. Retry to continue from the last checked section.");
   throw new DomainError("INVALID_AI_RESPONSE", `The AI response failed ${kind} validation. Accepted results were kept. Details were saved for diagnosis; retry this step.`);
 }

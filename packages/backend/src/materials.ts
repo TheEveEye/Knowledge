@@ -27,15 +27,15 @@ type Scope = z.infer<typeof materialScope>;
 type State = { scope: Scope; opened: string[]; response: string; messages: { role: string; content: string }[] };
 const readOnly = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
 
-// A diagram description may mention an excluded label elsewhere on the
-// page. Keep it internal for exact visual checks, never in the Tutor API.
+// The client and the tutor see the same corrected content. The client
+// also needs link IDs to add a related selection to the conversation.
 function clientItems(scope: Scope, items: MaterialDelivery[]) {
   if (scope.intent !== "tutor") return items;
-  return items.map(delivery => ({ ...delivery, parts: delivery.parts.map(p => {
-    if (!p.reading?.diagram) return p;
-    const { diagram: _diagram, ...reading } = p.reading;
-    return { ...p, reading };
-  }) }));
+  return items.map(delivery => {
+    const projected = publicReading(delivery);
+    projected.item.links = delivery.item.links;
+    return projected;
+  });
 }
 
 async function present(tx: Transaction, owner: string, subject: string, id: string) {

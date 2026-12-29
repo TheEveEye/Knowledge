@@ -38,7 +38,8 @@ function classify(p: SourcePassage, suggestion?: Interpretation): MaterialRole {
   const s = clean(p.text), r = p.reading?.role;
   if (p.id.startsWith("original-")) return "original";
   if (r === "deleted" || r === "response" || /^(?:my (?:answer|work)|student (?:answer|work)|learner|mitt svar|annotation)\s*:/iu.test(s)) return "work";
-  if (r === "solution" || key.test(s)) return "solution";
+  if (r === "solution" || key.test(s) ||
+      r === "table" && p.reading?.cells?.some(c => key.test(clean(c)) || inlineKey.test(c))) return "solution";
   if (/^(?:hints?|clues?|tips|indices?|pistas?|hinweise?)\s*(?::|$)/iu.test(s)) return "hint";
   if (/^(?:rubric|mark(?:ing)? scheme|bedömning|barème)\b/iu.test(s)) return "rubric";
   if (suggestion && visibility(suggestion.role) !== "open") return suggestion.role;
@@ -66,7 +67,7 @@ export function materialID(sourceID: string, segmentID: string) {
   const h = hash(["material", sourceID, segmentID]);
   return [h.slice(0,8), h.slice(8,12), "5" + h.slice(13,16), "9" + h.slice(17,20), h.slice(20,32)].join("-");
 }
-const titleFor = (p: MaterialPart) => previewText(p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.correction ?? p.text))
+const titleFor = (p: MaterialPart) => previewText(p.correction ? clean(p.correction) : p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.text))
   .slice(0, 100) || (p.visibility === "open" ? "Original" : "Protected material");
 function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID: string, origin: MaterialLink["origin"]) {
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))

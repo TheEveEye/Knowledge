@@ -214,7 +214,7 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
       : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined : { job, ai, signal, queue }, source.photos);
     signal.throwIfAborted();
     const { readings: _readings, ...remaining } = job.checkpoint;
-    return { extracted, ...initialExtraction(extracted, remaining) };
+    return { extracted, ...initialExtraction(extracted, remaining, job.input.guide === true) };
   });
   const progress = { ...initialProgress, ...importMetrics() };
   // Publish readiness and the exact batch plan together. A lost lease, pause or discard

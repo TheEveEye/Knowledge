@@ -10,7 +10,7 @@ import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
 import { loadGraphEvidence, revisionSnapshot, snapshot, validateGraph, writeRevision } from "./library.js";
 import { draftProgress, JobQueue, type ClaimedJob } from "./jobs.js";
-import { imports, jobs, operations, passages, pendingDecisions, preferences, sources } from "./schema.js";
+import { imports, jobs, operations, passages, pendingDecisions, sources } from "./schema.js";
 import { removeUnusedImportSource } from "./source-lifecycle.js";
 import { policies } from "./policies.js";
 import { semanticUpdates } from "./semantic.js";
@@ -27,6 +27,7 @@ import { recordDraftCounts, recordFirstSection, recordImportRetry, recordImportR
 import { enqueueImportObjectives } from "./objectives.js";
 import { repairPendingImportSource } from "./import-source-repair.js";
 import { FileStore } from "./files.js";
+import { planGuide } from "./study-guide-worker.js";
 import { affectedEntries, inferenceInput, passageIssue, reviewUncitedPassages, sourceIssueInput, sourceIssueKey, sourceReviewRunner, type ReviewPassage, type SourceReviewIssue } from "./import-source-review.js";
 
 export interface DraftEntry {
@@ -34,6 +35,7 @@ export interface DraftEntry {
   mergeTargetID: string | null; mergeReason?: string | null; acceptMerge: boolean; original: JSONObject; mergeDecisionLocked?: boolean;
 }
 export interface DraftState {
+  guide?: true;
   materials?: MaterialDraft[];
   interpretations?: Interpretation[];
   entries: DraftEntry[]; coverage: JSONValue[]; updates: JSONValue[]; reviewNotes: string[];
@@ -273,6 +275,7 @@ function state(value: JSONObject): DraftState {
       mergeTargetID: typeof e.mergeTargetID === "string" ? e.mergeTargetID : null, acceptMerge: e.acceptMerge === true, original: jsonObject(e.original), mergeDecisionLocked: e.mergeDecisionLocked === true };
   });
   return { entries, existingFactReviews: jsonArray(value.existingFactReviews), coverage: jsonArray(value.coverage), updates: jsonArray(value.updates),
+    ...(value.guide === true && { guide: true }),
     ...(Array.isArray(value.materials) && { materials: value.materials as unknown as MaterialDraft[] }),
     ...(Array.isArray(value.interpretations) && { interpretations: value.interpretations as unknown as Interpretation[] }),
     changedDecisionIDs: jsonArray(value.changedDecisionIDs).map(stringValue).filter(Boolean),
@@ -360,6 +363,7 @@ export class ImportService {
     return mutation(this.db, userId, operationID, { action: "recheckImport", id, version, selection, ...request, ...(expectedSelection ? { expectedSelection } : {}) }, async tx => {
       const { row } = await lockImport(tx, userId, id, version, false);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Finish processing before rechecking this import.", 409);
+      if (row.draft.guide) throw new DomainError("INVALID_REVIEW", "Review the reading beside the original and make corrections directly.");
       if (connectionIDs) {
         const allowed = new Set(state(row.draft).entries.filter(isDirectional).map(e => e.record.id));
         if (scope !== "directions" || !connectionIDs.length || connectionIDs.some(id => !allowed.has(id))) {
@@ -568,24 +572,38 @@ export class ImportService {
     const row = await this.get(job.userId, requireValue(job.importId)), selection = requireValue(job.selection);
     if (row.status === "saved") { await this.queue.complete(job, async () => {}); return; }
     const allPassages = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
-    const restrictions = readingRestrictions(allPassages);
-    if (job.input.materialsOnly === true) {
-      const materials = interpretMaterial(row.sourceId, allPassages);
-      const covered = new Set(materials.flatMap(m => m.parts.map(p => p.segmentID)));
-      const coverage = allPassages.map(p => ({ segmentID: p.id, disposition: "excluded", contentKind: "structural",
-        reason: covered.has(p.id) ? "Reviewed as material" : "Source structure", role: p.reading?.role ?? "body" }));
+    const guide = job.input.guide === true;
+    if (job.input.materialsOnly === true || guide) {
+      const materials = guide ? await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal)
+        : interpretMaterial(row.sourceId, allPassages);
       signal.throwIfAborted();
       await this.queue.complete(job, async tx => {
         const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]);
         expected(latest.version, Number(job.input.inputVersion));
         const saved = await snapshot(tx, job.userId, row.subjectId);
         proposeLinks(materials, saved);
-        await tx.update(imports).set({ status: "review", version: row.version + 1, updatedAt: new Date(),
-          draft: draftJSON({ materials: preserveMaterial(materials, saved, row.sourceId, await previousMaterials(tx,row)), coverage, entries: [], updates: [], reviewNotes: [] }), checkpoint: {} }).where(eq(imports.id, row.id));
-        await invalidate(tx, job.userId, "imports", row.subjectId, row.version + 1);
+        const items = preserveMaterial(materials, saved, row.sourceId, await previousMaterials(tx,row));
+        const covered = new Map(items.flatMap(m => m.parts.map(p => [p.segmentID, p] as const)));
+        const coverage = allPassages.map(p => {
+          const part = covered.get(p.id);
+          return { segmentID: p.id, disposition: part?.concern ? "uncertain" : part ? "material" : "excluded",
+            contentKind: part ? "material" : "structural", reason: part?.concern ?? (part ? "Reviewed as material" : "Source structure"),
+            role: p.reading?.role ?? "body" };
+        });
+        const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: [] };
+        if (job.input.rereadOf) {
+          for (const item of items) item.selected = false;
+          draft.reviewNotes.push("New reading. Choose what to add. Earlier material and corrections stay in place.");
+        }
+        recordDraftCounts("review", draft);
+        await tx.update(imports).set({ status: "review", version: latest.version + 1, updatedAt: new Date(),
+          draft: draftJSON(draft), selection, aiConnectionId: selection.connectionID, checkpoint: {} }).where(eq(imports.id, row.id));
+        await tx.update(jobs).set({ checkpoint: {} }).where(eq(jobs.id, job.id));
+        await invalidate(tx, job.userId, "imports", row.subjectId, latest.version + 1);
       });
       return;
     }
+    const restrictions = readingRestrictions(allPassages);
     if (job.input.recheck === true) {
       const checkpoint = structuredClone(job.checkpoint), original = state(row.draft);
       const unresolved = job.input.scope === "unresolvedDirections";
@@ -1184,9 +1202,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
         await invalidate(tx, job.userId, "imports", row.subjectId, currentImport.version + 1);
         return;
       }
-      const prefs = (await tx.select().from(preferences).where(eq(preferences.userId, job.userId)))[0];
-      const preparation = prefs?.values.preparationSelection ? selectionSchema.parse(prefs.values.preparationSelection) : { ...(prefs?.values.aiSelection ? selectionSchema.parse(prefs.values.aiSelection) : { funding: "chatgpt" as const, connectionID: null, model: "gpt-6-luna" }), reasoning: "medium" };
-      await tx.insert(jobs).values({ userId: job.userId, subjectId: row.subjectId, kind: "prepareRecall", input: { revisionID: result.revisionID }, selection: preparation, aiConnectionId: preparation.connectionID });
+      // Recall has its own preparation command and funding decision.
       if (currentImport.checkpoint.objectiveSelection) {
         await enqueueImportObjectives(tx, job.userId, row.subjectId, result.revisionID, selectionSchema.parse(currentImport.checkpoint.objectiveSelection));
       }

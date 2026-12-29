@@ -50,7 +50,13 @@ test("a reviewed prompt gets only open givens, active corrections and qualified 
     concern: "CANARY", reading: { method: "vision", role: "table", parentID: null, region: [0,20,50,45],
       cells: ["wrong"], uncertainty: "CANARY", marks: "CANARY", links: [{ label: "CANARY", targetID: "q" }] } })],
     { issue: "CANARY" });
-  const { start, load, item } = await setup([prompt,given]);
+  const { start, load, item, db, scope } = await setup([prompt,given]);
+  const service = new MaterialService(db,{});
+  for (const result of [await service.read("owner","subject",scope), await service.session("owner","subject","session")]) {
+    assert.doesNotMatch(JSON.stringify(result),/CANARY|wrong/u);
+    assert.equal(result.items[0].parts[0].text,"right");
+    assert.equal(result.items[0].item.links[0].targetID,"given");
+  }
   assert.ok(canStartReading(item,prompt.parts));
   const opening = await start();
   const result = await load();
