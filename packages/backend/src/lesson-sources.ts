@@ -187,6 +187,15 @@ export async function lessonSources(db: Database, owner: string, subject: string
           Object.assign(row,{ imageSegmentID: visual.segmentID });
           Object.assign(figure,{ image: true, ...(figure.turn && { imageTurnApplied: figure.turn }),
             ...(visual.partial && { partialImage: true, imageRegion: visual.region }) });
+          if (visual.clippedLabels?.length) {
+            const clipped = new Set(visual.clippedLabels);
+            let room = budget - bytes(row);
+            for (const p of row.parts) {
+              if (p.sourceID !== visual.sourceID || !clipped.has(p.segmentID)) continue;
+              room -= bytes({ mayBeClipped: true });
+              if (room >= 0) Object.assign(p,{ mayBeClipped: true });
+            }
+          }
         } else {
           const diagram = { verbatim: false, machineInterpretation: visual.machineInterpretation };
           if (bytes(row) + bytes(diagram) + 32 <= budget) Object.assign(figure,{ diagram });

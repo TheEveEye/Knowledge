@@ -1,3 +1,4 @@
+import type { JSONValue } from "@knowledge/contracts";
 import type { TutorSettings } from "./tutor-lesson.js";
 
 // These describe reasoning in the cited words. They are neither a score
@@ -6,6 +7,15 @@ export const thinking = ["explain", "apply", "distinguish", "connect", "evaluate
 export type Thinking = typeof thinking[number];
 type Settings = Pick<TutorSettings, "scope" | "practice" | "mode">;
 type Evidence = { thinking?: Thinking; assisted: boolean };
+
+// Keep the labels themselves in untrusted course data.
+export function croppedDiagramGuidance(course: JSONValue | undefined) {
+  const partial = course && typeof course === "object" && !Array.isArray(course) &&
+    Array.isArray(course.readings) && course.readings.some(r => r && typeof r === "object" && !Array.isArray(r) &&
+      Array.isArray(r.parts) && r.parts.some(p => p && typeof p === "object" && !Array.isArray(p) && p.partialImage === true));
+  return partial ? "The diagram is cropped. Some transcribed labels may be cut off. If relevant, acknowledge the edge, " +
+    "keep symbols case-sensitive and use the shared reading. Distinguish what is visible from what you infer." : "";
+}
 
 // Shared by the conversational teachers. Trusted, stable wording only.
 // Course excerpts, learner contributions and suggestions are separate data.

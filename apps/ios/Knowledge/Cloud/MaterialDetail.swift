@@ -441,7 +441,7 @@ private struct MaterialOriginal: View {
                             Text(part.text("text") == "[figure]" ? "Diagram on page \(part.value("page").int)" : part.text("text"))
                                 .lineLimit(2).font(.subheadline)
                             if !line.labels.isEmpty {
-                                Text(line.labels.joined(separator: "  ·  ")).font(.footnote).foregroundStyle(.secondary)
+                                Text(line.labels.map(\.text).joined(separator: "  ·  ")).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                     }

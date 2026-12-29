@@ -82,7 +82,8 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
   return { proof: pageProof(selected), async crop(signal: AbortSignal, renderPage = render) {
     const result = await renderVisual(selected,signal,renderPage);
     if (result && "jpeg" in result && result.region && result.jpeg.length <= 2 * 1024 * 1024)
-      return { jpeg: result.jpeg.toString("base64"), partial: !!result.partial };
+      return { jpeg: result.jpeg.toString("base64"), partial: !!result.partial,
+        ...(result.clippedLabels?.length && { clippedLabels: result.clippedLabels }) };
   } };
 }
 
@@ -163,6 +164,7 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
       }
     }
   }
+  const clippedLabels: string[] = [];
   let complete = !guarded, pixels = true;
   for (const row of rows) {
     const part = row.reading?.marks ? undefined : available.get(row.id);
@@ -170,7 +172,17 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
     if (row.id === p.segmentID && !part) return;
     if (part) {
       if (part.text !== row.text || hash(part.reading ?? {}) !== hash(original)) return;
-      if (inSketch(part)) continue;
+      if (inSketch(part)) {
+        // The approved transcript can include a label where a neighboring
+        // question forced the crop inward. Report only public locators.
+        // Estimated boxes are not evidence of exactly which ink survived.
+        const label = part.reading?.region;
+        if (p.role === "figure" && part !== p && box !== region && rectangle(box) && rectangle(label) &&
+            part.text.trim().length <= 18 && part.text.trim().split(/\s+/u).length <= 3 &&
+            (label[0] < box[0] || label[1] < box[1] || label[2] > box[2] || label[3] > box[3]))
+          clippedLabels.push(part.segmentID);
+        continue;
+      }
     } else complete = false;
     if (!rectangle(box) || !rectangle(row.reading?.region)) {
       if (!part || intent !== "lesson") return;
@@ -190,7 +202,7 @@ function checkPage({ p, page, sourceID, item, intent, guarded, exclusions }: Can
         q.visibility === "open" && q.reading?.parentID === p.segmentID && q.text === row.text)) return;
     denied.push([x-8,y-8,r+8,b+8]);
   }
-  return { p, page, sourceID, complete, pixels, denied, box, turn, region, rows, issue: item.item.issue };
+  return { p, page, sourceID, complete, pixels, denied, box, turn, region, rows, clippedLabels, issue: item.item.issue };
 }
 
 // Only a hint for choosing a reading. Check all requested pages within
@@ -288,5 +300,6 @@ async function renderVisual(selected: Selection,
   c.fillStyle = "white";
   for (const [l,t,r,b] of denied) c.fillRect(Math.floor(l*sx)-x,Math.floor(t*sy)-y,Math.ceil((r-l)*sx)+2,Math.ceil((b-t)*sy)+2);
   signal.throwIfAborted();
-  return { jpeg: await crop.encode("jpeg",93), segmentID: p.segmentID, sourceID, page, region: box, partial: box !== region || denied.length > 0 };
+  return { jpeg: await crop.encode("jpeg",93), segmentID: p.segmentID, sourceID, page, region: box,
+    partial: box !== region || denied.length > 0, clippedLabels: selected.clippedLabels };
 }

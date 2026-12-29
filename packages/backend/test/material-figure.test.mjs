@@ -76,6 +76,25 @@ test("the student list checks candidate page metadata in batches without reading
   assert.equal(file.mock.callCount(),0);
 });
 
+test("the crop reports only approved label IDs at a trimmed edge, with unchanged pixels", async t => {
+  const { entry, page, load, body } = await setup();
+  const canvas = createCanvas(1000,1000);
+  const bytes = await canvas.encode("jpeg",98);
+  t.mock.method(FileStore.prototype,"bytes",async () => bytes);
+  const render = async input => input;
+  page.push({ id: "next", text: "[figure]", reading: { role: "figure", region: [100,380,500,800] } });
+  const before = await load(render);
+  for (const [segmentID, text, y] of [["safe", "x", 120],["edge","X",370]]) {
+    const reading = { method:"vision", role:"body", parentID:"f", region:[150,y,180,y+20], turn:90 };
+    entry.parts.push({ sourceID, segmentID, text, reading, role:"reading", visibility:"open", page:1 });
+    page.push({ id:segmentID, text, reading });
+  }
+  const after = await load(render,await body());
+  assert.deepEqual(after, { ...before, clippedLabels:["edge"] });
+  entry.parts.at(-1).visibility = "private";
+  assert.deepEqual(await load(render,await body()), none);
+});
+
 test("a figure preview returns only a rotated bounded JPEG and a partial flag", async t => {
   const fixture = await setup();
   const { page, load, active } = fixture;

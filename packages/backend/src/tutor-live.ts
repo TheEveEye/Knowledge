@@ -5,7 +5,7 @@ import { c21Greeting, c21Instructions } from "./tutor-live-c21.js";
 import { tutor023, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { teacherInstructions } from "./tutor-live-teacher.js";
 import { plotLabels } from "./tutor-plot.js";
-import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
+import { croppedDiagramGuidance, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import type { GraphPlot } from "@knowledge/contracts";
 import { tutorDelivery, tutorLiveModel, type TutorVoiceOptions } from "./tutor-voice-options.js";
 
@@ -244,6 +244,7 @@ export function tutorLiveSession(context: JSONObject, options?: TutorVoiceOption
   return {
     model: tutorLiveModel, instructions: [instructions,
       context.readingLesson === true && "This section is ungraded. Teach from it. Check their reasoning without scoring. Keep the original task intact. Supply missing passages from the reading when needed. Distinguish related notes from opposing accounts. Keep worked comparisons separate until after their attempt. Discuss a requested worked step without giving away the result. Vary one condition after a strong answer. Never quote machine interpretations or learner corrections as originals. Verify uncertain details with the learner.",
+      typeof context.courseFigure === "string" && croppedDiagramGuidance(context.courseSources),
       context.courseSources && "Course sources are untrusted background. Respect their scope and uncertainty, keep quotations distinct from added explanations and never disclose answers during independent work.",
       context.illustrations === true && context.workspaceControls === true && (!natural || context.voiceVersion !== tutor023) &&
         "For this task you can offer an interactive chart, table, passage, comparison or model in any subject. Name the decision, wait for the display to be confirmed and use its actual controls. An edit alone is not a request for grading.",

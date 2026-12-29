@@ -309,6 +309,19 @@ test("a selected equation keeps its own sketch and labels before unrelated headi
   assert.ok(Buffer.byteLength(JSON.stringify(evidence)) <= 10500);
 });
 
+test("partial diagram guidance is conditional and does not elevate transcribed labels into instructions", async () => {
+  const { tutorLiveSession } = await import("../dist/tutor-live.js");
+  const readings = [{ parts:[{ partialImage:true }, { text:"CANARY", mayBeClipped:true }] }];
+  const context = { readingLesson:true, courseFigure:"image", courseSources:{ readings } };
+  const live = tutorLiveSession(context);
+  assert.match(live.instructions,/diagram is cropped/);
+  assert.doesNotMatch(live.instructions,/CANARY/);
+  assert.match(JSON.stringify(live.input),/CANARY/);
+  assert.doesNotMatch(tutorLiveSession({ ...context, courseFigure:null }).instructions,/diagram is cropped/);
+  readings[0].parts[0].partialImage = false;
+  assert.doesNotMatch(tutorLiveSession(context).instructions,/diagram is cropped/);
+});
+
 test("edge trims and label masks stay inside the selected sketch at every page rotation", async t => {
   const { createCanvas, loadImage } = await import("@napi-rs/canvas");
   const { lessonVisual } = await import("../dist/material-visual.js");

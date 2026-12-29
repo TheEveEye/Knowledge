@@ -8,7 +8,7 @@ import { solutionWarning } from "./material-warnings.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
 import type { TutorLesson, TutorTurn } from "./tutor-lesson.js";
-import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
+import { croppedDiagramGuidance, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import type { TutorReply } from "./tutor-teaching.js";
 
 type Reading = Awaited<ReturnType<typeof resolveReading>>;
@@ -250,6 +250,7 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
   const example = next && offerReadingCase(lesson);
   const policy = [
     teachingCore, teachingPreferences(settings),
+    ...(sources.image ? [croppedDiagramGuidance(sources.evidence)] : []),
     "This is ungraded. Respond to their actual reasoning without scores, mastery claims or implied checks against an answer key.",
     "Use the specific evidence and preserve conditions and uncertainty. Distinguish the source from your own examples. Set supplemental for added material.",
     "Never quote machine interpretations or learner corrections as original wording. Check uncertain details with the learner. Avoid inferring missing material from excerpts.",

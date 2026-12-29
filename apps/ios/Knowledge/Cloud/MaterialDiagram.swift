@@ -4,8 +4,13 @@ import UniformTypeIdentifiers
 /// A drawing and the labels printed on it occupy one row. Retain the
 /// source order of longer captions, corrections and marked passages.
 struct ReadingLine: Identifiable {
+    struct DiagramLabel {
+        let segmentID: String
+        let text: String
+    }
+
     let part: CloudJSON
-    var labels: [String] = []
+    var labels: [DiagramLabel] = []
     var id: String { Self.key(part) }
 
     private static func key(_ part: CloudJSON) -> String {
@@ -25,7 +30,7 @@ struct ReadingLine: Identifiable {
                part.text("visibility") == "open", part.text("segmentID") != focus,
                part.text("correction").isEmpty, part.text("concern").isEmpty, reading.text("uncertainty").isEmpty,
                !text.isEmpty, text != "[figure]" {
-                lines[index].labels.append(text)
+                lines[index].labels.append(DiagramLabel(segmentID: part.text("segmentID"), text: text))
             } else {
                 if reading.text("role") == "figure", part.text("visibility") == "open" {
                     figures[key(part)] = lines.count
@@ -42,7 +47,7 @@ struct ReadingLine: Identifiable {
 struct MaterialDiagram: View {
     let item: CloudJSON
     let part: CloudJSON
-    let labels: [String]
+    let labels: [ReadingLine.DiagramLabel]
     var maxHeight: CGFloat = 300
     @Environment(CloudLibraryStore.self) private var library
     @State private var state: Display = .loading
@@ -51,7 +56,7 @@ struct MaterialDiagram: View {
 
     private enum Display {
         case loading
-        case image(CGImage, partial: Bool)
+        case image(CGImage, partial: Bool, clipped: Set<String>)
         case unavailable
         case failed
     }
@@ -72,7 +77,7 @@ struct MaterialDiagram: View {
             switch state {
             case .loading:
                 ProgressView("Opening diagram…")
-            case .image(let image, let partial):
+            case .image(let image, let partial, let clipped):
                 Button {
                     enlarged = true
                 } label: {
@@ -89,11 +94,11 @@ struct MaterialDiagram: View {
                     DiagramDetail(title: name) {
                         picture(image)
                     } details: {
-                        if partial { partialWarning }
+                        if partial { partialWarning(clipped) }
                         diagramLabels
                     }
                 }
-                if partial { partialWarning }
+                if partial { partialWarning(clipped) }
             case .unavailable:
                 Label(name, systemImage: "photo")
                 Text("Open the original to see the drawing. It may include answers.")
@@ -117,7 +122,10 @@ struct MaterialDiagram: View {
                 let image = await Self.decode(value.text("jpeg"))
                 try Task.checkCancellation()
                 guard library.loadedSubjectID == subject else { state = .unavailable; return }
-                if let image { state = .image(image, partial: value.value("partial").flag) }
+                if let image {
+                    let clipped = Set(value.value("clippedLabels").array.compactMap(\.string))
+                    state = .image(image, partial: value.value("partial").flag, clipped: clipped)
+                }
                 else { state = .unavailable }
             } catch {
                 if !Task.isCancelled { state = .failed }
@@ -131,12 +139,17 @@ struct MaterialDiagram: View {
             .scaledToFit()
     }
 
-    private var partialWarning: some View {
-        Label("Partial diagram. Check the edges and labels in the original.", systemImage: "viewfinder")
+    private func partialWarning(_ ids: Set<String>) -> some View {
+        let edge = labels.filter { ids.contains($0.segmentID) }.map(\.text)
+        let message = edge.isEmpty || edge.count > 4
+            ? "Partial diagram. Check the edges and labels in the original."
+            : "Partial diagram. The crop may cut off " + edge.map { "“\($0)”" }.joined(separator: ", ") + "."
+        return Label(message, systemImage: "viewfinder")
             .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var diagramLabels: some View {
+        let labels = labels.map(\.text)
         if labels.count > 6 {
             DisclosureGroup("Diagram labels (\(labels.count))") {
                 Text(verbatim: labels.joined(separator: "\n"))
