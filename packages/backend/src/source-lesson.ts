@@ -8,7 +8,7 @@ import { solutionWarning } from "./material-warnings.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
 import type { TutorLesson, TutorTurn } from "./tutor-lesson.js";
-import { croppedDiagramGuidance, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
+import { courseConnection, croppedDiagramGuidance, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import type { TutorReply } from "./tutor-teaching.js";
 
 type Reading = Awaited<ReturnType<typeof resolveReading>>;
@@ -217,6 +217,8 @@ function openingText(resolved: Reading) {
   if (kind === "application") {
     if (parts.some(p => certain(p) && p.reading?.role === "equation"))
       return "When could you use “" + name + "”? What would you need to check first?";
+    if (!showPassage(resolved.delivery))
+      return "Would you like to try a short example of “" + name + "” or ask a question about it first?";
     return "In a new situation involving “" + name + "”, what would you look for, and what would it tell you?";
   }
   if (focus.role === "figure" || focus.role === "table") {
@@ -291,7 +293,7 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
   const next = turn.action === "next";
   const example = next && offerReadingCase(lesson);
   const policy = [
-    teachingCore, teachingPreferences(settings),
+    teachingCore, teachingPreferences(settings), courseConnection,
     ...(sources.image ? [croppedDiagramGuidance(sources.evidence)] : []),
     "This is ungraded. Respond to their actual reasoning without scores, mastery claims or implied checks against an answer key.",
     "Use the specific evidence and preserve conditions and uncertainty. Distinguish the source from your own examples. Set supplemental for added material.",

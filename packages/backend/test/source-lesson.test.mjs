@@ -177,8 +177,12 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   assert.deepEqual(recent.pendingConceptIDs, []);
   assert.equal((await f.voice(true, "local")).reusedPlan, true);
   assert.match(f.voices[0].instructions, /ungraded/u);
+  assert.match(f.voices[0].instructions, /what changed.*why it helps/u);
+  assert.match(f.voices[0].input.at(-1).content[0].text, /setup.*plain language/u);
   assert.ok(JSON.stringify(f.voices[0].input).includes(f.part.text));
   await f.turn("answer", "I think it depends on distance.");
+  assert.match(f.requests[0].instructions, /what changed.*why it helps/u);
+  assert.ok(!f.requests[0].instructions.includes(f.part.text));
   await f.turn("next");
   assert.equal(f.requests[0].selection.connectionID, f.input.selection.connectionID);
   assert.equal(f.requests[0].selection.funding, f.input.selection.funding);
@@ -806,7 +810,7 @@ test("a case is offered on the opening only and requested through the selected t
   assert.doesNotMatch(f.voices[0].input.at(-1).content[0].text, /new, concrete situation/u);
 });
 
-test("an instructional section keeps its focus when a later example poses a question", async () => {
+test("when the passage is not visible, offer a concrete way in without substituting a later example’s question", async () => {
   for (const issue of [null, "Check the reference against the original."]) {
     const f = await fixture("reading", "Diffusion moves particles.", fields => {
       fields.issue = issue;
@@ -815,9 +819,16 @@ test("an instructional section keeps its focus when a later example poses a ques
       fields.parts[0].focus = "Diffusion";
     });
     await f.open();
-    const task = (await f.view()).board.instructions;
-    assert.match(task, /new situation.*Diffusion/u);
+    const view = await f.view();
+    assert.equal(view.objective.reading.showPassage,undefined);
+    assert.equal(view.canTryExample,true);
+    const task = view.board.instructions;
+    assert.match(task, /try a short example.*Diffusion.*ask a question/u);
     assert.doesNotMatch(task, /shape/u);
+    await f.voice(true,"local");
+    const instruction=f.voices[0].input.at(-1).content[0].text;
+    assert.match(instruction,/offers a choice.*supply the case/u);
+    assert.doesNotMatch(instruction,/Diffusion|shape/u);
   }
 });
 
@@ -827,7 +838,7 @@ test("focus is ignored on corrections, uncertain claims and missing spans", asyn
       Object.assign(fields.parts[0], { focus: "Fog" }, change);
     });
     await f.open();
-    assert.doesNotMatch((await f.view()).board.instructions, /new situation/u);
+    assert.doesNotMatch((await f.view()).board.instructions, /new situation|try a short example/u);
   }
 });
 

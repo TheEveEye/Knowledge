@@ -14,7 +14,7 @@ import { checkNewTask, checkRepeatedQuestion, checkTeachingQuestion, conversatio
 import { applicationQuestions, freshQuestion, practiceLadder, preparedQuestion } from "./tutor-application.js";
 import { hasSpokenClose, closingLine } from "./tutor-closing.js";
 import { asksForSuppliedAnswer, dialoguePlan, newReasoningTask, questionFacts, repeatsGivenAnswer, repeatsReasoning, repeatsSetup } from "./tutor-dialogue.js";
-import { teachingCore, teachingPreferences } from "./tutor-reasoning.js";
+import { courseConnection, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
 import { localizedAssessment, localizedRecognition, reviewLanguage, reviewLanguageInstruction } from "./tutor-language.js";
 import { isSpokenTask } from "./tutor-live-question.js";
 import { helpRequest } from "./tutor-live-focus.js";
@@ -767,6 +767,7 @@ function teachingDirection(context: TutorContext, goal: LearningObjective, plan:
     : context.finalGoal && !context.sessionIntent ? "At the end, connect their contribution and any help to the goal." : "";
   return [
     teachingCore, teachingPreferences(context),
+    context.sources?.evidence && courseConnection,
     "Keep plans private. Use only quoted passages for course claims. Preserve qualifications and causal direction. Prior work is context only.",
     "Never prescribe, diagnose, invent studies or claim to see images, change settings, save work, schedule practice or award grades.",
     context.lessonThread?.earlierExample?.assisted && "The earlier example was worked out together.",

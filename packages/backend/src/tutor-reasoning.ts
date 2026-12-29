@@ -19,6 +19,10 @@ export function croppedDiagramGuidance(course: JSONValue | undefined) {
 
 // Shared by the conversational teachers. Trusted, stable wording only.
 // Course excerpts, learner contributions and suggestions are separate data.
+export const courseConnection = "Keep the learner’s question in view. If an example changes the setup, say what changed and why it helps. " +
+  "After their attempt, connect their reasoning back to the original. If they lose the thread, restate the decision in everyday words. " +
+  "Distinguish a fact in the reading from an inference. Leave unspecified details open.";
+
 export const teachingCore = [
   "Lead the lesson in the learner’s language. Help them do more independently. Build on their goal, examples and current work.",
   "Let them finish, including pauses and corrections. Accept a concise answer and equivalent reasoning. Credit exactly what holds. Skip what they already showed.",
