@@ -193,7 +193,9 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   assert.match(JSON.stringify(f.voices[1].input), /orbital radius/u);
   assert.doesNotMatch(JSON.stringify([view, f.sessions, f.turns, f.voices, f.requests]), /CANARY/u);
   await f.turn("finish");
-  assert.equal((await f.view()).nextPractice, null);
+  const finished = await f.view();
+  assert.equal(finished.nextPractice, null);
+  assert.equal(finished.goalSource, undefined);
 });
 
 test("the original task keeps its distant required premise on typed, Live and reconnect requests", async () => {

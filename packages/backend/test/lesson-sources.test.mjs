@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { materialCatalog } from "../dist/material-catalog.js";
 import { canStartReading } from "../dist/lesson-reading.js";
-import { lessonSources, resolveReading } from "../dist/lesson-sources.js";
+import { lessonSources, resolveReading, resolveLessonSources, reviewPassage } from "../dist/lesson-sources.js";
 import { FileStore } from "../dist/files.js";
 import { MaterialService } from "../dist/materials.js";
 import { entities, materialSessions, passages, sources, subjects } from "../dist/schema.js";
@@ -271,6 +271,44 @@ test("the ordinary curriculum path still requires a genuine current witness", as
   const updated = await load();
   assert.equal(updated.evidence,undefined);
   assert.equal(updated.mayQuote(goal.criteria[0].evidence[0]),false);
+});
+
+test("the review links the saved focus to one exact passage, even if a different criterion would win now", async () => {
+  const entry = reading("book",[part("first","Adjacent CANARY"),part("later","A free end reflects without inversion.")]);
+  const { db, goal, originals, item } = await setup([entry]);
+  delete goal.reading;
+  goal.criteria = entry.parts.map(({ sourceID,segmentID,text }) => ({ id: segmentID, evidence: [{ sourceID,segmentID,quote:text }] }));
+  const { pin } = await resolveLessonSources(db,"owner","subject",goal,[],undefined,["later"]);
+  const review = (p = pin, ids = []) => reviewPassage(db,"owner","subject",goal,ids,p);
+  assert.equal(pin.items[0].segmentID,"later");
+  assert.equal((await resolveLessonSources(db,"owner","subject",goal,[],pin)).matches[0].segmentID,"first");
+  assert.deepEqual(await review(), { id:item.id,version:item.version,sourceID:"one",segmentID:"later",
+    page:1,text:"A free end reflects without inversion." });
+  assert.equal(await review(pin,["other"]),undefined);
+  assert.equal(await review({ ...pin,items:[] }),undefined);
+  assert.equal(await review({ ...pin,items:[{...pin.items[0],segmentID:"not-a-witness"}] }),undefined);
+  const changed = structuredClone(goal);
+  changed.criteria[1].evidence[0].quote = "A free end";
+  assert.equal(await reviewPassage(db,"owner","subject",changed,[],pin),undefined);
+  entry.parts[1].correction = "CANARY";
+  assert.equal(await review(),undefined);
+  delete entry.parts[1].correction;
+  originals.length = 0;
+  assert.equal(await review(),undefined);
+});
+
+test("a recap cannot turn an edited, visual, partial or protected passage into an unqualified quotation", async () => {
+  for (const changes of [{role:"table"}, {role:"figure"}, {reading:{role:"row",method:"text",parentID:"head"}},
+    {visibility:"answer",role:"solution"}, {visibility:"private",role:"work"}, {concern:"unclear"},
+    {label:true}, {correction:"CANARY"}, {text:"word ".repeat(201)}]) {
+    const p = part("s","CANARY",changes);
+    const { db, goal } = await setup([reading("main",[part("other","A different passage."),p],{role:"reading"})]);
+    assert.equal(await reviewPassage(db,"owner","subject",goal,[]),undefined);
+    delete goal.reading;
+    goal.criteria[0].evidence.push({sourceID:"one",segmentID:"s",quote:p.text});
+    const { pin } = await resolveLessonSources(db,"owner","subject",goal,[]);
+    assert.equal(await reviewPassage(db,"owner","subject",goal,[],pin),undefined,JSON.stringify(changes));
+  }
 });
 
 test("inferred links cannot piggyback on a document already allowed as a prerequisite", async () => {

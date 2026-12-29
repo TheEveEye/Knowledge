@@ -31,7 +31,8 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { additionUnavailable, lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
+import { additionUnavailable, lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources,
+  resolveReading, reviewPassage } from "./lesson-sources.js";
 import { recentReadingFields, visibleReadingTitle } from "./recent-readings.js";
 import { checkedReadingPin, discussReading, offerReadingCase, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
@@ -580,7 +581,10 @@ export class TutorService {
         practice.suggestion = null;
         delete arc.next;
       }
+      const goalSource = row.finished && checked && !awaitingProblem && !settings.reading
+        ? await reviewPassage(tx,userID,row.subjectId,objective,settings.sourceIDs,lesson.sourcePin) : undefined;
       return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated,
+        ...(goalSource && { goalSource }),
         settings: { ...settings, ...voiceProtocol(settings.voiceVersion) },
         ...(settings.reading && !outdated && { readingItems: lesson.sourcePin!.items.map(({ id, version }) => ({ id, version })) }),
         objective: outdated ? { ...objective, criteria: objective.criteria.map(c => ({ ...c, evidence: [] })) } : objective,

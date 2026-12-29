@@ -31,7 +31,10 @@ export async function quotationAccess(db: Database, owner: string, subject: stri
   return { mayQuote:(ref: Evidence) => (!permitted.size || permitted.has(ref.sourceID)) && check(ref) };
 }
 
-type Match = ReadingSelection & { exclusions?: Exclusion[] };
+type Match = ReadingSelection & {
+  exclusions?: Exclusion[];
+  witnesses?: { sourceID:string; segmentID:string; id:string }[];
+};
 
 async function readingIndex(tx: Transaction, owner: string, subject: string) {
   const catalog = await materialCatalog(tx,owner,subject,true);
@@ -146,7 +149,8 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
       if (!mayQuote(p) || p.context || p.concern || p.reading?.uncertainty || p.correction || p.label ||
           p.role === "context" && /[?？]\s*$/u.test(p.text)) return [];
       const cited = citations.get(key(p.sourceID,p.segmentID));
-      return cited?.filter(e => readingText(p.text).includes(e.quote)).map(e => ({ segmentID:p.segmentID, id:e.id })) ?? [];
+      return cited?.filter(e => readingText(p.text).includes(e.quote))
+        .map(e => ({ sourceID:p.sourceID, segmentID:p.segmentID, id:e.id })) ?? [];
     });
     const criterionIDs = [...new Set(witnesses.map(e => e.id))];
     const focus = witnesses.find(e => criteria?.includes(e.id)) ?? witnesses[0];
@@ -154,7 +158,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
       if (pin) throw stale();
       continue;
     }
-    matches.push({ item: delivered, criterionIDs, segmentID: focus.segmentID, exclusions: catalog.exclusions(item.id),
+    matches.push({ item: delivered, criterionIDs, witnesses, segmentID: focus.segmentID, exclusions: catalog.exclusions(item.id),
       score: (criterionIDs.some(id => criteria?.includes(id)) ? 100 : 0) + criterionIDs.length * 5 +
         (delivered.parts.some(p => p.role === "figure" || p.role === "example") ? 3 : 0) + (item.issue ? 0 : 1) });
   }
@@ -162,6 +166,35 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   const selected = matches.slice(0,3);
   return { pin: pin ?? { proof, items: selected.map(({ item: { item }, segmentID }) => ({ id: item.id, version: item.version, segmentID })) },
     matches: selected, mayQuote };
+}
+
+// A goal can have several supporting lines. Later turns can change their
+// ranking, so return the saved focus only if it is still a valid witness.
+// This identifies the source of the goal, not what the teacher discussed.
+export async function reviewPassage(tx: Transaction, owner: string, subject: string, goal: LearningObjective,
+  sourceIDs: string[], pin?: SourcePin) {
+  if (goal.reading || !pin?.items.length) return;
+  try {
+    const { matches } = await resolveLessonSources(tx,owner,subject,goal,sourceIDs,pin);
+    for (const { id, version, segmentID } of pin.items) {
+      const match = matches.find(m => m.item.item.id === id);
+      const witness = match?.witnesses?.find(w => w.segmentID === segmentID);
+      if (!match || !witness || match.item.item.issue) continue;
+      const part = publicReading(match.item).parts.find(p =>
+        !p.context && p.sourceID === witness.sourceID && p.segmentID === witness.segmentID);
+      // Use whole, short passages. A table row or a diagram needs the
+      // surrounding material to be intelligible on its own.
+      if (!part || !["reading","account","reference","example"].includes(part.role) ||
+          part.reading && !["body","given","equation"].includes(part.reading.role) ||
+          part.text.length > 720) continue;
+      return { id, version, sourceID:part.sourceID, segmentID:part.segmentID, page:part.page, text:part.text,
+        ...(part.reading?.role === "equation" && { equation:true }) };
+    }
+  } catch (error) {
+    // A material edit may withdraw the passage without invalidating the
+    // curriculum. The saved conversation can still be reviewed.
+    if (!(error instanceof DomainError) || error.code !== "TUTOR_STALE") throw error;
+  }
 }
 
 // Decide which text fits once, independently of whether a converter
