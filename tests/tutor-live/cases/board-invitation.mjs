@@ -16,6 +16,8 @@ export default {
     delegation: "Let’s turn the comparison around. We’ll use the original 3 cm wide, 2 cm tall piece of paper as the frame and put one stamp with half the width and half the height in its top left corner.",
     followUp: "How many copies of the teal stamp fit across the blue frame and how many rows fit down?",
     answer: "Two fit across and two rows fit down, so four little copies fit.",
+    changedPrompt: "Right, you tracked both dimensions. Let’s set the stamp aside. Does one photo at 100% fill the printable area of your sheet exactly, or is it a different size?",
+    changedAnswer: "Let's say one fills the whole sheet. Does 50% mean half the sheet or half of each side?",
   },
   delegated: true,
   plans: [{

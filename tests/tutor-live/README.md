@@ -87,10 +87,13 @@ A match means the observed behavior repeated, including any failures. The new `r
 ```sh
 npm run test:tutor-live -- --all --jobs 3 --run checks
 npm run test:tutor-live -- board-followup phone-rejected phone-retry timing-reason units-repaired
+npm run test:tutor-live -- board-tempo board-prism board-brook board-invitation board-request-after-invitation
 bash tests/tutor-live/local.sh --stress 16 8
 ```
 
 These use fixed local responses. No Codex roles are needed. The fleet builds once and runs the backend and transport tests before booting the app. A run with no case arguments uses the original five checks. The full set adds transcript fragmentation, interruptions, stale actions, multilingual routing, unit safety, label colors and geometry, notebook edits, rejected drawings and phone recovery. The runner checks actual app receipts, saved answers, Finish and shutdown. Host Vision reads selected screenshots including the phone failure and recovery states. The retry uses the app's button action. It does not simulate a physical tap. The local stress command uses the built backend directly. Run database stress separately from simulator startup. It tests HTTP and journal behavior without rendering.
+
+The five notebook cases in the last npm command capture both the initial picture and the screen after Tutor continues. Check the files ending in `-followup.png` and each case’s `later` field. The beam variation also captures a `-changed.png` and checks that the original drawing stays out of the new answer. The invitation cases cover Tutor-initiated and learner-requested drawings. Run each fleet to completion before launching another build. A concurrent Xcode build stops simulator operations, including screen capture and cleanup.
 
 For a separate native transport smoke test, install the pinned optional dependency once with `npm ci --prefix tests/tutor-live --ignore-scripts --no-audit --no-fund`. Use `npm run test:tutor-live -- --audio valid` with the macOS Samantha and Daniel voices installed. Local PCM travels through the actual WebRTC peer. Transcripts are still supplied separately. This checks media transport only.
 

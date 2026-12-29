@@ -4,7 +4,26 @@
 
 **A successful display receipt is insufficient evidence that a learner can use the picture.** The most useful check in these runs was following the same drawing from the decision to draw through the next question, screenshot, learner response and saved attachment. Two confirmed pictures disappeared before a reply. Two follow-up questions hit a reproducible refusal even though the app and server agreed on the journal version.
 
-## What to inspect first
+## Follow-up verification
+
+The ten lessons below are the baseline. The follow-up used the same local backend, native iOS renderer and offline guard. Each row describes a different check.
+
+| Earlier failure | Check after the change |
+| --- | --- |
+| A question erased its own illustration | On iPad, `board-tempo` kept all five marks. `board-prism` kept the 2 m reference during an imagined comparison. Both screenshots and the illustrations attached to the learner replies matched. |
+| A final invitation blocked another drawing | The iPad cases `board-invitation` and `board-request-after-invitation` got HTTP 200 after the invitation, one from Tutor and one from a direct learner request. Backend tests also rejected an expired parent, cancellation, interruption and stale requests. |
+| A changed problem kept the old answer attachment | In `board-brook` the 2 m drawing stayed through the first answer. Moving the weight to 1.5 m removed the drawing and its attachment. Backend tests covered changed counts, a change from one dimension to both and ordinary feedback about an answer. |
+| Tutor solved a reversal before the learner tried | A fresh Codex Tutor saw the original `prism-02` transcript through T9 with the new instructions. It asked for a prediction without giving the result. In an independent iPad session, `paper-shop`, Tutor checked the paper size at T8, clarified the 50% setting at T10, then waited. The learner gave the answer and arrangement at T11. Tutor confirmed at T12. |
+
+**A further correction came from the independent session.** The 13-turn print-shop lesson used a variant of the scale profile whose goal included ordering half-size photos. The first grid needed one repair. The evaluator inspected seven screens, scored 17/18 and flagged stale feedback at T8. The learner still used the old grid as a reference. This was supported reasoning. The session at `38d1180` exposed a transition that the first tests missed.
+
+The correction recognizes an explicit instruction to set the earlier case aside. Replaying all decisions as `shop-recheck` deliberately diverged from the recorded attachments. The strict replay command reports a mismatch. A separate comparison verified identical words, roles, actions, journal and stop, with only the obsolete drawing evidence removed from T9 and T11. The grid remained on T3, T4 and T6 and was absent on T8 and T10. The new prompt dropped the old feedback. The replay reused the learner’s original words, so it cannot establish how a learner would respond to the corrected screen.
+
+Across four focused simulator batches, 21 scripted sessions covering 11 distinct cases passed, including expected rejections and a successful phone retry. The final six iPad cases passed together. Dedicated checks for the beam and stamp transitions found the retirement instruction in the app’s actual outgoing events. Both subsequent replies had no obsolete attachment.
+
+These are synthetic checks. Live speech, other ways of phrasing a task change and actual learner outcomes remain unverified. Teaching instructions influence model decisions without guaranteeing them. The 93 Tutor and lab tests passed locally. The guard observed no unexpected requests on the completed runs. The first independent attempt was interrupted by a simultaneous build and excluded. Its device was removed before rerunning.
+
+## Baseline findings
 
 | Evidence | Observation | Next product check |
 | --- | --- | --- |

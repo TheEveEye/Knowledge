@@ -199,6 +199,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
     if (shown) assert.equal(turn.payload.speech.illustration.board.sketch.scene.shapes.length, test.expectedShapes ?? 5);
     if (test.checkAnswer) await test.checkAnswer(turn.payload.speech);
     if (topic.changedPrompt) {
+      const beforeChange = live.events.length;
       await play(live, directory, await line("tutor", topic.changedPrompt));
       await until("changed exercise", async () => (await state()).state.history.at(-1)?.text === topic.changedPrompt);
       await play(live, directory, await line("student", topic.changedAnswer));
@@ -206,6 +207,9 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       const { speech } = (await lastTurn()).payload;
       assert.ok(speech, "Missing response to changed exercise");
       await checkPage("changed", false);
+      later.retirementNotification = live.events.slice(beforeChange).some(e =>
+        /previous drawing no longer belongs to the current page/.test(e.content ?? e.instructions ?? ""));
+      assert.equal(later.retirementNotification, true, "Missing notice to discard the previous drawing");
       later.changedAnswerIncludesDiagram = Boolean(speech.illustration);
       assert.equal(later.changedAnswerIncludesDiagram, false, "The previous exercise's drawing followed the new answer");
     }

@@ -441,6 +441,17 @@ function usingVisibleReference(speech: string, setup: string, question: string) 
     /\b(?:that|the|this) same\b/iu.test(setup) && /\b(?:would|could|might)\b/iu.test(question));
 }
 
+// An explicit dismissal can be followed by a clarification, before
+// any new quantities have been stated. Match the current subject or a
+// reference to its picture, never a negative, a quote or a question.
+function setsAside(sentence: string, previous: string) {
+  const match = /^(?:(?:now|so|okay|then)[, ]+)*(?:(?:let['’]s|let us|we can|we['’]ll) )?(?:set|put|leave) (?:it|that|this|(?:the|that|this|our|your) ((?:[\p{L}-]+ ){0,3}[\p{L}-]+)) aside(?: for now)?[.!]$/iu.exec(sentence);
+  if (!match) return false;
+  const noun = match[1]?.toLowerCase().split(" ").at(-1);
+  return !noun || /^(?:example|question|exercise|problem|drawing|sketch|picture|diagram|graph|table|grid|setup)$/u.test(noun) ||
+    previous.toLowerCase().split(/[^\p{L}-]+/u).includes(noun);
+}
+
 // Compare only display premises. Scoring deliberately abstains on a
 // prompt with several values for one unit, but a newly assigned value
 // still makes the old diagram unsafe to display or attach.
@@ -463,7 +474,7 @@ function replacesSetup(previous: string, earlier: string, setup: string, questio
   if (oldScope && scopeNow && oldScope !== scopeNow) return true;
   // A direction such as “move it to…” is itself an audible task.
   // Leave calculated results and feedback on the current sheet.
-  const assignment = /\b(?:mov(?:e[sd]?|ing)|replac(?:e[sd]?|ing)|set|chang(?:e[sd]?|ing)|increase|decrease|shift|slide|reduce|raise|lower|adjust|switch|verschiebe|ändere)\b/iu;
+  const assignment = /\b(?:mov(?:e[sd]?|ing)|replac(?:e[sd]?|ing)|set|chang(?:e[sd]?|ing)|halves?|doubles?|triples?|increase|decrease|shift|slide|reduce|raise|lower|adjust|switch|verschiebe|ändere)\b/iu;
   const premises = assignment.test(question) ? setup + " " + question : setup;
   if (!assignment.test(premises) && !/\b(?:this time|instead|now (?!we\b|you\b|that\b|look\b|count\b)|keep|take|use|jetzt)\b/iu.test(premises)) return false;
   const factor = (text: string) => text.match(/\b(double|triple|halve|quadruple)s?\b/iu)?.[1]?.toLowerCase();
@@ -508,7 +519,12 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   // It must not be interpreted as givens for a new sheet of paper.
   if (!example && !prior.page && current.board.instructions.trim() &&
       speech.trim().endsWith(current.board.instructions.trim())) return anchor;
+  const previous = prior.page?.text ?? current.board.instructions;
   const sentences = sentencesIn(example?.prompt ?? speech);
+  const leaving = lesson.settings.voiceVersion === tutor023 && current.board.kind === "prompt" && !live.uncertain && !example
+    ? sentences.findLastIndex(s => setsAside(s, previous)) : -1;
+  const dismissed = leaving >= 0 && (added === undefined || added.includes(sentences[leaving]!));
+  if (leaving >= 0) sentences.splice(0, leaving + 1);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
   const question = sentences.pop()?.trim();
   // The narration of a failed drawing can contain repeated numbers and
@@ -518,8 +534,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
       !sentences.some(s => caseStart.test(s) || changeCase.test(s))) return prior;
   // Two cases can end with the identical request ("What is its
   // derivative?"). A fresh setup takes precedence over that match.
-  const previous = prior.page?.text ?? current.board.instructions;
-  const newCase = !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
+  const newCase = leaving >= 0 || !!example || sentences.some(s => (caseStart.test(s) || changeCase.test(s)) && !drawingNotice.test(s) &&
     !current.prompt.text.includes(s) && !current.board.instructions.includes(s)) ||
     !live.uncertain && live.currentQuestionAt === undefined && drawnSetup(lesson, sentences) &&
     !sentences.some(isSpokenTask) && changedSetup(previous, sentences.join(" "), true);
@@ -533,6 +548,13 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
         lesson.detour || lesson.suspended || lesson.suggestion || lesson.spokenBoundary || "pendingGoal" in lesson ||
         !/[.!。！]$/u.test(speech) || /[?？؟]/u.test(speech) || isReservedQuestion(lesson, speech) ||
         reservedCaptions(lesson, history, index)) return prior;
+    if (leaving >= 0) {
+      // The former sheet must not reappear if the next prompt arrives
+      // separately. An empty transition has no content to draw from.
+      const text = sentences.concat(question ?? "").join(" ").trim();
+      return { ...anchor, page: { version, phraseID: live.phraseID, text, setupOnly: true },
+        ...(!text && { retired: true }) };
+    }
     if (followup && !aside.test(speech)) {
       return { ...anchor, page: { version, phraseID: live.phraseID, text: speech, setupOnly: true } };
     }
@@ -580,7 +602,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
     movedAttachment(previous, setupWords, question)) || setupWords;
   const probingAnswer = !setupText && probesReasoning.test(question);
   const currentTeaching = lesson.settings.voiceVersion === tutor023;
-  if (currentTeaching && !example && !prior.retired && usingVisibleReference(speech, setupText, question)) {
+  if (currentTeaching && leaving < 0 && !example && !prior.retired && usingVisibleReference(speech, setupText, question)) {
     // Preserve the actual public drawing as the reference, separately
     // from the question about a hypothetical change.
     return { ...anchor, page: prior.page ?? null, question: { text: writtenReaction(setupText + " " + question), sameCase: true },
@@ -588,7 +610,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   }
   const changed = !probingAnswer && (changedSetup(previous, setupText + " " + question, declared) ||
     currentTeaching && replacesSetup(previous, prior.question?.text ?? previous, setupText, question, added));
-  const startsPage = followup || !!example || changed || changeCase.test(question) ||
+  const startsPage = leaving >= 0 || prior.retired || !!example || changed || changeCase.test(question) ||
     (newCase || changeCase.test(setupText)) && !!setupText && !previous.includes(setupText);
   const continuing = !startsPage && start < 0 && continuesSpokenTask(question) && !prior.retired &&
     compareExercise(prior.question?.text ?? current.prompt.text, question) !== "conflict";
@@ -619,7 +641,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
     else return anchor;
   } else if (page?.setupOnly && !changed && text.startsWith(page.text)) {
     page = { version: page.version, phraseID: page.phraseID, text };
-  } else if (startsPage && (changed || page?.phraseID !== live.phraseID)) {
+  } else if (startsPage && (changed || prior.retired || dismissed || page?.phraseID !== live.phraseID)) {
     page = { version, phraseID: live.phraseID, text };
   } else if (page?.setupOnly) {
     // The setup can remain as a reference even after the learner

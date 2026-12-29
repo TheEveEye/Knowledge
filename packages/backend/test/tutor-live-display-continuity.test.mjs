@@ -119,6 +119,36 @@ test("a real move invalidates the previous measurement before the learner answer
   sheet.replaced();
 });
 
+test("setting a case aside drops its feedback and old drawing before a clarification", () => {
+  const s = session("A stamp is 2 cm by 3 cm. How much area does it cover?", "Six.");
+  const sheet = s.show("Here are the original and the copy.", marks(2));
+  s.extend("You noticed that 12 squares only filled half the copy. Which length doubled?");
+  sheet.visible();
+  s.say("The width. What about the 50% button on my printer?", "student");
+  s.say("Right, you tracked both dimensions. Let’s set the stamp aside. Does one photo at 100% fill the printable area of your sheet exactly, or is it a different size?");
+  sheet.replaced();
+  assert.match(s.task(), /^Does one photo/);
+  assert.doesNotMatch(s.task(), /12 squares|stamp|copy/);
+  s.say("Yes, one fills the sheet.", "student");
+  s.say("A 50% print scale halves each side of the photo. If one full-size photo fills the sheet, how many do you predict will fit?");
+  sheet.replaced();
+  assert.match(s.task(), /50%/);
+});
+
+test("an explicit dismissal can precede the next prompt, but a suggestion to keep the picture preserves it", () => {
+  const s = session(drum, "I get five seconds.");
+  const sheet = s.show("Here are the marks.", marks(5));
+  s.say("Where do I start?", "student");
+  s.say("Don’t set this diagram aside. Which mark comes first?");
+  sheet.visible();
+  s.say("I see it.", "student");
+  s.say("Let's put that drawing aside.");
+  assert.equal(s.task(), "");
+  s.say("How many spaces do you see between the fence posts?");
+  sheet.replaced();
+  assert.match(s.task(), /fence posts/);
+});
+
 test("a replacement setup needs a clean page even before the question is spoken", () => {
   const s = session(beam, "I need the distances.");
   const sheet = s.show("Here are the distances from the pivot.", spans);

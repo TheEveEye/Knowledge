@@ -11,6 +11,14 @@ One exercise can use several pages. A page can change as a conversation unfolds.
 5. **Present.** The [native renderer](../apps/ios/Knowledge/Cloud/TutorCanvasScene.swift) draws the revision under a separate Pencil layer. The same coordinates apply to the page, enlarged view and shared image. A pending edit waits for the pen to lift. The app scrolls an installed diagram into view, then checks the actual visible bounds. Only a confirmed presentation lets Live refer to the displayed revision. A timeout rolls back the provisional edit and reports a failure.
 6. **Review.** The [lesson journal](../packages/backend/src/tutor-live-history.ts) can attach the visible revision to a subsequent contribution. The [review](../packages/backend/src/tutor-recording-context.ts) keeps supplied content distinct from learner work. A prompt redraw can show only givens. A hint or example records help. A clear request with a short overlapping final word can authorize display while the speech remains uncertain for assessment.
 
+## During a spoken exchange
+
+The [presentation state](../packages/backend/src/tutor-live-question.ts) follows the exercise separately from the question at the bottom of the page. A caption can continue after a drawing lands. Asking the learner to start at a mark or to imagine a comparison against the visible drawing keeps that reference in view. A changed assignment, such as a new distance or switching from one changing dimension to both, can open fresh paper even if the prepared exercise ID stays the same. The old drawing remains in history. A queued answer loses an obsolete attachment before its first save. Retries keep the frozen request.
+
+Inviting final questions retires the exercise. A learner can still ask a follow-up. A direct drawing request or Tutor’s new setup can establish a fresh page in the same live exchange. The preceding drawing cannot be used as its parent. A learner’s guess stays separate from the public exercise. Cancelling, finishing or interrupting the exchange cannot authorize a late drawing.
+
+For an open reversal, Tutor asks for a prediction and waits before supplying the deciding step. It can still help a stuck learner, respond to a partial attempt or honor an explicit request for a worked explanation. This is teaching guidance. The app verifies which diagram appeared and which drawing was attached to a reply.
+
 ## Editing and privacy
 
 Objects have stable identifiers. A line can use another object’s endpoint, so rotating a vector also moves attached guides. Operations can replace, erase, hide or reveal an object or group. Temporary emphasis can target a single table cell. The server sends resolved coordinates on a 600 × 400 plane. The app runs no generated graphics code.
