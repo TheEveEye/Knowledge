@@ -176,7 +176,7 @@ function showRelation(text: string) {
   return "\\(" + formula + "\\)";
 }
 
-function exampleTask(parts: MaterialPart[], page: string, name?: string) {
+function exampleTask(parts: MaterialPart[], page: string, name: string | undefined, focus?: MaterialPart) {
   const local = parts.filter(p => !p.context && !p.label);
   const setup = local.find(p => certain(p) && p.text.length <= 140 && p.reading?.role === "given");
   // Only identify an intermediate relation. A lone or final equation,
@@ -196,6 +196,13 @@ function exampleTask(parts: MaterialPart[], page: string, name?: string) {
   const which = name ? "the example about “" + name + "”" : "the worked example";
   if (relation) return "In " + which + page + ", what does each term in “" + showRelation(relation.text) + "” represent?";
   if (setup) return "“" + setup.text + "”\nWhich part of this setup determines the first step, and why?";
+  // An illustration in prose need not be a procedure. Point to a term
+  // the student can actually find, without quoting the worked reasoning.
+  if (name && focus?.focus === name && focus.role === "reading" && focus.reading?.role === "body" &&
+      certain(focus) && !focus.label && !asked(focus) && focus.text.includes(name) &&
+      /^[\p{L}\p{M}][\p{L}\p{M} ’'-]{0,48}$/u.test(name) &&
+      !local.some(p => isPrompt(p.role) || p.role === "figure" && p.segmentID === focus.reading?.parentID))
+    return "Open the example" + page + ". What does “" + name + "” mean here? Pick one nearby detail that helps you explain it.";
   return "In " + which + page + ", what would you do first, and which detail justifies that step?";
 }
 
@@ -213,7 +220,7 @@ function openingText(resolved: Reading) {
     const updated = change.length <= 180 ? "You changed this line to “" + change + "”. " : "";
     return updated + "Which detail in the linked update supports your change, and what difference does it make?";
   }
-  if (kind === "example") return exampleTask(parts, page, name);
+  if (kind === "example") return exampleTask(parts, page, name, resolved.delivery.item.issue ? undefined : focus);
   if (kind === "application") {
     if (parts.some(p => certain(p) && p.reading?.role === "equation"))
       return "When could you use “" + name + "”? What would you need to check first?";

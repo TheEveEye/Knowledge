@@ -891,6 +891,44 @@ test("focus is ignored on corrections, uncertain claims and missing spans", asyn
   }
 });
 
+test("a prose example starts from a term in the example and asks for contextual evidence", async () => {
+  for (const [term, sentence] of [
+    ["framing", "The way the two offers were worded illustrates framing."],
+    ["방에", "방에 책이 있어요."],
+  ]) {
+    const f = await fixture("example", sentence, fields => {
+      Object.assign(fields.parts[0], { role:"reading", focus:term, reading:{role:"body",method:"text",parentID:null} });
+    });
+    await f.open();
+    const view = await f.view();
+    const prompt = "Open the example on page 5. What does “"+term+"” mean here? Pick one nearby detail that helps you explain it.";
+    assert.equal(view.board.instructions,prompt);
+    assert.equal(view.objective.reading.kind,"example");
+    assert.equal(view.canTryExample,undefined);
+    assert.doesNotMatch(JSON.stringify(view.board),/CANARY/u);
+    assert.equal(f.requests.length,0);
+    await f.voice(true,"local");
+    const live = f.voices[0];
+    assert.ok(live.input.at(-2).content[0].text.includes(prompt));
+    assert.match(live.input.at(-1).content[0].text,/selected example.*board question/u);
+    assert.ok(!live.input.at(-1).content[0].text.includes(term));
+  }
+});
+
+test("a new interpretation question never targets a worked result, heading, detached label or changed passage", async () => {
+  for (const change of [{role:"example"},{focus:"unprinted"},{kind:"step"},{kind:"heading"},
+    {parentID:"drawing"},{concern:"Check this reading."},{correction:"Choose a route."}]) {
+    const f = await fixture("example","A switch illustrates branching.",fields=>{
+      const {kind="body",parentID=null,...edits}=change;
+      Object.assign(fields.parts[0],{role:"reading",focus:"branching",reading:{role:kind,method:"text",parentID},...edits});
+      if(parentID) fields.parts.unshift({sourceID,segmentID:parentID,page:5,text:"[figure]",role:"figure",visibility:"open",
+        reading:{role:"figure",method:"text",parentID:null}});
+    });
+    await f.open();
+    assert.doesNotMatch((await f.view()).board.instructions,/nearby detail/u);
+  }
+});
+
 test("a worked opening can identify an intermediate relation but never quotes a final or solitary equation", async () => {
   for (const [formula,display] of [["P + Q = R"], ["W_load = F d","\\(W_{load} = F d\\)"],
       ["τ_{rod} = T x","\\(τ_{rod} = T x\\)"], ["A = v × t"], ["A + B = \\text{run_test}"]]) for (const final of [true, false]) {
