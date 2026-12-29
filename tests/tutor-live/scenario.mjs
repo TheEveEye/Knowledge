@@ -7,25 +7,37 @@ import { courses } from "./courses.mjs";
 // destinations, prewritten dialogue, forced tools or completion criteria.
 const text = z.string().trim().min(1).max(1200);
 const exercise = z.strictObject({ prompt:text, answer:text });
-export const scenario = z.strictObject({
+export const scenarioName = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/u);
+const learner = {
+  profile: z.strictObject({ goal:text, knowledge:text, behaviour:text }),
+  criteria:z.array(text).min(1).max(12),
+};
+const imported = z.strictObject({
+  ...learner,
+  lesson:z.strictObject({ title:text.max(100) }),
+  import:z.strictObject({
+    arm:scenarioName, manifest:z.string().regex(/^[a-zA-Z0-9_-]{1,100}\.json$/u), concept:text.optional(),
+  }),
+  resource:z.strictObject({ transfer:exercise }),
+});
+const authored = z.strictObject({
   lesson: z.strictObject({ title:text.max(100), quote:text, meaning:text, prompt:text }),
   resource: z.strictObject({
     explanation:text, contrast:text, connection:text, openingAnswer:text,
     application:exercise, transfer:exercise.optional(),
   }),
-  profile: z.strictObject({ goal:text, knowledge:text, behaviour:text }),
-  criteria:z.array(text).min(1).max(12),
-}).refine(({ lesson, resource, profile }) => {
+  ...learner,
+});
+export const scenario = z.union([authored,imported]).refine(({ lesson, resource, profile }) => {
   const { transfer, application, explanation, contrast, connection } = resource;
   if (!transfer) return true;
   const normalize = s => s.normalize("NFKC").toLowerCase().replace(/\s+/gu," ").trim();
-  const visible = [...Object.values(lesson), ...Object.values(profile), explanation, contrast, connection, application.prompt];
+  const visible = [...Object.values(lesson), ...Object.values(profile), explanation, contrast, connection, application?.prompt].filter(Boolean);
   return [transfer.prompt, transfer.answer].every(value => {
     const key = normalize(value);
     return visible.every(line => normalize(line) !== key && (key.length < 5 || !normalize(line).includes(key)));
   });
 }, "Keep transfer exercises out of lesson and learner inputs");
-export const scenarioName = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/u);
 
 export function readScenarios(config, includeTransfer = false) {
   const catalog = Object.fromEntries(Object.entries(courses).map(([id,c]) => [

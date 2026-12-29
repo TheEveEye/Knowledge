@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
+import { replayOpening } from "./course-input.mjs";
 import { labConfig } from "./lab.mjs";
 import { auditSession } from "./audit.mjs";
 import { inbox, runFolder, write } from "./exchange.mjs";
@@ -62,6 +63,11 @@ export function replayExchange(source) {
     if (source.spec?.lab) {
       if (role === "learner") assert.deepEqual(input.state,request.input.state,"Different simulated learner state");
       if (role === "tutor-1") {
+        if (source.lesson.imported) {
+          assert.deepEqual(input.updates,request.input.updates,"Different Live updates");
+          if (id === 1) assert.deepEqual(replayOpening({instructions:input.instructions,input:input.input}),
+            replayOpening({instructions:request.input.instructions,input:request.input.input}),"Different imported opening");
+        }
         assert.equal(!!input.sharedPage,!!request.input.sharedPage,"Different page sharing");
         if (input.sharedPage) assert.ok(readFileSync(input.sharedPage).equals(readFileSync(request.input.sharedPage)),
           "Different shared image. Refusing to reuse a response to other work.");

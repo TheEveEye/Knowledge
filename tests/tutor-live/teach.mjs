@@ -1,7 +1,7 @@
 // Run one interactive lesson at the Live event boundary. Local operators
 // answer scoped files, without scripted Tutor or learner decisions.
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
@@ -16,6 +16,7 @@ import { playTurn } from "./dynamics.mjs";
 import { play } from "./media.mjs";
 import { TextPeer, until } from "./peer.mjs";
 import { courses } from "./courses.mjs";
+import { courseInput } from "./course-input.mjs";
 import { participantInput } from "./participant.mjs";
 import { reviewLesson } from "./review.mjs";
 import { learnerRecord } from "./learner-record.mjs";
@@ -92,6 +93,10 @@ function routeModels(live, planner, attempts, faults) {
 }
 
 export async function visitLesson({ app, device, port, pool, requests, rejected = [], root, exchange, course, fixture, visit, previous, lab, learner, pad }) {
+  // Shared evidence can be viewed from two different builds. Keep the
+  // simulator capture under the guard's checkout path and hand roles the
+  // private physical slot path, independent of the build directory name.
+  const roleRoot = course.import ? realpathSync(root) : root;
   const live = new TextPeer(app.server);
   const tutor = "tutor-" + visit, planner = "planner-" + visit;
   const attempts = [], faults = [], turns = [], transcript = [];
@@ -117,9 +122,10 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
   try {
     const directory = await launch({ device, fixture, port, live, interactive: true });
     await wait("app event channel", () => live.open, 30_000);
-    const { instructions, input } = live.session;
+    const { instructions, input:raw } = live.session;
+    const input = course.import ? courseInput(roleRoot,raw,true) : raw;
     assert.ok(instructions && input.length && live.admitted);
-    progress.opening = scoped({ instructions, input });
+    progress.opening = course.import ? { instructions,input:raw } : scoped({ instructions,input });
     // Keep the production instruction text unchanged. Test a separate
     // untrusted history item in the experimental second visit only.
     const extra = previous?.length ? {
@@ -141,7 +147,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       let page;
       if (shared) {
         mkdirSync(join(root,"shared"),{recursive:true,mode:0o700});
-        page = join(root,"shared",round+".png");
+        page = join(roleRoot,"shared",round+".png");
         copyFileSync(shared,page);
       }
       const packet = isTutor ? {
@@ -243,6 +249,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       }
       if (isTutor || entry.delivery || writing) {
         frame = await picture(device, root, visit + "-" + String(round).padStart(2, "0"));
+        if (course.import) frame = realpathSync(frame);
         entry.frame = "frames/" + frame.split("/").at(-1);
         pendingFrames.push(frame);
       }

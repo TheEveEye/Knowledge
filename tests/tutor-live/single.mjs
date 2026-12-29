@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createExchange, runFolder, write } from "./exchange.mjs";
 import { assertOffline, networkAudit } from "./offline.mjs";
 import { scenario, scenarioName } from "./scenario.mjs";
+import { makeImportedFixture } from "./imported.mjs";
 import { makeFixture } from "./fixture.mjs";
 import { loadReplay, replayExchange } from "./replay.mjs";
 import { labConfig } from "./lab.mjs";
@@ -21,6 +22,7 @@ export async function single(args) {
   const lab = spec.lab && labConfig.parse(spec.lab);
   const learner = lab && createLearnerState(course.profile,lab.seed,!!lab.includeEditSpeech);
   const { transfer,...resource } = course.resource;
+  if (course.import) assert.ok(lab,"Imported cases require --lab");
   if (lab) assert.ok(transfer,"Missing lab probe");
   const id = scenarioName.parse(spec.id);
   assert.equal(process.env.REHEARSAL_AUDIO,"0");
@@ -36,16 +38,19 @@ export async function single(args) {
   let completed = false;
   try {
     await app.listen({ host:"127.0.0.1",port });
-    const fixture = await makeFixture(app,db,course.lesson,{ resource });
+    const fixture = course.import ? await makeImportedFixture(app,db,course)
+      : await makeFixture(app,db,course.lesson,{ resource });
+    if (source) assert.deepEqual(fixture.imported,source.lesson.imported,"Different imported lesson");
     const lesson = await visitLesson({ ...args, fixture, visit:1, root, exchange, course, lab, learner, pad:spec.device.startsWith("iPad") });
+    if (fixture.imported) lesson.imported = fixture.imported;
     write(join(root,"lesson.json"),lesson);
     assert.ok(lesson.finished && lesson.shutdown);
-    assert.equal(lesson.task,course.lesson.prompt);
+    assert.equal(lesson.task,fixture.imported?.task ?? course.lesson.prompt);
     assert.ok(lesson.turns.every(t => !t.interruption), "An action timed out");
     const network = networkAudit();
     assertOffline();
     assert.equal(network.livePosts,1);
-    assert.equal(network.responsePosts,lesson.attempts.length);
+    assert.equal(network.responsePosts,lesson.attempts.length + (fixture.imported?.responsePosts ?? 0));
     assert.equal(network.loopbackListens,1);
     const count = predicate => lesson.turns.filter(predicate).length;
     const result = {

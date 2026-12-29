@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { exchange, pending, reply } from "./exchange.mjs";
+import { collectIDs, randomUUID as entityID } from "./identifiers.mjs";
+
+const endpoint = "https://api.openai.com/v1/responses";
+function post(sourceID, text = "One pear.", name = "knowledge_extraction") {
+  return { headers: { Authorization: "Bearer fixture" }, method: "POST", redirect: "error",
+    signal: AbortSignal.timeout(3000), body: JSON.stringify({
+      model: "fixture", store: false, stream: true, instructions: "Read this passage.",
+      input: [{ role: "user", content: JSON.stringify({ sourceID, text }) }],
+      text: { format: { strict: true, type: "json_schema", name, schema: { type: "object" } } },
+    }) };
+}
+function directory(t) {
+  const root = mkdtempSync("/tmp/import-test-");
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  return root;
+}
+
+test("single-use role packets, pinned replay and fresh source binding", async t => {
+  const root = directory(t), source = { subject: "Fruit" }, sourceID = randomUUID();
+  const live = exchange(root, source, {});
+  const dir = join(root, "1");
+  const waiting = live.handle(endpoint, post(sourceID));
+  assert.ok(!JSON.stringify(pending(dir)).includes("Bearer"));
+  reply(dir, { sourceID, quote: "One pear." });
+  assert.throws(() => reply(dir, {}), /already answered/);
+  assert.match(await (await waiting).text(), /response.completed/);
+  const result = live.finish();
+  writeFileSync(join(root, "result.json"), JSON.stringify({ ...result, imports: [{ sourceID }] }));
+  const options = { replay: root, pin: result.digest };
+  const again = () => exchange(directory(t), source, options);
+  const replay = again(), fresh = randomUUID();
+  replay.bind(0, fresh);
+  const response = await (await replay.handle(endpoint, post(fresh))).text();
+  assert.ok(response.includes(fresh) && !response.includes(sourceID));
+  assert.equal(replay.finish().digest, result.digest);
+  await assert.rejects(replay.handle(endpoint, post(fresh)), /No matching/);
+  assert.throws(() => again().finish(), /Unused/);
+  assert.throws(() => exchange(directory(t), {}, options), /settings changed/);
+  await assert.rejects(again().handle(endpoint, post(sourceID, "Changed")), /No matching/);
+  writeFileSync(join(dir, "reply.json"), "{}");
+  assert.throws(again, /Recording changed/);
+});
+
+test("wrong provider, other roles and cancellation cannot produce an import response", async t => {
+  await assert.rejects(exchange(directory(t), {}, {}).handle(endpoint + "/extra", post("a")), /Unexpected/);
+  await assert.rejects(exchange(directory(t), {}, {}).handle(endpoint, post("b", "", "knowledge_tutor_answer")), /structured worker/);
+  const root = directory(t), control = new AbortController();
+  const active = exchange(root, {}, {});
+  const waiting = active.handle(endpoint, { ...post("c"), signal: control.signal });
+  control.abort();
+  await assert.rejects(waiting, /aborted/);
+  assert.throws(() => pending(join(root, "1")), /expired/);
+  assert.throws(() => active.finish(), /aborted/);
+});
+
+test("only the import ID stream is replayed, and it must be exhausted exactly", async () => {
+  const ids = await collectIDs(undefined, async () => { entityID(); entityID(); });
+  await collectIDs(ids, async () => assert.deepEqual([entityID(), entityID()], ids));
+  await assert.rejects(collectIDs(ids, async () => entityID()), /Unused/);
+  await assert.rejects(collectIDs([], async () => entityID()), /Unexpected/);
+  assert.ok(!ids.includes(entityID()));
+});

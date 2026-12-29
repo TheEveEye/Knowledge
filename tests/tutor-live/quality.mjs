@@ -1,9 +1,10 @@
 // Independent evaluation of one completed session. A score describes
 // the teacher, never learner proficiency. Findings cite auditable turns.
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { courseInput } from "./course-input.mjs";
 import { rubric } from "./assessment.mjs";
 import { auditSession } from "./audit.mjs";
 import { createExchange, write } from "./exchange.mjs";
@@ -69,7 +70,15 @@ export function displayRetirements(turns) {
 }
 
 export function evidencePacket(root,spec,lesson) {
-  assert.ok(lesson.finished && lesson.shutdown && lesson.task === spec.course.lesson.prompt);
+  const {course} = spec;
+  if (course.import) root = realpathSync(root);
+  assert.ok(lesson.finished && lesson.shutdown && lesson.task === (course.import ? lesson.imported.task : course.lesson.prompt));
+  // Give both judges the actual opening, including missing readings. Keep
+  // arm, manifest, selector, request counts and processor details private.
+  const scenario = course.import ? {
+    profile:course.profile,criteria:course.criteria,lesson:{title:course.lesson.title,prompt:lesson.task},
+    opening:courseInput(root,lesson.opening.input),
+  } : course;
   const timeline = lesson.turns.map(t => {
     let screen;
     if (t.frame) {
@@ -84,8 +93,10 @@ export function evidencePacket(root,spec,lesson) {
       attached:saved?.drawingAttached ? { title:saved.display, labels:saved.labels, revision:saved.revision } : undefined };
   });
   const visualTurns = timeline.filter(t => t.delivery || t.attempts || t.action === "delegate").map(t => t.turn);
-  return { kind:"session",instructions,rubric:teachingRubric,
-    scenario:spec.course, stop:lesson.stopReason, timeline, visualTurns,
+  const directions = course.import ? [...instructions,
+    "Inspect each input_image file with view_image. The opening is the material actually offered to Tutor. Distinguish missing context, incorrect reasoning and display failures."] : instructions;
+  return { kind:"session",instructions:directions,rubric:teachingRubric,
+    scenario, stop:lesson.stopReason, timeline, visualTurns,
     displaysRetiredBeforeResponse:displayRetirements(lesson.turns),
     resources:lesson.context.filter(u => u.text.includes("availableResource")).map(u => u.text),
     journal:lesson.journal.map(m => {

@@ -21,16 +21,26 @@ if ! pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-c listen_addresses='' -k $tmp" -w
 fi
 env -i HOME="$tmp" PATH="$PATH" psql -X -h "$tmp" -U rehearsal -d postgres -v ON_ERROR_STOP=1 -c 'create role knowledge_api login' >/dev/null
 isolated() {
+  local preload=(--import ./tests/tutor-live/offline.mjs)
+  if [[ "$2" == tests/import-live/* || ( "$2" == tests/tutor-live/server.mjs && -n "${REHEARSAL_IMPORTS:-}" ) ]]; then
+    preload+=(--import ./tests/import-live/preload.mjs)
+  fi
   env -i PATH="$PATH" REHEARSAL_HOME="$HOME" HOME="$tmp" TMPDIR="$tmp" DB_HOST="$tmp" DB_NAME=postgres DB_USER="$1" DB_PASSWORD=fixture \
     SOURCE_DIRECTORY="$tmp/sources" AUTH_BASE_URL="http://127.0.0.1:${REHEARSAL_PORT:-8088}" LOG_LEVEL=silent \
-    REHEARSAL_LANE="${REHEARSAL_LANE:-}" REHEARSAL_AUDIO="${REHEARSAL_AUDIO:-0}" REHEARSAL_TURNS="${REHEARSAL_TURNS:-8}" \
-    node --import ./tests/tutor-live/offline.mjs "$2" "${@:3}"
+    REHEARSAL_IMPORTS="${REHEARSAL_IMPORTS:-}" REHEARSAL_LANE="${REHEARSAL_LANE:-}" REHEARSAL_AUDIO="${REHEARSAL_AUDIO:-0}" REHEARSAL_TURNS="${REHEARSAL_TURNS:-8}" \
+    node "${preload[@]}" "$2" "${@:3}"
 }
 isolated rehearsal apps/api/dist/db/migrate.js
 if [[ ${1:-} == --review-test ]]; then
   isolated knowledge_api tests/tutor-live/review.test.mjs
 elif [[ ${1:-} == --resources-test ]]; then
   isolated knowledge_api tests/tutor-live/resources.test.mjs
+elif [[ ${1:-} == --import-course ]]; then
+  shift
+  isolated knowledge_api tests/import-live/runner.mjs "$@"
+elif [[ ${1:-} == --import-library ]]; then
+  shift
+  isolated knowledge_api tests/import-live/library.mjs "$@"
 elif [[ ${1:-} == --stress ]]; then
   shift
   isolated knowledge_api tests/tutor-live/stress.mjs "$@"

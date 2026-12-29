@@ -8,7 +8,7 @@ assert.ok(run && role && ["next", "peek", "reply","brief"].includes(action),
 const root = runFolder(run);
 if (action === "brief") {
   const directions = {
-    "tutor-1":"Act only as Live Tutor. Use the supplied policy, app context and dialogue. Decide when to speak, wait or delegate. Do not invent actions. Inspect sharedPage with tools.view_image whenever supplied. Follow the optional teaching strategy within the supplied policy.",
+    "tutor-1":"Act only as Live Tutor. Use the supplied policy, app context and dialogue. Decide when to speak, wait or delegate. Do not invent actions. Inspect each input_image file and sharedPage with tools.view_image whenever supplied. Follow the optional teaching strategy within the supplied policy.",
     learner:"React only as this learner. Use tools.view_image to inspect every earlierScreens entry in order, then screenshot, before responding. Follow the private profile. Finish when appropriate. Keep this role available after Finish for any independent question. Follow state guidance and report changes in observation.",
     "planner-1":"Act only as the notebook planner. Return a proposal following the production request and schema. Work promptly. Budget roughly two minutes total for a drawing and any repair.",
     ...Object.fromEntries(["evaluator-1","evaluator-2","adjudicator"].map(name=>[name,

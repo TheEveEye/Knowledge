@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { courses } from "./courses.mjs";
 import { runFolder } from "./exchange.mjs";
@@ -15,22 +16,29 @@ export function readOptions(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     help: { type:"boolean" }, all: { type:"boolean" }, audio: { type:"boolean" }, jobs: { type:"string" }, list: { type:"boolean" },
     cadence:{type:"boolean"}, lab:{ type:"boolean" }, strategies:{type:"string"}, timing:{ type:"string" }, seed:{ type:"string" }, speed:{ type:"string" },
-    session: { type:"string" }, replay: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
+    imports: { type:"string" }, session: { type:"string" }, replay: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
     run: { type:"string" }, teach: { type:"string" }, port: { type:"string" }, turns: { type:"string" },
   } });
+  function imports(cases) {
+    if (!cases.some(c=>c.course.import)) return {};
+    assert.ok((values.lab || values.replay) && values.imports,
+      "Imported courses require --lab and --imports DIR. Repeat --imports DIR for replay.");
+    return { imports:resolve(values.imports) };
+  }
   const custom = ["strategies","timing","seed","speed","cadence"].some(k=>values[k] !== undefined);
   assert.ok(!custom || values.lab && values.session,"Use lab options with --lab --session");
   assert.ok(!values.lab || values.session || values.validate || values.list, "Use --lab with single sessions or validation");
   if (values.help) return { help:true };
   if (values.list) return { list:true, catalog:readScenarios(values.config) };
   if (values.validate != null) {
-    assert.ok(!positionals.length && Object.keys(values).every(key => ["validate","config","lab"].includes(key)),
+    assert.ok(!positionals.length && Object.keys(values).every(key => ["validate","config","lab","imports"].includes(key)),
       "Use --validate CASE[,CASE] with optional --config");
     const catalog = readScenarios(values.config,values.lab);
     const ids = values.validate.split(",");
     assert.ok(ids.length <= 64 && ids.every(id => Object.hasOwn(catalog,id)), "See --list for scenarios");
     if (values.lab) assert.ok(ids.every(id=>catalog[id].resource.transfer),"Missing transfer exercise");
-    return { validate:[...new Set(ids)].map(id => ({ id, course:catalog[id] })) };
+    const validate = [...new Set(ids)].map(id => ({ id, course:catalog[id] }));
+    return { validate,...imports(validate) };
   }
   const jobs = Number(values.jobs ?? 1), port = Number(values.port ?? 18088), turns = Number(values.turns ?? 8);
   assert.ok(Number.isInteger(jobs) && jobs >= 1 && jobs <= 4, "Use --jobs 1 to 4");
@@ -41,11 +49,11 @@ export function readOptions(args) {
   const root = runFolder(run);
   let names;
   if (values.replay != null) {
-    assert.ok(values.run && !positionals.length && Object.keys(values).every(key=>["run","replay","port"].includes(key)),
+    assert.ok(values.run && !positionals.length && Object.keys(values).every(key=>["run","replay","port","imports"].includes(key)),
       "Use --replay SLOT --run NEW-NAME with optional --port");
     const baseline = loadReplay(values.replay);
     return { audio:false,jobs:1,port,turns:baseline.turns,run,root,replay:baseline.slot,
-      sessions:{ [run]:baseline.spec },names:[run],phone:baseline.phone };
+      sessions:{ [run]:baseline.spec },...imports([baseline.spec]),names:[run],phone:baseline.phone };
   }
   if (values.session != null) {
     assert.ok(!audio && !values.all && !course && !positionals.length && values.run && run.length <= 59,
@@ -61,7 +69,7 @@ export function readOptions(args) {
       if (lab) assert.ok(catalog[id].resource.transfer, "Lab scenarios require a withheld transfer exercise");
       return [slot,{ id, course:catalog[id], ...(lab && { lab }) }];
     }));
-    return { audio, jobs, port, turns, run, root, sessions, names:Object.keys(sessions), phone:!!values.phone };
+    return { audio, jobs, port, turns, run, root, sessions, ...imports(Object.values(sessions)), names:Object.keys(sessions), phone:!!values.phone };
   }
   assert.ok(!values.config && !values.phone, "Use --config and --phone with --session");
   if (course != null) {

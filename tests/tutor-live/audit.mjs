@@ -2,9 +2,10 @@
 // turns. A completed script or a positive teaching judgment alone is not
 // evidence that the lesson ran through the app.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { courseInput } from "./course-input.mjs";
 import { planTurn } from "./dynamics.mjs";
 import { inbox } from "./exchange.mjs";
 import { inkAction, receipt as inkReceipt } from "./ink.mjs";
@@ -98,7 +99,14 @@ export function auditSession(root, spec, lesson, result) {
   assert.equal(network.loopbackListens,1);
   assert.ok(network.postgresConnectAttempts > 0);
   assert.equal(network.livePosts,1);
-  assert.equal(network.responsePosts,lesson.attempts.length);
+  if (spec.course.import) {
+    root = realpathSync(root);
+    const { task,digest,originals,responsePosts,pinned } = lesson.imported;
+    assert.ok(spec.lab && task && task === lesson.task && originals.length);
+    for (const hash of [digest,...originals]) assert.match(hash,/^[a-f0-9]{64}$/u);
+    for (const count of [responsePosts,pinned]) assert.ok(Number.isSafeInteger(count) && count >= 0);
+  } else assert.equal(lesson.imported,undefined);
+  assert.equal(network.responsePosts,lesson.attempts.length + (lesson.imported?.responsePosts ?? 0));
   assert.equal(result.turns,lesson.turns.length);
   assert.equal(result.plans,lesson.attempts.length);
   assert.equal(result.stop,lesson.stopReason);
@@ -171,7 +179,7 @@ export function auditSession(root, spec, lesson, result) {
       }
       if (counts[role] === 1) {
         assert.equal(input.instructions,lesson.opening.instructions);
-        assert.deepEqual(input.input,lesson.opening.input);
+        assert.deepEqual(input.input,spec.course.import ? courseInput(root,lesson.opening.input) : lesson.opening.input);
       }
       assert.deepEqual(input.updates,lesson.context.slice(cursor,cursor+input.updates.length),
         "Tutor received different updates from the Live channel");

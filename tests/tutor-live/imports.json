@@ -1,0 +1,18 @@
+{
+  "pear": {
+    "lesson": { "title": "Judge a claim about a pear" },
+    "import": { "arm": "orchard", "manifest": "pear.json", "concept": "Pear ripeness" },
+    "profile": {
+      "goal": "Evaluate a claim",
+      "knowledge": "I trust appearances",
+      "behaviour": "Ask for examples"
+    },
+    "criteria": ["Elicit an alternative explanation."],
+    "resource": {
+      "transfer": {
+        "prompt": "A florist calls a white flower scentless. What would test the claim?",
+        "answer": "Sample the scent of several white flowers."
+      }
+    }
+  }
+}

@@ -33,7 +33,7 @@ export function participantInput(packet,course,spoken = []) {
   for (const criterion of course.criteria) {
     assert.ok(!lines.some(line=>line.includes(criterion)),"Withheld criteria in role input");
   }
-  for (const key of [course.resource.openingAnswer,course.resource.application.answer,...(probe ? [probe.answer] : [])]) {
+  for (const key of [course.resource.openingAnswer,course.resource.application?.answer,probe?.answer].filter(Boolean)) {
     const alreadySpoken = spoken.some(t => t.words && !practiceAnswerHidden(key,t.words));
     assert.ok(alreadySpoken || practiceAnswerHidden(key,...lines),"Withheld answer in role input");
   }

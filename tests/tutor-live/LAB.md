@@ -22,6 +22,22 @@ Check status in a separate terminal while the runner waits. Use a fresh name eve
 - Clean timing is virtual with no overlap. Use `--timing natural` for paced captions or `--timing disrupted` for interference including jitter, repeated or missing packets and transport stalls. A stall pauses the local socket and resumes it without renegotiation. `--speed 0` preserves simulated timestamps without wall-clock delays. Use 1 for real-time packet scheduling or 0.1–100 for a multiplier. Role thinking time is separate. A simulated overlap backdates the caption. It cannot interrupt an agent mid-generation.
 - Follow [calibration](CALIBRATION.md) for a local numeric profile. Add `--cadence` with `--timing PROFILE.json` to replay the first 65 matching speech positions using observed rates, packet sizes and relative gaps. Bounds apply. After a speaker mismatch or trace exhaustion, the scheduler uses the aggregate profile and marks the fallback. No original text or decisions are supplied. This is timing replay. Use `--replay SLOT --run NEW` for strict technical replay of a completed synthetic session. A change to a shared page, including its PNG encoding, stops reuse of the recorded Tutor decision. Recheck the images on the same runtime before treating a difference as a regression.
 
+## Teach from an approved import
+
+Use a private directory containing a trusted [import lab](../import-live/) replay manifest, its complete recording and the original source files. Keep absolute file paths in the manifest inside that directory. Require both `replay` and the recording's `pin`. Use the same import build as the recording. Keep case files, private materials and results out of Git. The synthetic [pear example](imports.json) illustrates the scenario format. Supply your own matching recording and replace its title, filename, concept and assessment for your case.
+
+```sh
+npm run test:tutor-live -- --lab --imports "$PRIVATE" --validate case-a,case-b --config "$CASES"
+npm run test:tutor-live -- --lab --imports "$PRIVATE" --session case-a,case-b --config "$CASES" \
+  --jobs 2 --seed 1 --turns 5 --run orchard
+```
+
+- Give each case an `import.arm` and a manifest basename. The lab passes only the import manifest to the processor. Keep the arm, assessment, learner and desired teaching moves out of source metadata and processor replies. Use neutral run names because participants see their slot and image paths.
+- Set `lesson.title` to the same short study intent across arms. The lab uses it as a catalog query. An optional `import.concept` selects an exact, unique approved name first. The first eligible goal determines the opening. The scenario cannot supply readings, prompts or Study answers. Missing objectives fail validation. A session with no source readings remains visible as a retrieval failure to investigate.
+- Validation runs upload, worker processing, approval, catalog lookup, Tutor start and local Live admission. A session repeats preparation on a fresh account and database, then uses the usual app and independent roles. The full import is replayed for every slot. The learner never gets the document or a direct link to the course figure. Tutor and observers can inspect the JPEG actually sent by Live. Keep the original file and check for hidden answers in pictures and paraphrases yourself.
+- Match on the ordered source hashes, study intent, profile, criteria, probe, teaching strategy and ordinary lab controls. Check the actual goals and tasks before interpreting a pair. The report separates pinned readings from those delivered, and import requests from notebook planning. It cannot establish that a participant understood a reading. Import replay measures local processing and recorded behavior only.
+- For different builds, point both checkouts' `.data/outputs/tutor-live` directories to the same private evidence directory before starting. Use fresh run names and run one build at a time. Combine with `compare.mjs` as below. Keep the physical evidence path stable. For technical replay supply `--imports "$PRIVATE"` again. The lab checks the recording, opening, course image and updates before reusing Tutor decisions.
+
 ## Read the evidence
 
 Open `.data/outputs/tutor-live/lesson-pair/report.html`. Read the transcript, simulator screens and diary alongside the journal. Distinguish a decision to draw, a confirmed display, an accurate drawing and a useful teaching move. Check if a page changed before the learner could use it. A private edit receipt proves the operation completed at that instant only.

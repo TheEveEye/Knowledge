@@ -84,8 +84,8 @@ export async function runPanel({ root,course,lesson,exchange,transfer,profile = 
     const {prompt,answer} = z.object({prompt:z.string().trim().min(1),answer:z.string().trim().min(1)}).parse(transfer);
     const normalize = s => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
     const question = normalize(prompt);
-    assert.ok(question && normalize(course.lesson.prompt) !== question &&
-      normalize(course.resource.application.prompt) !== question,"Use a held-out transfer question");
+    assert.ok(question && normalize(lesson.task) !== question &&
+      (!course.resource.application || normalize(course.resource.application.prompt) !== question),"Use a held-out transfer question");
     const exposed = normalize(lesson.turns.map(t => t.words).join(" ")).includes(question);
     const response = checkProbe(await exchange.ask("learner",{
       kind:"transfer",prompt,

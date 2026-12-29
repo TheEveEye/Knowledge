@@ -17,6 +17,7 @@ if (options.help) {
     "npm run test:tutor-live -- --session CASE[,CASE] --run NAME [--jobs 1..4] [--turns 2..20] [--phone] [--port FIRST] [--config FILE]",
     "Add --lab [--strategies standard,contrast,faded] [--timing clean|natural|disrupted|PROFILE] [--cadence] [--seed N] [--speed 0..100] for independent probes and judges.",
     "Use --list or --validate CASE[,CASE] with optional --config FILE to check the cases.",
+    "For an imported lab case, pass --imports DIR containing its pinned local replay manifest.",
     "A session waits for independent Codex roles. Read tests/tutor-live/README.md for the coordinator prompt.",
     "node tests/tutor-live/status.mjs NAME",
     "node tests/tutor-live/role.mjs SLOT ROLE brief",
@@ -35,7 +36,7 @@ function validate(cases) {
   const unique = [...new Map(cases.map(item => [item.id,item])).values()];
   execFileSync("bash",["tests/tutor-live/local.sh","--validate"], {
     stdio:["pipe","inherit","inherit"], input:JSON.stringify(unique),
-    env:{ HOME:process.env.HOME, PATH:process.env.PATH },
+    env:{ HOME:process.env.HOME, PATH:process.env.PATH, REHEARSAL_IMPORTS:options.imports },
   });
 }
 function buildBackend() {
@@ -57,7 +58,7 @@ const timing = { checksMs:0, buildMs:0, devicesMs:0, workersMs:0, teardownMs:0 }
 const slots = new Set();
 const git = (...args) => spawnSync("git",args,{encoding:"utf8"}).stdout?.trim();
 const revision = git("rev-parse","--short=12","HEAD");
-const modified = !!git("status","--porcelain","--","tests/tutor-live","packages","apps","package*.json");
+const modified = !!git("status","--porcelain","--","tests/tutor-live","tests/import-live","packages","apps","package*.json");
 const stamp = { revision, modified, node:process.version, started:new Date().toISOString() };
 function failSlot(slot,reason) {
   if (!slots.delete(slot)) return;
@@ -151,7 +152,7 @@ function local(device, name, index) {
   return new Promise((ok,fail) => {
     const child = spawn("bash", ["tests/tutor-live/local.sh",device,...args], {
       detached:true, stdio:["ignore","inherit","inherit"],
-      env:{ HOME:process.env.HOME, PATH:process.env.PATH, REHEARSAL_PORT:String(port+index),
+      env:{ HOME:process.env.HOME, PATH:process.env.PATH, REHEARSAL_IMPORTS:options.imports, REHEARSAL_PORT:String(port+index),
         REHEARSAL_LANE:sessions ? name : run, REHEARSAL_AUDIO:audio ? "1" : "0", REHEARSAL_TURNS:String(turns) },
     });
     active.add(child);
@@ -230,7 +231,7 @@ try {
   if (sessions) validate(Object.values(sessions).map(({id,course})=>({id,course})));
   execFileSync(process.execPath,["--test","packages/backend/test/tutor-*.test.mjs","tests/tutor-live/offline.test.mjs",
     "tests/tutor-live/exchange.test.mjs","tests/tutor-live/audit.test.mjs",
-    ...["panel","dynamics","calibrate","curriculum","ink","learner-state","report","lab"].map(n=>"tests/tutor-live/"+n+".test.mjs")],{stdio:"inherit"});
+    ...["panel","dynamics","calibrate","curriculum","ink","learner-state","report","lab","imported"].map(n=>"tests/tutor-live/"+n+".test.mjs")],{stdio:"inherit"});
   if (audio) {
     // Probe in an isolated child. Do not retain native peer threads in
     // the scheduler, which has to exit on its own after all runs finish.

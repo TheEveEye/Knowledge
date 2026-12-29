@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { inbox, runFolder, write } from "./exchange.mjs";
 import { checkQuality, displayRetirements, evidencePacket, teachingRubric } from "./quality.mjs";
 import { reportStyle } from "./style.mjs";
+import { deliveredCourse } from "./course-input.mjs";
 import { auditSession } from "./audit.mjs";
 import { colorLoss } from "./screens.mjs";
 import { verifyPanel } from "./panel.mjs";
@@ -19,23 +20,36 @@ const title = k => k.replace(/[A-Z]/gu,c => " " + c.toLowerCase()).replace(/^./u
 const read = (root,name) => JSON.parse(readFileSync(join(root,name + ".json"),"utf8"));
 const sum = (list,key) => list.reduce((n,r) => n + r.result[key],0);
 
-// Keep repeats distinct. Match once per strategy contrast in run-name order,
+// Keep repeats distinct. Match once per contrast in run-name order,
 // never choosing a partner on the basis of its score, stop or transcript.
 export function strategyPairs(list) {
   const groups = [];
-  for (const row of list.filter(r=>r.spec.lab).toSorted((a,b)=>a.run.localeCompare(b.run,"en"))) {
-    const { spec,device,result,state } = row;
-    const key = [spec.id,spec.course,spec.lab.seed,spec.lab.dynamics,!!spec.lab.includeEditSpeech,state.initial,device,result.learnerBudget];
+  function add(key,arm,row,imports=false) {
     let group = groups.find(g=>isDeepStrictEqual(g.key,key));
     if (!group) {
-      group = {key, standard:[], contrast:[], faded:[]};
+      group = {key,arms:new Map(),imports};
       groups.push(group);
     }
-    group[spec.lab.strategy].push(row);
+    if (!group.arms.has(arm)) group.arms.set(arm,[]);
+    group.arms.get(arm).push(row);
+  }
+  for (const row of list.filter(r=>r.spec.lab).toSorted((a,b)=>a.run.localeCompare(b.run,"en"))) {
+    const { spec,device,result,state,lesson } = row;
+    const {course,lab} = spec;
+    const controls = [lab.seed,lab.dynamics,!!lab.includeEditSpeech,state.initial,device,result.learnerBudget];
+    add(["strategy",spec.id,course,lesson?.imported?.digest,...controls],lab.strategy,row);
+    if (course.import) {
+      // The same study intent can produce different labels and openings.
+      // Match the exact ordered source bytes and private assessment instead.
+      const {import:descriptor,...intent} = course;
+      add(["import",intent,lesson.imported.originals,lab.strategy,...controls],descriptor.arm,row,true);
+    }
   }
   const pairs = [];
-  for (const g of groups) {
-    for (const [a,b] of [[g.standard,g.contrast],[g.standard,g.faded],[g.contrast,g.faded]]) {
+  for (const {arms,imports} of groups) {
+    const names = imports ? [...arms.keys()].sort() : ["standard","contrast","faded"].filter(k=>arms.has(k));
+    for (const [j,from] of names.entries()) for (const to of names.slice(j+1)) {
+      const a = arms.get(from), b = arms.get(to);
       for (let i=0;i<Math.min(a.length,b.length);i++) {
         const left = a[i], right = b[i];
         const deltas = Object.fromEntries(Object.keys(teachingRubric).map(axis=>{
@@ -44,7 +58,7 @@ export function strategyPairs(list) {
         }));
         const builds = [left.spec.build,right.spec.build];
         const sameRevision = builds.every(s=>s?.revision && !s.modified) && builds[0].revision===builds[1].revision;
-        pairs.push({from:left.run,to:right.run,sameCleanRevision:Boolean(sameRevision),deltas,
+        pairs.push({from:left.run,to:right.run,...(imports && {importArms:[from,to]}),sameCleanRevision:Boolean(sameRevision),deltas,
           transfer:[left.panel.final.transfer.outcome,right.panel.final.transfer.outcome]});
       }
     }
@@ -56,17 +70,18 @@ function pairGuide(list,pairs) {
   const lab = list.filter(r=>r.spec.lab);
   if (!lab.length) return "";
   const label = run => {
-    const {strategy,seed} = lab.find(r=>r.run===run).spec.lab;
-    return '<a href="#session_'+run+'">'+escape(strategy)+' · '+run+'</a> (seed '+escape(seed)+')';
+    const {lab:{strategy,seed},course} = lab.find(r=>r.run===run).spec;
+    const arm = course.import ? " · import "+course.import.arm : "";
+    return '<a href="#session_'+run+'">'+escape(strategy+arm)+' · '+run+'</a> (seed '+escape(seed)+')';
   };
   const unmatched = lab.filter(r=>!pairs.some(p=>p.from===r.run || p.to===r.run));
-  return '<div class="guide"><h3>Matched strategy comparisons</h3>'+
-    '<p class="note">Same scenario, starting state, seed, dynamics, device and turn budget. Repeats pair in run name order for each contrast. Changes are second minus first on a 0–2 scale. Independent choices and realized disruptions can differ. These observations cannot establish a causal effect.</p>'+
+  return '<div class="guide"><h3>Matched comparisons</h3>'+
+    '<p class="note">Same starting state, seed, dynamics, device and turn budget. Import comparisons hold source bytes, study intent, assessment and teaching strategy fixed. Check whether the opening tasks differ. Repeats pair in run name order for each contrast. Changes are second minus first on a 0–2 scale. Independent choices and realized disruptions can differ. These observations cannot establish a causal effect.</p>'+
     pairs.map(p=>'<details open><summary>'+label(p.from)+' → '+label(p.to)+'</summary>'+
       '<p>Transfer · '+p.transfer.map(escape).join(' → ')+(p.sameCleanRevision?'':' · <span class="problem">Matching clean revisions unverified</span>')+'</p>'+
       '<div class="deltas">'+Object.entries(p.deltas).map(([k,v])=>'<span>'+title(k)+' <b>'+
         (v===null?'—':v>0?'+'+v:v)+'</b></span>').join('')+'</div></details>').join('')+
-    (unmatched.length?'<p>Without a matched strategy · '+unmatched.map(r=>label(r.run)).join(', ')+'</p>':'')+'</div>';
+    (unmatched.length?'<p>Without a match · '+unmatched.map(r=>label(r.run)).join(', ')+'</p>':'')+'</div>';
 }
 
 async function inspect(run) {
@@ -123,7 +138,7 @@ function reviewLinks(list) {
   ].join("");
   const groups = new Map();
   for (const r of list) {
-    const key = JSON.stringify(r.spec.course);
+    const key = caseKey(r);
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push(r);
   }
@@ -135,6 +150,10 @@ function reviewLinks(list) {
     '</ul><p class="note">Device, screenshot delivery, turn budget and the independent choices can vary.</p></details>' : '');
 }
 
+function caseKey(row) {
+  return JSON.stringify([row.spec.course,row.lesson.imported?.digest]);
+}
+
 function comparison(list) {
   const metrics = Object.entries(teachingRubric);
   const headers = list.map(({run,spec,device}) => '<th scope="col"><a href="#session_'+run+'">'+escape(spec.course.lesson.title)+
@@ -144,6 +163,10 @@ function comparison(list) {
   const facts = [
     ...(list.some(r=>r.panel) ? [
       ["Strategy",r=>escape(r.spec.lab?.strategy ?? "—")],
+      ...(list.some(r=>r.lesson.imported) ? [
+        ["Import arm",r=>escape(r.spec.course.import?.arm ?? "—")],
+        ["Pinned readings",r=>r.lesson.imported?.pinned ?? "—"],
+      ] : []),
       ["Seed",r=>escape(r.spec.lab?.seed ?? "—")],
       ["Transfer",r=>escape(r.panel?.final.transfer.outcome ?? "—")],
       ["Observer disagreements",r=>r.panel?.disagreements.length ?? "—"],
@@ -247,6 +270,16 @@ function agreement(list) {
   return counts;
 }
 
+function courseEvidence(lesson) {
+  if (!lesson.imported) return "";
+  const {readings,image} = deliveredCourse(lesson.opening.input);
+  const list = readings.map(r=>'<h4>'+escape(r.title)+(r.excerpt?' · excerpt':'')+'</h4>'+
+    (r.issue?'<p class="problem">'+escape(r.issue)+'</p>':'')+
+    r.parts.map(p=>'<p><b>'+escape(p.role)+(p.page?' · p. '+escape(p.page):'')+'</b> '+escape(p.text)+'</p>').join("")).join("");
+  return '<details><summary>Course readings · '+lesson.imported.pinned+' pinned · '+readings.length+' sent to Tutor</summary>'+
+    list+(image?'<img loading="lazy" alt="Course figure offered to Tutor" src="'+escape(image)+'">':'')+'</details>';
+}
+
 function sessionCard(session) {
   const { root,run,lesson,result,rating,spec,device,audit } = session;
   const build = spec.build ? ' · '+escape(spec.build.revision || "local")+(spec.build.modified?" + local changes":"") : '';
@@ -309,7 +342,7 @@ function sessionCard(session) {
     '</div><h2>'+escape(opening.title)+'</h2><p class="task">'+escape(lesson.task)+'</p><p class="note">'+result.turns+
     ' turns · '+result.learnerBudget+' learner decisions allowed · '+escape(result.stop)+' · journal v'+lesson.finalVersion+' · session closed'+
     (device?' · '+escape(device):'')+build+(spec.lab?' · '+escape(spec.lab.strategy)+' · seed '+escape(spec.lab.seed):'')+'</p>'+
-    '<details><summary>Scenario and hidden profile</summary><p>'+escape(opening.quote)+'</p><p>'+
+    courseEvidence(lesson)+'<details><summary>Scenario and hidden profile</summary><p>'+escape(lesson.imported?.objective ?? opening.quote)+'</p><p>'+
     escape([profile.goal,profile.knowledge,profile.behaviour].join(" "))+'</p><p><b>Withheld criteria</b></p><ul>'+
     criteria.map(c => '<li>'+escape(c)+'</li>').join("")+'</ul></details>'+labEvidence(session,links)+'<h3>Independent observations</h3><ul>'+
     findings+'</ul><aside><b>Next change</b> '+escape(rating.nextChange)+'</aside><h3>Turn evidence</h3>'+details+'</section>';
@@ -320,6 +353,7 @@ function sessionCard(session) {
 function comparisonData(list,pairs) {
   const sessions = list.map(({ run,spec,result,rating,lesson,audit,device,panel }) => {
     const { decisions,missedVisuals,unnecessaryVisuals,leakage } = rating;
+    const delivered = lesson.imported && deliveredCourse(lesson.opening.input);
     const counts = {
       turns:result.turns, tutor:result.tutor, learner:result.learner,
       screens:audit.screens, learnerScreens:audit.learnerScreens, resourceUpdates:Number(audit.resource),
@@ -331,10 +365,13 @@ function comparisonData(list,pairs) {
       attachments:result.attachments,
       helpful:decisions.filter(d=>d.effect==="helpful").length, missed:missedVisuals.length,
       unnecessary:unnecessaryVisuals.length, leakage:leakage.length,
-      localHandshakes:result.network.livePosts, localPlannerCalls:result.network.responsePosts,
+      localHandshakes:result.network.livePosts, localPlannerCalls:result.plans,
+      ...(lesson.imported && {localImportCalls:lesson.imported.responsePosts,pinnedReadings:lesson.imported.pinned,
+        deliveredReadings:delivered.readings.length,courseImages:Number(!!delivered.image)}),
       blocked:result.network.blocked,
     };
     return { run,scenario:spec.id,device,build:spec.build,learnerBudget:result.learnerBudget,stop:result.stop,
+      ...(spec.course.import && {importArm:spec.course.import.arm}),
       ...(panel && {lab:{
         strategy:spec.lab.strategy,seed:spec.lab.seed,transfer:panel.final.transfer.outcome,exposed:panel.transfer.exposed,
         disagreements:panel.disagreements,adjudicated:Boolean(panel.adjudication),
@@ -349,7 +386,7 @@ function comparisonData(list,pairs) {
           turn:index,action,before:ink.before,after:ink.after,sharing:ink.sharing,
         })),
       }}),
-      matchingCases:list.filter(r => r.run!==run && JSON.stringify(r.spec.course)===JSON.stringify(spec.course)).map(r=>r.run),
+      matchingCases:list.filter(r => r.run!==run && caseKey(r)===caseKey({spec,lesson})).map(r=>r.run),
       counts,scores:rating.scores,missedVisuals,unnecessaryVisuals,leakage,colorLoss:audit.colorLoss,
       visuals:decisions.map(({turn,trigger,effect}) => {
         const t = lesson.turns.find(e=>e.index===turn);
