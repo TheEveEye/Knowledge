@@ -221,9 +221,12 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     }
     const issue = parts.find(p => p.concern)?.concern ?? null;
     const title = span.length === group.length ? section.title : "Check this reading";
+    // Consecutive course, chapter and module titles can introduce a
+    // single section. File it under the heading of the actual content.
+    const collection = span.find(l => l.part.reading?.role !== "heading")?.group ?? span.at(-1)!.group;
     const item: MaterialDraft = { id: materialID(sourceID, first.part.segmentID), title, order: first.order,
       structure: 3, role, author, parts, selected: role !== "notice", issue, links: [], protectedFields: [],
-      collection: first.group && previewText(first.group) || null };
+      collection: collection && previewText(collection) || null };
     items.push(item);
     links.set(item, section);
     for (const line of span) {
@@ -255,18 +258,30 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
   const match = answerTarget([...items]);
   const withheld = new Map<string, MaterialDraft>();
   const blocks = new Map<number, MaterialDraft>();
+  const visible = lines.filter(l => byLine.has(l.n));
+  let latest = -1;
   for (const { anchor, order, part, block } of held.sort((a,b) => a.order - b.order)) {
+    while (visible[latest + 1] && visible[latest + 1]!.order < order) latest++;
+    const preceding = latest >= 0 ? byLine.get(visible[latest]!.n) : undefined;
     const parentID = part.reading?.parentID;
     const parent = parentID ? withheld.get(parentID) : undefined;
     const continuation = block && !printedNumber(part.text) ? blocks.get(block) : undefined;
     const container = parentID ? bySegment.get(parentID) : undefined;
     const direct = container?.parts.find(p => p.segmentID === parentID);
+    const proposed = anchor ? bySegment.get(anchor) : undefined;
+    // A broad heading can contain several distinct worked examples.
+    // It may anchor only its own steps, not the next calculation.
     const explicit = direct && (part.visibility === "private" ||
       isPrompt(direct.role) && direct.reading?.role !== "heading" ||
-      container?.role === "example" && !printedNumber(part.text)) ? container : undefined;
-    const target = explicit ?? match(part, order, anchor ? bySegment.get(anchor) : undefined);
+      container?.role === "example" && container === preceding && (!anchor || proposed === container) &&
+      !printedNumber(part.text)) ? container : undefined;
+    // A nested worked calculation can be numbered in an outline. Its
+    // printed parent and guide must agree. Keep the answer folded.
+    const nested = container?.role === "reference" && container === preceding && proposed === container &&
+      direct?.reading?.role === "body" && anchor === parentID && part.visibility === "answer";
+    const target = explicit ?? (nested ? container : match(part, order, proposed));
     const host = parent ?? (explicit ? undefined : continuation) ??
-      (target?.selected && (isPrompt(target.role) || target.role === "example" ||
+      (target?.selected && (nested || isPrompt(target.role) || target.role === "example" ||
         target.parts.some(p => isPrompt(p.role)) || part.visibility === "private") ? target : undefined);
     if (host) {
       host.parts.push(part);

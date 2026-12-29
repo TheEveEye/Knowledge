@@ -238,3 +238,32 @@ test("checking an editorial warning leaves source uncertainty and protected work
   assert.match(approved.parts[2].concern, /original/);
   assert.doesNotMatch(JSON.stringify(approved), /Illegible/);
 });
+
+test("later examples under a shared heading retain their own worked calculations", () => {
+  const input = guideInput("src",[
+    ["heading","Three experiments",null],
+    ["given","Observe a seed.","a"],
+    ["body","Observe a leaf.","a"],
+    ["equation","L = 2h","a"],
+    ["step","2h = 5","a"],
+    ["body","Observe a root.","a"],
+    ["equation","R = 3","a"],
+  ].map(([role, text, parentID], i) => ({ id:"abcdefg"[i], text, page:1, section:null,
+    reading:{role, parentID, method:"vision"} })));
+  const plan = { sections:[section(1,"example"),section(3,"example"),section(4,"solution",{needs:[3]}),
+    section(6,"example"),section(7,"solution",{needs:[6]})] };
+  checkGuide(guideWindows(input)[0], plan);
+  const items = assembleGuide(input, [plan]);
+  assert.deepEqual(items.map(i => i.parts.map(p=>p.segmentID)), [["a","b"],["c","d","e"],["f","g"]]);
+  assert.deepEqual(items.map(i=>i.parts.filter(p=>p.visibility==="answer").length), [0,2,1]);
+});
+
+test("a nested worked illustration stays beside its reference without becoming an open answer", async () => {
+  const original = "# Chapter 2\n## Change over time\n1. A rate is a ratio.\n   1. In ten days the rate would be two.";
+  const [one] = await assemble(original,[section(1,"reference"),section(4,"solution",{needs:[3]})]);
+  assert.match(one.collection,/Change over time/);
+  assert.equal(one.parts[3].visibility,"answer");
+  assert.doesNotMatch(JSON.stringify(publicReading({item:one,parts:one.parts})),/ten days/);
+  const unrelated = await assemble(original,[section(1,"reference"),section(4,"solution",{needs:[1]})]);
+  assert.equal(unrelated[1].selected,false);
+});
