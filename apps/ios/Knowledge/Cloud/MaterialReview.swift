@@ -24,6 +24,7 @@ enum ReviewReading {
     }
 
     static func title(_ item: CloudJSON) -> String {
+        if item.value("startsMidSection").flag { return "Missing the start of this section" }
         if protectedTitle(item) {
             return protectedRoles.contains(item.text("role")) ? materialKind(item.text("role")) : "Marked material"
         }
@@ -40,6 +41,9 @@ enum ReviewReading {
     }
 
     static func concern(_ item: CloudJSON) -> String? {
+        if item.value("startsMidSection").flag {
+            return "This could continue a previous reading or answer. Include the page with its heading to study it."
+        }
         guard let issue = item.value("issue").string, !issue.isEmpty else { return nil }
         if issue == answerWarning { return issue }
         if protectedTitle(item) || item.value("parts").array.contains(where: { hidden($0) && $0.text("concern") == issue }) {
@@ -135,11 +139,15 @@ struct MaterialReviewSection: View {
         if !rows.isEmpty {
             Section(query.trimmed.isEmpty ? "In source order" : "Materials") {
                 ForEach(rows) { row in
-                    Button { select(row.item) } label: {
+                    if row.item.value("startsMidSection").flag {
                         MaterialReviewRow(item: row.item, concern: row.concern)
+                    } else {
+                        Button { select(row.item) } label: {
+                            MaterialReviewRow(item: row.item, concern: row.concern)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Review the reading, edit it or change what to include")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Review the reading, edit it or change what to include")
                 }
             }
         }
@@ -175,7 +183,7 @@ private struct MaterialReviewRow: View {
         let hidden = ReviewReading.protectedTitle(item)
         let author = hidden ? "" : item.text("author")
         let collection = hidden ? "" : item.text("collection")
-        let metadata = [ReviewReading.pageLabel(parts), materialKind(item.text("role")), author, collection]
+        let metadata = [ReviewReading.pageLabel(parts), hidden ? "" : materialKind(item.text("role")), author, collection]
             .filter { !$0.isEmpty && $0 != title }
         VStack(alignment: .leading) {
             if !item.value("selected").flag {
@@ -197,7 +205,7 @@ private struct MaterialReviewRow: View {
             }
             if let concern {
                 Label(concern, systemImage: concern == ReviewReading.answerWarning ? "eye.slash" : "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if hidden || parts.contains(where: ReviewReading.hidden) {
                 Label("Includes hidden text", systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
             }

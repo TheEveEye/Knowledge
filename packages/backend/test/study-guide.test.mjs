@@ -37,6 +37,9 @@ test("an unseen page might introduce a key, so leading continuations never reach
   assert.deepEqual(input.lines.map(l => l.part.text), ["1. Which route is shorter?"]);
   const [start, task, key] = assembleGuide(input, [{ sections: [section(1, "question")] }]);
   assert.equal(start.selected, false);
+  assert.equal(start.startsMidSection, true);
+  assert.equal(task.startsMidSection, undefined);
+  assert.equal(key.startsMidSection, undefined);
   assert.equal(start.parts.length, 2);
   assert.ok(start.parts.every(p => p.visibility === "private"));
   assert.equal(task.selected, true);

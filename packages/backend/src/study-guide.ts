@@ -268,7 +268,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     if ((input.scope?.first ?? 1) > 1 && order < (lines[0]?.order ?? Infinity) && part.visibility === "private") {
       if (!leading) {
         leading = { id: materialID(sourceID, part.segmentID), title: "Start of the selection", order,
-          role: "work", structure: 3, selected: false, issue: "This may continue a previous section or answer. Include its heading to study it.",
+          role: "work", structure: 3, startsMidSection: true, selected: false, issue: "This may continue a previous section or answer. Include its heading to study it.",
           parts: [], author: null, links: [], protectedFields: [], collection: null };
         items.push(leading);
       }

@@ -62,6 +62,8 @@ export interface MaterialPart {
 }
 export interface MaterialDraft {
   structure: 2 | 3;
+  /** Opening fragment withheld because the preceding page is outside this reading. */
+  startsMidSection?: true;
   missingContext?: boolean;
   priorVersion?: string;
   id: string; title: string; role: MaterialRole; author: string | null; order: number;
