@@ -66,12 +66,23 @@ export function visibility(role: MaterialRole): MaterialPart["visibility"] {
   if (role === "work") return "private";
   return "open";
 }
+
+// A table is delivered as a unit. Respect every column heading, not
+// just the first word of the line. An answer must not downgrade private
+// student work to something that can be revealed with a tap.
+function tableProtection(cells: string[]): MaterialRole | undefined {
+  const headings = cells.map(clean);
+  if (headings.some(c => protectedSection(c) === "work")) return "work";
+  if (headings.some(c => teacherSection(c) || /^(?:rubric|mark(?:ing)? scheme|bedömning|barème)\b/iu.test(c))) return "rubric";
+  if (headings.some(c => key.test(c) || inlineKey.test(c) || protectedSection(c) === "solution")) return "solution";
+  if (headings.some(c => keySection.test(c) || /^(?:tips|indices?|pistas?|hinweise?)\s*[:：]?$/iu.test(c))) return "hint";
+}
+
 function classify(p: SourcePassage, suggestion?: Interpretation): MaterialRole {
   const s = clean(p.text), r = p.reading?.role;
   if (p.id.startsWith("original-")) return "original";
   if (r === "deleted" || r === "response" || /^(?:my (?:answer|work)|student (?:answer|work)|learner|mitt svar|annotation)\s*:/iu.test(s)) return "work";
-  if (r === "solution" || key.test(s) ||
-      r === "table" && p.reading?.cells?.some(c => key.test(clean(c)) || inlineKey.test(c))) return "solution";
+  if (r === "solution" || key.test(s)) return "solution";
   if (/^(?:hints?|clues?|tips|indices?|pistas?|hinweise?)\s*(?::|$)/iu.test(s)) return "hint";
   if (/^(?:rubric|mark(?:ing)? scheme|bedömning|barème)\b/iu.test(s)) return "rubric";
   if (suggestion && visibility(suggestion.role) !== "open") return suggestion.role;
@@ -99,8 +110,9 @@ export function materialID(sourceID: string, segmentID: string) {
   const h = hash(["material", sourceID, segmentID]);
   return [h.slice(0,8), h.slice(8,12), "5" + h.slice(13,16), "9" + h.slice(17,20), h.slice(20,32)].join("-");
 }
-const titleFor = (p: MaterialPart) => previewText(p.correction ? clean(p.correction) : p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.text))
-  .slice(0, 100) || (p.visibility === "open" ? "Original" : "Protected material");
+const titleFor = (p: MaterialPart) => p.visibility === "open"
+  ? previewText(p.correction ? clean(p.correction) : p.reading?.cells?.filter(Boolean).join(" · ") || clean(p.text))
+    .slice(0, 100) || "Original" : "Protected material";
 function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID: string, origin: MaterialLink["origin"]) {
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))
     item.links.push({ relation, targetID, origin });
@@ -118,6 +130,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
   let section: string | null = null, privateSection: MaterialRole | undefined = startsMidDocument ? "work" : undefined;
   let previous: MaterialDraft | undefined, table: MaterialDraft | undefined;
   let worked: MaterialDraft | undefined;
+  let protectedGrid: { delimiter:string; role:MaterialRole } | undefined;
   let shared: MaterialDraft[] = [], questions: MaterialDraft[] = [], readings: MaterialDraft[] = [];
   for (const [order, p] of source.entries()) {
     const hint = hints.get(p.id), s = clean(p.text), r = p.reading, parent = r?.parentID;
@@ -125,7 +138,17 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     const root = roots.get(p.id);
     const heading = r?.role === "heading" && (!root || root === p.id);
     const staff = teacherSection(s), protection = protectedSection(s);
-    let role: MaterialRole = staff ? "rubric" : protection ?? classify(p, hint);
+    // Ragged Markdown or nonnumeric tabular notes may not qualify for
+    // structured display. Still withhold their labelled columns and rows.
+    const delimiter = r?.method === "text" && r.role === "body" &&
+      (p.text.includes("\t") ? "\t" : p.text.includes("|") ? "|" : undefined);
+    if (!delimiter || delimiter !== protectedGrid?.delimiter) protectedGrid = undefined;
+    if (delimiter && !protectedGrid) {
+      const role = tableProtection(p.text.split(delimiter));
+      if (role) protectedGrid = { delimiter, role };
+    }
+    const header = r?.role === "table" && r.cells ? tableProtection(r.cells) : protectedGrid?.role;
+    let role: MaterialRole = header ?? (staff ? "rubric" : protection ?? classify(p, hint));
     // An unfamiliar instruction can still be the next numbered member
     // of an exercise. Require the previous task and consecutive numbering.
     const lastTask = questions.at(-1);

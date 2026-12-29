@@ -164,6 +164,33 @@ test("answer tables and descendants stay together and out of mapping, public tit
   assert.ok(groups.flatMap(m => m.parts).every(p => p.visibility === "answer"));
 });
 
+test("private, grading and hint columns govern the whole table before mapping, in any position", async () => {
+  for (const [label, expected] of [["My work","private"],["Student response","private"],["Mina svar","private"],
+    ["Teacher notes","answer"],["Marking scheme","answer"],["Barème","answer"],["Hints","hint"],["Clue","hint"]]) {
+    for (const text of [
+      "| Problem | **"+label+"** |\n| --- | --- |\n| 8 | SECRET |\n| 10 | SECRET |",
+      label + "\tLocation\nSECRET\tValley\nSECRET\tForest",
+    ]) {
+      const passages = await source(text);
+      const input = guideInput("src",passages);
+      assert.deepEqual(guideWindows(input),[],label);
+      for (const items of [interpretMaterial("src",passages),assembleGuide(input,[])]) {
+        const hidden = items.flatMap(m => m.parts).filter(p => p.text.includes("SECRET"));
+        assert.equal(hidden.length,2);
+        assert.ok(hidden.every(p => p.visibility === expected),label);
+        assert.doesNotMatch(JSON.stringify(items.map(m => m.title)),/SECRET/);
+      }
+    }
+  }
+  const mixed = await source("Problem\tAnswer\tMy work\n1\tX\tSECRET");
+  assert.ok(interpretMaterial("src",mixed).flatMap(m => m.parts).every(p => p.visibility === "private"));
+  const regular = guideInput("src",await source("Key observation\tResponse time\nA\t7 seconds\nB\t10 seconds"));
+  assert.match(JSON.stringify(guideWindows(regular)),/10 seconds/);
+  const ragged = guideInput("src",await source("| Site | My work |\n| --- | --- |\n| A | SECRET |\n| B | SECRET | 2 |\n# Next\nWater evaporates."));
+  assert.doesNotMatch(JSON.stringify(guideWindows(ragged)), /SECRET/);
+  assert.match(JSON.stringify(guideWindows(ragged)), /Water evaporates/);
+});
+
 test("comparisons bind to exact evidence, notices are reviewable and doubtful groups stay flagged", async () => {
   const [notice,letter,record,task] = await assemble("Due Tuesday\nLetter by Sato\nEntry by Chan\nWhat can you conclude?",
     [section(1,"notice"),section(2,"account",{ author: "Sato", compare:[3] }),
