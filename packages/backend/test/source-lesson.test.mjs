@@ -284,12 +284,13 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
   assert.equal(show.preview.parts[0].text,note.parts[0].text);
   assert.equal(show.preview.relation,"added");
   assert.doesNotMatch(JSON.stringify(show), /CANARY/u);
-  const include = {addReading:{...choice, reviewed:true}};
+  const include = {draft:"My comparison",addReading:{...choice, reviewed:true}};
   assert.throws(() => f.turn("ask","Why?",include));
-  assert.throws(() => f.turn("save","",{addReading:choice}));
-  assert.throws(() => f.turn("save","",{addReading:{...include.addReading,segmentID:"first"}}));
-  await assert.rejects(f.turn("save","",{addReading:{...include.addReading,version:"0".repeat(64)}}),{code:"READING_UNAVAILABLE"});
-  await f.turn("save","",{...include,draft:"My comparison"});
+  assert.throws(() => f.turn("save","",{addReading:include.addReading}));
+  assert.throws(() => f.turn("save","",{...include,addReading:choice}));
+  assert.throws(() => f.turn("save","",{...include,addReading:{...include.addReading,segmentID:"first"}}));
+  await assert.rejects(f.turn("save","",{...include,addReading:{...include.addReading,version:"0".repeat(64)}}),{code:"READING_UNAVAILABLE"});
+  await f.turn("save","",include);
   assert.equal(f.requests.length,0);
   const after = await f.view(), book = await f.readings({choices:"1"});
   assert.equal(before.id,after.id);
@@ -332,7 +333,7 @@ test("a voice peer must reconnect to append speech after a reading is added on a
   const old = await f.voice(true);
   await f.phrase("It leaves at twelve.");
   const { choices: [choice] } = await f.readings({choices:"1"});
-  await f.turn("save","",{addReading:{...choice, reviewed:true}});
+  await f.turn("save","",{draft:"",addReading:{...choice, reviewed:true}});
   const version = f.sessions[0].version;
   const outdated = () => f.phrase("I have no other passage.",{receiptToken:old.receiptToken,role:"tutor",origin:"speech"});
   await assert.rejects(outdated(),{code:"TUTOR_LIVE_EXPIRED"});
