@@ -14,7 +14,7 @@ struct MaterialDetail: View {
     @State private var working: String?
     @State private var message = ""
     private enum Edit: String, Identifiable {
-        case details, correction
+        case details, correction, setup
         var id: String { rawValue }
     }
     @State private var editing: Edit?
@@ -83,8 +83,10 @@ struct MaterialDetail: View {
                         if let notice = item.value("lessonNotice").string {
                             Label(notice, systemImage: "book").font(.callout)
                         }
-                        if item.value("links").array.contains(where: ReviewReading.proposedSetup) {
-                            Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = .details }
+                        if item.value("editable").flag, active, !ReviewReading.missingContext(item),
+                           item.value("links").array.contains(where: ReviewReading.proposedSetup) {
+                            Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = .setup }
+                                .tint(.primary)
                         }
                         updates(item)
                     }
@@ -145,7 +147,8 @@ struct MaterialDetail: View {
                     Button("Edit") { editing = .details }
                         .sheet(item: $editing) { edit in
                             MaterialEditor(item: item, parts: first.value("parts").array.filter { !$0.value("context").flag },
-                                           version: library.displayedSubjectVersion ?? 0, updateOnly: edit == .correction) {
+                                           version: library.displayedSubjectVersion ?? 0,
+                                           updateOnly: edit == .correction, reviewSetup: edit == .setup) {
                                 editing = nil
                                 dismiss()
                             }
@@ -522,7 +525,7 @@ private struct MaterialOriginal: View {
                             Text(part.text("text") == "[figure]" ? "Diagram on page \(part.value("page").int)" : part.text("text"))
                                 .lineLimit(2).font(.subheadline)
                             if !line.labels.isEmpty {
-                                Text(line.labels.map(\.text).joined(separator: "  ·  ")).font(.footnote).foregroundStyle(.secondary)
+                                ReadingLine.DiagramLabel.summary(line.labels).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -546,6 +549,7 @@ private struct MaterialOriginal: View {
                                 systemImage: page == nil ? "doc" : "photo", isBusy: request == target)
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .disabled(request != nil)
     }
 }

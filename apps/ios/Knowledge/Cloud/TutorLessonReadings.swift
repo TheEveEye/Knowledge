@@ -296,13 +296,20 @@ struct TutorReadingPlan: View {
 
     var body: some View {
         let other = otherSections
+        let review = other.count == 1 && other[0].value("editable").flag &&
+            !ReviewReading.missingContext(other[0]) &&
+            other[0].value("links").array.contains(where: ReviewReading.proposedSetup)
         Section {
             NavigationLink {
                 TutorBookPreview(subjectID: subjectID, reading: reading, preview: preview)
             } label: {
                 Label(preview.scope.title, systemImage: "book")
             }
-            if !other.isEmpty {
+            if review, let linked = other.first {
+                NavigationLink { MaterialDetail(items: [linked]) } label: {
+                    MaterialLabel(item: linked)
+                }
+            } else if !other.isEmpty {
                 DisclosureGroup("Other linked sections (\(other.count))") {
                     ForEach(other, id: \.cloudID) { section in
                         NavigationLink { MaterialDetail(items: [section]) } label: {
@@ -314,7 +321,9 @@ struct TutorReadingPlan: View {
         } header: {
             Text("Readings for a new lesson")
         } footer: {
-            if !other.isEmpty {
+            if review {
+                Text("This linked section is outside the lesson. Open it to review the shared information before Tutor can use it.")
+            } else if !other.isEmpty {
                 Text("Other linked sections aren’t included as separate readings. You can open them in Study.")
             }
         }

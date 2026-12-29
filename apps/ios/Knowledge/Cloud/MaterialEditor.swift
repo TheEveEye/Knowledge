@@ -12,6 +12,7 @@ struct MaterialEditor: View {
     let editor: CloudImportEditor?
     let candidates: [CloudJSON]
     let updateOnly: Bool
+    @State private var setupExpanded: Bool
     let done: () -> Void
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -42,12 +43,13 @@ struct MaterialEditor: View {
     @State private var skills: [CloudJSON] = []
 
     init(item: CloudJSON, parts: [CloudJSON], version: Int, editor: CloudImportEditor? = nil,
-         candidates: [CloudJSON] = [], updateOnly: Bool = false, done: @escaping () -> Void) {
+         candidates: [CloudJSON] = [], updateOnly: Bool = false, reviewSetup: Bool = false, done: @escaping () -> Void) {
         self.item = item
         self.parts = parts
         self.editor = editor
         self.candidates = candidates
         self.updateOnly = updateOnly
+        _setupExpanded = State(initialValue: reviewSetup)
         self.done = done
         _version = State(initialValue: version)
         _title = State(initialValue: item.text("title"))
@@ -390,7 +392,8 @@ struct MaterialEditor: View {
         }
         checks
         if !proposedSetup.isEmpty && !needsContext {
-            SharedSetupReview(links: proposedSetup, draft: editor == nil ? nil : candidates, approved: $approveGivens)
+            SharedSetupReview(links: proposedSetup, draft: editor == nil ? nil : candidates,
+                              approved: $approveGivens, expanded: $setupExpanded)
                 .id(proposedSetup)
         }
         contextPreview

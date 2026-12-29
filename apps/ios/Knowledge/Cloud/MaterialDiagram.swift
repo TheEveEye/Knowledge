@@ -7,6 +7,13 @@ struct ReadingLine: Identifiable {
     struct DiagramLabel {
         let segmentID: String
         let text: String
+
+        // A centered dot would turn independent labels like r, θ, mg into
+        // an apparent product. Keep this transcription separate from math.
+        static func summary(_ labels: [Self]) -> Text {
+            let list = labels.map(\.text).joined(separator: ", ")
+            return Text("Diagram labels  \(list)")
+        }
     }
 
     let part: CloudJSON
@@ -208,16 +215,15 @@ struct MaterialDiagram: View {
     }
 
     @ViewBuilder private var diagramLabels: some View {
-        let labels = labels.map(\.text)
         if labels.count > 6 {
             DisclosureGroup("Diagram labels (\(labels.count))") {
-                Text(verbatim: labels.joined(separator: "\n"))
+                Text(verbatim: labels.map(\.text).joined(separator: "\n"))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else if !labels.isEmpty {
-            Text(verbatim: labels.joined(separator: "  ·  "))
-                .accessibilityLabel("Diagram labels, " + labels.joined(separator: ", "))
+            ReadingLine.DiagramLabel.summary(labels)
+                .accessibilityLabel("Diagram labels, " + labels.map(\.text).joined(separator: ", "))
                 .textSelection(.enabled)
         }
     }

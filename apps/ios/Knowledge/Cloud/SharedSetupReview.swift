@@ -20,10 +20,10 @@ struct SharedSetupReview: View {
     let links: [CloudJSON]
     let draft: [CloudJSON]?
     @Binding var approved: Bool
+    @Binding var expanded: Bool
     @Environment(CloudLibraryStore.self) private var library
     @State private var excerpts: [String] = []
     @State private var failure: String?
-    @State private var expanded = false
 
     var body: some View {
         Section {
@@ -40,7 +40,11 @@ struct SharedSetupReview: View {
         } header: {
             Text("Shared information")
         } footer: {
-            Text("Check that the text gives the setup without an answer or someone’s work. You can save now and check it before starting a lesson.")
+            if approved {
+                Text("Saving lets Tutor use this text in lessons on this section. Only include the setup, without an answer or anyone’s work.")
+            } else {
+                Text("Check that the text gives the setup without an answer or anyone’s work. Leave it off to decide later.")
+            }
         }
         .task(id: expanded) {
             guard expanded, excerpts.isEmpty else { return }
