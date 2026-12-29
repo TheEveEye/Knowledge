@@ -2,6 +2,7 @@ import { and, between, eq, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Transaction } from "./database.js";
 import { objectiveText, sourceKey } from "./objectives-design.js";
+import { loadMaterialEvidence } from "./material-evidence.js";
 import { passages, sources } from "./schema.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { diagramRelations, qualifiedDiagram } from "./tutor-diagram-facts.js";
@@ -33,7 +34,7 @@ export async function sketchFigures(tx: Transaction, owner: { userId: string; su
   if (!evidence.length) return [];
   const anchor = alias(passages, "figure_anchor");
   const rows = await tx.select({
-    source: anchor.sourceId, anchorID: anchor.id, original: anchor.text,
+    source: anchor.sourceId, anchorID: anchor.id, original: anchor.text, anchorReading: anchor.reading,
     id: passages.id, page: passages.page, text: passages.text, reading: passages.reading,
   }).from(anchor).innerJoin(sources, and(eq(sources.userId, anchor.userId), eq(sources.subjectId, anchor.subjectId),
     eq(sources.id, anchor.sourceId), eq(sources.status, "ready"), eq(sources.archived, false)))
@@ -45,9 +46,12 @@ export async function sketchFigures(tx: Transaction, owner: { userId: string; su
     .where(and(eq(anchor.userId, owner.userId), eq(anchor.subjectId, owner.subjectId),
       or(...evidence.map(e => and(eq(anchor.sourceId, e.sourceID), eq(anchor.id, e.segmentID))))))
     .orderBy(anchor.sourceId, anchor.ordinal, passages.ordinal);
+  const permits = await loadMaterialEvidence(tx, owner, rows.map(r => r.source), rows.flatMap(r => [r.id, r.anchorID]));
   const related = words([current.prompt.text, ...evidence.map(e => e.quote)].join(" "));
   const selected = new Map<string, Figure>();
   for (const row of rows) {
+    if (!permits(row.source, row.anchorID, row.original, row.anchorReading) ||
+        !permits(row.source, row.id, row.text, row.reading)) continue;
     if (!evidence.some(e => e.sourceID === row.source && e.segmentID === row.anchorID &&
         objectiveText(row.original).includes(objectiveText(e.quote)))) continue;
     const description = objectiveText(row.text);

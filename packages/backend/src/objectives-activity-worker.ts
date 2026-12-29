@@ -6,7 +6,8 @@ import type { Transaction } from "./database.js";
 import { importMetrics, withImportBatch } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { prepareActivities, type PreparedActivity } from "./objectives-activities.js";
-import { objectivePolicy, visibleObjectives, type ObjectivePart } from "./objectives-design.js";
+import { objectiveMaterial } from "./objectives-worker.js";
+import { objectiveInputs, objectivePolicy, visibleObjectives, type ObjectivePart } from "./objectives-design.js";
 import { entities, jobs, objectiveGroups, sources } from "./schema.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 
@@ -29,12 +30,18 @@ export async function activityTargets(tx: Transaction, userId: string, subjectId
       inArray(objectiveGroups.conceptId, ids), inArray(objectiveGroups.status, ["ready", "needsReview"]),
       sql`${objectiveGroups.data}->>'policy' = ${objectivePolicy}`, eq(entities.kind, "concept"),
       sql`${entities.record}->>'isRetired' = 'false'`)).orderBy(objectiveGroups.conceptId);
-  const allowed = new Set((await tx.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, userId),
-    eq(sources.subjectId, subjectId), eq(sources.status, "ready"), eq(sources.archived, false)))).map(s => s.id));
+  const allowed = (await tx.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, userId),
+    eq(sources.subjectId, subjectId), eq(sources.status, "ready"), eq(sources.archived, false)))).map(s => s.id);
+  if (!rows.length || !allowed.length) return [];
+  const { records, originals } = await objectiveMaterial(tx, { userId, subjectId }, ids, { sourceIDs: allowed });
+  const history = new Map(rows.map(r => [r.conceptID, { parts: r.parts, hidden: r.hidden, resuming: false, recheck: [], identities: {} }]));
+  const approved = new Set(objectiveInputs(ids, records, originals, history)
+    .flatMap(g => visibleObjectives(g.accepted, history.get(g.conceptID)?.hidden ?? {}).map(hash)));
   return rows.flatMap(({ conceptID, topic, stamp, parts, hidden, openings, teaching }) => visibleObjectives(parts, hidden).flatMap(goal => {
+    const key = hash(goal);
     if (!stamp || goal.conceptID !== conceptID || !goal.criteria.length ||
-      !goal.criteria.every(c => c.evidence.length && c.evidence.every(e => allowed.has(e.sourceID)))) return [];
-    const key = hash(goal), opening = openings[key] ?? null;
+      !goal.criteria.every(c => c.evidence.length) || !approved.has(key)) return [];
+    const opening = openings[key] ?? null;
     // Keep existing queued targets compatible when no teaching choices were saved.
     const prior = hash(teaching[key] ? [opening, teaching[key]] : opening);
     return [{ conceptID, topic, stamp, goal, key, prior, hasOpening: Boolean(opening || goal.openingActivity),

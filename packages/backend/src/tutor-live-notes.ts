@@ -1,3 +1,4 @@
+import type { checkObjective } from "./tutor.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import type { Attempt } from "./tutor-progress.js";
 import type { objectiveState } from "./tutor-proficiency.js";
@@ -122,7 +123,9 @@ function activeRecordSpace(lesson: TutorLesson, grounded: Set<number>, remaining
 
 // One bounded reference for entry, handoff and reconnect. A quoted line is
 // either intact or omitted. Subsequent reviews replace only the record.
-export function lessonNotes(lesson: TutorLesson, sessionID: string, checks: Attempt[], state: State | null,
+// A stored lesson alone does not grant quotation rights. The caller must
+// have checked its entire objective proof in the current read snapshot.
+export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective>>, sessionID: string, checks: Attempt[], state: State | null,
   offer: Offer, earlier?: GuidedRecap, trace?: BriefTrace, closing = false): LivePlan {
   const { objective, current, guide, settings, material, resources } = lesson;
   if (settings.sourceIDs.length) return { focus: "", transition: null };

@@ -1,14 +1,15 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import type { JSONObject, LearningObjective, LibraryEntity } from "@knowledge/contracts";
+import type { JSONObject, LearningObjective, LibraryEntity, SourceReading } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
+import { loadMaterialEvidence } from "./material-evidence.js";
 import { divider } from "./document-tables.js";
 import { hash, invalidate, jsonArray, jsonObject, ownedSubject, requireValue, stringValue } from "./core.js";
 import { importMetrics, recordImportReuse, withImportBatch, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { designObjectives, objectiveInputs, objectivePolicy, objectiveText, recordObjectives, sourceKey, visibleObjectives, type ObjectiveGroup, type ObjectiveHistory, type ObjectiveInput } from "./objectives-design.js";
 import { attachReadings, type ReadingContext } from "./objective-readings.js";
-import { entities, jobs, objectiveGroups, passages, recallMaterials, sources } from "./schema.js";
+import { entities, jobs, objectiveGroups, passages, recallMaterials, sources, subjects } from "./schema.js";
 import { asJSON } from "./structured.js";
 import { publishResources, type ResourceDraft } from "./study-resources.js";
 import { readTutorMaterial } from "./tutor-material.js";
@@ -75,37 +76,46 @@ export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string
   const originals = new Map<string, string>(), context = new Map<string, ReadingContext>();
   if (references.size) {
     const preparing = "revisionID" in scope;
+    type Neighbor = { id: string; text: string; reading: SourceReading | null };
     const cited = await tx.select({ source: passages.sourceId, segment: passages.id, text: passages.text,
-      page: passages.page, section: preparing ? passages.section : sql<null>`null`,
-      reading: preparing ? passages.reading : sql<null>`null`,
-      parent: preparing ? sql<string | null>`(SELECT p.text FROM ${passages} AS p
+      page: passages.page, reading: passages.reading,
+      parent: preparing ? sql<Neighbor | null>`(SELECT jsonb_build_object('id', p.id, 'text', p.text, 'reading', p.reading) FROM ${passages} AS p
           WHERE p.user_id = ${passages.userId} AND p.subject_id = ${passages.subjectId} AND p.source_id = ${passages.sourceId}
             AND p.id = ${passages.reading}->>'parentID' AND p.ordinal < ${passages.ordinal} AND length(p.text) <= 480
             AND p.reading->>'role' IN ('heading','body','table','figure','equation','step','given')
             AND p.reading->>'uncertainty' IS NULL)` : sql<null>`null`,
       // An unparented fragment must not borrow a nested body line from a
       // different figure, question, answer key or response as its subject.
-      previous: preparing ? sql<string[] | null>`CASE WHEN length(${passages.text}) <= 240 AND ${passages.reading}->>'parentID' IS NULL THEN ARRAY(
-          SELECT CASE WHEN length(p.text) <= 180 THEN p.text ELSE '' END
+      previous: preparing ? sql<Neighbor[] | null>`CASE WHEN length(${passages.text}) <= 240 AND ${passages.reading}->>'parentID' IS NULL THEN ARRAY(
+          SELECT jsonb_build_object('id', p.id, 'text', p.text, 'reading', p.reading)
           FROM ${passages} AS p WHERE p.user_id = ${passages.userId} AND p.subject_id = ${passages.subjectId}
             AND p.source_id = ${passages.sourceId} AND p.ordinal BETWEEN ${passages.ordinal} - 8 AND ${passages.ordinal} - 1
-            AND p.section IS NOT DISTINCT FROM ${passages.section} AND p.page IS NOT DISTINCT FROM ${passages.page}
+            AND length(p.text) <= 180 AND p.section IS NOT DISTINCT FROM ${passages.section} AND p.page IS NOT DISTINCT FROM ${passages.page}
             AND (p.reading IS NULL OR p.reading->>'role' IN ('heading','body')) AND p.reading->>'uncertainty' IS NULL
             AND (p.reading->>'method' IS DISTINCT FROM 'vision' OR p.reading->>'parentID' IS NULL)
           ORDER BY p.ordinal DESC LIMIT 8) END` : sql<null>`null`,
     }).from(passages)
       .innerJoin(sources, and(eq(sources.userId, passages.userId), eq(sources.subjectId, passages.subjectId), eq(sources.id, passages.sourceId)))
-      .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId), eq(sources.status, "ready"),
+      .where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId), eq(sources.status, "ready"), eq(sources.archived, false),
         "sourceIDs" in scope ? inArray(sources.id, scope.sourceIDs) : undefined,
         sql`(${passages.sourceId}::text, ${passages.id}) IN (SELECT source, segment FROM jsonb_to_recordset(${JSON.stringify([...references.values()])}::jsonb) AS refs(source text, segment text))`));
+    const permits = await loadMaterialEvidence(tx, job, cited.map(p => p.source),
+      preparing ? undefined : cited.map(p => p.segment));
     for (const p of cited) {
+      if (!permits(p.source, p.segment, p.text, p.reading)) continue;
       const key = sourceKey(p.source, p.segment), original = objectiveText(p.text);
       originals.set(key, original);
-      if (preparing) context.set(key, { original, page: p.page, reading: p.reading, section: p.section, parent: p.parent, previous: p.previous });
+      if (!preparing) continue;
+      // Section names are unversioned strings. Use only a locatable,
+      // independently approved parent or nearby heading for context.
+      const allowed = (n: Neighbor) => permits(p.source, n.id, n.text, n.reading);
+      context.set(key, { original, page: p.page, reading: p.reading, section: null,
+        parent: p.parent && allowed(p.parent) ? p.parent.text : null,
+        previous: p.previous?.filter(allowed).map(n => n.text) ?? null });
     }
     // Check completeness in one owner-scoped pass. Only fetch identifiers,
     // never the contents of an uncited row. A missing child blocks the aid.
-    const headers = preparing && scope.prepareTables ? cited.flatMap(p => p.reading?.role === "table" && p.reading.cells?.length
+    const headers = preparing && scope.prepareTables ? cited.flatMap(p => context.has(sourceKey(p.source, p.segment)) && p.reading?.role === "table" && p.reading.cells?.length
       ? [{ source: p.source, segment: p.segment }] : []) : [];
     if (headers.length) {
       const parent = sql<string>`${passages.reading}->>'parentID'`;
@@ -127,11 +137,17 @@ export async function objectiveMaterial(tx: Transaction, job: Owner, ids: string
       eq(recallMaterials.revisionId, scope.revisionID), eq(recallMaterials.status, "ready"), inArray(recallMaterials.entityId, [...claims.keys()])));
     for (const p of prepared) if (Array.isArray(p.meanings)) hints.set(p.id, p.meanings.filter(x => typeof x === "string").slice(0, 3));
   }
-  return { records, originals, hints, context };
+  // A concept explanation is included even when only a child fact is
+  // cited. Do not send it to the verifier if its own witnesses are stale.
+  const safe = records.filter(r => r.kind !== "concept" || jsonArray(r.fields.evidence).every(raw => {
+    const ref = jsonObject(raw), quote = objectiveText(stringValue(ref.quote));
+    return quote && originals.get(sourceKey(stringValue(ref.sourceID), stringValue(ref.segmentID)))?.includes(quote);
+  }));
+  return { records: safe, originals, hints, context };
 }
 
 async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
-  const { ids, previous, records, originals, hints, context, issues, current } = await db.transaction(async tx => {
+  const { ids, previous, records, originals, hints, context, issues, current, revisionID } = await db.transaction(async tx => {
     const subject = await ownedSubject(tx, job.userId, job.subjectId);
     const rows = await tx.select({ conceptId: objectiveGroups.conceptId, status: objectiveGroups.status,
       stamp: sql<string>`${objectiveGroups.data}->>'stamp'`, policy: sql<string>`${objectiveGroups.data}->>'policy'`,
@@ -151,12 +167,12 @@ async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
       }
       ids.push(row.conceptId);
     }
-    if (!ids.length) return { ids, previous, records: [], originals: new Map<string, string>(), hints: new Map<string, string[]>(),
+    if (!ids.length) return { ids, previous, revisionID: subject.revisionId, records: [], originals: new Map<string, string>(), hints: new Map<string, string[]>(),
       context: new Map<string, ReadingContext>(), issues, current };
     const topic = stringValue(job.input.topicID);
     const high = topic ? await objectiveTopicConcepts(tx, job.userId, job.subjectId, topic) : null;
     ids.sort((a,b) => Number(high?.has(b) ?? false) - Number(high?.has(a) ?? false) || a.localeCompare(b));
-    return { ids, previous, ...await objectiveMaterial(tx, job, ids, { revisionID: subject.revisionId, prepareTables: job.input.design === "criteria" }), issues, current };
+    return { ids, previous, revisionID: subject.revisionId, ...await objectiveMaterial(tx, job, ids, { revisionID: subject.revisionId, prepareTables: job.input.design === "criteria" }), issues, current };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
   // Release the database connection before hashing and packing the evidence.
   const groups = objectiveInputs(ids, records, originals, previous);
@@ -167,7 +183,26 @@ async function snapshot(db: Database, job: ClaimedJob, scope: Scope) {
     const prior = previous.get(conceptID);
     return [conceptID, { openings: prior?.openings ?? {}, teaching: prior?.teaching ?? {} }] as const;
   }));
-  return { groups, hints, issues, current, prepared };
+  // An archive or withdrawn neighboring line can change what verification
+  // is allowed to see without changing the claim's own stamp. On a changed
+  // head only, compare the affected wave with its original permission set.
+  const signature = (g: ObjectiveGroup) => hash([g.accepted.map(p => p.signature), g.parts.map(p => [p.signature, p.data])]);
+  const initial = new Map(groups.map(g => [g.conceptID, signature(g)]));
+  async function authorized(tx: Transaction, batch: string[]) {
+    const rows = await tx.select({ id: objectiveGroups.conceptId, stamp: sql<string>`${objectiveGroups.data}->>'stamp'`,
+      head: subjects.revisionId }).from(objectiveGroups)
+      .innerJoin(subjects, and(eq(subjects.userId, objectiveGroups.userId), eq(subjects.id, objectiveGroups.subjectId)))
+      .where(and(groupScope(job), inArray(objectiveGroups.conceptId, batch)));
+    const live = new Set(rows.filter(r => r.stamp === scope[r.id]).map(r => r.id));
+    if (!live.size || rows[0]!.head === revisionID) return live;
+    const updated = await objectiveMaterial(tx, job, [...live], { revisionID: rows[0]!.head, prepareTables: job.input.design === "criteria" });
+    for (const group of objectiveInputs([...live], updated.records, updated.originals, previous)) {
+      for (const input of group.parts) attachReadings(input, updated.context);
+      if (initial.get(group.conceptID) !== signature(group)) live.delete(group.conceptID);
+    }
+    return live;
+  }
+  return { groups, hints, issues, current, prepared, authorized };
 }
 
 // A partial checkpoint retains individually verified bindings so a resumed
@@ -230,18 +265,14 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
     // provider limiter also bounds requests across different users and jobs.
     const wave = work.slice(start, start + (start ? 2 : 1));
     const ids = [...new Set(wave.flat().map(w => w.group.conceptID))];
-    const currentGroups = () => queue.fenced(job, async tx => {
-      const current = await tx.select({ id: objectiveGroups.conceptId, stamp: sql<string>`${objectiveGroups.data}->>'stamp'` })
-        .from(objectiveGroups).where(and(groupScope(job), inArray(objectiveGroups.conceptId, ids)));
-      return new Set(current.filter(row => row.stamp === scope[row.id]).map(row => row.id));
-    });
+    const currentGroups = () => queue.fenced(job, tx => state.authorized(tx, ids));
     const live = await currentGroups();
     const markObsolete = (id: string) => {
       if (!obsolete.has(id)) { obsolete.add(id); superseded++; completed++; }
     };
     for (const id of ids) if (!live.has(id)) markObsolete(id);
     const results = await Promise.allSettled(wave.map((batch, index) => withImportBatch(offset + start + index, async () => {
-      const entries = batch.filter(w => live.has(w.group.conceptID));
+      const entries = batch.filter(w => live.has(w.group.conceptID) && !obsolete.has(w.group.conceptID));
       const inputs = entries.flatMap(w => w.input ? [w.input] : []);
       const parts = inputs.length ? await designObjectives(ai, job.userId, selection, inputs, signal, state.hints, currentGroups,
         job.input.design === "criteria") : [];
@@ -270,7 +301,9 @@ export async function prepareObjectives(db: Database, ai: AIService, queue: JobQ
     start += wave.length;
     await queue.fenced(job, async (tx, current) => {
       let published = false;
+      const permitted = await state.authorized(tx, ids);
       for (const group of changed) {
+        if (!permitted.has(group.conceptID)) { markObsolete(group.conceptID); continue; }
         const id = group.conceptID, stamp = scope[id]!, done = remaining.get(id) === 0;
         const issue = group.issue || group.recheck.size > 0 || group.accepted.some(p => p.unresolved.length);
         const status = !done ? "stale" : issue ? "needsReview" : group.accepted.some(p => p.objectives.length) ? "ready" : "empty";

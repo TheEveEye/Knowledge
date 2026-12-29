@@ -2,11 +2,14 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createApp } from "../../apps/api/dist/app.js";
 import { loadConfig } from "../../apps/api/dist/config.js";
 import { createDatabase } from "../../apps/api/dist/db/client.js";
 import * as t from "../../packages/backend/dist/schema.js";
+import { JobQueue } from "../../packages/backend/dist/jobs.js";
+import { objectiveMaterial, prepareObjectives } from "../../packages/backend/dist/objectives-worker.js";
+import { sketchFigures } from "../../packages/backend/dist/tutor-sketch-figures.js";
 import { subjectStudy } from "../../packages/backend/dist/study-resources.js";
 import { courses } from "./courses.mjs";
 import { makeFixture } from "./fixture.mjs";
@@ -135,6 +138,88 @@ test("Study supplies the guided lesson without leaking a key or the transfer exe
       assert.deepEqual(published.find(e => e.version === first.edition), initial);
       assert.equal(published.find(e => e.version === second.edition).solutions[second.taskVersion].answer, transfer.answer);
       assert.deepEqual(await sessions(first), [before]);
+      assert.deepEqual(await journal(first), turns);
+
+      // Change only the approved reading. The goal and immutable original
+      // still contain the old quote, so matching their hashes is insufficient.
+      const owner = { userId: second.userId, subjectId: second.subjectId };
+      const witness = state.objective.criteria[0].evidence[0];
+      const [{ version: subjectVersion, revisionId }] = await db.select().from(t.subjects).where(eq(t.subjects.id, second.subjectId));
+      const originals = () => db.transaction(async tx =>
+        (await objectiveMaterial(tx, owner, [state.objective.conceptID], { revisionID: revisionId })).originals);
+      assert.equal((await originals()).size, 1);
+      if (name === "scale") await db.transaction(async tx => {
+        const sourceId = witness.sourceID;
+        // A nearby passage can have perfectly legible text while being
+        // explicitly excluded by the reviewer. Apply the same decision to
+        // neighboring prose, ancestry and sketch descriptions.
+        const loc = and(eq(t.passages.userId, owner.userId), eq(t.passages.subjectId, owner.subjectId),
+          eq(t.passages.sourceId, sourceId), eq(t.passages.id, witness.segmentID));
+        await tx.update(t.passages).set({ ordinal: 3, page: 1, section: "Excluded heading" }).where(loc);
+        const row = { ...owner, sourceId, page: 1, section: "Excluded heading" };
+        await tx.insert(t.passages).values([
+          { ...row, id: "omitted", ordinal: 1, text: "Excluded text", reading: { method: "text", role: "body", parentID: null } },
+          { ...row, id: "picture", ordinal: 2, text: "Area counts unit squares in a scaled copy.",
+            reading: { method: "vision", role: "figure", parentID: null } },
+        ]);
+        const context = async () => {
+          const material = await objectiveMaterial(tx, owner, [state.objective.conceptID], { revisionID: revisionId });
+          assert.equal(material.context.size, 1);
+          return [...material.context.values()][0];
+        };
+        assert.deepEqual((await context()).previous, []);
+        assert.equal((await context()).section, null);
+        const sketch = { ...state, settings: { ...state.settings, scope: "further" } };
+        assert.deepEqual(await sketchFigures(tx, owner, sketch), []);
+        await tx.update(t.passages).set({ reading: { method: "text", role: "body", parentID: "omitted" } }).where(loc);
+        assert.equal((await context()).parent, null);
+      });
+      const materialID = state.sourcePin.items[0].id;
+      const change = name === "lever" ? { archived: true } :
+        { edit: { id: materialID, ...(name === "scale" ? { role: "solution" } :
+          { corrections: [{ segmentID: witness.segmentID, text: "A corrected reading." }] }) } };
+      const endpoint = change.archived ? "sources/" + witness.sourceID : "materials";
+      const edit = () => app.inject({ method: "PATCH", headers,
+        url: "/api/v1/subjects/" + second.subjectId + "/" + endpoint,
+        payload: { operationID: randomUUID(), expectedVersion: subjectVersion, ...change } });
+      let changed;
+      if (change.archived) {
+        // Archive between source preparation and dispatch. The subject
+        // changes without modifying the group's own claim stamp.
+        const match = eq(t.objectiveGroups.subjectId, second.subjectId);
+        const [prior] = await db.select().from(t.objectiveGroups).where(match);
+        await db.update(t.objectiveGroups).set({ status: "stale", data: { ...prior.data, stamp: revisionId } }).where(match);
+        const [queued] = await db.insert(t.jobs).values({ ...owner, kind: "prepareObjectives", selection: state.selection,
+          input: { revisionID: revisionId, scope: { [prior.conceptId]: revisionId } } }).returning();
+        const queue = new JobQueue(db);
+        const report = queue.report.bind(queue);
+        queue.report = async (...args) => { await report(...args); changed = await edit(); };
+        const job = await queue.claim();
+        assert.equal(job.id, queued.id);
+        await prepareObjectives(db, { respond() { assert.fail("Unexpected model request"); } }, queue, job, new AbortController().signal);
+        const [done] = await db.select().from(t.jobs).where(eq(t.jobs.id, job.id));
+        assert.equal(done.progress.superseded, 1);
+        assert.equal(done.status, "completed");
+      } else changed = await edit();
+      assert.equal(changed.statusCode, 200, changed.body);
+      assert.equal((await originals()).size, 0);
+      if (!change.archived) {
+        const [group] = await db.select().from(t.objectiveGroups).where(eq(t.objectiveGroups.subjectId, second.subjectId));
+        assert.equal(group.status, "stale");
+        assert.equal(group.data.stamp, changed.json().revisionID);
+      }
+      const stale = await request(second);
+      assert.equal(stale.outdated, true);
+      assert.equal(stale.livePlan, null);
+      assert.equal(stale.liveBrief, null);
+      assert.deepEqual(stale.objective.criteria[0].evidence, []);
+      assert.ok(stale.history.every(message => !message.citations.length));
+      assert.deepEqual(stale.history.map(m => m.text), follow.page.history.map(m => m.text));
+      const retry = await app.inject({ method: "POST", headers,
+        url: "/api/v1/tutor/sessions/" + second.sessionId + "/voice?dialogue=live&plan=focused",
+        payload: { expectedVersion: 1, sdp, dcid: follow.page.liveChannelID } });
+      assert.equal(retry.statusCode, 409, retry.body);
+      assert.equal(retry.json().code, "TUTOR_STALE");
       assert.deepEqual(await journal(first), turns);
     });
     assertOffline();

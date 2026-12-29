@@ -3,9 +3,10 @@ import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, jsonArray, jsonObject, normalizeName, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
-import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, proposeLinks, visibility } from "./material-reading.js";
+import { independent, inseparable, interpretMaterial, materialID, previewText, proposeLinks, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
+import { canCitePart } from "./material-evidence.js";
 import { legacyCollections } from "./material-collections.js";
 import { entities, imports, passages, sources, studyResources } from "./schema.js";
 
@@ -87,10 +88,10 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   if (result.length) proposeLinks(result,records.filter(r=>r.kind === "concept" || r.kind === "fact"));
   const readable = new Set<string>();
   for (const m of live.values()) {
-    if (isPrompt(m.role) || m.role === "notice") continue;
-    for (const p of m.parts) if (p.visibility === "open" && !protectedSegments.has(key(p.sourceID,p.segmentID)) && !isPrompt(p.role) && !inseparable(p) &&
-        (!p.reading || !["response","deleted","solution","blank"].includes(p.reading.role)) &&
-        (p.reading?.role !== "annotation" || p.label)) readable.add(key(p.sourceID,p.segmentID));
+    for (const p of m.parts) {
+      const id = key(p.sourceID, p.segmentID);
+      if (canCitePart(p, m) && !protectedSegments.has(id)) readable.add(id);
+    }
   }
   const mayQuote = (e: { sourceID: string; segmentID: string }) => available.has(e.sourceID) &&
     (!reviewed.has(e.sourceID) || readable.has(key(e.sourceID,e.segmentID)));

@@ -1,9 +1,9 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { JSONObject, LearningObjective } from "@knowledge/contracts";
-import { DomainError, hash, jsonArray, jsonObject, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
+import { DomainError, hash, jsonArray, normalizeName, ownedSubject, requireValue } from "./core.js";
 import type { Database, Transaction } from "./database.js";
 import { objectiveCatalog } from "./objectives.js";
-import { objectiveInputs, objectiveText, sourceKey, visibleObjectives, type ObjectiveHistory } from "./objectives-design.js";
+import { objectiveInputs, objectiveText, visibleObjectives, type ObjectiveHistory } from "./objectives-design.js";
 import { objectiveMaterial, objectiveTopicConcepts } from "./objectives-worker.js";
 import { entities, sources } from "./schema.js";
 import type { planGoals } from "./tutor-progress.js";
@@ -178,20 +178,11 @@ export async function tutorCatalog(db: Database | Transaction, userID: string, s
       k += gaps.length;
       const ids = [...new Set([...goals, ...gaps].map(({ goal }) => goal.conceptID).concat(missing))];
       const { records, originals } = await objectiveMaterial(tx, { userId: userID, subjectId: subjectID }, ids, { sourceIDs: [...permitted] });
-      // Reuse the importer's own premise signatures and quotation checks.
-      // Concept labels and explanations are also inputs to objective design,
-      // so rule out a concept whose context comes from an excluded source.
-      const supported = new Set(records.filter(r => {
-        if (r.kind !== "concept") return false;
-        const refs = jsonArray(r.fields.evidence);
-        // A legacy concept can merely name a group of cited facts. Without
-        // a source restriction, its verified facts can stand on their own.
-        if (!refs.length) return !selected.size;
-        return refs.every(raw => {
-          const ref = jsonObject(raw), quote = objectiveText(stringValue(ref.quote));
-          return quote && originals.get(sourceKey(stringValue(ref.sourceID), stringValue(ref.segmentID)))?.includes(quote);
-        });
-      }).map(r => r.id));
+      // objectiveMaterial has already checked each cited concept witness
+      // against its approved reading. An uncited group label is usable only
+      // when the learner has not restricted the source list.
+      const supported = new Set(records.filter(r => r.kind === "concept" &&
+        (!selected.size || jsonArray(r.fields.evidence).length)).map(r => r.id));
       const approved = new Set<string>(), preparable = new Set<string>();
       for (const group of objectiveInputs(ids, records, originals, history)) {
         const hidden = history.get(group.conceptID)?.hidden ?? {};

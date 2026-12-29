@@ -110,7 +110,7 @@ export async function checkObjective(db: Database | Transaction, userID: string,
     // The curriculum version intentionally does not change for added or
     // removed quotations. Check the actual proofs sent for this lesson too.
     if (!data.objectives[0] || hash(data.objectives[0]) !== hash(goal)) throw stale();
-    return data.revisionID;
+    return { revisionID: data.revisionID, lesson };
   } catch (error) {
     if (error instanceof DomainError && error.code === "NOT_FOUND") throw stale();
     throw error;
@@ -392,8 +392,8 @@ export class TutorService {
       const row = await this.session(userID, id, tx), lesson = storedLesson(row);
       const { objective, current, history, settings, detour, suggestion } = lesson;
       let outdated = false;
-      let revisionID: string | undefined;
-      try { revisionID = await checkObjective(tx, userID, row.subjectId, lesson); }
+      let checked: Awaited<ReturnType<typeof checkObjective>> | undefined;
+      try { checked = await checkObjective(tx, userID, row.subjectId, lesson); }
       catch (error) {
         if (!(error instanceof DomainError) || error.code !== "TUTOR_STALE") throw error;
         outdated = true;
@@ -478,15 +478,15 @@ export class TutorService {
       if (practice && guided && practice.sessionID !== id) arc.nextTopic = practice.topic;
       const opening = row.version === 1 && !lesson.liveRoot;
       const trace = naturalVoice && tracesLesson(settings.voiceVersion) && !awaitingProblem && diagnosticStatus(row).enabled ? new BriefTrace() : undefined;
-      const plan = !naturalVoice ? null : teacher
-        ? lessonNotes(lesson, id, contributions, proficiency, liveGoal, guided?.recap, trace,
+      const plan = !naturalVoice || !checked ? null : teacher
+        ? lessonNotes(checked, id, contributions, proficiency, liveGoal, guided?.recap, trace,
           closing || !!arc.invitingQuestions || row.finished || outdated || !!stopping)
         : restored
         ? c21.livePlan(lesson, proficiency, focusedHistory ? difficultyGuidance(focusedHistory, objective) : [],
           liveGoal, opening, progress, arc.phase, trace)
         : livePlan(lesson, proficiency, liveGoal, opening, arc.phase, guided?.recap);
-      if (trace && plan && revisionID) this.diagnostics.observe(row, {
-        revisionID, lesson, decisions: trace, phase: arc.phase, plan,
+      if (trace && plan && checked) this.diagnostics.observe(row, {
+        revisionID: checked.revisionID, lesson, decisions: trace, phase: arc.phase, plan,
       });
       const transcript = boundedHistory(row.finished ? reviewHistory(history) : history, current.prompt.version);
       // This is a read of the saved conversation, separate from observations,
@@ -505,12 +505,15 @@ export class TutorService {
         delete arc.next;
       }
       return { id, version: row.version, subjectID: row.subjectId, finished: row.finished, outdated,
-        settings: { ...settings, ...voiceProtocol(settings.voiceVersion) }, objective,
+        settings: { ...settings, ...voiceProtocol(settings.voiceVersion) },
+        objective: outdated ? { ...objective, criteria: objective.criteria.map(c => ({ ...c, evidence: [] })) } : objective,
         ...(spoken && { voiceRecap: spoken }),
         sessionArc: arc, guidedTopic: guided ? { title: guided.title, steps: guided.steps, earlier: guided.earlier } : null,
-        history: transcript.map(({ copiedFrom: _origin, live, ...message }) =>
-          live ? { ...message, phraseID: live.phraseID, phraseRevision: live.revision,
-            ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) } : message),
+        history: transcript.map(({ copiedFrom: _origin, live, ...message }) => ({
+          ...message, ...(outdated && { citations: [] }),
+          ...(live && { phraseID: live.phraseID, phraseRevision: live.revision,
+            ...(live.acknowledgments?.length && { acknowledgments: live.acknowledgments.map(a => a.text) }) }),
+        })),
         liveProgress: progressReceipt, naturalVoice, liveGoal: confirmedClose ? null : liveGoal,
         liveQuestionRetired,
         notebookPage: display && !current.wrapped ? notebookPage(lesson, display) : null,
@@ -1389,16 +1392,16 @@ export class TutorService {
       available(row, version);
       const lesson = storedLesson(row), { settings, objective } = lesson;
       if (settings.sourceIDs.length) throw restrictedVoice();
-      const revisionID = await checkObjective(tx, userID, row.subjectId, lesson);
+      const checked = await checkObjective(tx, userID, row.subjectId, lesson);
       if (!natural) return { row, lesson, plan: null };
       // This snapshot prepares a new peer. Its first authenticated write
       // also retires orphaned requests on the stored lesson.
       retireVisualRequests(lesson);
       if ("pendingGoal" in lesson) return { row, lesson,
-        plan: usesLiveTeacher(settings.voiceVersion) ? lessonNotes(lesson, id, [], null, null) :
+        plan: usesLiveTeacher(settings.voiceVersion) ? lessonNotes(checked, id, [], null, null) :
           settings.voiceVersion === "c21" ? c21.livePlan(lesson) : livePlan(lesson) };
       if (tracesLesson(settings.voiceVersion) && diagnosticStatus(row).enabled) {
-        trace = { revisionID, decisions: new BriefTrace(), phase: null };
+        trace = { revisionID: checked.revisionID, decisions: new BriefTrace(), phase: null };
       }
       // The launch response has already computed this exact plan. Reuse
       // it on the phone only for a pristine, freshly opened lesson. No
@@ -1415,7 +1418,7 @@ export class TutorService {
       if (usesLiveTeacher(settings.voiceVersion)) {
         const earlier = lesson.liveRoot && lesson.guide ? await guidedSessionSummary(tx, row, lesson, true) : null;
         const ending = finalExchange(lesson);
-        return { row, lesson, plan: lessonNotes(lesson, id, evidence, state, offer, earlier?.recap, trace?.decisions,
+        return { row, lesson, plan: lessonNotes(checked, id, evidence, state, offer, earlier?.recap, trace?.decisions,
           !!stopping || ending === "inviting" || ending === "declined") };
       }
       const progress = dialogueProgress(lesson, state, id, settings.voiceVersion === "c21" ? "c21" : undefined);
