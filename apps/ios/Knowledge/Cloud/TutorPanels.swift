@@ -110,8 +110,8 @@ struct TutorPanelView: View {
                         }
                         .disabled(model.action == .preferences)
                     }
-                    if model.lesson.settings.reading != nil {
-                        LabeledContent("Reading", value: model.lesson.objective.title)
+                    if let reading = model.lesson.settings.reading {
+                        LabeledContent("Reading", value: reading.item(in: library.subjectMaterials)?.text("title") ?? model.lesson.objective.title)
                     } else {
                         LabeledContent("Sources", value: model.lesson.restricted ? "Selected notes only" : "Supplement as needed")
                     }

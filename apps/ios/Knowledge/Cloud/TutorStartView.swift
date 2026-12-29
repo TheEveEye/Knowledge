@@ -3,7 +3,7 @@ import SwiftUI
 struct ReadingTutorLink: View {
     let item: CloudJSON
     var showTitle = false
-    var showPreview = false
+    var suggested = false
     @Environment(CloudLibraryStore.self) private var library
 
     @State private var selection: Selection?
@@ -19,8 +19,24 @@ struct ReadingTutorLink: View {
             Button {
                 selection = Selection(subjectID: subjectID, reading: reading)
             } label: {
-                if showTitle {
-                    MaterialLabel(item: item, showPreview: showPreview)
+                if suggested {
+                    Label {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(item.text("title")).font(.headline)
+                            Text([materialKind(item.text("role")), item.text("collection"), item.materialLocation]
+                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(Color.secondary)
+                            Label("Start a lesson", systemImage: "arrow.forward.circle")
+                                .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium))
+                                .padding(.top, 3)
+                        }
+                        .foregroundStyle(Color.primary)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } icon: { Image(systemName: StudyTool.tutor.icon) }
+                    .contentShape(.rect)
+                } else if showTitle {
+                    MaterialLabel(item: item).foregroundStyle(Color.primary)
                 } else {
                     Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
                 }
@@ -277,7 +293,7 @@ struct TutorStartView: View {
                 Section {
                     MaterialLabel(item: item, showPreview: true)
                 } footer: {
-                    Text("This lesson is ungraded and won’t change your Recall schedule.")
+                    Text("This is an ungraded lesson. You can reopen the reading as you go.")
                 }
                 if let error = launch.catalogError {
                     Section { catalogFailure(error) }

@@ -47,7 +47,9 @@ struct TutorSessionView: View {
     private var available: Bool { unavailableReason == nil }
 
     private func topicTitle(_ lesson: TutorSession) -> String? {
-        if lesson.settings.reading != nil { return lesson.objective.title }
+        if let reading = lesson.settings.reading {
+            return reading.item(in: library.subjectMaterials)?.text("title") ?? lesson.objective.title
+        }
         if let topic = lesson.guidedTopic?.title, !topic.isEmpty { return topic }
         if lesson.settings.mode == "problem" { return "Your problem" }
         return library.conceptIndex.byID[lesson.objective.conceptID]?.concept.title

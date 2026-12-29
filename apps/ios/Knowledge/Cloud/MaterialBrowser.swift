@@ -35,48 +35,22 @@ struct MaterialLabel: View {
     let item: CloudJSON
     var showPreview = false
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(CloudLibraryStore.self) private var library
-
-    private var context: String {
-        let links = item.value("links").array.filter {
-            ["uses", "continues", "compares", "related"].contains($0.text("relation"))
-        }
-        let ids = Set(links.map { $0.text("targetID") })
-        guard !ids.isEmpty else { return "" }
-        let targets = library.subjectMaterials.filter { ids.contains($0.cloudID) && $0.value("canDiscuss").flag }
-        let names = links.compactMap { link -> String? in
-            guard let target = targets.first(where: { $0.cloudID == link.text("targetID") }) else { return nil }
-            let relation = link.text("relation")
-            if relation == "uses" || relation == "continues" { return "With " + target.text("title") }
-            guard TutorReading(target) != nil else { return nil }
-            if link.text("origin") == "inferred" && !Set(target.materialSources).isSubset(of: item.materialSources) { return nil }
-            return (relation == "compares" ? "Compare with " : "Related to ") + target.text("title")
-        }
-        return names.prefix(2).joined(separator: " · ")
-    }
-
     var body: some View {
         Label {
             VStack(alignment: .leading) {
                 let title = item.text("title")
                 Text(title)
                     .font(showPreview ? .headline : .body)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(size.isAccessibilitySize || showPreview ? nil : 3)
                 let preview = item.text("preview")
                 if showPreview && !preview.isEmpty && !preview.hasPrefix(title) && !title.hasPrefix(preview) {
-                    Text(preview).font(.callout).lineLimit(size.isAccessibilitySize ? nil : 3)
+                    Text(preview).font(.callout).foregroundStyle(Color.primary)
                 }
                 Text([materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),
                       item.text("origin") == "generated" ? "Knowledge" : item.text("collection"), item.materialLocation]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
-                if showPreview {
-                    let names = context
-                    if !names.isEmpty {
-                        Text(names).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 2)
-                    }
-                }
                 if let issue = item.value("issue").string {
                     Text(issue).font(.footnote).foregroundStyle(.secondary)
                 }

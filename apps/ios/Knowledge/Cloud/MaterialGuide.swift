@@ -35,13 +35,15 @@ extension Array where Element == CloudJSON {
     }
 
     /// The catalog orders sources by creation and items by position. Stay
-    /// with the newest usable source, then prefer an intact task or example.
+    /// near the start of the newest usable source. An exercise near the
+    /// end of a long course is rarely a good first lesson.
     var suggestedReading: CloudJSON? {
         let eligible = groupedMaterials.filter {
             TutorReading($0) != nil && $0.text("issue").isEmpty
         }
         guard let source = eligible.last?.guideSource else { return nil }
-        let choices = eligible.filter { $0.guideSource == source }
+        let local = eligible.filter { $0.guideSource == source }
+        let choices = local.prefix(local.count > 12 ? 4 : local.count)
         return choices.first { $0.value("task") != .null }
             ?? choices.first { ["question", "assignment"].contains($0.text("role")) }
             ?? choices.first { $0.text("role") == "example" }
@@ -56,7 +58,7 @@ struct SuggestedReading: View {
 
     var body: some View {
         Section {
-            ReadingTutorLink(item: item, showTitle: true, showPreview: true)
+            ReadingTutorLink(item: item, suggested: true)
                 .accessibilityHint("Opens Tutor setup for this selection.")
         } header: {
             Text(sourceName.isEmpty ? "Learn with Tutor" : "Learn with Tutor · " + sourceName)
@@ -73,51 +75,26 @@ struct SourceStudyGuide: View {
     let items: [CloudJSON]
     var sourceName = ""
 
+    var suggestLesson = true
+
     var body: some View {
         let local = items.filter { $0.guideSource == sourceID }
-        let first = local.suggestedReading
-        if let first {
+        if suggestLesson, let first = local.suggestedReading {
             SuggestedReading(item: first, sourceName: sourceName)
-        }
-        Section {
-            NavigationLink {
-                CloudSourcePassagesView(sourceID: sourceID)
-            } label: { Label("Read source", systemImage: "doc.text") }
-            if let pair = comparison(in: local) {
-                NavigationLink {
-                    MaterialDetail(items: [pair.0, pair.1])
-                } label: {
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text("Compare")
-                            Text(pair.0.text("title") + " · " + pair.1.text("title"))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    } icon: { Image(systemName: "rectangle.split.2x1") }
-                }
-            }
         }
         if !items.isEmpty {
             Section {
                 MaterialGuideRows(items: items)
             } header: {
-                Text(sourceName.isEmpty || first != nil ? "Study guide" : sourceName)
+                Text(sourceName.isEmpty || suggestLesson ? "Study guide" : sourceName)
                     .textCase(nil)
             }
         }
-    }
-
-    private func comparison(in materials: [CloudJSON]) -> (CloudJSON, CloudJSON)? {
-        let safe = materials.filter { $0.value("canDiscuss").flag && $0.text("issue").isEmpty }
-        let byID = Dictionary(grouping: safe, by: \.cloudID)
-        for item in safe {
-            for link in item.value("links").array where link.text("relation") == "compares" {
-                if let other = byID[link.text("targetID")]?.first, other.cloudID != item.cloudID {
-                    return (item, other)
-                }
-            }
+        Section {
+            NavigationLink {
+                CloudSourcePassagesView(sourceID: sourceID)
+            } label: { Label("Read source", systemImage: "doc.text") }
         }
-        return nil
     }
 }
 
@@ -128,12 +105,13 @@ private struct ReadingSection: Identifiable {
     let heading: String
     var items: [CloudJSON]
 
-    static func sections(_ items: [CloudJSON]) -> [ReadingSection] {
+    static func sections(_ items: [CloudJSON], chapters: Bool = false) -> [ReadingSection] {
         var result: [ReadingSection] = []
         for item in items {
             let collection = item.text("collection")
-            let heading = collection.isEmpty ? item.materialLocation : collection
-            if let last = result.indices.last, result[last].heading == heading, result[last].items.count < 12 {
+            let path = collection.components(separatedBy: " › ")
+            let heading = chapters && path.count > 1 ? path[0] : collection.isEmpty ? item.materialLocation : collection
+            if let last = result.indices.last, result[last].heading == heading, (chapters || result[last].items.count < 12) {
                 result[last].items.append(item)
             } else {
                 result.append(.init(id: item.cloudID, heading: heading, items: [item]))
@@ -147,32 +125,60 @@ struct MaterialGuideRows: View {
     let items: [CloudJSON]
     var intent = "study"
     var topicID: UUID?
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let visible = items.groupedMaterials
         if visible.count <= 12 {
             MaterialRows(items: visible, topicID: topicID, intent: intent)
         } else {
-            ForEach(ReadingSection.sections(visible)) { section in
-                if section.items.count == 1 {
-                    MaterialRows(items: section.items, topicID: topicID, intent: intent)
-                } else {
-                    DisclosureGroup {
-                        MaterialRows(items: section.items, topicID: topicID, intent: intent)
-                    } label: {
-                        VStack(alignment: .leading) {
-                            let titles = section.items.map { $0.text("title") }
-                            let name = section.heading.isEmpty ? (titles.first ?? "") : section.heading
-                            Text("\(name) · \(titles.count)").foregroundStyle(.primary)
-                            let preview = titles.filter { $0 != name }.prefix(2).joined(separator: " · ")
-                            if !preview.isEmpty {
-                                Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            }
+            let chapters = ReadingSection.sections(visible, chapters: true)
+            if chapters.count > 1 && visible.contains(where: { $0.text("collection").contains(" › ") }) {
+                ForEach(chapters) { chapter in
+                    if chapter.items.count == 1 {
+                        MaterialRows(items: chapter.items, topicID: topicID, intent: intent)
+                    } else {
+                        DisclosureGroup {
+                            modules(chapter.items, prefix: chapter.heading + " › ")
+                        } label: {
+                            outline(chapter.heading, items: chapter.items)
                         }
                     }
                 }
+            } else {
+                modules(visible)
             }
         }
+    }
+
+    private func modules(_ rows: [CloudJSON], prefix: String = "") -> some View {
+        ForEach(ReadingSection.sections(rows)) { section in
+            if section.items.count == 1 {
+                MaterialRows(items: section.items, topicID: topicID, intent: intent)
+            } else {
+                DisclosureGroup {
+                    MaterialRows(items: section.items, topicID: topicID, intent: intent)
+                } label: {
+                    let title = section.heading
+                    outline(title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title, items: section.items)
+                }
+            }
+        }
+    }
+
+    private func outline(_ title: String, items: [CloudJSON]) -> some View {
+        let titles = items.map { $0.text("title") }
+        let name = title.isEmpty ? (titles.first ?? "") : title
+        let examples = titles.filter { $0 != name }.prefix(2).joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.headline)
+            if !examples.isEmpty {
+                Text(examples).font(.subheadline)
+                    .lineLimit(size.isAccessibilitySize ? nil : 2)
+            }
+            Text("\(items.count) selections").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -188,7 +194,8 @@ struct MaterialGuideResults: View {
         let sources = library.sources.filter { groups[$0.cloudID] != nil }
             .sorted { $0.text("createdAt") > $1.text("createdAt") }
         if browsing && intent == "study", sources.count == 1, let source = sources.first {
-            SourceStudyGuide(sourceID: source.cloudID, items: groups[source.cloudID] ?? [], sourceName: source.text("title"))
+            SourceStudyGuide(sourceID: source.cloudID, items: groups[source.cloudID] ?? [],
+                             sourceName: source.text("title"), suggestLesson: false)
         } else if browsing && sources.count > 1 {
             Section("By source") {
                 ForEach(sources, id: \.cloudID) { source in

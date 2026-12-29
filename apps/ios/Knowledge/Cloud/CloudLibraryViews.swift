@@ -397,9 +397,11 @@ struct CloudSubjectView: View {
                 ProgressView("Loading subject…")
             } else if isEmpty {
                 ContentUnavailableView {
-                    Label("No notes yet", systemImage: "doc.text")
+                    Label("Add your first material", systemImage: "books.vertical")
+                } description: {
+                    Text("Bring a PDF, a photo or a few lines of notes. Review the reading, then choose where to start with Tutor.")
                 } actions: {
-                    LibraryEmptyAction(title: "Import notes", systemImage: "square.and.arrow.down") { importing = true }
+                    LibraryEmptyAction(title: "Add material", systemImage: "plus") { importing = true }
                         .accessibilityIdentifier("subject.import")
                 }
             }
@@ -423,7 +425,7 @@ struct CloudSubjectView: View {
         }
         if !isEmpty {
             ToolbarItem(placement: .primaryAction) {
-                Button("Import notes", systemImage: "square.and.arrow.down") {
+                Button("Add material", systemImage: "plus") {
                     inspector = nil
                     importing = true
                 }
@@ -516,8 +518,16 @@ struct CloudSubjectView: View {
                 SuggestedReading(item: suggestion, sourceName: name)
             }
             if !items.isEmpty {
+                let singleGuide = sources.count == 1 && concepts.isEmpty
+                if singleGuide {
+                    Section("Study guide") { MaterialGuideRows(items: items) }
+                } else if concepts.isEmpty {
+                    MaterialGuideResults(items: items, intent: "study", topicID: nil, browsing: true)
+                }
                 Section {
-                    NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
+                    NavigationLink { MaterialBrowser() } label: {
+                        Label(singleGuide ? "Search and filter" : "Browse materials", systemImage: singleGuide ? "magnifyingglass" : "books.vertical")
+                    }
                     if concepts.isEmpty && items.contains(where: { $0.value("task") != .null }) {
                         NavigationLink { MaterialBrowser(intent: "practice") } label: {
                             Label("Practice", systemImage: StudyTool.practice.icon)
