@@ -12,6 +12,7 @@ import { importMetrics, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { photoManifest, type Recognition } from "./document-vision.js";
 import { reconstructDocument } from "./document-layout.js";
+import { taskSection } from "./document-headings.js";
 import { textTableRows } from "./document-tables.js";
 import { fileCleanup, imports, jobs, passages, sources } from "./schema.js";
 
@@ -83,7 +84,7 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
     if (!line.trim()) continue;
     const heading = line.trim(), row = rows.get(i);
     const prefix = heading.match(/^(#{1,6})\s+/u)?.[1];
-    const isHeading = !row && (!!prefix || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading)));
+    const isHeading = !row && (!!prefix || taskSection.test(heading) || (heading.length < 100 && /^(Module|Chapter|Unit|Section|Part)\s+/i.test(heading)));
     if (isHeading) section = heading;
     const depth = isHeading ? (prefix?.length ?? 1) : 7 + line.length - line.trimStart().length;
     while (parents.length && parents.at(-1)!.depth >= depth) parents.pop();

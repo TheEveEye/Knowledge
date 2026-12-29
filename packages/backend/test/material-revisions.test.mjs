@@ -11,7 +11,7 @@ const corrected = "A tube holds ten beads.";
 async function draft(needs = [2]) {
   const text = "A box holds three beads.\nA tube holds ten beeds.\nHow many beads fit in two tubes?";
   const input = guideInput("src", await extractPassages(Buffer.from(text), "markdown"));
-  const section = (first, role, needs) => ({ first, role, title: "Beads", author: null, check: "clear", related: [], compare: [], needs });
+  const section = (first, role, needs) => ({ first, role, title: "Beads", author: null, focus: null, checks: [], related: [], compare: [], needs });
   return assembleGuide(input, [{ sections: [section(1, "reading", []), section(3, "question", needs)] }]);
 }
 

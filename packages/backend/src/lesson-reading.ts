@@ -1,5 +1,6 @@
 import type { MaterialDelivery, MaterialPart, MaterialSummary } from "@knowledge/contracts";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
+import { materialWarnings } from "./material-warnings.js";
 
 const eligible = (role: MaterialPart["role"]) => visibility(role) === "open" && role !== "notice" && role !== "original";
 const content = (p: MaterialPart) => p.reading?.role !== "blank" && !!(p.correction ?? p.text).trim();
@@ -26,6 +27,7 @@ export function readingFocus(parts: MaterialPart[], segmentID?: string) {
   const local = parts.filter(p => !p.context && content(p));
   if (segmentID) return local.find(p => p.segmentID === segmentID);
   return local.find(p => isPrompt(p.role)) ??
+    local.find(p => p.focus && !p.concern && !p.correction && p.text.includes(p.focus)) ??
     local.find(p => p.role === "figure" || p.reading?.role === "table") ??
     local.find(p => !p.label && p.reading?.role !== "heading") ?? local.find(p => !p.label);
 }
@@ -33,6 +35,7 @@ export function readingFocus(parts: MaterialPart[], segmentID?: string) {
 const caution = "Check this reading against the original before relying on it.";
 // Keep known public caveats actionable. Never relay arbitrary review notes.
 const warnings = new Set([
+  ...Object.values(materialWarnings), "Check the supplied solution before relying on it.",
   "This reading covers one case. Check which assumptions apply to a new case.",
   "Check where this continuation belongs.", "Choose the relevant table.",
   "Check the following passage for more instructions.", "Check the reference against the original.",
@@ -50,12 +53,15 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
     const { sourceID, segmentID, page, role, reading, correction, context, contextAuthor, label } = p;
     const text = correction ?? p.text;
     const uncertain = p.concern || reading?.uncertainty;
+    const focus = p.focus && !context && !correction && !uncertain && !label && !isPrompt(item.role) &&
+      !isPrompt(role) && text.includes(p.focus) ? p.focus : undefined;
     const cells = reading?.cells;
     const table = !correction && cells && (reading.role === "table" || reading.role === "row") &&
       cells.every(c => !c || text.includes(c) || text.includes(c.replace(/\s+/gu," ")));
     return { sourceID, segmentID, page, role, text, visibility: "open",
       ...(p.addition && { addition: p.addition }), ...(context && { context: true }), ...(label && { label: true }), ...(correction && { correction }),
       ...(contextAuthor && text.includes(contextAuthor) && { contextAuthor }),
+      ...(focus && { focus }),
       ...(uncertain && { concern: warning(uncertain) }),
       ...(reading && { reading: { method: reading.method, role: reading.role,
         parentID: reading.parentID && keys.has(sourceID + "/" + reading.parentID) ? reading.parentID : null,
@@ -64,9 +70,10 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
     };
   });
   const lead = projected.find(p => !p.context && !p.label && p.role !== "example" && p.reading?.role !== "step");
-  const title = isPrompt(item.role) ? "Source task" : item.role === "example" ? "Worked example" :
+  const topic = projected.find(p => p.focus)?.focus;
+  const title = isPrompt(item.role) ? "Source task" : topic ?? (item.role === "example" ? "Worked example" :
     lead && isFigureLocator(lead.text,lead.reading) ? "Source diagram" :
-    !lead || lead.concern || lead.correction ? "Source reading" : lead.text.slice(0,100).toWellFormed();
+    !lead || lead.concern || lead.correction ? "Source reading" : lead.text.slice(0,100).toWellFormed());
   const author = item.author && projected.some(p => !p.context && p.text.includes(item.author!)) ? item.author : null;
   const { id, version, role, sourceIDs, order, origin, editable, canDiscuss } = item;
   return { item: { id, version, title, role, sourceIDs, order, origin, editable, canDiscuss, author,

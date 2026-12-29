@@ -51,6 +51,8 @@ export interface MaterialLink {
 }
 export interface MaterialPart {
   concern?: string;
+  /** Short, verbatim topic or method from this line for the Tutor opening. */
+  focus?: string;
   label?: boolean;
   labelOption?: boolean;
   addition?: "generated" | "authored";

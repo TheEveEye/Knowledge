@@ -4,10 +4,10 @@ import { extractPassages } from "../dist/files.js";
 import { guideInput, guideWindows, checkGuide, guideSchema, assembleGuide } from "../dist/study-guide.js";
 import { planGuide } from "../dist/study-guide-worker.js";
 import { reviseMaterial } from "../dist/material-reading.js";
-import { canStartReading } from "../dist/lesson-reading.js";
+import { canStartReading, publicReading, readingFocus } from "../dist/lesson-reading.js";
 
 const source = t => extractPassages(Buffer.from(t), "markdown");
-const section = (first, role, changes) => ({ first, role, title: "Work with this example", author: null, check: "clear",
+const section = (first, role, changes) => ({ first, role, title: "Work with this example", author: null, focus: null, checks: [],
   related: [], compare: [], needs: [], ...changes });
 async function assemble(text, sections) {
   const reading = await source(text);
@@ -34,7 +34,7 @@ test("unique adjacent solution belongs to its task, repeated numbers require rev
     [section(1,"question")]);
   assert.equal(task.parts[1].visibility,"answer");
   const items = await assemble("# I\n1. State an alternative.\n# II\n1. Name one benefit.\n# Solutions\n1. SECRET",
-    [section(1,"question"),section(2,"question")]);
+    [section(1,"question"),section(3,"question")]);
   assert.equal(items.length,3);
   assert.equal(items[2].selected,false);
   assert.equal(items[2].role,"solution");
@@ -65,7 +65,7 @@ test("answer tables and descendants stay together and out of mapping, public tit
 test("comparisons bind to exact evidence, notices are reviewable and doubtful groups stay flagged", async () => {
   const [notice,letter,record,task] = await assemble("Due Tuesday\nLetter by Sato\nEntry by Chan\nWhat can you conclude?",
     [section(1,"notice"),section(2,"account",{ author: "Sato", compare:[3] }),
-      section(3,"account",{ author: "Ghost",check:"conflict" }),section(4,"question",{ needs:[2,3] })]);
+      section(3,"account",{ author: "Ghost",checks:[{line:3,kind:"conflict"}] }),section(4,"question",{ needs:[2,3] })]);
   assert.equal(notice.selected,false);
   assert.equal(letter.author,"Sato");
   assert.equal(record.author,null);
@@ -135,4 +135,106 @@ test("guide requests drain successful siblings, resume sparse windows and reject
   job.checkpoint.guideSections[0].guide.sections[0].first = 100;
   await assert.rejects(run(),{ code:"INVALID_CHECKPOINT" });
   assert.equal(requests.length,windows.length+1);
+});
+
+test("numbering is rechecked after headings and prose become guide tasks", async () => {
+  const reading = "# Quiz\n1. Calculate two plus two.\n# Quiz\n1. Name the coldest season.\n# Answer key\n1. Winter";
+  const items = await assemble(reading, [section(1,"question"),section(3,"question")]);
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.map(i => [i.selected, i.role]), [[true,"question"],[true,"question"],[false,"solution"]]);
+  assert.doesNotMatch(JSON.stringify(items.slice(0,2)), /Winter/);
+});
+
+test("headings can supply a premise, and a labelled key stays with a unique prompt", async () => {
+  const [task] = await assemble("# Two beads cost eight coins.\nHow much does one bead cost?\nAnswer: Four coins.", [section(1,"question")]);
+  assert.deepEqual(task.parts.map(p => p.visibility), ["open","open","answer"]);
+  const { parts } = publicReading({item: task, parts: task.parts});
+  assert.equal(parts[0].reading.role, "heading");
+  assert.match(parts[0].text, /eight coins/);
+  assert.doesNotMatch(JSON.stringify(parts), /Four coins/);
+});
+
+test("the next clearly labelled question set closes a key, including non-English headings", async () => {
+  for (const [heading, key] of [["Questions","Answer key"],["Pytania","Odpowiedzi"],["Exercices","Corrigé"],["问题","答案"]]) {
+    const next = heading === "问题" ? "练习" : heading;
+    const inbound = await source("# " + next + "\n1. Calculate 2 + 3.\n# " + key + "\n1. SECRET\n\n" + next + "\n2. Explain your method.");
+    const input = guideInput("src", inbound);
+    const [window] = guideWindows(input);
+    assert.deepEqual(window.lines.map(p => p.text), ["1. Calculate 2 + 3.","2. Explain your method."]);
+    assert.equal(window.lines[0].protectedAfter, true);
+    assert.doesNotMatch(JSON.stringify(window), /SECRET/);
+    const result = assembleGuide(input, [{ sections: [section(1,"question"),section(2,"question")] }]);
+    assert.deepEqual(result.map(i => i.parts.map(p => p.visibility)), [["open","answer"], ["open"]]);
+    assert.doesNotMatch(JSON.stringify(result[1]), /SECRET/);
+  }
+});
+
+test("a protected calculation follows its explicit setup and keeps its continuation out of Tutor", () => {
+  const input = guideInput("src", [
+    ["heading", "Measuring a change", null],
+    ["given", "Initial length is 2 cm.", "a"],
+    ["solution", "SECRET", "a"],
+    ["step", "FINAL", "c"],
+    ["heading", "Another method", null],
+    ["equation", "Estimate", "e"],
+  ].map(([role, text, parentID], i) => ({ id: "abcdef"[i], text, page: 1, section: null,
+    reading: { role, parentID, method: "vision" } })));
+  const [window] = guideWindows(input);
+  assert.doesNotMatch(JSON.stringify(window), /SECRET|FINAL/);
+  const next = window.lines.find(l => l.text === "Another method").n;
+  const [one,two] = assembleGuide(input, [{ sections: [section(1,"example"),section(next,"example")] }]);
+  assert.deepEqual(one.parts.map(p => p.segmentID), ["a","b","c","d"]);
+  assert.deepEqual(two.parts.map(p => p.segmentID), ["e","f"]);
+  assert.doesNotMatch(JSON.stringify(publicReading({ item: one, parts: one.parts })), /SECRET|FINAL/);
+});
+
+test("a solution section can explicitly identify its worked example and preserve a run of steps", async () => {
+  const [one,two] = await assemble("Schematic A\nFirst setup.\nA supplied value.\nA supplied result.\nSecond setup.", [
+    section(1,"example"),section(3,"solution",{needs:[2]}),section(5,"example"),
+  ]);
+  assert.deepEqual(one.parts.map(p => p.visibility), ["open","open","answer","answer"]);
+  assert.equal(two.parts.length, 1);
+});
+
+test("a guide can point to an exact concept and an uncertain line, never introduce a new claim", async () => {
+  const original = "A method.\nDiffusion moves particles.\nMaybe it always stops.";
+  const settings = { focus: {line:2,phrase:"Diffusion"}, checks: [{line:3,kind:"condition"}] };
+  const [item] = await assemble(original,[section(1,"reading", settings)]);
+  assert.equal(item.parts[1].focus,"Diffusion");
+  assert.equal(item.parts[0].concern, undefined);
+  const delivered = publicReading({ item, parts:item.parts });
+  assert.equal(readingFocus(delivered.parts).text,"Diffusion moves particles.");
+  assert.match(delivered.parts[2].concern,/condition/);
+  const [ignored] = await assemble(original,[section(1,"reading",{focus:{line:2,phrase:"Unsupported detail"}})]);
+  assert.ok(ignored.parts.every(p => !p.focus));
+  const [task] = await assemble(original,[section(1,"assignment", settings)]);
+  assert.ok(task.parts.every(p => !p.focus));
+  await assert.rejects(assemble(original,[section(1,"reading", settings),section(3,"reading")]),{code:"INVALID_GUIDE"});
+  reviseMaterial([item], { id:item.id, corrections:[{segmentID:item.parts[1].segmentID,text:"Different wording."}] });
+  assert.doesNotMatch(JSON.stringify(publicReading({ item, parts:item.parts })),/Diffusion/);
+});
+
+test("a shared header cannot grant a numbered key to the first of two tasks", async () => {
+  const [one, two, key] = await assemble("# A shared quiz\n1. Describe a gate.\n1. Describe a season.\n1. Answer: Winter", [
+    section(1,"assignment"), section(3,"assignment"),
+  ]);
+  assert.equal(one.parts[0].role, "reading");
+  assert.doesNotMatch(JSON.stringify([one, two]), /Winter/);
+  assert.equal(key.selected, false);
+  assert.equal(key.parts[0].visibility,"answer");
+});
+
+test("checking an editorial warning leaves source uncertainty and protected work intact", async () => {
+  const [item] = await assemble("Convert carefully.\nThe rate always increases.\nUnclear symbol.", [
+    section(1,"reading",{ focus:{line:1, phrase:"Convert"}, checks:[{line:2,kind:"condition"}] }),
+  ]);
+  item.parts[2].reading.uncertainty = "Illegible mark";
+  item.parts[2].concern = "Illegible mark";
+  reviseMaterial([item], {id:item.id,confirm:true, corrections:[{segmentID:item.parts[0].segmentID,text:"Convert once."}]});
+  assert.equal(item.parts[1].concern, undefined);
+  const approved = publicReading({item, parts:item.parts});
+  assert.equal(approved.parts[0].focus, undefined);
+  assert.equal(item.parts[0].focus, undefined);
+  assert.match(approved.parts[2].concern, /original/);
+  assert.doesNotMatch(JSON.stringify(approved), /Illegible/);
 });

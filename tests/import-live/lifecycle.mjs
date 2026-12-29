@@ -42,7 +42,7 @@ function check() {
 }
 
 function section(first, title, role) {
-  return { first, title, role, author: null, check: "clear", needs: [], related: [], compare: [] };
+  return { first, title, role, author: null, focus: null, checks: [], needs: [], related: [], compare: [] };
 }
 
 setLocalResponder(async (url, options) => {

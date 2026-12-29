@@ -3,6 +3,8 @@ import { materialRoles, materialRelations, type MaterialDraft, type MaterialPart
 import { z } from "zod";
 import { DomainError, hash, jsonArray, jsonObject, requireValue, stringValue } from "./core.js";
 import { proposeNeighbors } from "./material-neighbors.js";
+import { key, keySection, inlineKey, taskSection } from "./document-headings.js";
+import { materialWarnings } from "./material-warnings.js";
 import { isColumnDivider } from "./document-tables.js";
 import { diagramLabel, instructionTask, structure, unitRole } from "./material-structure.js";
 
@@ -15,8 +17,6 @@ export const interpretation = z.strictObject({
 export type Interpretation = z.infer<typeof interpretation>;
 const clean = (s: string) => s.trim().replace(/^(?:#{1,6}\s*|[*_>]+\s*)/u, "").replace(/[*_]+$/u, "").trim();
 const number = (s: string) => clean(s).match(/^(?:(?:question|q|problem|uppgift|fråga|exercise|exercice|ejercicio|aufgabe)\s*)?(\d+)(?:[.):\s]|$)/iu)?.[1];
-const key = /^(?:\d+[.)]\s*)?(?:answer(?:s| key)?|solutions?|model (?:answer|response)s?|correct (?:answer|option)|key|facit|svar|lösning(?:ar)?|réponses?|corrigé|respuestas?|lösung(?:en)?|解答|答案)(?:\s*(?:\d+[.:)]?|[:=：–-])|\s*$)/iu;
-const inlineKey = /(?:^|\s|[[(])(?:answers?|solutions?|correct(?: answer| option)?|key|model (?:answer|response)|student (?:answer|work)|my (?:answer|work)|svar|facit|réponse|respuesta|lösung|hint|答案)\s*[:=：]|[✓✔☑✅]|\b(?:correct|model answer)\s*[)\]]/iu;
 const task = /^(?:(?:\d+|[a-z])[.)]\s*)?(?:task|assignment|question|exercise|problem|fråga|uppgift|exercice|ejercicio|aufgabe|calculate|compare|explain|write|prove|discuss|determine|justify|identify|solve|find|describe|décrivez|beräkna|förklara)\b/iu;
 const byline = /^([\p{Lu}][\p{L}\p{M}’'.-]*(?:\s+[\p{Lu}][\p{L}\p{M}’'.-]*){0,3}):\s+[“"'‘«]|[”"'’»]\s*[—–-]\s*(.{1,80})$/u;
 export const isPrompt = (r: MaterialRole) => r === "question" || r === "assignment";
@@ -74,7 +74,7 @@ function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID:
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))
     item.links.push({ relation, targetID, origin });
 }
-export function interpretMaterial(sourceID: string, source: SourcePassage[], suggestions: Interpretation[] = []) {
+export function interpretMaterial(sourceID: string, source: SourcePassage[], suggestions: Interpretation[] = [], keepHeadings = false) {
   const { roots, annotations, captions, byID: passages } = structure(source);
   const hints = new Map(suggestions.map(h => [h.segmentID, h]));
   const items: MaterialDraft[] = [], owners = new Map<string, MaterialDraft>();
@@ -106,11 +106,12 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     const label = !!note && role === "work" && (!hint || visibility(hint.role) === "open") &&
       diagramLabel(p, passages.get(note));
     if (label) role = "context";
-    if (heading || /^(?:answers?|solutions?|answer key|facit|corrigé|lösungen|respuestas)\s*:?\s*$/iu.test(s)) {
+    const exerciseHeading = taskSection.test(s);
+    if (heading || keySection.test(s) || exerciseHeading && privateSection) {
       privateSection = visibility(role) === "open" ? undefined : role;
       if (!privateSection) {
         section = captions.get(p.id) ?? s;
-        if (!/^(?:tasks?|questions?|assignments?|exercises?|problems?|uppgifter|frågor)\s*:?\s*$/iu.test(s)) {
+        if (!exerciseHeading) {
           shared = [];
           readings = [];
         }
@@ -118,10 +119,11 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       }
       previous = table = undefined;
       if (privateSection) hidden.set(p.id, privateSection);
+      // A section title can contain the entire premise of a problem.
+      // Let the guide cite it, while keeping boilerplate out of the text.
+      const marker = exerciseHeading || keySection.test(s) || /^(?:(?:worked )?examples?|exemp(?:el|les?)|steps?|steg)\s*:?$/iu.test(s);
       if (source.length > 1 && !root && (!hint?.references.length || r?.method === "layout") &&
-          (r?.method === "layout" && (role === "context" || role === "reading") ||
-          /^(?:(?:worked )?examples?|exemp(?:el|les?)|steps?|steg)\s*:?$/iu.test(s) ||
-          role === "reading" || /^(?:tasks?|questions?|assignments?|exercises?|problems?|uppgifter|frågor|hints?|answers?|solutions?|answer key|facit|corrigé|lösungen|respuestas)\s*:?\s*$/iu.test(s))) continue;
+          (marker || !keepHeadings && (role === "reading" || r?.method === "layout" && role === "context"))) continue;
     }
     const inherited = (parent && hidden.get(parent)) || privateSection;
     if (inherited && !["work","notice","rubric","hint"].includes(role)) role = inherited;
@@ -479,11 +481,21 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   if (!isPrompt(item.role)) item.links = item.links.filter(l => l.relation !== "assesses");
   for (const change of edit.corrections ?? []) {
     const p = requireValue(item.parts.find(p => p.segmentID === change.segmentID));
+    // A proposed term belongs to the original wording. Even when the
+    // correction is undone, don't resurrect a previous teaching choice.
+    if (p.correction !== change.text) delete p.focus;
     if (change.text) p.correction = change.text;
     else delete p.correction;
   }
   if (autoTitle && item.parts[0]) item.title = titleFor(item.parts[0]);
-  if (edit.confirm && !item.missingContext) item.issue = null;
+  if (edit.confirm && !item.missingContext) {
+    item.issue = null;
+    // Confirming a guide check does not change marks, OCR confidence,
+    // a private role or the source itself.
+    const checks: ReadonlySet<string> = new Set(Object.values(materialWarnings));
+    for (const p of item.parts) if (p.concern && checks.has(p.concern) &&
+        p.visibility === "open" && !p.reading?.uncertainty) delete p.concern;
+  }
   if (edit.splitAt) {
     const at = item.parts.findIndex(p => p.segmentID === edit.splitAt);
     if (at < 1 || item.parts[at]?.visibility !== "open" || item.parts[at]?.label ||
