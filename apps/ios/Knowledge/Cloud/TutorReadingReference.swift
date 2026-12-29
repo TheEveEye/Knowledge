@@ -14,10 +14,13 @@ struct TutorReadingReference: View {
     @State private var failed = false
 
     private var reference: CloudJSON { item.value("reference") }
-    private var kind: String { reference == .null ? "comparison" : reference.text("kind") }
+    private var kind: String {
+        if reference != .null { return reference.text("kind") }
+        return lesson.objective.reading?.showPassage == true ? "passage" : "comparison"
+    }
     private var title: String {
         if kind == "comparison" { return "Compare the accounts" }
-        let first = reference.value("parts").array.first?.text("sourceID")
+        let first = reference.value("parts").array.first?.text("sourceID") ?? item.value("sourceIDs").array.first?.string
         let name = library.sources.first { $0.cloudID == first }?.text("title") ?? "Reading"
         if kind == "update" { return "Linked update · " + name }
         let pages = Set((lines ?? []).map { $0.part.value("page").int }.filter { $0 > 0 })
@@ -121,6 +124,16 @@ struct TutorReadingReference: View {
                 return
             }
             let parts = first.entry.value("parts").array
+            if kind == "passage" {
+                guard !first.entry.value("excerpt").flag, !parts.isEmpty,
+                      parts.allSatisfy({ $0.text("visibility") == "open" && $0.text("correction").isEmpty &&
+                          $0.text("concern").isEmpty && !$0.value("excerpt").flag && !$0.value("context").flag }) else {
+                    failed = true
+                    return
+                }
+                lines = parts.map { ReadingLine(part: $0) }
+                return
+            }
             let all = kind == "figure" ? ReadingLine.group(parts, focus: nil) : parts.map { ReadingLine(part: $0) }
             let selected = reference.value("parts").array
             let resolved = selected.compactMap { target in

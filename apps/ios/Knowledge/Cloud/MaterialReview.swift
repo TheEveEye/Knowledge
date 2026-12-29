@@ -62,6 +62,10 @@ enum ReviewReading {
 
     static func pageLabel(_ parts: [CloudJSON]) -> String {
         let pages = Set(parts.map { $0.value("page").int }.filter { $0 > 0 }).sorted()
+        return pageLabel(pages)
+    }
+
+    static func pageLabel(_ pages: [Int]) -> String {
         guard let first = pages.first, let last = pages.last else { return "" }
         if first == last { return "Page \(first)" }
         if last - first == pages.count - 1 { return "Pages \(first)–\(last)" }

@@ -54,6 +54,14 @@ nonisolated struct CloudConceptGraph: Sendable {
 }
 
 nonisolated struct CloudLearningObjective: Decodable, Identifiable, Sendable {
+    struct ReadingScope: Decodable, Sendable {
+        let count: Int
+        let files: Int
+        let pages: [Int]
+        let excerpt: Bool?
+        let showPassage: Bool?
+    }
+
     struct Criterion: Decodable, Identifiable, Sendable {
         let id: String
         let meaning: String
@@ -65,6 +73,7 @@ nonisolated struct CloudLearningObjective: Decodable, Identifiable, Sendable {
     let title: String
     let dimension: String
     let teachingIntent: String
+    let reading: ReadingScope?
     let demonstrationForms: [String]
     let conceptID: UUID
     let conceptIDs: [UUID]

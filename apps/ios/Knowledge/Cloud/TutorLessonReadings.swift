@@ -1,5 +1,16 @@
 import SwiftUI
 
+extension CloudLearningObjective.ReadingScope {
+    /// Includes only passages that fit, even when the session tracks
+    /// other related material for changes on another device.
+    var title: String {
+        let name = count == 1 ? "View reading" : "View \(count) readings"
+        let place = files > 1 ? "\(files) files" : ReviewReading.pageLabel(pages)
+        let detail = place.count > 30 ? "\(pages.count) pages" : place
+        return [name, detail, excerpt == true ? "Excerpt" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct TutorSectionReading: Identifiable {
     let entry: CloudJSON
     let item: CloudJSON

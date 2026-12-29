@@ -366,6 +366,11 @@ private struct TutorLessonView: View {
               lesson.history.first?.text == lesson.board.instructions,
               let item = reading.item(in: library.subjectMaterials) else { return nil }
         if item.value("reference") == .null {
+            if lesson.objective.reading?.showPassage == true {
+                // Keep the text alongside the first invitation only.
+                // Leave the notebook free for a new spoken case.
+                return !inCall && lesson.history.count == 1 ? item : nil
+            }
             guard item.text("role") == "account", item.value("links").array.contains(where: { $0.text("relation") == "compares" })
             else { return nil }
         }
@@ -1122,8 +1127,26 @@ private struct TutorLessonView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityFocused($questionFocused)
                 if message.supplemental && !(["start", "restore"].contains(message.action) && lesson.settings.mode == "topic") {
-                    Label(message.action == "next" ? "Supplementary example" : "Supplementary explanation", systemImage: "book")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if lesson.settings.reading != nil {
+                        Text(message.action == "next" ? "Example by Tutor" : "Includes Tutor’s explanation")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Label(message.action == "next" ? "Supplementary example" : "Supplementary explanation", systemImage: "book")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if !inCall, !model.readingChanged, !lesson.outdated, let scope = lesson.objective.reading {
+                    Button { panel = .reading } label: {
+                        HStack(spacing: 6) {
+                            Label(scope.title, systemImage: "book")
+                            Image(systemName: "chevron.right").imageScale(.small)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .tint(Color(uiColor: .label))
+                    .disabled(model.action == .finish)
                 }
             }
         }
