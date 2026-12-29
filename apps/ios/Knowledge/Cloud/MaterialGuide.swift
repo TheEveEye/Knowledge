@@ -81,31 +81,33 @@ struct SourceStudyGuide: View {
 
     var body: some View {
         let local = items.filter { $0.guideSource == sourceID }
-        if let source = library.sources.first(where: { $0.cloudID == sourceID }),
-           let pages = PDFReadingPages(source.value("readingPages")) {
-            Section {
-                NavigationLink {
-                    MorePDFPages(source: source, current: pages)
-                } label: { Label("Study more pages", systemImage: "doc.badge.plus") }
-            } header: {
-                Text(pages.label).textCase(nil)
-            }
-        }
-        if suggestLesson, let first = local.suggestedReading {
-            SuggestedReading(item: first, sourceName: sourceName)
+        let source = library.sources.first { $0.cloudID == sourceID }
+        let pages = source.flatMap { PDFReadingPages($0.value("readingPages")) }
+        let suggestion = suggestLesson ? local.suggestedReading : nil
+        if let suggestion {
+            SuggestedReading(item: suggestion, sourceName: pages?.label ?? sourceName)
         }
         if !items.isEmpty {
             Section {
                 MaterialGuideRows(items: items)
             } header: {
-                Text(sourceName.isEmpty || suggestLesson ? "Study guide" : sourceName)
-                    .textCase(nil)
+                let title = sourceName.isEmpty || suggestLesson ? "Study guide" : sourceName
+                Text(suggestion == nil && pages != nil ? title + " · " + (pages?.label ?? "") : title).textCase(nil)
+                if suggestLesson && suggestion == nil && local.contains(where: { !$0.text("issue").isEmpty }) {
+                    Text("Open a section to check the flagged details against the original or discuss them with Tutor.")
+                        .textCase(nil).font(.subheadline)
+                }
             }
         }
         Section {
             NavigationLink {
                 CloudSourcePassagesView(sourceID: sourceID)
             } label: { Label("View original source", systemImage: "doc.text") }
+            if let source, let pages, !pages.whole, source.text("status") == "ready", !source.value("archived").flag {
+                NavigationLink {
+                    MorePDFPages(source: source, current: pages)
+                } label: { Label("Study more pages", systemImage: "doc.badge.plus") }
+            }
         }
     }
 }
@@ -287,7 +289,7 @@ struct MaterialGuideResults: View {
             ForEach(sources, id: \.cloudID) { source in
                 Section {
                     MaterialGuideRows(items: groups[source.cloudID] ?? [], intent: intent, topicID: topicID)
-                } header: { Text(source.text("title")).textCase(nil) }
+                } header: { Text(source.readingName).textCase(nil) }
             }
         }
         // Some authored resources have no primary document.

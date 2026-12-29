@@ -68,12 +68,13 @@ struct SourcePassageContent: View {
 
 struct SourceReviewNote: View {
     let text: String
+    var informational = false
 
     var body: some View {
         Label {
             Text(text).textSelection(.enabled)
         } icon: {
-            Image(systemName: "exclamationmark.triangle")
+            Image(systemName: informational ? "info.circle" : "exclamationmark.triangle")
         }
         .font(.callout)
         .foregroundStyle(Color(.label))

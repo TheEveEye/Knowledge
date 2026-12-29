@@ -172,6 +172,7 @@ struct MaterialSearchResults: View {
 
 struct MaterialBrowser: View {
     var intent = "study"
+    private let initialSource: String
     var topicID: UUID?
     var topicIDs: Set<String> = []
     @Environment(CloudLibraryStore.self) private var library
@@ -182,6 +183,7 @@ struct MaterialBrowser: View {
     @State private var source: String
 
     init(initialSource: String = "", intent: String = "study", topicID: UUID? = nil, topicIDs: Set<String> = []) {
+        self.initialSource = initialSource
         _source = State(initialValue: initialSource)
         self.intent = intent
         self.topicID = topicID
@@ -202,18 +204,27 @@ struct MaterialBrowser: View {
         topicID == nil && topicIDs.isEmpty && origin.isEmpty
     }
 
+    private var selectedSource: CloudJSON? {
+        guard !source.isEmpty else { return nil }
+        return library.sources.first { $0.cloudID == source && !$0.value("archived").flag }
+    }
+
+    private var title: String {
+        if intent == "study" { return selectedSource?.text("title") ?? "Browse materials" }
+        return intent == "lesson" ? "Learn with Tutor" : intent.capitalized
+    }
+
     var body: some View {
         List {
-            if unfiltered && intent == "study" && !source.isEmpty,
-               let original = library.sources.first(where: { $0.cloudID == source && !$0.value("archived").flag }) {
-                SourceStudyGuide(sourceID: source, items: library.subjectMaterials.filter(includes), sourceName: original.text("title"))
+            if unfiltered && intent == "study", selectedSource != nil {
+                SourceStudyGuide(sourceID: source, items: library.subjectMaterials.filter(includes))
             } else {
                 MaterialSearchResults(query: query.trimmed, browsing: unfiltered && source.isEmpty,
                                       filter: includes, intent: intent, topicID: topicID)
             }
         }
         .modifier(ImportReadingWidth())
-        .navigationTitle(intent == "study" ? "Browse materials" : intent == "lesson" ? "Learn with Tutor" : intent.capitalized)
+        .navigationTitle(title)
         .searchable(text: $query, prompt: "Search text or “Page 3”")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -229,9 +240,11 @@ struct MaterialBrowser: View {
                             ForEach(library.conceptIndex.hierarchy.topics) { Text($0.name).tag($0.id.uuidString.lowercased()) }
                         }
                     }
-                    Picker("Source", selection: $source) {
-                        Text("All sources").tag("")
-                        ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { Text($0.text("title")).tag($0.cloudID) }
+                    if initialSource.isEmpty {
+                        Picker("Source", selection: $source) {
+                            Text("All sources").tag("")
+                            ForEach(library.sources.filter { !$0.value("archived").flag }, id: \.cloudID) { Text($0.readingName).tag($0.cloudID) }
+                        }
                     }
                     Picker("Origin", selection: $origin) {
                         Text("All origins").tag("")
@@ -239,7 +252,7 @@ struct MaterialBrowser: View {
                             Text($0 == "generated" ? "Knowledge" : $0.capitalized).tag($0)
                         }
                     }
-                    Button("Reset filters") { kind = ""; topic = ""; origin = ""; source = "" }
+                    Button("Reset filters") { kind = ""; topic = ""; origin = ""; source = initialSource }
                 }
             }
         }

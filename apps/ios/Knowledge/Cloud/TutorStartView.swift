@@ -39,6 +39,7 @@ struct ReadingTutorLink: View {
                     MaterialLabel(item: item).foregroundStyle(Color.primary)
                 } else {
                     Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
+                        .foregroundStyle(Color(uiColor: .label))
                 }
             }
             // A reading can open from the source inspector. Give the

@@ -305,6 +305,12 @@ struct CloudSubjectView: View {
     private var subjectName: String { library.subjects.first(where: { $0.id == subjectID })?.name ?? "" }
     private var isLoaded: Bool { library.activeSubjectID == subjectID && library.loadedSubjectID == subjectID }
     private var usesInspector: Bool { libraryPath != nil }
+    private var inspectingMaterial: Bool {
+        switch inspector {
+        case .source, .guide: true
+        default: false
+        }
+    }
     private var drafts: [CloudJSON] { library.drafts.filter { $0.text("status") != "saved" } }
     private var sources: [CloudJSON] { library.sources.filter { !$0.value("archived").flag } }
     private var isEmpty: Bool {
@@ -521,16 +527,16 @@ struct CloudSubjectView: View {
         let bySource = guides.count > 1
         let matchingSources = sources.filter { source in
             if bySource && groups[source.cloudID] != nil { return false }
-            return query.isEmpty || source.text("title").localizedStandardContains(query)
+            return query.isEmpty || source.readingName.localizedStandardContains(query)
         }
         if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
             let suggestion = items.suggestedReading
-            if let suggestion {
-                let name = sources.first { $0.cloudID == suggestion.guideSource }?.text("title") ?? ""
+            if let suggestion, !inspectingMaterial {
+                let name = sources.first { $0.cloudID == suggestion.guideSource }?.readingName ?? ""
                 SuggestedReading(item: suggestion, sourceName: name)
             }
             if !items.isEmpty {
-                let singleGuide = sources.count == 1 && concepts.isEmpty
+                let singleGuide = guides.count == 1
                 if singleGuide {
                     Section("Study guide") { MaterialGuideRows(items: items) }
                 } else if bySource {
@@ -559,7 +565,7 @@ struct CloudSubjectView: View {
                             Label("Practice", systemImage: StudyTool.practice.icon)
                         }
                     }
-                    if concepts.isEmpty && suggestion == nil && items.contains(where: { $0.value("canDiscuss").flag }) {
+                    if concepts.isEmpty && !inspectingMaterial && suggestion == nil && items.contains(where: { $0.value("canDiscuss").flag }) {
                         NavigationLink { MaterialBrowser(intent: "tutor") } label: {
                             Label("Ask Tutor", systemImage: StudyTool.tutor.icon)
                         }

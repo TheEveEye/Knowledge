@@ -363,7 +363,7 @@ private struct SourceDetails: View {
         let notes = source.value("reviewNotes").array.compactMap(\.string)
         if !notes.isEmpty {
             Section("Review notes") {
-                ForEach(notes.indices, id: \.self) { i in SourceReviewNote(text: notes[i]) }
+                ForEach(notes.indices, id: \.self) { i in SourceReviewNote(text: notes[i], informational: true) }
             }
         }
     }
