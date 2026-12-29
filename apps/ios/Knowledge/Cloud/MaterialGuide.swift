@@ -87,9 +87,9 @@ struct SourceStudyGuide: View {
         if let suggestion {
             SuggestedReading(item: suggestion, sourceName: pages?.label ?? sourceName)
         }
-        if !items.isEmpty {
+        if !local.isEmpty {
             Section {
-                MaterialGuideRows(items: items)
+                MaterialGuideRows(items: local)
             } header: {
                 let title = sourceName.isEmpty || suggestLesson ? "Study guide" : sourceName
                 Text(suggestion == nil && pages != nil ? title + " · " + (pages?.label ?? "") : title).textCase(nil)
@@ -97,6 +97,14 @@ struct SourceStudyGuide: View {
                     Text("Open a section to check the flagged details against the original or discuss them with Tutor.")
                         .textCase(nil).font(.subheadline)
                 }
+            }
+        }
+        let linked = items.filter { $0.guideSource != sourceID }
+        if !linked.isEmpty {
+            let names = Dictionary(library.sources.map { ($0.cloudID, $0.readingName) },
+                                   uniquingKeysWith: { first, _ in first })
+            Section("Other readings that use this file") {
+                MaterialRows(items: linked, sourceNames: names)
             }
         }
         Section {
