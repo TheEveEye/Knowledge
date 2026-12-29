@@ -87,6 +87,8 @@ function livePurpose(lesson: TutorLesson) {
 
 export function openingNotes(lesson: TutorLesson) {
   if (lesson.settings.sourceIDs.length || "pendingGoal" in lesson) return "";
+  if (lesson.settings.reading) return "Section focus " + JSON.stringify({ purpose: lesson.objective.teachingIntent,
+    scope: lesson.settings.scope, practice: lesson.settings.practice });
   const outcome = JSON.stringify(sessionOutcome(lesson));
   const purpose = livePurpose(lesson);
   return purpose ? "Lesson purpose " + JSON.stringify(purpose) + "\nStarting exercise " + outcome : "Purpose " + outcome;
@@ -130,6 +132,7 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
   const { objective, current, guide, settings, material, resources } = lesson;
   if (settings.sourceIDs.length) return { focus: "", transition: null };
   if ("pendingGoal" in lesson) return { focus: "Awaiting their own problem.", transition: null };
+  if (settings.reading) return { focus: openingNotes(lesson), transition: null };
   const lines: string[] = [];
   let remaining = 2600;
   if (trace) trace.limit = remaining;

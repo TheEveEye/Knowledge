@@ -26,10 +26,15 @@ const style = z.strictObject({
   scope: z.enum(["required", "further", "explore"]), practice: z.enum(["consolidate", "adaptive", "stretch"]),
   feedback: z.enum(["direct", "perspective", "supportive"]),
 });
-export const tutorCatalogSchema = focus.extend({ query: text(3000) });
+const reading = z.strictObject({ id: uuid, version: key }).optional();
+const noCurriculum = (value: z.output<typeof focus>) =>
+  !value.topicID && !value.conceptID && !value.objectiveID && !value.sourceIDs.length;
+export const tutorCatalogSchema = focus.extend({ query: text(3000), reading })
+  .refine(value => !value.reading || (noCurriculum(value) && !value.query));
 export const tutorStartSchema = focus.extend({
   ...style.shape, operationID: uuid, selection: selectionSchema, mode: z.enum(["topic", "problem", "gaps"]),
   question: text(3000).transform(s => s.trim()), gapCriterionID: key.nullable(),
+  reading,
   askByVoice: z.literal(true).optional(),
   // Frozen at launch. Live reconnects and guided handoffs inherit it.
   voiceVersion: z.enum([...liveTeacherVersions, "c21", "baseline", "experimental", "c30"]).optional(),
@@ -43,6 +48,7 @@ export const tutorStartSchema = focus.extend({
   sketch: boardWorkSchema.shape.strokes.min(1).optional(),
   graph: problemGraphSchema.optional(),
 }).refine(value => (!value.audioReview || !value.sourceIDs.length)
+  && (!value.reading || (value.mode === "topic" && noCurriculum(value) && !value.question && !value.guidedTopic && !value.continueFrom && !value.gapCriterionID))
   && (!value.askByVoice || (value.mode === "problem" && !value.question && !value.sourceIDs.length))
   && (!value.guidedTopic || (value.mode === "topic" && !value.continueFrom && !value.question && !value.gapCriterionID))
   && (!(value.sketch || value.graph) || value.mode === "problem") && (!value.continueFrom || (value.mode === "topic" && Boolean(value.objectiveID)))

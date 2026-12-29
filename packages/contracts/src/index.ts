@@ -62,6 +62,10 @@ export interface MaterialDraft {
   protectedFields: string[]; collection: string | null;
 }
 export interface MaterialSummary {
+  /** True only when the reviewed reading can start a source-led lesson. */
+  lesson?: boolean;
+  pages?: number[];
+  preview?: string;
   memberIDs?: string[];
   collectionIDs?: string[];
   editable: boolean;
@@ -191,6 +195,8 @@ export interface ObjectiveActivity {
 }
 /** A curriculum capability. No grade, memory or learner state is implied by its existence. */
 export interface LearningObjective {
+  /** A direct reading is an ungraded focus. Its UUID identifies the reading, not a curriculum concept. */
+  reading?: MaterialChoice;
   id: string; version: string; title: string; dimension: ObjectiveDimension;
   teachingIntent: string; demonstrationForms: string[];
   conceptID: string; conceptIDs: string[]; materialIDs: string[];

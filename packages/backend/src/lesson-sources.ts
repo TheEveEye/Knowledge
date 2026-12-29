@@ -1,10 +1,11 @@
-import type { Evidence, LearningObjective, MaterialDelivery, MaterialPart, MaterialScope, JSONObject } from "@knowledge/contracts";
+import type { Evidence, LearningObjective, MaterialChoice, MaterialDelivery, MaterialPart, MaterialScope, JSONObject } from "@knowledge/contracts";
 import { DomainError, hash } from "./core.js";
 import { readingText } from "./import-context.js";
 import type { Database, Transaction } from "./database.js";
+import { publicReading, readingFocus } from "./lesson-reading.js";
 import { materialCatalog } from "./material-catalog.js";
 import { inseparable, isPrompt } from "./material-reading.js";
-import { materialVisual } from "./material-visual.js";
+import { lessonVisual } from "./material-visual.js";
 import { asJSON } from "./structured.js";
 
 // Store only the references on the lesson. Re-resolve the exact edition
@@ -28,11 +29,63 @@ export async function quotationAccess(db: Database, owner: string, subject: stri
   return { mayQuote:(ref: Evidence) => (!permitted.size || permitted.has(ref.sourceID)) && check(ref) };
 }
 
+type Match = { item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related" };
+
+async function readingMatches(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
+  const catalog = await materialCatalog(tx,owner,subject,true);
+  const byID = new Map(catalog.summaries.map(item => [item.id,item]));
+  const select = (choice: MaterialChoice) => {
+    const item = byID.get(choice.id);
+    if (!item || item.version !== choice.version || !item.lesson ||
+        choice.taskVersion != null && item.task?.version !== choice.taskVersion) return;
+    const delivery = catalog.deliver({ items: [{ id: item.id, version: item.version }],
+      sourceIDs: item.sourceIDs, intent: "tutor" })[0]!;
+    const focus = readingFocus(delivery.parts, choice.segmentID);
+    if (focus) return { item: delivery, segmentID: focus.segmentID, criterionIDs: [] };
+  };
+  const main = select(choice);
+  if (!main) throw stale();
+  const matches: Match[] = [main];
+  const { item, parts } = main.item;
+  const seen = new Set(parts.map(p => key(p.sourceID,p.segmentID)));
+  // A shared tag, title, source or concept is not a request for another
+  // document. Only follow a direct, reviewed edge, never a second hop.
+  for (const relation of ["compares","related"] as const) {
+    for (const link of item.links) {
+      if (link.relation !== relation || matches.length >= 3) continue;
+      const target = byID.get(link.targetID);
+      if (!target || link.origin === "inferred" && target.sourceIDs.some(id => id !== item.sourceIDs[0])) continue;
+      const other = select(target);
+      if (!other || other.item.parts.every(p => p.context || seen.has(key(p.sourceID,p.segmentID)))) continue;
+      for (const p of other.item.parts) seen.add(key(p.sourceID,p.segmentID));
+      matches.push({ ...other, relation });
+    }
+  }
+  const items = matches.map(({ item: { item }, segmentID }) => ({ id: item.id, version: item.version, segmentID }));
+  const sourceIDs = [...new Set(matches.flatMap(m => m.item.item.sourceIDs))];
+  return { matches, items, sourceIDs };
+}
+
+// Only the opening projection leaves this module. Retain the original
+// delivery internally for visual masking and exact revision checks.
+export async function resolveReading(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
+  const { matches, items, sourceIDs } = await readingMatches(tx,owner,subject,choice);
+  return { delivery: publicReading(matches[0]!.item), items, sourceIDs,
+    companions: matches.slice(1).map(m => ({ relation: m.relation!, delivery: publicReading(m.item) })) };
+}
+
 export async function resolveLessonSources(tx: Transaction, owner: string, subject: string, goal: LearningObjective,
   sourceIDs: string[], pin?: SourcePin, criteria?: string[]) {
   const proof = hash(goal);
   if (pin && pin.proof !== proof) throw stale();
   const allowed = new Set(sourceIDs), citations = new Map<string,{ id: string; quote: string }[]>();
+  if (goal.reading) {
+    const { matches, items, sourceIDs: used } = await readingMatches(tx,owner,subject,goal.reading);
+    if ((pin && hash(pin.items) !== hash(items)) || (allowed.size && used.some(id => !allowed.has(id)))) throw stale();
+    matches[0]!.criterionIDs = goal.criteria.map(c => c.id);
+    // No synthetic lesson criterion creates new permission to quote.
+    return { pin: { proof, items }, matches, mayQuote: (_ref: Evidence) => false };
+  }
   for (const criterion of goal.criteria) for (const e of criterion.evidence) {
     if (allowed.size && !allowed.has(e.sourceID)) throw stale();
     const k = key(e.sourceID,e.segmentID);
@@ -43,7 +96,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   const { mayQuote } = catalog;
   if (pin && !pin.items.length || !citations.size && !pin) return { pin: { proof, items: [] }, matches: [], mayQuote };
   const candidates = new Map(catalog.summaries.map(item => [item.id,item]));
-  const matches: { item: MaterialDelivery; criterionIDs: string[]; segmentID: string; score: number }[] = [];
+  const matches: (Match & { score: number })[] = [];
   for (const choice of pin?.items ?? catalog.summaries) {
     const item = candidates.get(choice.id);
     if (!item || item.version !== choice.version || (!item.editable && !item.memberIDs) || !item.canDiscuss || item.task || isPrompt(item.role) ||
@@ -58,7 +111,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
       continue;
     }
     const witnesses = delivered.parts.flatMap(p => {
-      if (p.context || p.concern || p.reading?.uncertainty || p.correction || p.label ||
+      if (!mayQuote(p) || p.context || p.concern || p.reading?.uncertainty || p.correction || p.label ||
           p.role === "context" && /[?？]\s*$/u.test(p.text)) return [];
       const cited = citations.get(key(p.sourceID,p.segmentID));
       return cited?.filter(e => readingText(p.text).includes(e.quote)).map(e => ({ segmentID:p.segmentID, id:e.id })) ?? [];
@@ -85,31 +138,109 @@ export async function lessonSources(db: Database, owner: string, subject: string
     { isolationLevel: "repeatable read", accessMode: "read only" });
   if (!resolved.matches.length) return { pin: resolved.pin, mayQuote: resolved.mayQuote };
   const readings = [];
-  let size = 0, image: Buffer | undefined;
-  for (const { item: delivery, criterionIDs, segmentID } of resolved.matches) {
-    const { item, parts } = delivery;
-    const project = (p: MaterialPart) => ({ sourceID: p.sourceID, segmentID: p.segmentID, page: p.page,
-      region: p.reading?.region, role: p.role, text: p.text, correction: p.correction, uncertainty: p.concern ?? p.reading?.uncertainty,
-      context: p.context, author: p.contextAuthor, label: p.label, cells: p.reading?.cells });
-    const row = { id: item.id, version: item.version, title: item.title, author: item.author, criterionIDs, segmentID,
-      issue: item.issue, parts: parts.map(project), excerpt: false };
-    const bytes = Buffer.byteLength(JSON.stringify(row));
-    if (size + bytes > 10500) {
-      if (size) break;
-      const i = parts.findIndex(p => p.segmentID === segmentID && !p.context);
-      row.parts = parts.slice(Math.max(0,i-1),i+2).map(project);
-      row.excerpt = true;
+  let remaining = 9900, image: Buffer | undefined;
+  for (const [index, match] of resolved.matches.entries()) {
+    // Leave room for both sides of a comparison. Unused room rolls over.
+    const budget = remaining - (resolved.matches.length - index - 1) * 2100;
+    const row = excerpt(match,budget);
+    if (!row) {
+      if (!index && goal.reading) throw stale();
+      continue;
     }
-    size += Buffer.byteLength(JSON.stringify(row));
-    readings.push(row);
-    if (!image && !row.excerpt && parts.some(p => p.role === "figure")) {
-      const visual = await materialVisual(db,owner,subject,delivery,undefined,signal);
-      if (visual) {
-        image = visual.jpeg;
-        Object.assign(row,{ imageSegmentID: visual.segmentID });
+    if (!image && row.parts.some(p => p.role === "figure")) {
+      const focus = row.parts.find(p => p.segmentID === match.segmentID && !p.context);
+      const visual = await lessonVisual(db,owner,subject,match.item,
+        focus?.role === "figure" || focus?.label ? match.segmentID : undefined,signal);
+      const figure = visual && row.parts.find(p => p.sourceID === visual.sourceID && p.segmentID === visual.segmentID);
+      if (visual && figure) {
+        if ("jpeg" in visual) {
+          image = visual.jpeg;
+          Object.assign(row,{ imageSegmentID: visual.segmentID });
+          Object.assign(figure,{ image: true });
+        } else {
+          const diagram = { verbatim: false, machineInterpretation: visual.machineInterpretation };
+          if (bytes(row) + bytes(diagram) + 32 <= budget) Object.assign(figure,{ diagram });
+        }
       }
     }
+    remaining -= bytes(row) + 1;
+    readings.push(row);
   }
   return { pin: resolved.pin, mayQuote: resolved.mayQuote, evidence: { objectiveID: goal.id, objectiveVersion: goal.version,
     proof: resolved.pin.proof, readings: asJSON(readings) }, ...(image && { image }) };
+}
+
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+function project(p: MaterialPart) {
+  return { sourceID: p.sourceID, segmentID: p.segmentID, page: p.page, region: p.reading?.region,
+    method: p.reading?.method, structure: p.reading?.role, parentID: p.reading?.parentID, turn: p.reading?.turn,
+    role: p.role, text: p.text, ...(p.correction && { origin: "learner correction", verbatim: false }),
+    uncertainty: p.concern, context: p.context, author: p.contextAuthor, label: p.label, cells: p.reading?.cells };
+}
+
+// Limit encoded bytes, not JS characters. Include the selected passage,
+// its parent (especially the column header) and local context in source
+// order. Never present a shortened line as a complete quotation.
+function excerpt({ item: raw, criterionIDs, segmentID, relation }: Match, budget: number) {
+  const { item, parts } = publicReading(raw);
+  const focus = parts.findIndex(p => p.segmentID === segmentID && !p.context);
+  if (focus < 0) return;
+  const row = { id: item.id, version: item.version, title: item.title, role: item.role, author: item.author,
+    criterionIDs, segmentID, relation, issue: item.issue, parts: [] as ReturnType<typeof project>[], excerpt: false };
+  let room = budget - bytes(row);
+  // Don't clip a long line or drop its original cells when the complete
+  // selection fits. Stop measuring once it is known to need an excerpt.
+  let measured = 0;
+  for (const p of parts) {
+    const part = project(p);
+    measured += bytes(part) + 1;
+    if (measured > room) break;
+    row.parts.push(part);
+  }
+  if (row.parts.length === parts.length) return row;
+  row.parts = [];
+  const byID = new Map(parts.map((p,i) => [key(p.sourceID,p.segmentID),i]));
+  const selected = new Map<number,ReturnType<typeof project>>();
+  const parent = (p: MaterialPart) => p.reading?.parentID ? byID.get(key(p.sourceID,p.reading.parentID)) : undefined;
+  function take(i: number, limit = room) {
+    if (selected.has(i)) return;
+    const p = parts[i]!;
+    const header = parent(p);
+    if (p.reading?.role === "row" && header != null && !selected.has(header)) return;
+    const part = project(p);
+    let cost = bytes(part) + 1;
+    if (cost > limit) {
+      // A very wide table can still be read from its original line.
+      part.cells = undefined;
+      cost = bytes(part) + 1;
+      if (cost > limit) {
+        part.text = "";
+        Object.assign(part,{ excerpt: true });
+        const available = limit - bytes(part) - 1;
+        if (available < 64) return;
+        let text = p.text.slice(0,available);
+        while (bytes(text) > available) text = text.slice(0,Math.floor(text.length * 0.9));
+        part.text = text.replace(/[\uD800-\uDBFF]$/u,"");
+        cost = bytes(part) + 1;
+      }
+      row.excerpt = true;
+    }
+    selected.set(i,part);
+    room -= cost;
+  }
+  const ancestor = parent(parts[focus]!);
+  if (ancestor != null) take(ancestor,Math.floor(room * 0.45));
+  take(focus,parts.length > 1 ? Math.floor(room * 0.7) : room);
+  if (!selected.has(focus)) return;
+  for (const [i,p] of parts.entries()) {
+    if (room < 100) break;
+    if (p.reading?.role === "table" || p.reading?.role === "heading" || p.role === "figure") take(i);
+  }
+  for (let d=1; d<parts.length && room>100; d++) {
+    if (focus >= d) take(focus-d);
+    if (focus+d < parts.length) take(focus+d);
+  }
+  row.parts = [...selected].sort(([a],[b]) => a-b).map(([,p]) => p);
+  row.excerpt ||= row.parts.length < parts.length;
+  return row;
 }

@@ -7,6 +7,7 @@ import { independent, inseparable, interpretMaterial, materialID, previewText, p
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart } from "./material-evidence.js";
+import { canStartReading } from "./lesson-reading.js";
 import { legacyCollections } from "./material-collections.js";
 import { entities, imports, passages, sources, studyResources } from "./schema.js";
 
@@ -128,7 +129,9 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       for (const link of node.links) {
         if (link.relation !== "uses" && link.relation !== "continues" || seen.has(link.targetID)) continue;
         const next = live.get(link.targetID);
-        if (!next || pending.has(next.id) || pending.size > 32 || visibility(next.role) !== "open" || next.role === "notice") {
+        const crossFile = next && next.parts.some(p => p.sourceID !== node.parts[0]?.sourceID);
+        if (!next || pending.has(next.id) || pending.size > 32 || visibility(next.role) !== "open" || next.role === "notice" ||
+            (crossFile && (!saved.has(next.id) || link.origin === "inferred"))) {
           missing = true;
           continue;
         }
@@ -162,6 +165,17 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       title: visibility(m.role) === "open" ? previewText(m.title) || "Marked material" : "Protected material", role: m.role, author: m.author,
       origin: m.protectedFields.includes("corrections") ? "learner" : "source",
       collection: m.collection && previewText(m.collection.replace(/^#{1,6}\s+/u,"")) || null, order: m.order, canDiscuss };
+    const visible = m.parts.filter(p => p.visibility === "open" && !p.label && !p.addition);
+    if (canDiscuss && visible.length) {
+      item.pages = distinct(visible.flatMap(p => p.page === null ? [] : [p.page]));
+      const sample = visible.find(p => p.reading?.role !== "heading" && p.reading?.role !== "blank" &&
+        p.reading?.role !== "annotation" && !p.reading?.uncertainty && !p.concern && !/^\[\w+\]$/u.test(p.text));
+      const excerpt = sample && previewText(sample.correction ?? sample.text).replace(/\s+/gu, " ").trim();
+      if (excerpt && !excerpt.startsWith(item.title)) {
+        item.preview = excerpt.length <= 160 ? excerpt : excerpt.slice(0,157).toWellFormed().trimEnd() + "…";
+      }
+    }
+    if (canStartReading(item, parts)) item.lesson = true;
     out.set(id, { item, parts });
   }
 
@@ -257,8 +271,8 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       const parts = out.get(m.id)!.parts.filter(p => p.visibility === "open" && !p.context);
       // An answer column can give away a whole worksheet through row matches.
       if (parts.some(p=>inseparable(p) || protectedSegments.has(key(p.sourceID,p.segmentID)))) return false;
-      return parts.some(p => matches(p.contextAuthor) || matches(p.text) || matches(p.correction) || p.reading?.cells?.some(matches) ||
-        p.reading?.links?.some(l => matches(l.label)));
+      return m.pages?.some(page => matches("page " + page)) ||
+        parts.some(p => matches(p.contextAuthor) || matches(p.correction ?? p.text) || !p.correction && p.reading?.cells?.some(matches));
     });
   }
   // Match a citation before constructing the filtered Tutor delivery.

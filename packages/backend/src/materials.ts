@@ -1,9 +1,10 @@
 import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
-import type { MaterialDraft } from "@knowledge/contracts";
+import type { MaterialDelivery, MaterialDraft } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { DomainError, expected, jsonObject, learningCommand, mutation, ownedSubject, requireValue } from "./core.js";
+import { publicReading } from "./lesson-reading.js";
 import { materialVisual } from "./material-visual.js";
 import { snapshot, writeRevision } from "./library.js";
 import { imports, materialSessions as sessions, sources } from "./schema.js";
@@ -25,6 +26,17 @@ export { action as materialAction };
 type Scope = z.infer<typeof materialScope>;
 type State = { scope: Scope; opened: string[]; response: string; messages: { role: string; content: string }[] };
 const readOnly = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
+
+// A diagram description may mention an excluded label elsewhere on the
+// page. Keep it internal for exact visual checks, never in the Tutor API.
+function clientItems(scope: Scope, items: MaterialDelivery[]) {
+  if (scope.intent !== "tutor") return items;
+  return items.map(delivery => ({ ...delivery, parts: delivery.parts.map(p => {
+    if (!p.reading?.diagram) return p;
+    const { diagram: _diagram, ...reading } = p.reading;
+    return { ...p, reading };
+  }) }));
+}
 
 async function present(tx: Transaction, owner: string, subject: string, id: string) {
   const row = requireValue((await tx.select().from(sessions).where(and(eq(sessions.userId, owner), eq(sessions.subjectId, subject), eq(sessions.id, id))))[0]);
@@ -77,7 +89,8 @@ export class MaterialService {
   async read(owner: string, subject: string, scope: Scope) {
     return this.db.transaction(async tx => {
       const row = await ownedSubject(tx, owner, subject);
-      return { revisionID: row.revisionId, items: (await materialCatalog(tx, owner, subject)).deliver(scope) };
+      const items = (await materialCatalog(tx, owner, subject)).deliver(scope);
+      return { revisionID: row.revisionId, items: clientItems(scope,items) };
     }, readOnly);
   }
   async start(owner: string, subjectID: string, operationID: string, scope: Scope) {
@@ -92,12 +105,15 @@ export class MaterialService {
     return this.session(owner, subjectID, receipt.sessionID);
   }
   session(owner: string, subject: string, id: string) {
-    return this.db.transaction(tx => present(tx, owner, subject, id), readOnly);
+    return this.db.transaction(async tx => {
+      const session = await present(tx, owner, subject, id);
+      return { ...session, items: clientItems(session.state.scope,session.items) };
+    }, readOnly);
   }
   async turn(owner: string, subjectID: string, id: string, input: z.infer<typeof action>, signal: AbortSignal) {
     const request = { subjectID, sessionID: id, ...input };
     await learningCommand(this.db, "materials", owner, subjectID, input.operationID, request, signal, async active => {
-      const { state, version, items } = await this.session(owner, subjectID, id);
+      const { state, version, items } = await this.db.transaction(tx => present(tx,owner,subjectID,id),readOnly);
       expected(version, input.expectedVersion);
       const { scope } = state;
       if (input.action === "include") {
@@ -123,9 +139,9 @@ export class MaterialService {
         const visual = items.length === 1 ? await materialVisual(this.db, owner, subjectID, items[0]!, scope.items[0]?.segmentID, active) : undefined;
         // The selection can be reopened in the library. It does not grant
         // access to the titles of adjacent objectives or unselected links.
-        const readings = items.map(({ item, parts }) => ({
+        const readings = items.map(publicReading).map(({ item, parts }) => ({
           item: { id: item.id, version: item.version, role: item.role, title: item.title,
-            author: item.author, origin: item.origin, task: item.task, issue: item.issue }, parts,
+            author: item.author, origin: item.origin, issue: item.issue }, parts,
         }));
         const text = JSON.stringify({ selection: scope.items, items: readings, discussion: state.messages, question: input.text,
           visual: visual ? { sourceID: visual.sourceID, segmentID: visual.segmentID, page: visual.page, region: visual.region } : null });
