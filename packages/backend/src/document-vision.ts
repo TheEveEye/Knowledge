@@ -87,13 +87,17 @@ Separate instructions, givens, questions, answer blanks and responses. Handwriti
 Keep authored notes as notes. For a supplied worked example, keep the setup and nest the supplied solution under its question
 when visible. Use solution for the first supplied solution line and step for its successive steps under it. Preserve one
 logical equation or calculation step per part, in order. Never supply intermediate steps. Keep answer keys as solutions.
+If consecutive written lines appear to lose a term, change a sign, unit or label inconsistently, flag the exact
+transition briefly in uncertainty on that line. Keep what is written. Do not repair it or invent a doubt.
 Use response for a learner's attempt, deleted for crossed-out work and annotation for marginal feedback. Nest their steps and
 drawings inside them. If authorship is unclear in an answer space, use response with the specific doubt in uncertainty.
 For tables give a table parent with header cells and one row child per row, retaining empty cells in order. Never shift values
 to fill gaps. Leave cells empty for prose. Isolate a doubtful reading to the affected symbol, word, label or cell. Name it in
 uncertainty on that part, keeping other legible parts independent. Record emphasis and correction marks in marks.
 Give each drawing or panel a figure parent before its labels. Transcribe actual captions and labels separately with positions,
-including points, axes, scales and values. Keep text empty for a drawing without words. On each figure use diagram to describe
+including points, axes, scales and values. Its box should enclose the entire drawing through the outer edges of arrows,
+axis labels and symbols. Use the whitespace between separate drawings, titles and equations to keep their boxes apart
+where possible. Do not trim ink to make them fit. Keep text empty for a drawing without words. On each figure use diagram to describe
 only visible geometry after turning, relative to named points, endpoints, axes and objects. Distinguish arrow heads from tails,
 angle rays, crossings from junctions and marked equality from apparent size. Do not infer a law, measurement, answer or unmarked
 constraint. Keep stages distinct. Use links for arrows, conditions, captions and callouts, from source key to target key.
