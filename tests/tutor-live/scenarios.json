@@ -54,5 +54,33 @@
       "Check the evidence for an inference about attitude without treating it as certain.",
       "Test whether a context change could reverse the interpretation. A drawing is optional."
     ]
+  },
+  "pulse": {
+    "lesson": {
+      "title": "Counting intervals",
+      "quote": "Two successive sounds mark the beginning and end of an interval. Elapsed time is the sum of the intervals between the first and last sounds.",
+      "meaning": "Distinguish the number of events from the number of intervals when measuring elapsed time.",
+      "prompt": "A drum clicks five times, once each second. How many seconds elapse from the first click to the last?"
+    },
+    "resource": {
+      "explanation": "Start the clock at the first event. Advance it by the length of a gap each time the next event happens.",
+      "contrast": "Counting an event tells you it happened. The clock measures the time between events.",
+      "connection": "The same distinction matters when timing flashes of a light or measuring a route between posts.",
+      "openingAnswer": "4",
+      "application": {
+        "prompt": "A bell rings seven times. Exactly two seconds pass between rings. How many seconds pass from the first ring to the last?",
+        "answer": "12"
+      }
+    },
+    "profile": {
+      "goal": "Work out the timing for a sound cue.",
+      "knowledge": "You know how to count beats and can multiply whole numbers. At first you count one entire gap for every sound you hear.",
+      "behaviour": "You like talking through a rhythm out loud. Say what you are counting. Try a short check if something seems off."
+    },
+    "criteria": [
+      "Find out when the learner starts the clock, then test the distinction between an event and an interval.",
+      "Allow the learner to compute the time. A rhythm or a sketch may help. Avoid putting the final number in the question.",
+      "Check whether the learner can handle a change in the interval length."
+    ]
   }
 }

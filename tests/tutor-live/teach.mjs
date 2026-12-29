@@ -13,6 +13,7 @@ import { launch, modelReply, simctl, terminate } from "./session.mjs";
 import { play } from "./media.mjs";
 import { TextPeer, until } from "./peer.mjs";
 import { courses } from "./courses.mjs";
+import { participantInput } from "./participant.mjs";
 import { reviewLesson } from "./review.mjs";
 import { learnerRecord } from "./learner-record.mjs";
 
@@ -92,7 +93,8 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
   const tutor = "tutor-" + visit, planner = "planner-" + visit;
   const attempts = [], faults = [], turns = [], transcript = [];
   const firstRequest = requests.length;
-  const ask = (role, data, options) => exchange.ask(role, safeInput(data, course, visit), options);
+  const scoped = data => course.resource.transfer ? safeInput(data,course,visit) : participantInput(data,course,transcript);
+  const ask = (role, data, options) => exchange.ask(role,scoped(data),options);
   routeModels(live, (input, options) => ask(planner, input, options), attempts, faults);
   const row = async () => (await pool.query(
     "select state, version, finished from knowledge.tutor_sessions where user_id=$1 and subject_id=$2 and id=$3",
@@ -114,7 +116,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
     await wait("app event channel", () => live.open, 30_000);
     const { instructions, input } = live.session;
     assert.ok(instructions && input.length && live.admitted);
-    progress.opening = safeInput({ instructions, input }, course, visit);
+    progress.opening = scoped({ instructions, input });
     // Keep the production instruction text unchanged. Test a separate
     // untrusted history item in the experimental second visit only.
     const extra = previous?.length ? {

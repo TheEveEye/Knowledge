@@ -24,6 +24,8 @@ function example(t) {
     profile,criteria:["Check the response."] };
   const spec = { id:"example",batch:"probe",course };
   const opening = { instructions:"private prompt token",input:["first question"],transcript:[] };
+  const heard = [{role:"tutor",words:"Consider this."}];
+  const context = [{text:"Current visual confirmed."}];
   const first = "frames/1-01-view.png", second = "frames/1-02-view.png";
   for (const name of [first,second]) writeFileSync(join(root,name),createCanvas(4,4).toBuffer("image/png"));
   for (const role of ["learner","tutor-1","planner-1"]) {
@@ -37,18 +39,18 @@ function example(t) {
     return value;
   }
   const turns = [
-    { index:1,role:"tutor",...decision("tutor-1",1,opening,{ action:"delegate",words:"Consider this." }),
+    { index:1,role:"tutor",...decision("tutor-1",1,{...opening,updates:[]},{ action:"delegate",words:"Consider this." }),
       attempts:1,delivery:"confirmed",frame:first,version:2 },
-    { index:2,role:"tutor",...decision("tutor-1",2,{ transcript:[] }, { action:"say",words:"Why?" }),
+    { index:2,role:"tutor",...decision("tutor-1",2,{ transcript:heard,updates:context }, { action:"say",words:"Why?" }),
       frame:second,version:3,updates:[{ text:"The current drawing is out of view" }] },
-    { index:3,role:"learner",...decision("learner",1,{ transcript:[],profile,screenshot:join(root,second),
+    { index:3,role:"learner",...decision("learner",1,{ transcript:[...heard,{role:"tutor",words:"Why?"}],profile,screenshot:join(root,second),
       earlierScreens:[join(root,first)] }, { action:"say",words:"An idea." }),seen:second,earlierScreens:[first],version:4 },
   ];
   decision("planner-1",1,{instructions:"planner prompt token",schema:{},input:[{ content:'{"validationIssues":[]}' }]},
     { mode:"create",description:"A <drawing>.",title:"Example" });
   const saved = [1,2,3,4,5].map(version=>({version,action:version===5?"finish":version===1?"start":"live"}));
   const lesson = { opening,turns,saved,journal:[{role:"student",text:"An idea.",version:4}],attempts:[{mode:"create"}],
-    initialVersion:1,finalVersion:5,finished:true,shutdown:true,task:course.lesson.prompt,context:[] };
+    initialVersion:1,finalVersion:5,finished:true,shutdown:true,task:course.lesson.prompt,context };
   const network = { blocked:0,postgresConnectAttempts:1,loopbackListens:1,livePosts:1,responsePosts:1 };
   const result = { mode:"single",scenario:spec.id,finished:true,turns:3,tutor:2,learner:1,learnerBudget:2,
     delegations:1,confirmed:1,failures:0,plans:1,attachments:0,audio:"unavailable",network };
@@ -71,6 +73,7 @@ test("all spoken decisions, screen handoffs and saved turns must agree",t=>{
     l => l.turns[0].frame="../unexpected.png",
     l => l.saved.pop(),
     l => l.journal=[],
+    l => l.context=[{text:"Display unconfirmed"}],
     l => l.shutdown=false,
   ]) {
     const copy = structuredClone(lesson);
@@ -120,8 +123,10 @@ test("technical replay cannot improvise a missing turn or apply a proposal to di
   const exchange = create();
   assert.equal((await exchange.ask("tutor-1",first)).action,"delegate");
   assert.equal((await exchange.ask("planner-1",planner)).mode,"create");
-  assert.equal((await exchange.ask("tutor-1",first)).words,"Why?");
-  assert.equal((await exchange.ask("learner",first)).words,"An idea.");
+  const seen = [{role:"tutor",words:"Consider this."}];
+  assert.equal((await exchange.ask("tutor-1",{transcript:seen})).words,"Why?");
+  seen.push({role:"tutor",words:"Why?"});
+  assert.equal((await exchange.ask("learner",{transcript:seen})).words,"An idea.");
   const output = join(root,"result");
   mkdirSync(output);
   exchange.verify(output,lesson);
@@ -131,6 +136,22 @@ test("technical replay cannot improvise a missing turn or apply a proposal to di
   assert.throws(()=>exchange.verify(root,different),/diverged/);
   assert.equal(JSON.parse(readFileSync(join(root,"replay.json"))).differences[0].turn,1);
   await assert.rejects(exchange.ask("planner-1",planner),/sequence changed/);
+});
+
+test("short keys can appear in paths, IDs and genuine answers without exposing a marking key",async ()=>{
+  const { participantInput } = await import("./participant.mjs");
+  const { pulse } = JSON.parse(readFileSync(new URL("./scenarios.json",import.meta.url)));
+  const visible = { profile:pulse.profile, screenshot:"/example/4/1-12-view.png",earlierScreens:["/4.png"],transcript:[] };
+  assert.equal(participantInput(visible,pulse),visible);
+  assert.throws(()=>participantInput({ ...visible,profile:{ ...visible.profile,knowledge:"Answer: 4" } },pulse));
+  assert.throws(()=>participantInput({ updates:[{text:'{"answerKey":"4"}'}] },pulse));
+  assert.throws(()=>participantInput({ updates:[{text:'Current material {"answer":"12"}'}] },pulse));
+  assert.throws(()=>participantInput({ input:[{text:pulse.criteria[1]}] },pulse));
+  const history = [{ role:"learner",words:"4" }];
+  assert.throws(()=>participantInput({ ...visible,transcript:history },pulse));
+  const next = { input:[{ content:'{"id":"4","conversation":[{"text":"4"}]}' }] };
+  assert.equal(participantInput(next,pulse,history),next);
+  assert.throws(()=>participantInput({input:[{answer:4}]},pulse,history));
 });
 
 test("a stale drawing records only state flags from the matching synthetic owner",async ()=>{

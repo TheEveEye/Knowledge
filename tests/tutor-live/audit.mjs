@@ -34,12 +34,15 @@ export function auditSession(root, spec, lesson, result) {
     assert.ok(input.id === id && input.role === role && reply.id === id);
     return { input:input.input, value:reply.value };
   };
+  const transcript = [];
   let pending = [], current, previousVersion = lesson.initialVersion;
+  let cursor = 0, receipt, delivered = 0;
   for (const [i,t] of lesson.turns.entries()) {
     assert.equal(t.index,i+1);
     assert.ok(["tutor","learner"].includes(t.role));
     const role = t.role === "tutor" ? "tutor-1" : "learner";
     const { input, value } = packet(role);
+    assert.deepEqual(input.transcript,transcript,"Participant history diverged from actual speech");
     assert.equal(value.action,t.action);
     assert.equal(value.words,t.words);
     if (t.role === "learner") {
@@ -62,8 +65,21 @@ export function auditSession(root, spec, lesson, result) {
         assert.equal(input.instructions,lesson.opening.instructions);
         assert.deepEqual(input.input,lesson.opening.input);
       }
+      assert.deepEqual(input.updates,lesson.context.slice(cursor,cursor+input.updates.length),
+        "Tutor received different updates from the Live channel");
+      cursor += input.updates.length;
+      if (receipt) {
+        const match = input.updates.some(u => receipt === "confirmed" ? /^(?:Drawing visible|Current visual confirmed)/u.test(u.text)
+          : receipt === "failed" ? /^No new visual appeared/u.test(u.text) : /^Display unconfirmed/u.test(u.text));
+        assert.ok(match,"Tutor did not receive the display outcome on its next decision");
+        delivered++;
+        receipt = undefined;
+      }
       assert.ok(t.frame,"Tutor turn missing a simulator frame");
     }
+    if (t.delivery) receipt = t.delivery;
+    if (t.words) transcript.push({role:t.role,words:t.words});
+    else if (t.action === "wait") transcript.push({role:t.role,action:"wait"});
     if (t.frame) {
       assert.equal(t.frame,"frames/1-" + String(t.index).padStart(2,"0") + "-view.png");
       const bytes = readFileSync(join(root,t.frame));
@@ -96,5 +112,6 @@ export function auditSession(root, spec, lesson, result) {
     assert.ok(files.includes("closed.json"),"A participant is still active");
     for (const suffix of [".input.json",".output.json"]) assert.equal(files.filter(f => f.endsWith(suffix)).length,count);
   }
-  return { screens:rendered.size, learnerScreens:shared.size, proposals };
+  return { screens:rendered.size, learnerScreens:shared.size, proposals, delivered,
+    resource:lesson.context.slice(0,cursor).some(u => u.text.includes("availableResource")) };
 }
