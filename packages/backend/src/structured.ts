@@ -6,6 +6,7 @@ import { AIService } from "./ai.js";
 import { retainAIRejection } from "./ai-diagnostics.js";
 import { DomainError, hash } from "./core.js";
 import { recordImportRejection, withImportRequest } from "./import-work.js";
+import { boardRejectionReason } from "./tutor-visual-diagnostics.js";
 export const uuid = z.uuid().transform(s => s.toLowerCase());
 export const selectionSchema = z.strictObject({ funding: z.enum(["chatgpt", "api"]), connectionID: z.uuid().nullable(), model: z.string().min(1).max(120), reasoning: z.enum(["automatic", "low", "medium", "high", "xhigh", "max"]) });
 export const mutationSchema = z.strictObject({ operationID: uuid, expectedVersion: z.number().int().positive() }) satisfies z.ZodType<Mutation>;
@@ -40,7 +41,7 @@ function tutorRejectionReason(error: unknown) {
   for (const [code, prefixes] of tutorRejections) {
     if (prefixes.some(prefix => error.message.startsWith(prefix))) return code;
   }
-  return error.code === "INVALID_TUTOR_BOARD" ? "INVALID_BOARD" : "OTHER";
+  return error.code === "INVALID_TUTOR_BOARD" ? boardRejectionReason(error.message) : "OTHER";
 }
 
 export async function structured<T extends z.ZodType>(ai: AIService, userId: string, selection: AISelection, kind: string,

@@ -729,7 +729,9 @@ export async function captureLive(db: Database, vault: CredentialVault, diagnost
       history: boundedHistory(messages, task) };
     if (role === "student" && sameTask && !replaces && input.work) next.current.work = input.work;
     if (sameTask) trackSpokenBoundary(next, message, existing);
-    if (sameTask && !stale && role === "tutor") updateVoiceDisplay(lesson, next, message, existing);
+    if (sameTask && !stale && (role === "tutor" || live.requestedVisual && lesson.voiceDisplay?.retired)) {
+      updateVoiceDisplay(lesson, next, message, existing);
+    }
     // expectedVersion fences another device's edits. A newer local draft
     // stays in the composer and is saved separately after this receipt.
     if (role === "student" && sameTask && input.origin === "typed" && !existing) {

@@ -163,7 +163,8 @@ final class TutorVoice {
         if case .offered = display.phase { return false }
         return true
     }
-    @ObservationIgnored private var visualRequestPrefix: (id: UUID, text: String)?
+    @ObservationIgnored private var visualRequestPrefix: (id: UUID, text: String, endMs: Int)?
+    @ObservationIgnored private var withdrawnVisualStamp: UUID?
     @ObservationIgnored var onResume: ((String) -> Void)?
     @ObservationIgnored private var lastHandoff: UUID?
     @ObservationIgnored private var transitionSignal: (id: String, stamp: UUID, board: String)?
@@ -288,7 +289,7 @@ final class TutorVoice {
     @ObservationIgnored private var fragments: [Fragment] = []
     @ObservationIgnored private var interruptedTool = false
     @ObservationIgnored private var recentEvents: [String] = []
-    @ObservationIgnored private var lastFragment: [String: Fragment] = [:]
+    @ObservationIgnored private var recentFragments: [(student: Bool, part: Fragment)] = []
     @ObservationIgnored private var unacknowledged: [LiveUpdate] = []
     @ObservationIgnored private var handled = Set<String>()
     @ObservationIgnored private var pending: Delegation?
@@ -626,7 +627,7 @@ final class TutorVoice {
         pending = nil
         dispatched = nil
         recentEvents = []
-        lastFragment = [:]
+        recentFragments = []
         unacknowledged = []
         handled = []
         muted = false
@@ -1781,9 +1782,19 @@ final class TutorVoice {
             }
             let part = Fragment(text: event.text("delta"), start: start, end: end)
             let student = type == "session.input_transcript.delta"
+            // A timed packet can be replayed under a new ID after later
+            // words. Drop it before it changes the journal or cancels an
+            // active request. Repetitions at other offsets still count.
+            if start < end {
+                guard !recentFragments.contains(where: {
+                    $0.student == student && $0.part.start == start && $0.part == part
+                }) else { return }
+                recentFragments.append((student, part))
+                if recentFragments.count > 64 { recentFragments.removeFirst() }
+            }
             // The first fragment can itself trigger a deferred plan. Never
             // count it as a response to data sent later in this callback.
-            if !student, part.carriesMeaning, start == end || lastFragment["tutor"] != part {
+            if !student, part.carriesMeaning {
                 deliveryLog?.observedOutput(stream: connection, offset: start)
             }
             if student, awaitingGreeting, waitingForFirstWords, !receivedOpeningAudio, part.carriesMeaning {
@@ -1799,10 +1810,6 @@ final class TutorVoice {
                 deliverOpeningPlan()
             }
             let role = student ? "student" : "tutor"
-            // A retransmission can have a new event ID. Preserve repeated
-            // words at distinct offsets, including untimed fragments.
-            guard start == end || lastFragment[role] != part else { return }
-            lastFragment[role] = part
             // Some short spoken answers have no final punctuation. The
             // speaker change resolves that ambiguity without an idle timer.
             if !student, part.carriesMeaning, studentSpeakingLast, !muted, start >= lastInput {
@@ -2144,7 +2151,7 @@ final class TutorVoice {
         if handleLocalCommand(delegation.id) { return }
         // Unclassified phrases may be direct visual requests in any
         // language. Only a client delegation can take this optional route.
-        if natural, studentSpeakingLast, !displayInFlight, supportsIllustration?() == true,
+        if natural, studentSpeakingLast, withdrawnVisualStamp != stamp, !displayInFlight, supportsIllustration?() == true,
            needsTool?(studentCaption) != true, !canAcceptPractice, !awaitingAction, !muted,
            !TutorSpeechRouting.isConversationControl(studentCaption),
            !TutorSpeechRouting.acceptsGoal(studentCaption), !TutorSpeechRouting.skipsGoal(studentCaption),
@@ -2201,11 +2208,26 @@ final class TutorVoice {
     // Saving a complete display request can race the very next audio
     // packet. Preserve that one request while the learner explains why
     // seeing it would help. Any changed data or control cancels it.
-    func trackVisualRequest(_ phrase: TutorLiveTranscript.Phrase) {
+    func trackVisualRequest(_ phrase: TutorLiveTranscript.Phrase, requested: Bool) {
         guard active, natural, studentSpeakingLast, phrase.streamID == connection,
               !phrase.uncertain, phrase.role == "student", !phrase.text.isEmpty,
-              phrase.text.utf16.count <= 600, visualRequestPrefix?.id != phrase.id else { return }
-        visualRequestPrefix = (phrase.id, phrase.text)
+              lastInput.rounded(.up) == Double(phrase.endMs) else { return }
+        // The journal saw this same phrase lose its request. Even if a
+        // delegation arrives at the correction's first syllable, it cannot
+        // turn a withdrawal into a new, unclassified display request.
+        guard requested else {
+            withdrawnVisualStamp = stamp
+            visualRequestPrefix = nil
+            return
+        }
+        withdrawnVisualStamp = nil
+        if visualRequestPrefix?.id == phrase.id {
+            // Keep the original text for checking the entire suffix, but
+            // bind the reply cue to the latest published continuation.
+            visualRequestPrefix?.endMs = phrase.endMs
+        } else if phrase.text.utf16.count <= 600 {
+            visualRequestPrefix = (phrase.id, phrase.text, phrase.endMs)
+        }
     }
 
     private func continuingVisual(with part: Fragment) -> Bool {
@@ -2217,10 +2239,13 @@ final class TutorVoice {
         if tail.isEmpty || TutorSpeechRouting.visualTail(tail) { return true }
         // The reason can be split inside a word. Keep the matching
         // prefix only until the next fragment disambiguates it.
-        if tail.count <= 40, ["screen", "page", "board", "notebook", "notebook screen", "on the notebook screen",
-                             "and put it on the notebook screen", "on the screen", "on the board", "on the page",
-                             "in the notebook", "comparing the two", "comparing these two", "comparing those two", "because", "since", "'cause", "so that i can", "so that we can",
-                            "so i can", "so we can", "weil", "please", "thanks", "thank you"].contains(where: {
+        if tail.count <= 40, ["screen", "page", "board", "notebook screen", "on the notebook screen",
+                             "on my notebook screen", "in my notebook", "in the notebook", "on my screen",
+                             "on my board", "on my page", "on the screen", "on the board", "on the page",
+                             "and put it on the notebook screen", "and put it on my notebook screen",
+                             "comparing the two", "comparing these two", "comparing those two", "because",
+                             "since", "'cause", "so that i can", "so that we can", "so i can", "so we can",
+                             "weil", "please", "thanks", "thank you"].contains(where: {
             $0.hasPrefix(tail)
         }) { return true }
         guard tail.utf16.count <= 240, tail.contains(/^(?:because|since|'cause|so (?:that )?(?:i|we) can|weil)\b/) else { return false }
@@ -2259,9 +2284,15 @@ final class TutorVoice {
         display = nil
     }
 
-    func preparingIllustration(stamp expected: UUID, prepared: Bool) {
+    func offeredIllustration(stamp expected: UUID) -> String? {
+        guard let display, case .offered = display.phase, display.stamp == expected,
+              expected == stamp, display.board == sharedBoard?.id else { return nil }
+        return display.delegation
+    }
+
+    func preparingIllustration(stamp expected: UUID, prepared: Bool, pageDelegation: String?) {
         guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
-        let id = display?.stamp == expected && display?.board == board ? display?.delegation : nil
+        let id = display?.stamp == expected && display?.board == board ? display?.delegation : pageDelegation
         displayDeadline?.cancel()
         display = Display(stamp: expected, board: board, delegation: id, phase: .preparing)
         if prepared { return }
@@ -2349,8 +2380,10 @@ final class TutorVoice {
     func waitingForVisualAnswer(_ phrase: TutorLiveTranscript.Phrase, stamp expected: UUID) -> Bool {
         guard active, natural, expected == stamp, phrase.streamID == connection, !muted, !awaitingAction,
               lastHandoff != expected, media.source == nil else { return false }
-        if phrase.role == "student", studentSpeakingLast, lastOutput <= lastInput,
-           lastInput.rounded(.up) == Double(phrase.endMs) { return true }
+        if phrase.role == "student", studentSpeakingLast, lastOutput <= lastInput {
+            let through = visualRequestPrefix.flatMap { $0.id == phrase.id ? $0.endMs : nil } ?? phrase.endMs
+            if lastInput.rounded(.up) == Double(through) { return true }
+        }
         if phrase.role == "student", phrase.startMs == 0, phrase.endMs == 0 { return true }
         guard !studentSpeakingLast, lastOutput > lastInput, let settledReply else { return false }
         if phrase.role == "tutor" {

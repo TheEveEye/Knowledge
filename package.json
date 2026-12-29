@@ -19,6 +19,7 @@
   "scripts": {
     "build": "npm run build --workspace @knowledge/contracts && npm run build --workspace @knowledge/backend && npm run build --workspace @knowledge/api && npm run build --workspace @knowledge/worker",
     "typecheck": "npm run build --workspace @knowledge/contracts && npm run build --workspace @knowledge/backend && npm run typecheck --workspace @knowledge/api && npm run typecheck --workspace @knowledge/worker",
+    "test:tutor-live": "bash tests/tutor-live/run.sh",
     "dev": "npm run dev --workspace @knowledge/api",
     "db:generate": "npm run db:generate --workspace @knowledge/api --",
     "dev:up": "bash infra/scripts/dev.sh up",

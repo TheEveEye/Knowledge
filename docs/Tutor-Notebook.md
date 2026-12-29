@@ -11,6 +11,14 @@ One exercise can use several pages. A page can change as a conversation unfolds.
 5. **Present.** The [native renderer](../apps/ios/Knowledge/Cloud/TutorCanvasScene.swift) draws the revision under a separate Pencil layer. The same coordinates apply to the page, enlarged view and shared image. A pending edit waits for the pen to lift. The app scrolls an installed diagram into view, then checks the actual visible bounds. Only a confirmed presentation lets Live refer to the displayed revision. A timeout rolls back the provisional edit and reports a failure.
 6. **Review.** The [lesson journal](../packages/backend/src/tutor-live-history.ts) can attach the visible revision to a subsequent contribution. The [review](../packages/backend/src/tutor-recording-context.ts) keeps supplied content distinct from learner work. A prompt redraw can show only givens. A hint or example records help. A clear request with a short overlapping final word can authorize display while the speech remains uncertain for assessment.
 
+## During a spoken exchange
+
+The [presentation state](../packages/backend/src/tutor-live-question.ts) follows the exercise separately from the question at the bottom of the page. A caption can continue after a drawing lands. Asking the learner to start at a mark or to imagine a comparison against the visible drawing keeps that reference in view. A changed assignment, such as a new distance or switching from one changing dimension to both, can open fresh paper even if the prepared exercise ID stays the same. The old drawing remains in history. A queued answer loses an obsolete attachment before its first save. Retries keep the frozen request.
+
+Inviting final questions retires the exercise. A learner can still ask a follow-up. A direct drawing request or Tutor’s new setup can establish a fresh page in the same live exchange. The preceding drawing cannot be used as its parent. A learner’s guess stays separate from the public exercise. Cancelling, finishing or interrupting the exchange cannot authorize a late drawing.
+
+For an open reversal, Tutor asks for a prediction and waits before supplying the deciding step. It can still help a stuck learner, respond to a partial attempt or honor an explicit request for a worked explanation. This is teaching guidance. The app verifies which diagram appeared and which drawing was attached to a reply.
+
 ## Editing and privacy
 
 Objects have stable identifiers. A line can use another object’s endpoint, so rotating a vector also moves attached guides. Operations can replace, erase, hide or reveal an object or group. Temporary emphasis can target a single table cell. The server sends resolved coordinates on a 600 × 400 plane. The app runs no generated graphics code.
@@ -21,7 +29,9 @@ Sharing applies to the whole selected page. Only **This page and new pages** may
 
 ## Verification
 
-With Node 24, run `npm run build` then `node --test packages/backend/test/tutor-canvas.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
+On macOS, use the [Tutor session lab](../tests/tutor-live/README.md) for a text and screenshot lesson with independent Codex roles, the local backend and a fresh iOS Simulator. Follow the coordinator prompt in the runbook. The runner waits for role decisions and has no paid provider fallback. Compare [what appeared on screen](../tests/tutor-live/RESULTS.md) with the next question and the saved answer.
+
+`npm run test:tutor-live` by itself runs five scripted text checks. Use `-- --all` for the full scripted suite. Audio transport is a separate optional check. To run just the compiler checks with Node 24, use `npm run build` then `node --test packages/backend/test/tutor-canvas*.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
 
 - Ask for a comparison, leave a prediction blank, then highlight one cell. Verify the spoken reference matches the visible row and column.
 - Add a guide while writing. Undo Tutor’s edit. The handwriting should remain fixed. Open another page and return to check both pages.
@@ -29,4 +39,4 @@ With Node 24, run `npm run build` then `node --test packages/backend/test/tutor-
 - Request an original figure with and without a suitable source. Only a verified image can appear as an original.
 - Check visibility with a split window and an offscreen drawing. Verify that sharing stops on an existing page. Check the visible revision and its help in a later review.
 
-The compiler can check geometry and stated quantities. Deciding what to teach, whether to delegate, and whether a diagram conveys the right idea still require evaluation with real lessons.
+The compiler checks geometry and stated quantities. Simulated learners can reveal a hidden picture, a misleading label or a hint that gives the answer away. Real lessons are still needed to evaluate Live’s choices and what people learn.

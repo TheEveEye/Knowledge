@@ -180,7 +180,7 @@ function openingInstruction(context: JSONObject) {
       return start + "Greet them warmly. In a sentence or two, connect the topic to a concrete situation and say what they’ll learn to do. " +
         (context.introducePrerequisite === true
           ? "Briefly explain unfamiliar prerequisites unless they want to dive in. " : "") +
-        "Use the wider topic if the title gives away the answer. Leave the key inference to them. " +
+        "Use the wider topic if the title gives away the answer. Leave the key inference to them. Save prior examples and methods for after their attempt. " +
         "Ask the supplied first task once with all givens and the exact target. Then listen.";
     }
     const foundation = uses022Teaching(context.voiceVersion)

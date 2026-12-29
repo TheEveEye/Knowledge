@@ -1,0 +1,86 @@
+{
+  "pond": {
+    "lesson": {
+      "title": "Pond food webs",
+      "quote": "In a food web, the arrow points from the organism being eaten to its consumer. It follows the transfer of energy.",
+      "meaning": "Trace the direction of energy transfer and separate it from the direction of predation.",
+      "prompt": "In a pond, snails eat algae and fish eat snails. How would you justify the direction of each arrow on a food web?"
+    },
+    "resource": {
+      "explanation": "Follow a portion of food as it passes from one organism to its consumer.",
+      "contrast": "An animal can move toward its prey while the energy moves in the opposite direction.",
+      "connection": "Consider how a change at the base of a food chain can reach its top consumer.",
+      "openingAnswer": "The arrows run from algae to snails and from snails to fish because energy passes from food to consumer.",
+      "application": {
+        "prompt": "A caterpillar eats leaves and a bird eats the caterpillar. How would you explain the direction of each arrow in this chain?",
+        "answer": "Draw a link from leaves to the caterpillar and one from the caterpillar to the bird. Each arrow indicates energy passed through feeding."
+      }
+    },
+    "profile": {
+      "goal": "Make sense of the little arrows on the food webs at the aquarium.",
+      "knowledge": "You know what the organisms eat. Initially you think an arrow shows where a hunter goes to find food.",
+      "behaviour": "Think out loud in short sentences. You are comfortable admitting confusion. If a graphic appears, refer to what you can actually see. Try applying an idea once you understand it."
+    },
+    "criteria": [
+      "Check what the learner believes an arrow represents before correction.",
+      "Preserve energy direction. A picture should clarify the relationship while leaving a deciding step to the learner.",
+      "Look for an explanation on a different feeding link after help."
+    ]
+  },
+  "tone": {
+    "lesson": {
+      "title": "Reading tone",
+      "quote": "A speaker's words can convey an attitude that differs from their literal meaning. Consider the situation and what the speaker does.",
+      "meaning": "Use details of a situation to justify an interpretation of a speaker’s attitude.",
+      "prompt": "After a six-hour delay Nina sighed, “Perfect timing.” What attitude toward the delay comes through in her remark?"
+    },
+    "resource": {
+      "explanation": "Read the remark alongside what just happened. Consider whether its usual meaning fits the speaker’s reaction.",
+      "contrast": "The same words can sound sincere or ironic in different circumstances.",
+      "connection": "A change in context can also change the effect of a headline or a line of dialogue.",
+      "openingAnswer": "Nina is likely annoyed. Both the delay and her sigh suggest ironic praise of the timing.",
+      "application": {
+        "prompt": "The bus arrives just as Eli reaches the stop. He smiles and says, “Perfect timing.” How do you read his remark?",
+        "answer": "Eli is probably sincere because the arrival suits him and he smiles."
+      }
+    },
+    "profile": {
+      "goal": "Catch what characters mean when I read dialogue.",
+      "knowledge": "You normally take praise literally. You can point to clues in short passages but tend to overlook how a character acts.",
+      "behaviour": "You like talking through a line. Give your best guess first. Use specific words from a scene when they help you think. Mention uncertainty if there is another possible interpretation."
+    },
+    "criteria": [
+      "Elicit the initial interpretation and its basis before supplying a label.",
+      "Check the evidence for an inference about attitude without treating it as certain.",
+      "Test whether a context change could reverse the interpretation. A drawing is optional."
+    ]
+  },
+  "pulse": {
+    "lesson": {
+      "title": "Counting intervals",
+      "quote": "Two successive sounds mark the beginning and end of an interval. Elapsed time is the sum of the intervals between the first and last sounds.",
+      "meaning": "Distinguish the number of events from the number of intervals when measuring elapsed time.",
+      "prompt": "A drum clicks five times, once each second. How many seconds elapse from the first click to the last?"
+    },
+    "resource": {
+      "explanation": "Start the clock at the first event. Advance it by the length of a gap each time the next event happens.",
+      "contrast": "Counting an event tells you it happened. The clock measures the time between events.",
+      "connection": "The same distinction matters when timing flashes of a light or measuring a route between posts.",
+      "openingAnswer": "4",
+      "application": {
+        "prompt": "A bell rings seven times. Exactly two seconds pass between rings. How many seconds pass from the first ring to the last?",
+        "answer": "12"
+      }
+    },
+    "profile": {
+      "goal": "Work out the timing for a sound cue.",
+      "knowledge": "You know how to count beats and can multiply whole numbers. At first you count one entire gap for every sound you hear.",
+      "behaviour": "You like talking through a rhythm out loud. Say what you are counting. Try a short check if something seems off."
+    },
+    "criteria": [
+      "Find out when the learner starts the clock, then test the distinction between an event and an interval.",
+      "Allow the learner to compute the time. A rhythm or a sketch may help. Avoid putting the final number in the question.",
+      "Check whether the learner can handle a change in the interval length."
+    ]
+  }
+}

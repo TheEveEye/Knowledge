@@ -155,7 +155,12 @@ nonisolated struct TutorIllustration: Decodable, Sendable {
             ])
         }
         try Task.checkCancellation()
-        let data = try await client.data(path + "/illustrations", method: "POST", body: .object(fields))
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        let timeout: TimeInterval? = TutorRehearsalEvents.interactive ? 180 : nil
+        #else
+        let timeout: TimeInterval? = nil
+        #endif
+        let data = try await client.data(path + "/illustrations", method: "POST", body: .object(fields), timeout: timeout)
         let result = try await CloudCoding.decode(Self.self, data: data)
         try Task.checkCancellation()
         return try validated(result)

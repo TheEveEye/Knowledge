@@ -87,6 +87,9 @@ nonisolated struct TutorCanvasScene: Codable, Hashable, Sendable {
     }
 
     var summary: String {
+        func position(_ point: CGPoint) -> String {
+            "(\(Int(point.x)),\(Int(point.y)))"
+        }
         func target(_ id: String) -> String {
             let path = id.split(separator: ".")
             guard path.count == 3, let row = Int(path[1]), let column = Int(path[2]) else { return id }
@@ -98,12 +101,25 @@ nonisolated struct TutorCanvasScene: Codable, Hashable, Sendable {
         var seen = Set<String>()
         for shape in shapes where seen.insert(shape.id).inserted {
             let at = shape.point(0)
-            let first = "(\(Int(at.x)),\(Int(at.y)))"
+            let name = "\(shape.id) \(shape.ink.rawValue) \(shape.kind.rawValue)"
+            if shape.kind == .angle {
+                result.append("\(name) vertex \(position(at)) between \(position(shape.point(1))) and \(position(shape.point(2)))")
+                continue
+            }
             let last = shape.point(shape.xy.count / 2 - 1)
-            let end = at == last ? "" : " to (\(Int(last.x)),\(Int(last.y)))"
-            result.append("\(shape.id) \(shape.ink.rawValue) \(shape.kind.rawValue) \(first)\(end)")
+            let end = at == last ? "" : " to \(position(last))"
+            result.append("\(name) \(position(at))\(end)")
         }
-        for label in labels { result.append("\(target(label.id)) \(label.text)") }
+        for label in labels {
+            // Text and equations can stand alone. Only attached labels
+            // already have a shape or grid cell locating them on the page.
+            if seen.contains(label.id) || label.id.contains(".") {
+                result.append("\(target(label.id)) \(label.text)")
+            } else {
+                let center = CGPoint(x: label.rect.midX, y: label.rect.midY)
+                result.append("\(label.id) \(label.ink.rawValue) text \(position(center)) \(label.text)")
+            }
+        }
         for mark in emphasis { result.append("\(mark.style.rawValue) \(target(mark.id))") }
         return result.joined(separator: " · ")
     }
@@ -138,13 +154,16 @@ extension TutorSketchView {
         for label in scene.labels {
             let rect = label.rect
             let spacing = rect.height / CGFloat(label.lines.count)
+            // Stroke colors such as teal are too pale for small type on
+            // paper. Keep the requested hue while adapting to the page.
+            let ink = label.ink.color.mix(with: .primary, by: 0.4)
             if scene.needsImage {
                 context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .style(.background))
             }
             for (i, line) in label.lines.enumerated() {
                 let font = Font.system(size: label.size, weight: .medium)
                 var text = context.resolve(Text(verbatim: line).font(font))
-                text.shading = .color(.primary)
+                text.shading = .color(ink)
                 let measure = text.measure(in: CGSize(width: 2000, height: 100))
                 let scale = min(1, (rect.width-2) / max(1, measure.width), spacing / max(1, measure.height))
                 var part = context

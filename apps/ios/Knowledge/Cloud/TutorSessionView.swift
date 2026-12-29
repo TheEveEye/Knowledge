@@ -74,6 +74,9 @@ struct TutorSessionView: View {
         Group {
             if let controller {
                 TutorLessonView(model: controller, reviewingEarlierGoal: reviewingEarlierGoal)
+                    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+                    .task { await TutorRehearsalView.handleControls(controller) }
+                    #endif
             } else if let error {
                 tutorOpeningFailure("Couldn’t open Tutor", error: error, loading: loading) { retry += 1 }
             } else { ProgressView("Opening Tutor…") }
@@ -452,6 +455,11 @@ private struct TutorLessonView: View {
                 if hint != nil, inCall, !model.usesNotebook, !model.interacting {
                     reader.scrollTo("sessionContent", anchor: .top)
                 }
+            }
+            .onChange(of: model.visualIssue) { _, issue in
+                guard issue != nil, !TutorNotebook.enabled, inCall, !model.interacting,
+                      !usingKeyboard, !showingPanel, voice.media.source == nil else { return }
+                reader.scrollTo("sessionContent", anchor: .top)
             }
             .onChange(of: model.questionChoice != nil) { _, resolving in
                 if resolving, inCall, !model.interacting { reader.scrollTo("sessionContent", anchor: .top) }
@@ -1639,6 +1647,18 @@ private struct TutorCallWorkspace: View {
                 }
                 if !model.usesNotebook, let question = voice.visualQuestion {
                     TutorPromptText(text: question)
+                } else if !TutorNotebook.enabled, voice.active, voice.media.source == nil,
+                          !model.isClosing, let issue = model.visualIssue {
+                    // Phones have no notebook conversation to show a failed drawing.
+                    Text(issue)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.canDrawSetup {
+                        Button("Draw current setup", systemImage: "pencil.and.outline") { model.drawSetup() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .tint(.primary)
+                    }
                 }
                 if !model.usesNotebook, let check = voice.visibleCheck, check == lesson.liveRepair,
                    check.version == lesson.version, check.boardID == lesson.board.id, let question = check.learnerCheck {
