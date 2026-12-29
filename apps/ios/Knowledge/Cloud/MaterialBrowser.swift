@@ -50,7 +50,7 @@ struct MaterialLabel: View {
             VStack(alignment: .leading) {
                 let title = item.text("title")
                 Text(title)
-                    .font(showPreview ? .headline : .body)
+                    .font(showPreview || item["match"] != nil ? .headline : .body)
                     .foregroundStyle(Color.primary)
                     .lineLimit(size.isAccessibilitySize || showPreview ? nil : 3)
                 let preview = item.text("preview")
@@ -195,7 +195,8 @@ struct MaterialMatches<Content: View>: View {
             } else if let failure {
                 InlineErrorMessage(message: failure)
             } else if searching && found?.0 != request && !library.subjectMaterials.isEmpty {
-                ProgressView("Searching materials…")
+                Label("Searching materials…", systemImage: "magnifyingglass")
+                    .foregroundStyle(.secondary)
             } else if showEmpty && query.isEmpty {
                 ContentUnavailableView("No matching materials", systemImage: "books.vertical",
                                        description: Text("Try a different filter or source."))

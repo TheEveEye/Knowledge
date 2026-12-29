@@ -73,10 +73,21 @@ test("a result locates a matching passage even when the ordinary preview and the
   assert.equal(result.match.segmentID, "c");
   assert.equal(result.match.term, "marées");
   assert.match(result.match.excerpt, /^….*Check the marées d’équinoxe today\..*…$/u);
+  assert.match(result.match.excerpt, /^…(?:Compare|them\.) .* (?:Long|paragraph\.)…$/u);
   assert.ok(result.match.excerpt.length <= 164);
   assert.equal(search("time tide")[0].match.segmentID, "b");
   assert.equal(search("rivage")[0].match, undefined);
   assert.deepEqual(search(""), before);
+});
+
+test("the excerpt shows current table values, without original markup or a missing measurement", () => {
+  const search = collection(["Sample", [{
+    segmentID: "row", text: "| Lagoon | 42 |", correction: "| Lagoon | – |",
+    reading: { method: "text", role: "row", cells: ["Lagoon", "42"] },
+  }], { canDiscuss: true, editable: true }]);
+  assert.equal(search("lagoon")[0].match.excerpt, "Lagoon · –");
+  assert.equal(search("lagoon")[0].match.corrected, true);
+  assert.deepEqual(search("42"), []);
 });
 
 test("search previews use only current student-facing text and never project a suspect or blocked line", () => {

@@ -51,9 +51,17 @@ function passageMatch(parts: MaterialPart[], needle: string, terms: Set<string>)
   }
   if (!best) return;
   const { part, text, start, term } = best;
-  const left = Math.max(0, Math.min(start - 48, text.length - 160));
-  const excerpt = (left ? "…" : "") + text.slice(left, left + 160).toWellFormed().trim() +
-    (left + 160 < text.length ? "…" : "");
+  let left = Math.max(0, Math.min(start - 48, text.length - 160));
+  if (left && text[left - 1] !== " ") {
+    const boundary = text.indexOf(" ", left);
+    if (boundary >= left && boundary < start) left = boundary + 1;
+  }
+  let right = Math.min(left + 160, text.length);
+  if (right < text.length) {
+    const boundary = text.lastIndexOf(" ", right);
+    if (boundary >= start + term.length && right - boundary <= 32) right = boundary;
+  }
+  const excerpt = (left ? "…" : "") + text.slice(left, right).toWellFormed().trim() + (right < text.length ? "…" : "");
   return { segmentID: part.segmentID, excerpt, term, ...(part.correction && { corrected: true as const }) };
 }
 
