@@ -184,3 +184,16 @@ test("a separate solution can accompany a worked sketch only with verified, disj
   entry.parts[0].reading.region = page[0].reading.region = [0,0,1000,1000];
   assert.deepEqual(await get(),none);
 });
+
+test("the original page still vetoes uncertain sketches and figures nested under protected headings", async t => {
+  const file = t.mock.method(FileStore.prototype,"bytes",async () => Buffer.alloc(0));
+  const f = await setup({ reading:{ ...drawing.reading, uncertainty:"The student's work may be inside the diagram." } });
+  assert.deepEqual(await f.load(),none);
+  for (const role of ["response","solution","blank","deleted"]) {
+    const scope = await setup({reading:{...drawing.reading,parentID:"heading"}});
+    scope.page.push({id:"heading",text:"Title",reading:{role:"heading",parentID:"p",region:[100,10,140,20]}},
+      {id:"p",text:"CANARY",reading:{role,parentID:null,region:[100,25,140,40]}});
+    assert.deepEqual(await scope.load(),none);
+  }
+  assert.equal(file.mock.callCount(),0);
+});

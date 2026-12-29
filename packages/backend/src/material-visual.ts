@@ -34,15 +34,32 @@ function inset([l,t,r,b]: Box, [x,y,right,bottom]: Box): Box | undefined {
 // content must never turn a region request into permission for a page.
 export async function materialVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, signal: AbortSignal) {
-  const selected = await selectVisual(db,owner,subject,item,segmentID,"material");
-  const result = selected && await renderVisual(selected,signal,render);
+  const result = await checkedRender(() => selectVisual(db,owner,subject,item,segmentID,"material"),signal,render);
   return result && "jpeg" in result ? result : undefined;
 }
 
 export async function lessonVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, signal: AbortSignal, renderPage = render, exclusions?: Exclusion[]) {
-  const selected = await selectVisual(db,owner,subject,item,segmentID,"lesson",exclusions);
-  return selected && renderVisual(selected,signal,renderPage);
+  return checkedRender(() => selectVisual(db,owner,subject,item,segmentID,"lesson",exclusions),signal,renderPage);
+}
+
+type Selection = NonNullable<Awaited<ReturnType<typeof selectVisual>>>;
+function pageProof({ source, rows }: Selection) {
+  return hash([source.storageKey, source.digest, source.photos, source.kind,
+    rows.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
+}
+
+// Rendering can outlive a snapshot. Recheck the page immediately after
+// decoding. Callers independently re-resolve the approved edition.
+async function checkedRender(select: () => Promise<Selection | undefined>, signal: AbortSignal, renderPage: typeof render) {
+  const selected = await select();
+  if (!selected) return;
+  const proof = pageProof(selected);
+  const result = await renderVisual(selected, signal, renderPage);
+  if (!result) return;
+  signal.throwIfAborted();
+  const current = await select();
+  return current && proof === pageProof(current) ? result : undefined;
 }
 
 // Resolve the exact page and its exclusions in one snapshot. The caller
@@ -52,11 +69,9 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
   sourceID: string, segmentID: string, exclusions?: Exclusion[]) {
   const selected = await selectVisual(tx,owner,subject,item,segmentID,"preview",exclusions);
   if (!selected || selected.sourceID !== sourceID || selected.p.segmentID !== segmentID) return;
-  const { source, rows, region } = selected;
+  const { region } = selected;
   if (!rectangle(region) || entirePage(region)) return;
-  const proof = hash([source.storageKey, source.digest, source.photos, source.kind,
-    rows.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
-  return { proof, async crop(signal: AbortSignal, renderPage = render) {
+  return { proof: pageProof(selected), async crop(signal: AbortSignal, renderPage = render) {
     const result = await renderVisual(selected,signal,renderPage);
     if (result && "jpeg" in result && result.region && result.jpeg.length <= 2 * 1024 * 1024)
       return { jpeg: result.jpeg.toString("base64"), partial: !!result.partial };
@@ -78,16 +93,31 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   const targetID = focus?.label ? focus.reading?.parentID : segmentID;
   const p = segmentID ? candidates.find(q => q.segmentID === targetID && !q.context) :
     candidates.find(q => q.role === "figure") ?? candidates[0];
-  if (!p?.page) return;
+  if (!p?.page || p.concern || p.reading?.uncertainty) return;
   const page = p.page, sourceID = p.sourceID;
   // For a standalone preview, a neighboring passage in the same item
   // has no pixel permission. Only include the sketch and its own labels.
-  const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q) &&
-    (intent !== "preview" && !guarded || q === p || (!q.context && q.reading?.parentID === p.segmentID &&
-      q.reading.role === "body"))).map(q => [q.segmentID,q]));
+  const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q))
+    .map(q => [q.segmentID,q]));
+  const inSketch = (q: MaterialPart) => p.role !== "figure" || q === p ||
+    !q.context && q.reading?.parentID === p.segmentID && q.reading.role === "body" &&
+    !q.concern && !q.reading.uncertainty;
   const rows = await db.select({ id: passages.id, text: passages.text, reading: passages.reading }).from(passages)
     .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
-  if (!rows.some(row => row.id === p.segmentID)) return;
+  const byID = new Map(rows.map(row => [row.id, row]));
+  if (!byID.has(p.segmentID)) return;
+  // A drawing nested in an answer space or response is protected even
+  // if the reader put its pixels outside the parent's reported box.
+  if (p.reading?.method === "vision") {
+    const seen = new Set([p.segmentID]);
+    for (let id = p.reading.parentID; id;) {
+      const ancestor = byID.get(id);
+      if (!ancestor?.reading || seen.has(id) || ["response","solution","deleted","annotation","blank","question"].includes(ancestor.reading.role) ||
+          inseparable({ ...p, text: ancestor.text, reading: ancestor.reading })) return;
+      seen.add(id);
+      id = ancestor.reading.parentID;
+    }
+  }
   const denied: Box[] = [];
   const region = p.reading?.region;
   const protectedIDs = new Set<string>();
@@ -96,7 +126,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
     for (const excluded of exclusions) {
       if (excluded.sourceID !== sourceID || !excluded.page) return;
       if (excluded.page !== page) continue;
-      const row = rows.find(row => row.id === excluded.segmentID);
+      const row = byID.get(excluded.segmentID);
       if (!row || available.has(row.id) || !rectangle(excluded.region) ||
           excluded.region.join() !== row.reading?.region?.join()) return;
       protectedIDs.add(row.id);
@@ -110,7 +140,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
     if (item.parts.some(q => q.sourceID === sourceID && q.page === page && !present.has(q.segmentID))) return;
     for (const row of rows) {
       if (row.reading?.turn != null && row.reading.turn !== turn) return;
-      if (available.has(row.id) || protectedIDs.has(row.id) || row.reading?.role !== "figure" || !rectangle(row.reading.region)) continue;
+      if (row.id === p.segmentID || protectedIDs.has(row.id) || row.reading?.role !== "figure" || !rectangle(row.reading.region)) continue;
       const cut = inset(region,row.reading.region);
       if (cut) {
         if (box !== region) return;
@@ -119,14 +149,20 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
       }
     }
   }
-  let complete = !guarded;
+  let complete = !guarded, pixels = true;
   for (const row of rows) {
     const part = row.reading?.marks ? undefined : available.get(row.id);
     const { links: _links, ...original } = row.reading ?? {};
     if (row.id === p.segmentID && !part) return;
-    if (part && part.text === row.text && hash(part.reading ?? {}) === hash(original)) continue;
-    complete = false;
-    if (part || !rectangle(box) || !rectangle(row.reading?.region)) return;
+    if (part) {
+      if (part.text !== row.text || hash(part.reading ?? {}) !== hash(original)) return;
+      if (inSketch(part)) continue;
+    } else complete = false;
+    if (!rectangle(box) || !rectangle(row.reading?.region)) {
+      if (!part || intent !== "lesson") return;
+      pixels = false;
+      continue;
+    }
     const [x,y,r,b] = row.reading.region;
     // Only the neighboring drawing and its caption lines may benefit
     // from the cut. Check all other exclusions against the full outline.
@@ -136,17 +172,17 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
     if (x >= bounds[2] + 8 || r <= bounds[0] - 8 || y >= bounds[3] + 8 || b <= bounds[1] - 8) continue;
     // A known label in the selected diagram may have locational markup.
     // Mask that rectangle as well. Never crop through work or another item.
-    if (!item.parts.some(q => q.label && q.sourceID === sourceID && q.segmentID === row.id &&
+    if (part || !item.parts.some(q => q.label && q.sourceID === sourceID && q.segmentID === row.id &&
         q.visibility === "open" && q.reading?.parentID === p.segmentID && q.text === row.text)) return;
     denied.push([x-8,y-8,r+8,b+8]);
   }
   const [source] = await db.select().from(sources).where(and(eq(sources.id,sourceID),eq(sources.userId,owner),
     eq(sources.subjectId,subject),eq(sources.archived,false),eq(sources.status,"ready")));
   if (!source || (source.kind !== "images" && source.kind !== "pdf")) return;
-  return { p, page, sourceID, source, complete, denied, box, turn, region, rows, issue: item.item.issue };
+  return { p, page, sourceID, source, complete, pixels, denied, box, turn, region, rows, issue: item.item.issue };
 }
 
-async function renderVisual(selected: NonNullable<Awaited<ReturnType<typeof selectVisual>>>,
+async function renderVisual(selected: Selection,
   signal: AbortSignal, renderPage: typeof render) {
   const { p, page, sourceID, source, complete, denied, box, turn, region, issue } = selected;
   signal.throwIfAborted();
@@ -164,6 +200,7 @@ async function renderVisual(selected: NonNullable<Awaited<ReturnType<typeof sele
         /\b(?:answer|correct|solution|response|key|hint|student|work|marked answer|facit|svar)\b/iu.test(diagram)) return;
     return { segmentID: p.segmentID, sourceID, page, machineInterpretation: diagram };
   }
+  if (!selected.pixels) return fallback();
   let jpeg: Buffer;
   try {
     jpeg = await renderPage(input,page,source.kind === "pdf",signal);

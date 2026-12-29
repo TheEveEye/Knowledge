@@ -173,6 +173,11 @@ export async function lessonSources(db: Database, owner: string, subject: string
     const figure = target && row.parts.find(p => p.sourceID === target.sourceID && p.segmentID === target.segmentID);
     if (figure) {
       const visual = await lessonVisual(db,owner,subject,match.item,figure.segmentID,signal,undefined,match.exclusions);
+      signal.throwIfAborted();
+      // Check even when the converter supplied no image. A revision
+      // during that wait can invalidate the accompanying text as well.
+      await db.transaction(tx => resolveLessonSources(tx,owner,subject,goal,sourceIDs,resolved.pin,criteria),
+        { isolationLevel: "repeatable read", accessMode: "read only" });
       if (visual && visual.sourceID === figure.sourceID && visual.segmentID === figure.segmentID) {
         if ("jpeg" in visual) {
           image = visual.jpeg;

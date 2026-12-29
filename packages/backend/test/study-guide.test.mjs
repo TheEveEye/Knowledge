@@ -267,3 +267,36 @@ test("a nested worked illustration stays beside its reference without becoming a
   const unrelated = await assemble(original,[section(1,"reference"),section(4,"solution",{needs:[1]})]);
   assert.equal(unrelated[1].selected,false);
 });
+
+test("omitted headings inside protected work do not publish their descendants or lend titles to siblings", async () => {
+  const { interpretMaterial } = await import("../dist/material-reading.js");
+  for (const kind of ["response","deleted","solution","blank"]) {
+    const source = [
+      ["r",kind,"[work]",null],
+      ["h","heading","PRIVATE CAPTION","r"],
+      ["inside","figure","SECRET","h"],
+      ["other","figure","[figure]",null],
+    ].map(([id,role,text,parentID])=>({id,text,page:1,section:null,reading:{method:"vision", role,parentID}}));
+    for (const keepHeadings of [true,false]) {
+      const items = interpretMaterial("src",source,[],keepHeadings);
+      const parts = items.flatMap(m=>m.parts).filter(p=>p.visibility==="open");
+      assert.ok(!parts.some(p=>["inside","h"].includes(p.segmentID)));
+      assert.ok(parts.some(p=>p.segmentID==="other"));
+      assert.ok(!items.some(m=>m.collection?.includes("PRIVATE")));
+    }
+    const windows = JSON.stringify(guideWindows(guideInput("src",source)));
+    assert.doesNotMatch(windows, /SECRET|PRIVATE/);
+    assert.match(windows,/\[figure\]/);
+  }
+});
+
+test("marked or purely numeric handwritten responses cannot become ordinary diagram labels", () => {
+  for (const [text,marks] of [["42","learner attempt circled in pencil"],["A","just an annotation"],["42",null],["x",null]]) {
+    const source = [{ id:"f", text:"[figure]",page:1,section:null,
+      reading:{ method:"vision", role:"figure", region:[100,100,500,500],parentID:null } },
+    { id:"l",text,page:1,section:null,reading:{ method:"vision",role:"annotation",parentID:"f",
+      region:[200,200,300,300], ...(marks && { marks }) } }];
+    const input = guideInput("src",source);
+    assert.equal(input.lines.some(l=>l.part.segmentID==="l"), text==="x");
+  }
+});

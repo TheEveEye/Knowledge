@@ -17,7 +17,7 @@ const link = (relation, targetID, origin = "learner") => ({ relation, targetID, 
 // Exercise catalog deliveries, pins and the actual serialized lesson
 // evidence together, using only in-memory approved records.
 async function setup(items, segmentID, page) {
-  const originals = [...new Set(items.map(i => i.sourceID))].map(id => ({ id, kind: "text" }));
+  const originals = [...new Set(items.map(i => i.sourceID))].map(id => ({ id, kind: "text", digest:"digest", storageKey:"fixture", photos:null }));
   const db = {
     transaction: f => f(db),
     select: () => ({ from: table => ({ leftJoin: () => ({ where: () => ({ orderBy: () => [] }) }), where: () => {
@@ -328,4 +328,44 @@ test("Tutor may receive an isolated worked drawing, never its hidden siblings or
   assert.equal(await crop(exclusions),undefined);
   page.pop();
   assert.equal(await crop(exclusions),undefined);
+});
+
+test("source approval and original page content are rechecked after image conversion", async t => {
+  const drawing = sketch("drawing",[100,100,500,400]);
+  drawing.reading.diagram = "Two intersecting rays.";
+  const entry = reading("notes",[drawing]);
+  const page = [passage(drawing)];
+  const { originals, load } = await setup([entry],undefined,page);
+  originals[0].kind = "pdf";
+  let withdraw = false;
+  t.mock.method(FileStore.prototype,"bytes",async () => {
+    if (withdraw) entry.selected = false;
+    else originals[0].digest = "changed";
+    return Buffer.from("invalid");
+  });
+  assert.doesNotMatch(JSON.stringify((await load()).evidence),/machineInterpretation/);
+  withdraw = true;
+  await assert.rejects(load(),{code:"TUTOR_STALE"});
+});
+
+test("two approved diagrams on one page do not share pixels", async t => {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const { lessonVisual } = await import("../dist/material-visual.js");
+  const canvas = createCanvas(1000,1000), c = canvas.getContext("2d");
+  c.fillStyle = "white"; c.fillRect(0,0,1000,1000);
+  c.fillStyle = "red"; c.fillRect(130,350,380,100);
+  const bytes = await canvas.encode("jpeg",98);
+  t.mock.method(FileStore.prototype,"bytes",async () => bytes);
+  const drawing = sketch("drawing",[100,100,500,400]);
+  const other = sketch("other",[100,350,500,800]);
+  const parts = [drawing,other];
+  const { db, originals, start } = await setup([reading("notes",parts)],"drawing",parts.map(passage));
+  originals[0].kind="images";
+  const { delivery } = await start();
+  const result = await lessonVisual(db,"owner","subject",delivery,"drawing",new AbortController().signal,async x=>x);
+  assert.deepEqual(result.region,[100,100,500,342]);
+  const image = await loadImage(result.jpeg);
+  c.drawImage(image,0,0);
+  const pixels = c.getImageData(0,0,image.width,image.height).data;
+  for (let i=0; i<pixels.length; i+=4) assert.ok(pixels[i]-pixels[i+1]<40);
 });

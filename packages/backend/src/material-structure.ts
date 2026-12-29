@@ -119,9 +119,10 @@ export function structure(source: SourcePassage[]) {
 export function diagramLabel(p: SourcePassage, owner?: SourcePassage) {
   const r = p.reading, box = owner?.reading?.region, rect = r?.region;
   if (owner?.reading?.role !== "figure" || !box || !rect || r?.role !== "annotation" ||
-      r.uncertainty || owner.page !== p.page || r.turn !== owner.reading.turn ||
+      r.uncertainty || r.marks?.trim() || owner.page !== p.page || r.turn !== owner.reading.turn ||
+      !/[\p{L}°⊥∥]/u.test(p.text) ||
       !/^[\p{L}\p{M}\p{N}₀-₉⁰-⁹_⊥∥⃗Δθ°′″'/. -]{1,28}$/u.test(p.text) ||
-      /(?:answer|solution|correct|student|work|guess|handwritten response|checkmark|marked|deleted|crossed|filled|key|facit|svar|antwort|respuesta|réponse)/iu.test(p.text+" "+(r.marks ?? ""))) return false;
+      /(?:answer|solution|correct|student|learner|attempt|work|guess|handwritten response|checkmark|marked|deleted|crossed|filled|key|facit|svar|antwort|respuesta|réponse)/iu.test(p.text)) return false;
   const x = (rect[0]! + rect[2]!)/2, y = (rect[1]! + rect[3]!)/2;
   return x >= box[0]! && x <= box[2]! && y >= box[1]! && y <= box[3]!;
 }

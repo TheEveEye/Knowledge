@@ -186,6 +186,11 @@ export class MaterialService {
           "Label added explanations. Never supply a hidden key, grade, or invent an objective. " +
           "A visual is a selected region, possibly with masked labels. If absent, use only its reading and say when the original would be needed.";
         const visual = items.length === 1 ? await materialVisual(this.db, owner, subjectID, items[0]!, scope.items[0]?.segmentID, active) : undefined;
+        if (items.length === 1) {
+          active.throwIfAborted();
+          const current = await this.db.transaction(tx => present(tx,owner,subjectID,id),readOnly);
+          expected(current.version, version);
+        }
         // The selection can be reopened in the library. It does not grant
         // access to the titles of adjacent objectives or unselected links.
         const readings = items.map(publicReading).map(({ item, parts }) => ({

@@ -102,12 +102,15 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     if (r?.method === "vision" && (r.role === "step" || r.role === "equation") &&
         worked && worked.parts[0]?.page === p.page && visibility(role) === "open" && !isPrompt(role)) role = "solution";
     if (!["step","equation","annotation","solution","response","blank"].includes(r?.role ?? "")) worked = undefined;
+    // Propagate protection even through a heading omitted from display.
+    // A heading inside work cannot become the next public collection.
+    const ancestor = parent ? hidden.get(parent) : undefined;
     const note = annotations.get(p.id);
-    const label = !!note && role === "work" && (!hint || visibility(hint.role) === "open") &&
+    const label = !ancestor && !privateSection && !!note && role === "work" && (!hint || visibility(hint.role) === "open") &&
       diagramLabel(p, passages.get(note));
     if (label) role = "context";
     const exerciseHeading = taskSection.test(s);
-    if (heading || keySection.test(s) || exerciseHeading && privateSection) {
+    if (!ancestor && (heading || keySection.test(s) || exerciseHeading && privateSection)) {
       privateSection = visibility(role) === "open" ? undefined : role;
       if (!privateSection) {
         section = captions.get(p.id) ?? s;
@@ -125,9 +128,11 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       if (source.length > 1 && !root && (!hint?.references.length || r?.method === "layout") &&
           (marker || !keepHeadings && (role === "reading" || r?.method === "layout" && role === "context"))) continue;
     }
-    const inherited = (parent && hidden.get(parent)) || privateSection;
-    if (inherited && !["work","notice","rubric","hint"].includes(role)) role = inherited;
-    if (visibility(role) !== "open") hidden.set(p.id, role);
+    const inherited = ancestor ?? privateSection;
+    if (inherited && (visibility(role) === "open" || inherited === "work" ||
+        visibility(inherited) === "answer" && role === "hint")) role = inherited;
+    if (r?.role === "blank") hidden.set(p.id, "work");
+    else if (visibility(role) !== "open") hidden.set(p.id, role);
     const part: MaterialPart = { sourceID, segmentID: p.id, role, visibility: visibility(role), ...(label && { label: true }),
       text: p.text, page: p.page, ...(r && { reading: r }) };
     const author = s.match(byline);
@@ -191,7 +196,8 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       continue;
     }
     const item: MaterialDraft = { id: materialID(sourceID, p.id), role, order, title: titleFor(part), author: attribution,
-      structure: 2, collection: captions.get(p.id) ?? section, selected: role !== "notice" && r?.role !== "deleted", issue, parts: [part], links: [], protectedFields: [] };
+      structure: 2, collection: part.visibility === "open" ? captions.get(p.id) ?? section : null,
+      selected: role !== "notice" && r?.role !== "deleted", issue, parts: [part], links: [], protectedFields: [] };
     if (role === "notice") item.issue = "Unrelated notice";
     if (r?.role === "deleted") item.issue = "Crossed out in the original";
     if (hint?.continues && !continuation && !root) item.issue ??= "Check where this continuation belongs.";
