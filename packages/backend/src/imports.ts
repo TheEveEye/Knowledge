@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { MaterialDraft } from "@knowledge/contracts";
 import { validateSkills } from "./material-catalog.js";
-import { interpretMaterial, preserveMaterial, proposeLinks, restrictedEvidence, reviseMaterial, visibility, type MaterialEdit, type Interpretation } from "./material-reading.js";
+import { interpretMaterial, isFigureLocator, preserveMaterial, proposeLinks, restrictedEvidence, reviseMaterial, visibility, type MaterialEdit, type Interpretation } from "./material-reading.js";
 import { z } from "zod";
 import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { AISelection, ImportDraft, ImportDraftSummary, ImportEntryChange, JSONObject, JSONValue, LibraryEntity, Page, SourcePassage } from "@knowledge/contracts";
@@ -187,9 +187,9 @@ function convertExtraction(value: Extraction, subjectID: string, sourceID: strin
     const refs = [...new Set(ids)].flatMap(segmentID => {
       const p = segments.get(segmentID);
       if (!p) throw new DomainError("INVALID_EVIDENCE", "Use an available passage ID instead of " + segmentID.slice(0, 60));
-      return isColumnDivider(p.reading) ? [] : [{ sourceID, segmentID, quote: p.text }];
+      return isColumnDivider(p.reading) || isFigureLocator(p.text, p.reading) ? [] : [{ sourceID, segmentID, quote: p.text }];
     });
-    if (!refs.length) throw new DomainError("INVALID_EVIDENCE", "A column alignment line cannot support a claim. Cite the source text or table cells.");
+    if (!refs.length) throw new DomainError("INVALID_EVIDENCE", "An alignment line or drawing placeholder cannot support a claim. Cite transcribed text or table cells.");
     return refs;
   };
   const entries = value.concepts.map(c => {
@@ -699,7 +699,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
               if (Date.now() - parsedAt >= 2000) {
                 parsedAt = Date.now();
                 const previewConcepts = streamedConcepts(streamed).map(c => ({ id: stringValue(c.id).slice(0, 200), name: stringValue(c.name).slice(0, 200),
-                  segmentIDs: jsonArray(c.citations).map(stringValue).filter(id => window.some(p => p.id === id && !isColumnDivider(p.reading))),
+                  segmentIDs: jsonArray(c.citations).map(stringValue).filter(id => window.some(p => p.id === id && !isColumnDivider(p.reading) && !isFigureLocator(p.text, p.reading))),
                   checked: false, reviewReason: null }));
                 live.set(i, { ...live.get(i), previewConcepts });
               }

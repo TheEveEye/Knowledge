@@ -9,9 +9,9 @@ import { sourceRoles, type JSONObject, type PhotoPage, type SourcePassage } from
 import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonObject, requireValue } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
-import { withImportBatch } from "./import-work.js";
+import { recordImportReuse, withImportBatch } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
-import { asJSON, structured } from "./structured.js";
+import { structured } from "./structured.js";
 
 type ImageFile = Pick<PhotoPage, "name" | "byteCount">;
 const invalid = () => new DomainError("INVALID_SOURCE", "Choose complete HEIC, JPEG or PNG photographs in page order.");
@@ -70,32 +70,34 @@ const readingSchema = z.strictObject({
   turn: z.enum(["0", "90", "180", "270"]),
   parts: z.array(z.strictObject({
     key: partKey, role: z.enum(sourceRoles), text: z.string().max(1700), parent: partKey.nullable(), region,
-    cells: z.array(z.string().max(1200)).max(64), marks: z.string().max(240), uncertainty: z.string().max(400),
+    cells: z.array(z.string().max(1200)).max(64), marks: z.string().max(240),
+    diagram: z.string().max(800), uncertainty: z.string().max(400),
   })).max(300),
   links: z.array(z.strictObject({ from: partKey, to: partKey, label: z.string().max(160) })).max(400),
 });
 type Reading = z.infer<typeof readingSchema>;
 
-const originalInstructions = `Read one foreground page, preserving visible language, notation and mistakes. Give the clockwise turn to read it.
-Ignore personal identifiers and background pages. Never solve, correct or invent a caption. Previous context is for continuity only.
-Transcribe complete blocks in reading order. Group wrapped lines. Preserve case, signs, grouped fractions, bounds, exponents, vectors and units.
-Keep a worked calculation in order. Separate instructions, givens, blanks, learner answers, supplied solutions and crossed-out work.
-Give each part a unique short key. For children, labels or subquestions use an earlier key as parent. For tables put the headers in cells
-and each row's ordered values in its own cells under that parent. Keep empty positions. Leave cells empty for prose.
-For figures record every visible label with its position and value, including each point, axis and scale. Do not summarize a sequence.
-Use short keys to link diagram nodes and represent arrows, conditions, captions and callouts with their labels.
-Give one part per logical equation or calculation step. Mark an unreadable word rather than filling it in.
-Give boxes [left,top,right,bottom] in thousandths of the original displayed page before turning.
-Put visible emphasis or corrections in marks. Reserve uncertainty for a specific doubtful reading, naming the affected symbol or cell.
-Use empty strings and arrays when absent.`;
-
-const instructions = originalInstructions + `
-For each distinct drawing, give a figure parent before its labels. For a drawing without words, leave text
-empty and use marks to record what is drawn relative to named points, endpoints, axes and objects after
-turning. Transcribe actual captions and labels separately. Distinguish an arrow's tail from its head, an
-angle's two rays, a crossing from a junction and a marked equality from apparent size. Link each label or callout to the right part. Keep
-separate panels and stages distinct. Do not infer a law, a measurement or an unmarked constraint from the sketch.
-Isolate a doubtful detail in its own part when possible. Keep the rest of the figure or calculation legible.`;
+const instructions = `Read only the foreground page. Ignore personal identifiers and background pages.
+Give the clockwise turn needed to read it. Use [left,top,right,bottom] boxes in thousandths of the displayed page BEFORE turning.
+Transcribe only visible words and notation in text and cells. Preserve language, spelling, mistakes, handwriting, case, signs,
+grouped fractions, bounds, exponents, vectors and units. Never solve, correct, translate or fill gaps. Group wrapped lines into
+complete blocks in reading order. Give each a unique short key. For containment use an earlier key as parent. Do not invent
+a heading or attach a continuation to an unrelated question. Keep printed identifiers, subpart letters and references.
+Separate instructions, givens, questions, answer blanks and responses. Handwriting alone does not imply a learner response.
+Keep authored notes as notes. For a supplied worked example, keep the setup and nest the supplied solution under its question
+when visible. Use solution for the first supplied solution line and step for its successive steps under it. Preserve one
+logical equation or calculation step per part, in order. Never supply intermediate steps. Keep answer keys as solutions.
+Use response for a learner's attempt, deleted for crossed-out work and annotation for marginal feedback. Nest their steps and
+drawings inside them. If authorship is unclear in an answer space, use response with the specific doubt in uncertainty.
+For tables give a table parent with header cells and one row child per row, retaining empty cells in order. Never shift values
+to fill gaps. Leave cells empty for prose. Isolate a doubtful reading to the affected symbol, word, label or cell. Name it in
+uncertainty on that part, keeping other legible parts independent. Record emphasis and correction marks in marks.
+Give each drawing or panel a figure parent before its labels. Transcribe actual captions and labels separately with positions,
+including points, axes, scales and values. Keep text empty for a drawing without words. On each figure use diagram to describe
+only visible geometry after turning, relative to named points, endpoints, axes and objects. Distinguish arrow heads from tails,
+angle rays, crossings from junctions and marked equality from apparent size. Do not infer a law, measurement, answer or unmarked
+constraint. Keep stages distinct. Use links for arrows, conditions, captions and callouts, from source key to target key.
+Never put your description into text, cells or marks. Use empty strings and arrays when absent.`;
 
 function validateReading(value: Reading) {
   const fail = (message: string) => { throw new DomainError("INVALID_READING", message); };
@@ -105,6 +107,9 @@ function validateReading(value: Reading) {
     if (x! >= r! || y! >= b!) fail("Give a nonempty region for part " + i);
     if (keys.has(part.key)) fail("Give every part a different key. Repeated key " + part.key);
     if (part.parent !== null && !keys.has(part.parent)) fail("Use an earlier key for the parent of " + part.key);
+    if (part.diagram.trim() && part.role !== "figure") fail("Use diagram only on a figure. Put labels under it.");
+    if (part.role === "figure" && !part.text.trim() && !part.diagram.trim() && !part.uncertainty.trim())
+      fail("Describe the visible geometry of a textless figure in diagram, or specify what is unreadable.");
     keys.add(part.key);
     if (part.cells.join(" | ").length + part.text.length > 1790) fail("Split the long row or block at part " + i);
   }
@@ -116,44 +121,54 @@ export interface Recognition {
   ai: AIService; job: ClaimedJob; queue: JobQueue; signal: AbortSignal;
 }
 
-export const pdfLayoutVersion = 2;
+// A change of funding on resume applies to outstanding pages only. An
+// accepted page belongs to this source, byte sequence and page boundary.
+export function visualSource(ctx: Recognition, bytes: Buffer, photos: PhotoPage[] | null) {
+  return hash([ctx.job.input.sourceID, createHash("sha256").update(bytes).digest("hex"), photos?.map(p => p.byteCount) ?? null]);
+}
 
-// Resume after a paid page even when later pages fail. Never expose a page
-// in the library until its final IDs and the exact batch plan commit together.
-export async function readVisualPage(ctx: Recognition, bytes: Buffer, pdf: boolean, page: number, total: number,
-  previous: SourcePassage[], cache: JSONObject): Promise<SourcePassage[]> {
-  const { ai, queue, job, signal } = ctx;
-  const prior = previous.slice(-3).map(p => p.text.slice(-240));
-  const signatureFor = (policy: string) => hash([policy, job.input.sourceID, page, prior, job.selection]);
-  const signature = signatureFor(instructions);
-  const saved = jsonObject(cache[String(page)] ?? {});
-  let reading: Reading;
-  // The format and validation are unchanged. Keep a checked page from an
-  // interrupted import when only the instructions for future pages changed.
-  if (saved.signature === signature || (saved.signature && saved.signature === signatureFor(originalInstructions))) {
-    reading = readingSchema.parse(saved.reading);
-    validateReading(reading);
-  } else {
-    const image = await render(bytes, page, pdf, signal);
-    reading = await withImportBatch(page - 1, () => structured(ai, job.userId, requireValue(job.selection), "document_reading",
-      instructions, { page, total, prior }, readingSchema, signal, true, 2, undefined, validateReading, image));
-    cache[String(page)] = { signature, reading: asJSON(reading), ...(pdf && { layoutVersion: pdfLayoutVersion }) };
-    await queue.checkpoint(job, { ...job.checkpoint, readings: cache }, { stage: "preparingSource", completed: page, total });
+export function resumeVisualPages(cache: JSONObject, source: string, total: number) {
+  const pages = new Map<number, SourcePassage[]>();
+  for (const [key, receipt] of Object.entries(cache)) {
+    const page = Number(key);
+    try {
+      const saved = jsonObject(receipt);
+      const reading = readingSchema.parse(saved.reading);
+      if (!Number.isSafeInteger(page) || String(page) !== key || page < 1 || page > total ||
+          saved.signature !== hash([source, page, reading])) throw new Error();
+      validateReading(reading);
+      pages.set(page, passages(reading, page));
+    } catch {
+      throw new DomainError("INVALID_CHECKPOINT", "A saved page could not be verified against this source. The saved readings were kept.");
+    }
   }
-  const id = (i: number) => "p" + page + "-s" + (previous.length + i + 1);
+  recordImportReuse("document_reading", pages.size);
+  return pages;
+}
+
+export async function readVisualPage(ctx: Recognition, image: Buffer, source: string, page: number, total: number) {
+  const { ai, job, signal } = ctx;
+  const reading = await withImportBatch(page - 1, () => structured(ai, job.userId, requireValue(job.selection), "document_reading",
+    instructions, { page, total }, readingSchema, signal, true, 2, undefined, validateReading, image));
+  return { receipt: { signature: hash([source, page, reading]), reading }, parts: passages(reading, page) };
+}
+
+function passages(reading: Reading, page: number): SourcePassage[] {
+  const id = (i: number) => "p" + page + "-s" + (i + 1);
   const ids = new Map(reading.parts.map((part, i) => [part.key, id(i)]));
   const parts: SourcePassage[] = reading.parts.map((part, i) => {
     const content = [part.text, part.cells.length ? part.cells.join(" | ") : ""].filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
-    // A vertex or point may be identified solely by its location. The
-    // spatial description is then the reading, not an empty worksheet blank.
-    const text = content || part.marks.replace(/\s+/gu, " ").trim() || "[" + part.role + "]";
-    const uncertainty = part.uncertainty.trim() || (!content && !part.marks.trim() && !["figure", "table", "blank"].includes(part.role)
-      ? "No legible reading. Check the original page." : "");
+    // A textless drawing still needs a locator. Never quote the machine
+    // description or a correction mark as words written on the page.
+    const text = content || "[" + part.role + "]";
+    const uncertainty = part.uncertainty.trim() || (!content && !["figure", "table", "blank"].includes(part.role)
+      ? "No legible text. Check the original page." : "");
     const links = reading.links.filter(link => link.from === part.key).map(link => ({ label: link.label, targetID: ids.get(link.to)! }));
     return { id: id(i), text, page, section: null, reading: {
       method: "vision", role: part.role, region: part.region, turn: Number(reading.turn),
       parentID: part.parent === null ? null : ids.get(part.parent)!,
-      ...(content && part.marks.trim() ? { marks: part.marks.trim() } : {}),
+      ...(part.diagram.trim() ? { diagram: part.diagram.trim() } : {}),
+      ...(part.marks.trim() ? { marks: part.marks.trim() } : {}),
       ...(part.cells.length ? { cells: part.cells } : {}), ...(links.length ? { links } : {}),
       ...(uncertainty ? { uncertainty } : {}),
     } };

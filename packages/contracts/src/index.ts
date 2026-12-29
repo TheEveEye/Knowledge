@@ -31,6 +31,8 @@ export interface SourceReading {
   /** [left, top, right, bottom] in thousandths of the displayed page. Visual estimates are approximate. */
   region?: number[];
   marks?: string;
+  /** Machine description of visible geometry, never a transcription or quotation. */
+  diagram?: string;
   uncertainty?: string;
   cells?: string[];
   links?: { label: string; targetID: string }[];

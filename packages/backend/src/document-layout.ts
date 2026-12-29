@@ -1,10 +1,10 @@
 import { createRequire } from "node:module";
 import { dirname, join, sep } from "node:path";
 import type { PDFPageProxy, TextItem } from "pdfjs-dist/types/src/display/api.js";
-import { maximumSourceCharacters, type PhotoPage, type SourcePassage } from "@knowledge/contracts";
+import { maximumSourceCharacters, type JSONObject, type PhotoPage, type SourcePassage } from "@knowledge/contracts";
 import { DomainError, jsonObject } from "./core.js";
 import { needsPageImage } from "./document-paths.js";
-import { pdfLayoutVersion, readVisualPage, type Recognition } from "./document-vision.js";
+import { readVisualPage, render, resumeVisualPages, visualSource, type Recognition } from "./document-vision.js";
 
 type Line = { text: string; x: number; y: number; end: number; bottom: number; size: number; underlines?: string[]; uncertain?: boolean };
 type Ancestor = { id: string; indent: number };
@@ -23,7 +23,7 @@ function positionedText(item: TextItem, line: Line, x: number, y: number) {
   return Array.from(item.str.replaceAll("−", "-"), c => glyphs["0123456789+-=()".indexOf(c)]).join("");
 }
 
-function linesOf(items: TextItem[], offsetX: number, offsetY: number, legacy: boolean) {
+function linesOf(items: TextItem[], offsetX: number, offsetY: number) {
   const lines: Line[] = [];
   let line: Line | undefined, changes = 0, columns = 0;
   let overlap = false, previous: TextItem | undefined;
@@ -32,7 +32,7 @@ function linesOf(items: TextItem[], offsetX: number, offsetY: number, legacy: bo
     if (item.str.trim()) {
       // Some producers draw the same run twice for emphasis. Different
       // text over the same glyphs can instead be a covered correction.
-      if (!legacy && previous && y === offsetY - previous.transform[5]! && item.dir === "ltr" && previous.dir === "ltr") {
+      if (previous && y === offsetY - previous.transform[5]! && item.dir === "ltr" && previous.dir === "ltr") {
         const left = offsetX + previous.transform[4]!;
         if (x === left && item.str === previous.str && item.width === previous.width && item.height === previous.height) {
           if (item.hasEOL) line = undefined;
@@ -48,7 +48,7 @@ function linesOf(items: TextItem[], offsetX: number, offsetY: number, legacy: bo
         lines.push(line);
       }
       if (line.text && x - line.end > line.size * 0.15) line.text += " ";
-      const text = legacy ? item.str : positionedText(item, line, x, y);
+      const text = positionedText(item, line, x, y);
       if (text === null) line.uncertain = true;
       line.text += text ?? item.str;
       line.end = x + item.width;
@@ -60,25 +60,24 @@ function linesOf(items: TextItem[], offsetX: number, offsetY: number, legacy: bo
   return { lines, changes, columns, overlap, complexScript: lines.some(l => l.uncertain) };
 }
 
-async function layout(page: PDFPageProxy, result: SourcePassage[], ancestors: Ancestor[], ctx: Recognition | undefined, legacy: boolean) {
+async function layout(page: PDFPageProxy, ancestors: Ancestor[], section: string | null, visual: boolean) {
+  const result: SourcePassage[] = [];
   // Text coordinates are in unrotated user space. A crop can move the
   // origin without moving a single glyph in the PDF content stream.
-  // The legacy horizontal origin also determined line wrapping. Changing
-  // those breaks would invalidate the prior text of a paid page on retry.
-  const { width, height, transform } = page.getViewport(legacy ? { scale: 1 } : { scale: 1 / page.userUnit, rotation: 0 });
+  const { width, height, transform } = page.getViewport({ scale: 1 / page.userUnit, rotation: 0 });
   const content = await page.getTextContent();
   const items = content.items.filter((item): item is TextItem => "str" in item);
-  const { lines, changes, columns, overlap, complexScript } = linesOf(items, legacy ? 0 : transform[4]!, legacy ? height : transform[5]!, legacy);
-  if (ctx && !legacy) {
+  const { lines, changes, columns, overlap, complexScript } = linesOf(items, transform[4]!, transform[5]!);
+  if (visual) {
     // Dense mathematical layouts and raster figures are not faithfully
     // represented by PDF text order. Route a complete page, never both copies.
-    if (!lines.length || page.rotate || changes >= 3 || columns >= 3 || complexScript) return false;
+    if (!lines.length || page.rotate || changes >= 3 || columns >= 3 || complexScript) return null;
   }
   if (!lines.length) throw new DomainError("NEEDS_OCR", "Choose an import model to read this scanned document.");
-  if (!legacy && (overlap || needsPageImage(await import("pdfjs-dist/legacy/build/pdf.mjs"), await page.getOperatorList(),
-    lines, width, height, transform, !!ctx))) {
-    if (!ctx) throw new DomainError("NEEDS_OCR", "Choose an import model to check the visible text on page " + page.pageNumber + ".");
-    return false;
+  if (overlap || needsPageImage(await import("pdfjs-dist/legacy/build/pdf.mjs"), await page.getOperatorList(),
+    lines, width, height, transform, visual)) {
+    if (!visual) throw new DomainError("NEEDS_OCR", "Choose an import model to check the visible text on page " + page.pageNumber + ".");
+    return null;
   }
   const sizes = lines.map(l => l.size).sort((a,b) => a - b);
   const body = sizes[Math.floor(sizes.length / 2)]!;
@@ -98,7 +97,6 @@ async function layout(page: PDFPageProxy, result: SourcePassage[], ancestors: An
     } else blocks.push(line);
   }
   const scale = (x: number, full: number) => Math.min(1000, Math.max(0, Math.round(x * 1000 / full)));
-  let section = result.at(-1)?.section ?? null;
   for (const block of blocks) {
     const heading = block.size > body * 1.1 && block.text.length < 240;
     const listed = bullet.test(block.text);
@@ -121,89 +119,134 @@ async function layout(page: PDFPageProxy, result: SourcePassage[], ancestors: An
       if (!n && (heading || listed)) ancestors.push({ id, indent });
     }
   }
-  return true;
+  return result;
+}
+
+// A locator is not a transcription and cannot support a fact.
+const original = (page: number): SourcePassage => ({ id: "original-" + page, page, section: null, text: "Page " + page,
+  reading: { method: "layout", role: "figure", parentID: null, region: [0,0,1000,1000], uncertainty: "Open the original page to inspect it." } });
+
+// Walk layouts in order for indentation and heading ancestry. Render at
+// most one page at a time and retain at most four pending visual reads
+// per job, including rendering and checkpointing. structured() separately
+// enforces the worker-wide request limit across jobs and validation retries.
+const visualWindow = 4;
+async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: number, signal: AbortSignal | undefined,
+  ctx: Recognition | undefined, local?: (page: number, ancestors: Ancestor[], section: string | null) => Promise<SourcePassage[] | null>) {
+  const ancestors: Ancestor[] = [];
+  let section: string | null = null;
+  const pages: SourcePassage[][] = [];
+  const active = new Set<Promise<void>>();
+  let failure: { error: unknown } | undefined;
+  let cache = jsonObject(ctx?.job.checkpoint.readings ?? {});
+  const source = ctx ? visualSource(ctx, bytes, photos) : "";
+  const saved = resumeVisualPages(cache, source, total);
+  let length = 0, completed = saved.size;
+  const previous = ctx?.job.progress;
+  let reported = previous?.stage === "preparingSource" && previous.total === total && typeof previous.completed === "number"
+    ? previous.completed : -1;
+  function place(page: number, parts: SourcePassage[]) {
+    const ordered = parts.length ? parts : [original(page)];
+    for (const p of ordered) length += Array.from(p.text).length;
+    if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
+    pages[page - 1] = ordered;
+  }
+  for (const [page, parts] of saved) place(page, parts);
+
+  // The number of completed pages is independent of page order. Publish
+  // only immutable snapshots, one fenced write at a time. If a write
+  // fails the chain stops, including after an ambiguous acknowledgement.
+  let writes = Promise.resolve();
+  function persist(update?: { page: number; receipt: JSONObject }) {
+    if (!ctx) return Promise.resolve();
+    writes = writes.then(async () => {
+      signal?.throwIfAborted();
+      if (update) completed++;
+      const progress = { stage: "preparingSource", completed: Math.max(reported, completed), total };
+      if (update) {
+        cache = { ...cache, [String(update.page)]: update.receipt };
+        await ctx.queue.checkpoint(ctx.job, { ...ctx.job.checkpoint, readings: cache }, progress);
+      } else if (completed > reported) await ctx.queue.report(ctx.job, progress);
+      reported = progress.completed;
+    });
+    return writes;
+  }
+
+  let offset = 0;
+  try {
+    await persist();
+    for (let page = 1; page <= total; page++) {
+      signal?.throwIfAborted();
+      if (failure) break;
+      const photo = photos?.[page - 1];
+      const input = photo ? bytes.subarray(offset, offset + photo.byteCount) : bytes;
+      if (photo) offset += photo.byteCount;
+      const parts: SourcePassage[] | null = local && !saved.has(page) ? await local(page, ancestors, section) : null;
+      if (parts) {
+        section = parts.at(-1)?.section ?? null;
+        place(page, parts);
+        completed++;
+        if (completed >= reported + 5) await persist();
+        continue;
+      }
+      section = null;
+      ancestors.length = 0;
+      if (saved.has(page)) continue;
+      if (!ctx) throw new DomainError("NEEDS_OCR", "Choose an import model to read photographs.");
+      if (active.size >= visualWindow) await Promise.race(active);
+      signal?.throwIfAborted();
+      if (failure) break;
+      const image = await render(input, page, !photos, ctx.signal);
+      if (failure) break;
+      const pending = readVisualPage(ctx, image, source, page, total).then(async ({ receipt, parts }) => {
+        place(page, parts);
+        await persist({ page, receipt });
+      }).catch(error => { failure ??= { error }; }).finally(() => active.delete(pending));
+      active.add(pending);
+    }
+  } catch (error) {
+    failure ??= { error };
+  }
+  // Drain already dispatched work. A transient page failure must not
+  // throw away successful siblings, or race the next claim on retry.
+  await Promise.all(active);
+  signal?.throwIfAborted();
+  if (failure) throw failure.error;
+  await persist();
+  if (!pages.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable content.");
+  return pages.flat();
 }
 
 export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | null, signal?: AbortSignal, ctx?: Recognition, originals = false) {
-  const result: SourcePassage[] = [], ancestors: Ancestor[] = [];
-  // An original-only locator is not a transcription and cannot support a fact.
-  const original = (page: number): SourcePassage => ({ id: "original-" + page, page, section: null, text: "Page " + page,
-    reading: { method: "layout", role: "figure", parentID: null, region: [0,0,1000,1000], uncertainty: "Open the original page to inspect it." } });
-  const cache = jsonObject(ctx?.job.checkpoint.readings ?? {});
-  const previous = ctx?.job.progress;
-  let reported = previous?.stage === "preparingSource" && typeof previous.total === "number" && typeof previous.completed === "number"
-    ? previous.completed : -1;
-  const progress = async (completed: number, total: number) => {
-    // On resume, replaying previously read pages must not restart the counter.
-    if (!ctx || completed <= reported) return;
-    await ctx.queue.report(ctx.job, { stage: "preparingSource", completed, total });
-    reported = completed;
-  };
-  let checked = 0, length = 0, pageCount = photos?.length ?? 0;
-  function checkSize() {
-    while (checked < result.length) length += Array.from(result[checked++]!.text).length;
-    if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
+  if (ctx) {
+    signal = signal && signal !== ctx.signal ? AbortSignal.any([signal, ctx.signal]) : ctx.signal;
+    ctx = { ...ctx, signal };
   }
-  if (photos) {
-    if (originals) return photos.map((_, i) => original(i + 1));
-    if (!ctx) throw new DomainError("NEEDS_OCR", "Choose an import model to read photographs.");
-    let offset = 0;
-    for (const [i, photo] of photos.entries()) {
-      ctx.signal.throwIfAborted();
-      await progress(i, photos.length);
-      const page = bytes.subarray(offset, offset + photo.byteCount);
-      offset += photo.byteCount;
-      const read = await readVisualPage(ctx, page, false, i + 1, photos.length, result, cache);
-      reported = Math.max(reported, i + 1); // The visual reader checkpointed this page.
-      result.push(...(read.length ? read : [original(i + 1)]));
-      checkSize();
-    }
-  } else {
-    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false,
-      standardFontDataUrl: join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), "standard_fonts") + sep,
-      maxImageSize: 45_000_000 });
-    try {
-      const pdf = await task.promise.catch(() => {
-        throw new DomainError("UNREADABLE_PDF", "This PDF is unreadable or password protected. Choose an unlocked PDF.");
-      });
-      pageCount = pdf.numPages;
-      // Earlier layout pages determine the prior text and IDs of every
-      // checkpointed page. Keep their routing through the last paid reading.
-      let legacyThrough = 0;
-      for (const [key, saved] of Object.entries(cache)) {
-        if (jsonObject(saved).layoutVersion !== pdfLayoutVersion) legacyThrough = Math.max(legacyThrough, Number(key) || 0);
-      }
-      for (let n = 1; n <= pdf.numPages; n++) {
-        signal?.throwIfAborted();
-        if ((n - 1) % 5 === 0) await progress(n - 1, pdf.numPages);
-        let readable: boolean;
+  signal?.throwIfAborted();
+  if (photos) return originals ? photos.map((_, i) => original(i + 1)) : readPages(bytes, photos, photos.length, signal, ctx);
+
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false,
+    standardFontDataUrl: join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), "standard_fonts") + sep,
+    maxImageSize: 45_000_000 });
+  try {
+    const pdf = await task.promise.catch(() => {
+      throw new DomainError("UNREADABLE_PDF", "This PDF is unreadable or password protected. Choose an unlocked PDF.");
+    });
+    return await readPages(bytes, null, pdf.numPages, signal, ctx, async (n, ancestors, section) => {
+      try {
+        const page = await pdf.getPage(n);
         try {
-          const page = await pdf.getPage(n);
-          readable = !cache[String(n)] && await layout(page, result, ancestors, ctx, n <= legacyThrough);
-          page.cleanup();
-        } catch (error) {
-          if (originals && error instanceof DomainError && error.code === "NEEDS_OCR") {
-            ancestors.length = 0;
-            result.push(original(n));
-            checkSize();
-            continue;
-          }
-          if (error instanceof DomainError) throw error;
-          throw new DomainError("UNREADABLE_PDF", "Could not read the layout of page " + n + ".");
-        }
-        if (!readable && ctx) {
+          return await layout(page, ancestors, section, !!ctx);
+        } finally { page.cleanup(); }
+      } catch (error) {
+        if (originals && error instanceof DomainError && error.code === "NEEDS_OCR") {
           ancestors.length = 0;
-          await progress(n - 1, pdf.numPages);
-          const read = await readVisualPage(ctx, bytes, true, n, pdf.numPages, result, cache);
-          reported = Math.max(reported, n);
-          result.push(...(read.length ? read : [original(n)]));
+          return [original(n)];
         }
-        checkSize();
+        if (error instanceof DomainError) throw error;
+        throw new DomainError("UNREADABLE_PDF", "Could not read the layout of page " + n + ".");
       }
-    } finally { await task.destroy(); }
-  }
-  if (!result.length) throw new DomainError("EMPTY_SOURCE", "This source has no readable content.");
-  await progress(pageCount, pageCount);
-  return result;
+    });
+  } finally { await task.destroy(); }
 }

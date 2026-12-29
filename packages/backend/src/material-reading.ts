@@ -340,11 +340,17 @@ function reviewLabels(items: MaterialDraft[], item: MaterialDraft, changes: { se
   }
 }
 
+// A clear drawing can be viewed without a warning. Its locator and
+// machine description cannot serve as words transcribed from the source.
+export function isFigureLocator(text: string, reading?: SourcePassage["reading"] | null) {
+  return reading?.role === "figure" && text === "[figure]";
+}
+
 export function restrictedEvidence(items: MaterialDraft[] | undefined) {
   return new Set(items?.flatMap(m => m.parts.filter(p => p.visibility !== "open" || isPrompt(m.role) ||
     isPrompt(p.role) || p.role === "context" && /[?？]\s*$/u.test(p.text) || !!p.concern || p.reading?.role === "annotation" || !!p.reading?.uncertainty ||
     ["notice","original"].includes(p.role) || p.segmentID.startsWith("original-") ||
-    inseparable(p)).map(p => p.segmentID)));
+    isFigureLocator(p.text, p.reading) || inseparable(p)).map(p => p.segmentID)));
 }
 
 export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
@@ -365,7 +371,7 @@ export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
     for (const p of item.parts) if (p.visibility === "open") {
       for (const r of witnesses.get(p.sourceID + "/" + p.segmentID) ?? []) {
         if (r.kind === "concept") link(item, "illustrates", r.id, "inferred");
-        else if (!isPrompt(item.role) && !p.concern && !p.reading?.uncertainty && !p.label && jsonArray(r.fields.evidence).map(jsonObject).some(e =>
+        else if (!isFigureLocator(p.text, p.reading) && !isPrompt(item.role) && !p.concern && !p.reading?.uncertainty && !p.label && jsonArray(r.fields.evidence).map(jsonObject).some(e =>
           e.sourceID === p.sourceID && e.segmentID === p.segmentID && e.quote && p.text.includes(stringValue(e.quote))))
           link(item, "supports", r.id, "inferred");
       }

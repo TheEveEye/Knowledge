@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { MaterialDraft, MaterialPart, MaterialRole, SourceReading } from "@knowledge/contracts";
 import type { Transaction } from "./database.js";
 import { legacyCollections } from "./material-collections.js";
-import { inseparable, isPrompt, visibility } from "./material-reading.js";
+import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
 import { entities, imports, passages } from "./schema.js";
 
 const eligibleRole = (role: MaterialRole) => visibility(role) === "open" && !isPrompt(role) &&
@@ -22,7 +22,7 @@ export function canCitePart(part: MaterialPart, item: MaterialDraft) {
 type Original = { segmentID: string; text: string; reading?: SourceReading | null | undefined };
 
 function safeOriginal({ segmentID, text, reading }: Original) {
-  return !segmentID.startsWith("original-") && !reading?.uncertainty &&
+  return !segmentID.startsWith("original-") && !reading?.uncertainty && !isFigureLocator(text, reading) &&
     !["response", "deleted", "solution", "annotation", "blank", "question"].includes(reading?.role ?? "") &&
     !inseparable({ segmentID, text, sourceID: "", role: "reading", page: null, visibility: "open", ...(reading && { reading }) });
 }
