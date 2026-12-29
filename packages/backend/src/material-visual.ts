@@ -4,7 +4,7 @@ import { DomainError, hash, requireValue } from "./core.js";
 import type { Database } from "./database.js";
 import { FileStore } from "./files.js";
 import { render } from "./document-vision.js";
-import { inseparable, isPrompt } from "./material-reading.js";
+import { inseparable, isPrompt, visibility } from "./material-reading.js";
 import { passages, sources } from "./schema.js";
 
 type Box = [number, number, number, number];
@@ -12,9 +12,19 @@ function rectangle(r?: number[]): r is Box {
   return r?.length === 4 && r.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && r[0]! < r[2]! && r[1]! < r[3]!;
 }
 function safe(p: MaterialPart) {
-  return p.visibility === "open" && !p.addition && !p.correction && !p.reading?.marks &&
+  return p.visibility === "open" && visibility(p.role) === "open" && !p.addition && !p.correction && !p.reading?.marks &&
     !["response","deleted","solution","annotation","blank"].includes(p.reading?.role ?? "") &&
     !isPrompt(p.role) && !inseparable(p);
+}
+
+// Separate adjacent sketches only when one straight cut removes the
+// entire guarded overlap and leaves at least four fifths of the figure.
+// The ordinary page checks still apply to every row against this inset.
+function inset([l,t,r,b]: Box, [x,y,right,bottom]: Box): Box | undefined {
+  if (x >= r+8 || right <= l-8 || y >= b+8 || bottom <= t-8) return;
+  const cuts: Box[] = [[l,t,x-8,b],[right+8,t,r,b],[l,t,r,y-8],[l,bottom+8,r,b]];
+  const area = ([left,top,right,bottom]: Box) => (right-left)*(bottom-top);
+  return cuts.filter(rectangle).sort((a,b) => area(b)-area(a)).find(box => area(box) >= (r-l)*(b-t)*0.8);
 }
 
 // Page coordinates refer to the displayed original, before rotating for
@@ -22,12 +32,17 @@ function safe(p: MaterialPart) {
 // content must never turn a region request into permission for a page.
 export async function materialVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, signal: AbortSignal) {
-  const result = await lessonVisual(db,owner,subject,item,segmentID,signal);
+  const result = await visual(db,owner,subject,item,segmentID,signal,false,render);
   return result && "jpeg" in result ? result : undefined;
 }
 
 export async function lessonVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
-  segmentID: string | undefined, signal: AbortSignal) {
+  segmentID: string | undefined, signal: AbortSignal, renderPage = render) {
+  return visual(db,owner,subject,item,segmentID,signal,true,renderPage);
+}
+
+async function visual(db: Database, owner: string, subject: string, item: MaterialDelivery,
+  segmentID: string | undefined, signal: AbortSignal, lesson: boolean, renderPage: typeof render) {
   if (item.help.length || item.item.task || isPrompt(item.item.role) || item.parts.some(inseparable)) return;
   const candidates = item.parts.filter(p => p.page && safe(p) &&
     (p.role === "figure" || p.role === "original" || p.reading?.method === "vision"));
@@ -42,7 +57,24 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
     .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
   if (!rows.some(row => row.id === p.segmentID)) return;
   const denied: Box[] = [];
-  const box = p.reading?.region;
+  const region = p.reading?.region;
+  let box = region, neighbor: string | undefined;
+  const turn = lesson ? p.reading?.turn ?? 0 : 0;
+  if (lesson) {
+    if (p.role !== "figure" || !rectangle(region) || ![0,90,180,270].includes(turn)) return;
+    const present = new Set(rows.map(row => row.id));
+    if (item.parts.some(q => q.sourceID === sourceID && q.page === page && !present.has(q.segmentID))) return;
+    for (const row of rows) {
+      if (row.reading?.turn != null && row.reading.turn !== turn) return;
+      if (available.has(row.id) || row.reading?.role !== "figure" || !rectangle(row.reading.region)) continue;
+      const cut = inset(region,row.reading.region);
+      if (cut) {
+        if (box !== region) return;
+        box = cut;
+        neighbor = row.id;
+      }
+    }
+  }
   let complete = true;
   for (const row of rows) {
     const part = row.reading?.marks ? undefined : available.get(row.id);
@@ -52,7 +84,11 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
     complete = false;
     if (part || !rectangle(box) || !rectangle(row.reading?.region)) return;
     const [x,y,r,b] = row.reading.region;
-    if (x >= box[2] + 8 || r <= box[0] - 8 || y >= box[3] + 8 || b <= box[1] - 8) continue;
+    // Only the neighboring drawing and its caption lines may benefit
+    // from the cut. Check all other exclusions against the full outline.
+    const adjacent = neighbor && (row.id === neighbor || row.reading.parentID === neighbor && row.reading.role === "body");
+    const bounds = !adjacent && rectangle(region) ? region : box;
+    if (x >= bounds[2] + 8 || r <= bounds[0] - 8 || y >= bounds[3] + 8 || b <= bounds[1] - 8) continue;
     // A known label in the selected diagram may have locational markup.
     // Mask that rectangle as well. Never crop through work or another item.
     if (!item.parts.some(q => q.label && q.sourceID === sourceID && q.segmentID === row.id &&
@@ -77,7 +113,7 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
   }
   let jpeg: Buffer;
   try {
-    jpeg = await render(input,page,source.kind === "pdf",signal);
+    jpeg = await renderPage(input,page,source.kind === "pdf",signal);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof DomainError && error.code === "UNREADABLE_PAGE") return fallback();
@@ -94,10 +130,16 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
   const x = Math.ceil(box[0]*sx), y = Math.ceil(box[1]*sy);
   const w = Math.floor(box[2]*sx)-x, h = Math.floor(box[3]*sy)-y;
   if (w < 8 || h < 8) return fallback();
-  const crop = createCanvas(w,h), c = crop.getContext("2d");
+  // Rotate the crop and its masks together. Coordinates in the reading
+  // remain relative to the original page, including for sideways photos.
+  const crop = turn === 90 || turn === 270 ? createCanvas(h,w) : createCanvas(w,h);
+  const c = crop.getContext("2d");
+  if (turn === 90) c.setTransform(0,1,-1,0,h,0);
+  if (turn === 180) c.setTransform(-1,0,0,-1,w,h);
+  if (turn === 270) c.setTransform(0,-1,1,0,0,w);
   c.drawImage(original,-x,-y);
   c.fillStyle = "white";
   for (const [l,t,r,b] of denied) c.fillRect(Math.floor(l*sx)-x,Math.floor(t*sy)-y,Math.ceil((r-l)*sx)+2,Math.ceil((b-t)*sy)+2);
   signal.throwIfAborted();
-  return { jpeg: await crop.encode("jpeg",93), segmentID: p.segmentID, sourceID, page, region: box };
+  return { jpeg: await crop.encode("jpeg",93), segmentID: p.segmentID, sourceID, page, region: box, partial: box !== region || denied.length > 0 };
 }

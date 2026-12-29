@@ -210,3 +210,94 @@ test("the public material read and session paths omit machine descriptions witho
   }
   assert.equal(drawing.reading.diagram,"Hidden label");
 });
+
+const sketch = (id,region,parentID = null) => part(id,"[figure]",{ role: "figure",
+  reading: { role: "figure", method: "vision", parentID, region, turn: 0 } });
+const passage = ({ segmentID, text, reading }) => ({ id: segmentID, text, reading });
+
+test("a withheld focal sketch never yields the comparison image or an unapproved description", async t => {
+  const bytes = t.mock.method(FileStore.prototype,"bytes",async () => Buffer.from("invalid"));
+  const main = sketch("main",[100,100,400,300]);
+  const other = sketch("other",[100,600,400,850]);
+  const page = [main,other].map(passage);
+  page.push({ id: "work", text: "CANARY", reading: { role: "response", region: [150,200,190,250] } });
+  const { load, originals } = await setup([reading("chosen",[main],{ links: [link("compares","contrast")] }),
+    reading("contrast",[other])],undefined,page);
+  originals[0].kind = "pdf";
+  const { evidence, image } = await load();
+  assert.equal(image,undefined);
+  assert.deepEqual(evidence.readings.map(r => r.segmentID),["main","other"]);
+  assert.doesNotMatch(JSON.stringify(evidence),/CANARY|imageSegmentID/u);
+  assert.equal(bytes.mock.callCount(),0);
+});
+
+test("a selected equation keeps its own sketch and labels before unrelated headings in an excerpt", async t => {
+  t.mock.method(FileStore.prototype,"bytes",async () => Buffer.from("invalid"));
+  const first = sketch("early",[100,100,400,300],"h0");
+  const second = sketch("late",[100,600,400,850],"h79");
+  first.reading.diagram = "Two arrows.";
+  second.reading.diagram = "Three arrows.";
+  const headings = Array.from({ length: 80 },(_,i) => part("h"+i,"Section "+i,
+    { reading: { role: "heading", method: "vision", parentID: null } }));
+  const label = part("force","F",{ reading: { role: "body", method: "vision", parentID: "late" } });
+  const step = part("step","F = ma",{ reading: { role: "equation", method: "vision", parentID: "h79" } });
+  const parts = [first,...headings,second,label,step];
+  const { load, originals } = await setup([reading("notes",parts)],"step",parts.map(passage));
+  originals[0].kind = "pdf";
+  const { evidence } = await load();
+  const [row] = evidence.readings;
+  assert.ok(row.excerpt);
+  assert.deepEqual(row.parts.slice(-3).map(p => p.segmentID),["late","force","step"]);
+  assert.equal(row.parts.at(-3).diagram.machineInterpretation,"Three arrows.");
+  assert.equal(row.parts.at(-2).parentID,"late");
+  assert.doesNotMatch(JSON.stringify(evidence),/Two arrows/u);
+  assert.ok(Buffer.byteLength(JSON.stringify(evidence)) <= 10500);
+});
+
+test("edge trims and label masks stay inside the selected sketch at every page rotation", async t => {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const { lessonVisual } = await import("../dist/material-visual.js");
+  const sheet = createCanvas(1000,1000), c = sheet.getContext("2d");
+  c.fillStyle = "red"; // Neighbor below the target, and all other page content.
+  c.fillRect(0,0,1000,1000);
+  c.fillStyle = "white";
+  c.fillRect(100,100,400,280);
+  c.fillStyle = "black";
+  c.fillRect(130,130,40,40);
+  c.fillStyle = "red"; // Markup on a reviewed label should be masked.
+  c.fillRect(300,200,60,40);
+  const original = await sheet.encode("jpeg",98);
+  t.mock.method(FileStore.prototype,"bytes",async () => original);
+  const drawing = sketch("drawing",[100,100,500,400]);
+  const label = part("label","X",{ role: "context", label: true, reading: { method: "vision", role: "annotation",
+    parentID: "drawing", region: [300,200,360,240] } });
+  const page = [sketch("next",[100,380,500,800]),drawing,label].map(passage);
+  const { db, originals, start } = await setup([reading("notes",[drawing,label])],undefined,page);
+  originals[0].kind = "images";
+  const { delivery } = await start();
+  const render = async bytes => bytes;
+  const crop = () => lessonVisual(db,"owner","subject",delivery,"drawing",new AbortController().signal,render);
+  for (const [turn,x,y] of [[0,50,50],[90,222,50],[180,350,222],[270,50,350]]) {
+    for (const row of page) row.reading.turn = turn;
+    delivery.parts[0].reading.turn = turn;
+    const result = await crop();
+    assert.equal(result.partial,true);
+    assert.deepEqual(result.region,[100,100,500,372]);
+    const image = await loadImage(result.jpeg);
+    assert.deepEqual([image.width,image.height],turn % 180 ? [272,400] : [400,272]);
+    const out = createCanvas(image.width,image.height).getContext("2d");
+    out.drawImage(image,0,0);
+    assert.ok(out.getImageData(x,y,1,1).data[0] < 30);
+    const pixels = out.getImageData(0,0,image.width,image.height).data;
+    for (let i=0; i<pixels.length; i+=4) assert.ok(pixels[i]-pixels[i+1] < 40);
+  }
+  page[0].reading.turn = 0;
+  assert.equal(await crop(),undefined);
+  page[0].reading.turn = 270;
+  for (const reading of [{ role: "response" },{ role: "response", region: [200,382,300,395] },{ role: "solution", region: [200,150,300,200] },
+    { role: "figure", region: [100,150,500,300] },{ role: "body", region: [200,150,350,300] }]) {
+    page.push({ id: "omitted", text: "CANARY", reading });
+    assert.equal(await crop(),undefined);
+    page.pop();
+  }
+});

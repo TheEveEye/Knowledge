@@ -158,21 +158,26 @@ export async function lessonSources(db: Database, owner: string, subject: string
   for (const [index, match] of resolved.matches.entries()) {
     // Leave room for both sides of a comparison. Unused room rolls over.
     const budget = remaining - (resolved.matches.length - index - 1) * 2100;
-    const row = excerpt(match,budget);
+    // There is one image slot. Never fill it with a different example
+    // when the learner's selected sketch is missing or withheld.
+    const reading = publicReading(match.item);
+    const target = index === 0 ? focalFigure(reading.parts,match.segmentID) : undefined;
+    const reserve = target ? bytes({ imageSegmentID: target.segmentID, image: true, partialImage: true,
+      imageRegion: [1000,1000,1000,1000], imageTurnApplied: 270 }) : 0;
+    const row = excerpt({ ...match, item: reading },budget-reserve,target);
     if (!row) {
       if (!index && goal.reading) throw stale();
       continue;
     }
-    if (!image && row.parts.some(p => p.role === "figure")) {
-      const focus = row.parts.find(p => p.segmentID === match.segmentID && !p.context);
-      const visual = await lessonVisual(db,owner,subject,match.item,
-        focus?.role === "figure" || focus?.label ? match.segmentID : undefined,signal);
-      const figure = visual && row.parts.find(p => p.sourceID === visual.sourceID && p.segmentID === visual.segmentID);
-      if (visual && figure) {
+    const figure = target && row.parts.find(p => p.sourceID === target.sourceID && p.segmentID === target.segmentID);
+    if (figure) {
+      const visual = await lessonVisual(db,owner,subject,match.item,figure.segmentID,signal);
+      if (visual && visual.sourceID === figure.sourceID && visual.segmentID === figure.segmentID) {
         if ("jpeg" in visual) {
           image = visual.jpeg;
           Object.assign(row,{ imageSegmentID: visual.segmentID });
-          Object.assign(figure,{ image: true });
+          Object.assign(figure,{ image: true, ...(figure.turn && { imageTurnApplied: figure.turn }),
+            ...(visual.partial && { partialImage: true, imageRegion: visual.region }) });
         } else {
           const diagram = { verbatim: false, machineInterpretation: visual.machineInterpretation };
           if (bytes(row) + bytes(diagram) + 32 <= budget) Object.assign(figure,{ diagram });
@@ -186,6 +191,20 @@ export async function lessonSources(db: Database, owner: string, subject: string
     proof: resolved.pin.proof, readings: asJSON(readings) }, ...(image && { image }) };
 }
 
+// Resolve before excerpting. A budget cut must not turn two possible
+// diagrams into one apparently unambiguous match.
+function focalFigure(parts: MaterialPart[], segmentID: string) {
+  const focus = parts.find(p => !p.context && p.segmentID === segmentID);
+  if (!focus || focus.role === "figure") return focus;
+  const figures = parts.filter(p => !p.context && p.role === "figure" && p.page === focus.page && p.sourceID === focus.sourceID);
+  const parent = figures.find(p => p.segmentID === focus.reading?.parentID);
+  if (parent || focus.label) return parent;
+  const related = figures.filter(p => p.reading?.parentID === segmentID ||
+    focus.reading?.parentID && p.reading?.parentID === focus.reading.parentID);
+  if (related.length === 1) return related[0];
+  if (figures.length === 1 && !focus.reading?.parentID && !figures[0]?.reading?.parentID) return figures[0];
+}
+
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function project(p: MaterialPart) {
   return { sourceID: p.sourceID, segmentID: p.segmentID, page: p.page, region: p.reading?.region,
@@ -197,8 +216,7 @@ function project(p: MaterialPart) {
 // Limit encoded bytes, not JS characters. Include the selected passage,
 // its parent (especially the column header) and local context in source
 // order. Never present a shortened line as a complete quotation.
-function excerpt({ item: raw, criterionIDs, segmentID, relation }: Match, budget: number) {
-  const { item, parts } = publicReading(raw);
+function excerpt({ item: { item, parts }, criterionIDs, segmentID, relation }: Match, budget: number, figure?: MaterialPart) {
   const focus = parts.findIndex(p => p.segmentID === segmentID && !p.context);
   if (focus < 0) return;
   const row = { id: item.id, version: item.version, title: item.title, role: item.role, author: item.author,
@@ -248,6 +266,15 @@ function excerpt({ item: raw, criterionIDs, segmentID, relation }: Match, budget
   if (ancestor != null) take(ancestor,Math.floor(room * 0.45));
   take(focus,parts.length > 1 ? Math.floor(room * 0.7) : room);
   if (!selected.has(focus)) return;
+  if (figure) {
+    const index = parts.indexOf(figure);
+    take(index);
+    // Handwritten labels are often ordinary body lines nested under
+    // the sketch. Keep them with it even if a crop trims an edge.
+    if (selected.has(index)) for (const [i,p] of parts.entries()) {
+      if (parent(p) === index) take(i);
+    }
+  }
   for (const [i,p] of parts.entries()) {
     if (room < 100) break;
     if (p.reading?.role === "table" || p.reading?.role === "heading" || p.role === "figure") take(i);
