@@ -30,6 +30,24 @@ export function inseparable(p: MaterialPart) {
   return [p.text, p.correction, p.reading?.marks, ...p.reading?.cells ?? []]
     .some(text => !!text && (inlineKey.test(text) || key.test(clean(text))));
 }
+// A later task can explicitly refer to the setup inside an earlier one.
+// In plain text accept only an introductory paragraph between a numbered
+// label and a separate task. An arbitrary open line can itself be the ask.
+export function sharedGiven(owner: MaterialDraft, segmentID: string) {
+  const p = owner.parts.find(p => p.segmentID === segmentID), r = p?.reading;
+  if (!p || !r || !owner.selected || !isPrompt(owner.role) || owner.issue || owner.missingContext ||
+      p.visibility !== "open" || !["reading","context","reference"].includes(p.role) ||
+      p.addition || p.label || p.correction || p.concern || inseparable(p) ||
+      r.method === "vision" || r.uncertainty || r.marks || r.diagram || r.cells || r.links?.length ||
+      /[?？؟]/u.test(p.text) || p.text.split(/[.!。]\s+/u).some(s => task.test(s) || instructionTask(s))) return;
+  const first = owner.parts[0]!;
+  if (r.parentID && (r.parentID !== first.segmentID || first.reading?.role !== "heading")) return;
+  if (r.role === "given") return p;
+  if (r.role === "body" && p === owner.parts[1] && first.visibility === "open" &&
+      !first.correction && !first.concern && !first.reading?.uncertainty &&
+      (first.reading?.role === "heading" || /^\s*\d+[.)]\s+[^?？؟.!]{1,80}$/u.test(first.text)) &&
+      owner.parts.slice(2).some(q => q.visibility === "open" && !q.label && q.reading?.role !== "blank")) return p;
+}
 export function visibility(role: MaterialRole): MaterialPart["visibility"] {
   if (role === "hint") return "hint";
   if (role === "solution" || role === "rubric") return "answer";
@@ -287,7 +305,8 @@ const dependency = (l: MaterialLink) => l.relation === "uses" || l.relation === 
 function mergedLinks(links: MaterialLink[]) {
   const result: MaterialLink[] = [];
   for (const l of links) {
-    const prior = result.find(x => x.relation === l.relation && x.targetID === l.targetID && x.targetVersion === l.targetVersion);
+    const prior = result.find(x => x.relation === l.relation && x.targetID === l.targetID &&
+      x.targetVersion === l.targetVersion && x.onlySegments === l.onlySegments);
     if (!prior) {
       result.push({ ...l });
       continue;

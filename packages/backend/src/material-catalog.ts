@@ -3,7 +3,7 @@ import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
-import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, visibility } from "./material-reading.js";
+import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
@@ -82,6 +82,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   const out = new Map<string, Entry>();
   for (const m of live.values()) {
     const context: MaterialDraft[] = [], seen = new Set<string>(), pending = new Set<string>();
+    const excerpts = new Map<MaterialDraft, Set<string>>();
     let missing = false;
     function collect(node: MaterialDraft) {
       if (node.missingContext || node.issue === "Required context was excluded.") missing = true;
@@ -97,6 +98,24 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
           missing = true;
           continue;
         }
+        if (link.onlySegments) {
+          if (link.relation !== "uses" || link.origin !== "inferred" || !isPrompt(node.role) ||
+              next.order >= node.order || !link.segmentIDs?.length ||
+              link.segmentIDs.some(id => !sharedGiven(next,id))) {
+            missing = true;
+            continue;
+          }
+          const ids = excerpts.get(next) ?? new Set<string>();
+          for (const id of link.segmentIDs) ids.add(id);
+          excerpts.set(next,ids);
+          continue;
+        }
+        // A heading or reclassification must not turn a guide's former
+        // reference into automatic permission for a whole other exercise.
+        if (link.origin === "inferred" && link.segmentIDs && isPrompt(next.role)) {
+          missing = true;
+          continue;
+        }
         if (seen.has(next.id)) continue;
         collect(next);
         seen.add(next.id);
@@ -105,6 +124,15 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       pending.delete(node.id);
     }
     collect(m);
+    for (const [owner, ids] of excerpts) {
+      if (seen.has(owner.id)) {
+        missing = true;
+        continue;
+      }
+      context.push({ id: owner.id, structure: owner.structure, order: owner.order, selected: true,
+        title: "Shared information", role: "context", author: null, issue: null, collection: null,
+        links: [], protectedFields: [], parts: owner.parts.filter(p => ids.has(p.segmentID)) });
+    }
     const parts = [...context.flatMap(c => c.parts.filter(p => p.visibility === "open").map(p => ({
       ...p, context: true, contextTitle: c.title, ...(c.author && { contextAuthor: c.author }),
     }))), ...m.parts];

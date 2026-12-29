@@ -3,7 +3,7 @@ import type { MaterialDraft, MaterialLink, MaterialPart, ReadingPages, SourcePas
 import { cautionTypes, materialWarnings, solutionWarning } from "./material-warnings.js";
 import { DomainError } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
-import { inseparable, interpretMaterial, isPrompt, materialID, previewText, visibility } from "./material-reading.js";
+import { inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
 
 // The model chooses boundaries, purposes and relationships. It cannot
 // replace a transcription or invent a quotation, correction or answer.
@@ -147,6 +147,7 @@ function connect(a: MaterialDraft, b: MaterialDraft, relation: MaterialLink["rel
     a.links.push(link);
   }
   if (segmentID && !link.segmentIDs?.includes(segmentID)) (link.segmentIDs ??= []).push(segmentID);
+  if (relation === "uses" && isPrompt(b.role)) link.onlySegments = true;
 }
 
 // A key can refer to a task whose wording looked like prose before
@@ -263,11 +264,14 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     if (!item.selected) continue;
     for (const n of needs) {
       const target = byLine.get(n);
-      if (!target?.selected || isPrompt(target.role)) {
-        if (target !== item) item.issue ??= "Check the required context.";
+      if (target === item) continue;
+      const segmentID = lines[n - 1]!.part.segmentID;
+      if (!target?.selected || isPrompt(target.role) &&
+          (!isPrompt(item.role) || target.order >= item.order || !sharedGiven(target,segmentID))) {
+        item.issue ??= "Check the required context.";
         continue;
       }
-      connect(item, target, "uses", lines[n - 1]!.part.segmentID);
+      connect(item, target, "uses", segmentID);
     }
     for (const [kind, ids] of [["related", related], ["compares", compare]] as const) {
       for (const n of ids) {

@@ -29,6 +29,70 @@ async function catalog(items) {
   return materialCatalog(tx, "reader", "book", true);
 }
 
+async function exercises(needs = [2]) {
+  const text = [
+    "1. Original pattern", "The ribbon is 8 cm long.", "How many 2 cm pieces will fit?",
+    "2. Larger pattern", "The machine doubles each length.", "How long is the new ribbon?",
+    "3. A square", "The sample is a square with sides of 3 cm.", "How does the machine change its area?",
+    "# Answers", "1. SECRET-ONE", "2. SECRET-TWO", "3. SECRET-THREE",
+  ].join("\n");
+  const input = guideInput("src", await extractPassages(Buffer.from(text), "markdown"));
+  const section = (first, needs) => ({ first, role: "question", title: "Pattern " + first, author: null, focus: null,
+    checks: [], related: [], compare: [], needs });
+  return assembleGuide(input, [{ sections: [section(1, []), section(4, needs), section(7, [5])] }]);
+}
+
+test("shared givens travel one hop without admitting another exercise, answer or prerequisite", async () => {
+  const items = await exercises(), [first, second, third] = items;
+  assert.equal(items.length, 3);
+  const given = first.parts[1];
+  reviseMaterial(items, materialEdit.parse({ id: second.id, links: [{ relation: "uses", targetID: first.id }] }));
+  assert.deepEqual(second.links, [{ relation: "uses", targetID: first.id, segmentIDs: [given.segmentID],
+    origin: "inferred", onlySegments: true }]);
+  const cat = await catalog(items);
+  assert.ok(!cat.mayQuote(given));
+  for (const [task, before] of [[second, first], [third, second]]) {
+    const summary = cat.summaries.find(m => m.id === task.id);
+    assert.ok(summary.lesson && summary.task);
+    for (const intent of ["study", "practice", "tutor"]) {
+      const [delivery] = cat.deliver({ items: [{ id: task.id, version: summary.version, taskVersion: summary.task.version }],
+        sourceIDs: ["src"], intent });
+      assert.deepEqual(delivery.parts.filter(p => p.context).map(p => p.text), [before.parts[1].text]);
+      assert.doesNotMatch(JSON.stringify(delivery), /SECRET|How many 2 cm/);
+      if (intent === "tutor") assert.equal(publicReading(delivery).parts[0].text, before.parts[1].text);
+      if (intent === "study") {
+        const [opened] = cat.deliver({ items: [summary], sourceIDs: ["src"], intent }, ["answer"]);
+        assert.deepEqual(opened.parts.filter(p => p.visibility === "answer").map(p => p.text), [task.parts.at(-1).text]);
+      }
+    }
+  }
+});
+
+test("do not widen a shared line after a changed role, edit, exclusion, reordering or failed check", async () => {
+  const initial = await exercises();
+  for (const change of [
+    (a,p) => { p.visibility = "private"; }, (a,p) => { p.correction = "Some other reading."; },
+    (a,p) => { p.reading.method = "vision"; }, (a,p) => { p.concern = "uncertain"; },
+    (a,p) => { p.reading.marks = "response"; }, (a,p) => { p.text += " Explain your reasoning."; },
+    (a,p) => { p.reading.role = "instruction"; }, (a,p) => { p.reading.parentID = "elsewhere"; },
+    (a,p) => { p.text = "Which one? Discuss."; }, (a,p) => { p.text = "Answer: something."; },
+    a => { a.role = "solution"; }, a => { a.selected = false; }, a => { a.order = 99; },
+    (a,p,b) => { b.links[0].segmentIDs = []; }, (a,p,b) => { delete b.links[0].onlySegments; },
+  ]) {
+    const items = structuredClone(initial), [a,b] = items;
+    change(a,a.parts[1],b);
+    reviseMaterial(items, { id:b.id, confirm:true });
+    const row = (await catalog(items)).summaries.find(m => m.id === b.id);
+    assert.equal(row.issue, "Required context is unavailable.", String(change));
+    assert.ok(!row.lesson && !row.canDiscuss && !row.task);
+  }
+  for (const line of [1,3,8]) {
+    const [, item] = await exercises([line]);
+    assert.equal(item.issue, "Check the required context.");
+    assert.deepEqual(item.links, []);
+  }
+});
+
 test("a corrected line follows a guide dependency through review, splitting, Study and Tutor", async () => {
   const items = await draft(), [facts, task] = items;
   const segmentID = facts.parts[1].segmentID;

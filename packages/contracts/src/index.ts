@@ -47,6 +47,8 @@ export interface MaterialLink {
   relation: typeof materialRelations[number]; targetID: string; targetVersion?: string;
   /** Source lines required by this link. Follow the lines when their reading is split. */
   segmentIDs?: string[];
+  /** Shared givens only. Never include the rest of the exercise or follow its links. */
+  onlySegments?: true;
   origin: "source" | "inferred" | "learner";
 }
 export interface MaterialPart {
