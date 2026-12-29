@@ -48,7 +48,8 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   const guide = !objectiveSelection && !settings.materialsOnly;
   const initial = segments ? initialExtraction(segments, {}, guide) : { checkpoint: {}, progress: { stage: "preparingSource", completed: 0 } };
   const draft = requireValue((await tx.insert(imports).values({ userId, subjectId, sourceId: sourceID,
-    baseRevisionId: revisionId, selection, aiConnectionId: selection.connectionID }).returning({ id: imports.id, version: imports.version }))[0]);
+    baseRevisionId: revisionId, selection, aiConnectionId: selection.connectionID,
+    ...(guide && { draft: { guide:true } }) }).returning({ id: imports.id, version: imports.version }))[0]);
   // The grant is bound to the exact import settings so a later change
   // revokes it. The separate Tutor job applies its own model at enqueue.
   const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...selection } : null };

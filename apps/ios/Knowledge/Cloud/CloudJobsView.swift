@@ -251,10 +251,13 @@ struct CloudJobRow: View {
         let proposed = library.aiSelectionSummary(selection)
         var message = "Current settings\n\(current)\n\nNew settings\n\(proposed)"
         let recheck = job.value("isRecheck").flag
-        let draftSelection = library.drafts.first { $0.text("id") == job.text("importID") }?.value("selection")
-        if ["import", "prepareCommit"].contains(job.text("kind")), !recheck || selection != draftSelection {
+        let draft = library.drafts.first { $0.text("id") == job.text("importID") }
+        if ["import", "prepareCommit"].contains(job.text("kind")), !recheck || selection != draft?.value("selection") {
             let timing = recheck ? "If the recheck succeeds, future save checks will use the new settings." : "Future save checks will use the new settings."
-            message += "\n\n" + timing + " This change turns off automatic objective preparation for this draft. You can still prepare objectives manually after saving."
+            message += "\n\n" + timing
+            if draft?.value("draft").value("guide").flag != true {
+                message += " If you chose automatic objective preparation, this turns it off. You can prepare objectives after saving."
+            }
         }
         // Freeze both the displayed selection and job version for this confirmation.
         fundingChange = FundingChange(jobID: job.text("id"), version: job.value("version"), selection: selection,

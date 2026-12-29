@@ -90,7 +90,7 @@ struct CloudImportReviewView: View {
         }
     }
     private var canShowChat: Bool {
-        draft != .null && draft.text("status") != "saved" && !committing && !hasPendingSave && !rechecking && !acknowledging
+        draft != .null && !isGuide && draft.text("status") != "saved" && !committing && !hasPendingSave && !rechecking && !acknowledging
             && !(sizeClass == .compact && searching)
     }
     private var screenTitle: String {

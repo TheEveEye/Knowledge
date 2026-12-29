@@ -83,6 +83,10 @@ export class ChatService {
   async draft(userId: string, importID: string, operationID: string, selection: AISelection, messages: { role: "user" | "assistant"; content: string }[], signal: AbortSignal, delta: (text: string) => void, changed: (value: JSONObject) => void) {
     const importer = new ImportService(this.db, this.ai, new JobQueue(this.db)), source = new SourceService(this.db, new FileStore()), visible = new Set<string>();
     const initial = await importer.get(userId, importID); await ownedSubject(this.db, userId, initial.subjectId);
+    // The draft chat edits concepts. A study guide has no such entries,
+    // even after processing, so never queue or fund this request.
+    if (initial.status === "saved") throw new DomainError("IMPORT_SAVED", "This import was saved.", 409);
+    if (initial.draft.guide) throw new DomainError("GUIDE_REVIEW", "Select and edit sections in Review when the study guide is ready.", 409);
     const definitions: JSONValue[] = [{ type: "namespace", name: "knowledge", description: "Understand and edit only this import draft.", tools: [
       { type: "function", name: "state", description: "Read progress, current draft version and available topics before editing.", strict: true, parameters: schema({}) },
       { type: "function", name: "search", description: "Read draft entries before editing. Follow nextOffset for more matches.", strict: true, parameters: schema({ kind: nullableText, search: text, offset: { type: "integer", minimum: 0 } }) },

@@ -113,6 +113,10 @@ async function client(name) {
       headers: { origin, authorization: "Bearer " + login.headers["set-auth-token"], ...headers } });
     check();
     assert.equal(res.statusCode, status, path + " " + res.body.slice(0, 250));
+    if (res.headers["content-type"] === "text/event-stream") {
+      assert.match(res.body, /^event: failed\ndata: /u);
+      return JSON.parse(res.body.split("\n")[1].slice(6));
+    }
     if (code) assert.equal(res.json().code, code);
     return res.json();
   }
@@ -477,10 +481,14 @@ try {
   assert.equal((await db.select().from(t.jobs)).length, 2);
   assert.equal((await db.select().from(t.sources)).length, 2);
   const review = "/imports/" + a.importID, control = "/jobs/" + b.jobID + "/control";
+  const chat = { ...op(), messages:[{role:"user", content:"Remove the first section."}], selection };
+  assert.equal((await api(review)).draft.guide,true);
+  assert.equal((await request("POST", review + "/chat",chat)).code,"GUIDE_REVIEW");
   await other("GET", review, undefined, 404, "NOT_FOUND");
   await other("POST", control, { ...change(1), action: "cancel" }, 404, "NOT_FOUND");
   start();
   await completed(a.jobID);
+  assert.equal((await request("POST", review + "/chat",chat)).code,"GUIDE_REVIEW");
   const partial = await until(async () => {
     const row = await job(b.jobID);
     return calls.includes("held") && row.checkpoint.guideSections?.[0] && row;
