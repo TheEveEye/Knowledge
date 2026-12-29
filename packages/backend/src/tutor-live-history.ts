@@ -17,6 +17,8 @@ import type { TutorDiagnostics } from "./tutor-diagnostics.js";
 import { spokenMatch } from "./tutor-diagnostic-trace.js";
 import { restrictedVoice, retainSpokenHelp, retainVisualHelp, availableSupport, type TutorLesson } from "./tutor-lesson.js";
 import { backchannel, incompleteRequest, offersWork, presentsEntry, unfinishedClaim } from "./tutor-live-assessment.js";
+import { readingResolver } from "./lesson-sources.js";
+import { checkedReadingPin } from "./source-lesson.js";
 import { sessionIntent } from "./tutor-session-intent.js";
 import { liveParts } from "./tutor-progress.js";
 import { reviewIssues } from "./tutor-live-recovery.js";
@@ -326,15 +328,26 @@ export function liveGoalMove(lesson: TutorLesson, version: number, topic: string
   return accepted ? "advance" : null;
 }
 
+// All material edits and archives take this same subject lock. Only a
+// changed subject head needs a catalog read. Persist the refreshed stamp
+// with the accepted phrase so later phrases have a constant-cost check.
+async function checkLiveReading(tx: Transaction, row: Row, lesson: TutorLesson, revisionID: string) {
+  const reading = lesson.settings.reading;
+  if (!reading) return;
+  lesson.sourcePin = await checkedReadingPin(readingResolver(tx, row.userId, row.subjectId), revisionID,
+    reading, lesson.objective, lesson.sourcePin);
+}
+
 export const reviseLiveSchema = mutationSchema.extend({ version: z.number().int().positive(), boardID: uuid });
 
 export async function reviseLive(db: Database, userID: string, id: string, subjectID: string,
   input: z.output<typeof reviseLiveSchema>, diagnostics: TutorDiagnostics) {
   return mutation(db, userID, input.operationID, { resource: "reviseTutorLive", subjectID, id, input }, async tx => {
-    await ownedSubject(tx, userID, subjectID, true);
+    const subject = await ownedSubject(tx, userID, subjectID, true);
     const row = requireValue((await tx.select().from(tutorSessions).where(sessionKey(userID, id)).for("update"))[0]);
     expected(row.version, input.expectedVersion);
     const lesson = row.state as unknown as TutorLesson, last = lastAnswer(lesson);
+    await checkLiveReading(tx, row, lesson, subject.revisionId);
     if (row.finished || !last || last.version !== input.version || lesson.current.board.id !== input.boardID ||
         lesson.current.draft.trim() || lesson.history.some(m => m.version > last.version && !m.live)) {
       throw new DomainError("VERSION_CONFLICT", "The last spoken contribution changed. Reload this session.", 409);
@@ -458,13 +471,14 @@ function checkpoint(lesson: TutorLesson, message: Message, before: Message[]) {
 export async function captureLive(db: Database, vault: CredentialVault, diagnostics: TutorDiagnostics,
   userID: string, id: string, subjectID: string, input: LiveEvent) {
   return mutation(db, userID, input.operationID, { resource: "tutorLiveEvent", subjectID, id, input }, async tx => {
-    await ownedSubject(tx, userID, subjectID, true);
+    const subject = await ownedSubject(tx, userID, subjectID, true);
     const row = requireValue((await tx.select().from(tutorSessions).where(sessionKey(userID, id)).for("update"))[0]);
     expected(row.version, input.expectedVersion);
     if (row.finished) throw new DomainError("TUTOR_FINISHED", "The lesson is finished.", 409);
     const lesson = row.state as unknown as TutorLesson;
     if (lesson.settings.sourceIDs.length) throw restrictedVoice();
     const anchor = verifyReceipt(vault, row, lesson, input.receiptToken);
+    await checkLiveReading(tx, row, lesson, subject.revisionId);
     const { current, objective } = lesson;
     const version = row.version + 1, turnId = randomUUID();
     const { role, streamID, phraseID, revision, startMs, endMs } = input;

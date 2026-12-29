@@ -31,8 +31,8 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { lessonSources, quotationAccess, resolveLessonSources, resolveReading } from "./lesson-sources.js";
-import { discussReading, readingGoal, startReading } from "./source-lesson.js";
+import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading, type SourcePin } from "./lesson-sources.js";
+import { checkedReadingPin, discussReading, readingGoal, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { notebookPage } from "./tutor-notebook.js";
@@ -112,9 +112,8 @@ export async function checkObjective(db: Database | Transaction, userID: string,
       const check = async (tx: Transaction) => {
         if (!reading || sourceIDs.length || !lesson.sourcePin || topicID || conceptID) throw stale();
         const subject = await ownedSubject(tx, userID, subjectID);
-        const resolved = await resolveReading(tx, userID, subjectID, reading);
-        const proof = hash(readingGoal(resolved));
-        if (hash(goal) !== proof || lesson.sourcePin.proof !== proof || hash(lesson.sourcePin.items) !== hash(resolved.items)) throw stale();
+        lesson.sourcePin = await checkedReadingPin(readingResolver(tx, userID, subjectID), subject.revisionId,
+          reading, goal, lesson.sourcePin);
         return { revisionID: subject.revisionId, lesson };
       };
       return await ("rollback" in db ? check(db) : db.transaction(check, readOnly));
@@ -158,6 +157,10 @@ export class TutorService {
       id: tutorSessions.id, title: sql<string>`CASE WHEN ${tutorSessions.state} ? 'pendingGoal'
         THEN 'Your problem' ELSE coalesce(${tutorSessions.state}#>>'{guide,title}', ${tutorSessions.state}->'objective'->>'title') END`,
       reading: sql<TutorSettings["reading"] | null>`${tutorSessions.state}#>'{settings,reading}'`,
+      readingGoal: sql<LearningObjective | null>`case when ${tutorSessions.state}#>'{settings,reading}' is not null
+        then ${tutorSessions.state}->'objective' end`,
+      readingPin: sql<SourcePin | null>`case when ${tutorSessions.state}#>'{settings,reading}' is not null
+        then ${tutorSessions.state}->'sourcePin' end`,
       restricted: sql<boolean>`jsonb_array_length(${tutorSessions.state}->'settings'->'sourceIDs') > 0`,
       voiceVersion: sql<string | null>`case when ${tutorSessions.state} ? 'lastLiveVersion' or ${tutorSessions.state} ? 'spokenOpening'
         then ${tutorSessions.state}#>>'{settings,voiceVersion}' end`,
@@ -175,12 +178,27 @@ export class TutorService {
       input.topicID ? sql`${tutorSessions.state}->'settings'->>'topicID' = ${input.topicID}` : undefined,
       input.sourceIDs.length ? sql`${tutorSessions.state}->'settings'->'sourceIDs' = ${JSON.stringify(input.sourceIDs)}::jsonb` : undefined,
     )).orderBy(desc(tutorSessions.updatedAt)).limit(12);
-    const sessions = recent.map(({ objectiveID: _goal, objectiveVersion: _version, reading, ...summary }) =>
-      reading ? { ...summary, reading } : summary);
+    const subject = input.reading || recent.some(r => r.reading) ? await ownedSubject(tx, userID, subjectID) : null;
+    const resolve = readingResolver(tx, userID, subjectID);
+    const sessions = [];
+    for (const { objectiveID, objectiveVersion, reading, readingPin, readingGoal: goal, ...summary } of recent) {
+      if (!reading) {
+        sessions.push(summary);
+        continue;
+      }
+      // Never publish the saved title or resume link after a correction,
+      // including a changed comparison in a different source.
+      if (!goal || goal.id !== objectiveID || goal.version !== objectiveVersion) continue;
+      try {
+        await checkedReadingPin(resolve, subject!.revisionId, reading, goal, readingPin);
+        sessions.push({ ...summary, title: goal.title, reading });
+      } catch (error) {
+        if (!(error instanceof DomainError) || error.code !== "TUTOR_STALE") throw error;
+      }
+    }
     if (input.reading) {
-      const subject = await ownedSubject(tx, userID, subjectID);
-      await resolveReading(tx, userID, subjectID, input.reading);
-      return { data: { revisionID: subject.revisionId, objectives: [], pendingConceptIDs: [] }, history, sessions };
+      if (!sessions.length) await resolve(input.reading);
+      return { data: { revisionID: subject!.revisionId, objectives: [], pendingConceptIDs: [] }, history, sessions };
     }
     const data = await tutorCatalog(tx, userID, subjectID, following ? { ...input,
       visited: new Set(following.topicTrail), following: following.objective,
@@ -197,6 +215,12 @@ export class TutorService {
   async recordSpeech(userID: string, id: string, input: LiveEvent) {
     const row = await this.session(userID, id);
     const result = await captureLive(this.db, this.ai.vault, this.diagnostics, userID, id, row.subjectId, input);
+    // A replayed mutation receipt may include an earlier sealed drawing.
+    // Recheck the reading before decoding or restoring it for this peer.
+    if (result.visualReference || input.requestPrevious) {
+      const lesson = storedLesson(row);
+      if (lesson.settings.reading) await checkObjective(this.db, userID, row.subjectId, lesson);
+    }
     if (result.clarifyVisual) {
       // Only public topic labels travel in this question. The prepared
       // exercise, its givens and any answer key stay private.
@@ -336,6 +360,7 @@ export class TutorService {
     return this.db.transaction(async tx => {
       const row = await this.session(userID, id, tx);
       const lesson = storedLesson(row);
+      if (lesson.settings.reading) await checkObjective(tx, userID, row.subjectId, lesson);
       const summary = await guidedSessionSummary(tx, row, lesson);
       return { sessionID: id, version: row.version,
         liveProgress: await liveProgress(tx, row, lesson, summary?.earlier.map(step => step.sessionID)),
@@ -972,10 +997,11 @@ export class TutorService {
       // Resolve while the subject lock is held. This opening uses only
       // the approved public projection and needs no generation or grading.
       if (reading) return async tx => {
+        const { revisionId: revisionID } = await ownedSubject(tx, userID, subjectID);
         const resolved = await resolveReading(tx, userID, subjectID, reading);
         const goal = readingGoal(resolved), reply = startReading(resolved, goal);
         const lesson = newLesson(input, goal, reply);
-        lesson.sourcePin = { proof: hash(goal), items: resolved.items };
+        lesson.sourcePin = { revisionID, proof: hash(goal), items: resolved.items };
         active.throwIfAborted();
         const receipt = await this.insertSession(tx, userID, subjectID, lesson, reply, input.diagnostics === true);
         if (input.audioReview) await this.recordings.enroll(tx, userID, subjectID, receipt.sessionID);
@@ -1315,6 +1341,7 @@ export class TutorService {
           ...(firstGoal ? { firstGoalHash: hash(firstGoal) } : {}) } satisfies VoicePlan, binding());
         return async tx => {
           available(await this.session(userID, id, tx), turn.expectedVersion);
+          if (settings.reading) await checkObjective(tx, userID, subjectID, lesson);
           return { sessionID: id, version: row.version, proposal, tutorPlanExpiresAt: new Date(expires).toISOString() };
         };
       }

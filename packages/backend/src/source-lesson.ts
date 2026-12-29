@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { LearningObjective, MaterialDelivery, MaterialPart } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash } from "./core.js";
-import type { LessonInput, resolveReading } from "./lesson-sources.js";
+import type { LessonInput, readingResolver, resolveReading, SourcePin } from "./lesson-sources.js";
 import { isPrompt } from "./material-reading.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
@@ -45,6 +45,20 @@ export function readingGoal({ delivery: { item, parts }, items, companions }: Re
   };
 }
 
+// Revision IDs only accelerate checks inside an owned subject snapshot.
+// The exact item, companions and focus still define the edition. A change
+// elsewhere in the subject can refresh the stamp without changing the goal.
+export async function checkedReadingPin(resolve: ReturnType<typeof readingResolver>, revisionID: string,
+  reading: NonNullable<TutorLesson["settings"]["reading"]>, goal: LearningObjective, pin: SourcePin | null | undefined) {
+  const stale = () => new DomainError("TUTOR_STALE", "This reading changed. Reopen it from the subject.", 409);
+  if (!goal.reading || !pin?.items?.length || goal.reading.id !== reading.id || goal.reading.version !== reading.version ||
+      pin.items[0]?.id !== reading.id || pin.items[0].version !== reading.version ||
+      pin.proof !== hash(goal) || goal.version !== hash(pin.items)) throw stale();
+  if (revisionID && pin.revisionID === revisionID) return pin;
+  if (hash(readingGoal(await resolve(reading))) !== pin.proof) throw stale();
+  return { ...pin, revisionID };
+}
+
 function openingText({ item, parts }: MaterialDelivery, focus: MaterialPart, comparison?: MaterialDelivery) {
   const page = focus.page == null ? "" : " on page " + focus.page;
   const text = focus.text.trim();
@@ -53,10 +67,12 @@ function openingText({ item, parts }: MaterialDelivery, focus: MaterialPart, com
     return "In the worked example" + page + ", what makes the first step valid?";
   }
   if (isPrompt(focus.role) || focus.reading?.role === "question") {
-    // Preserve conditions and units. Do not truncate a problem to fit the board.
-    const given = parts.filter(p => p !== focus && p.reading?.role === "given" && p.role !== "example");
-    const task = [...given, focus].map(p => (p.correction ? "Your correction — " : "") + p.text.trim()).join("\n");
-    if (given.some(p => p.concern)) return "Which of the givens" + page + " should we verify before choosing a method?";
+    // Plain-text stems, choices and subparts often lack a structural
+    // role. Preserve their order and never clip a condition to fit.
+    if (item.issue || parts.some(p => p.concern || p.role === "example" || p.reading?.role === "step")) {
+      return "Which details in the original question" + page + " should we verify before choosing a method?";
+    }
+    const task = parts.map(p => (p.correction ? "Your correction — " : "") + p.text.trim()).join("\n");
     if (task.length <= 360 && text) return task;
     return "Which of the givens in the question" + page + " would you use first, and why?";
   }

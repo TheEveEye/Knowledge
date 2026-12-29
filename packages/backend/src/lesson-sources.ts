@@ -10,7 +10,7 @@ import { asJSON } from "./structured.js";
 
 // Store only the references on the lesson. Re-resolve the exact edition
 // from active source records before each use, including a voice reconnect.
-export type SourcePin = { proof: string; items: MaterialScope["items"] };
+export type SourcePin = { revisionID?: string; proof: string; items: MaterialScope["items"] };
 export type LessonInput = { pin: SourcePin; evidence?: JSONObject; image?: Buffer; mayQuote: (ref: Evidence) => boolean };
 const stale = () => new DomainError("TUTOR_STALE", "The source for this lesson changed. Reopen it from the subject.", 409);
 const key = (source: string, segment: string) => source + "/" + segment;
@@ -31,9 +31,13 @@ export async function quotationAccess(db: Database, owner: string, subject: stri
 
 type Match = { item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related" };
 
-async function readingMatches(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
+async function readingIndex(tx: Transaction, owner: string, subject: string) {
   const catalog = await materialCatalog(tx,owner,subject,true);
   const byID = new Map(catalog.summaries.map(item => [item.id,item]));
+  return { catalog, byID };
+}
+
+function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice) {
   const select = (choice: MaterialChoice) => {
     const item = byID.get(choice.id);
     if (!item || item.version !== choice.version || !item.lesson ||
@@ -68,10 +72,22 @@ async function readingMatches(tx: Transaction, owner: string, subject: string, c
 
 // Only the opening projection leaves this module. Retain the original
 // delivery internally for visual masking and exact revision checks.
-export async function resolveReading(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
-  const { matches, items, sourceIDs } = await readingMatches(tx,owner,subject,choice);
+function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice) {
+  const { matches, items, sourceIDs } = readingMatches(index,choice);
   return { delivery: publicReading(matches[0]!.item), items, sourceIDs,
     companions: matches.slice(1).map(m => ({ relation: m.relation!, delivery: publicReading(m.item) })) };
+}
+
+// Never share this lazy index across transactions, owners or subjects.
+// One read snapshot can validate all of the recent session pins.
+export function readingResolver(tx: Transaction, owner: string, subject: string) {
+  let index: ReturnType<typeof readingIndex> | undefined;
+  return async (choice: MaterialChoice) =>
+    resolveIndexedReading(await (index ??= readingIndex(tx,owner,subject)),choice);
+}
+
+export async function resolveReading(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
+  return readingResolver(tx,owner,subject)(choice);
 }
 
 export async function resolveLessonSources(tx: Transaction, owner: string, subject: string, goal: LearningObjective,
@@ -80,7 +96,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   if (pin && pin.proof !== proof) throw stale();
   const allowed = new Set(sourceIDs), citations = new Map<string,{ id: string; quote: string }[]>();
   if (goal.reading) {
-    const { matches, items, sourceIDs: used } = await readingMatches(tx,owner,subject,goal.reading);
+    const { matches, items, sourceIDs: used } = readingMatches(await readingIndex(tx,owner,subject),goal.reading);
     if ((pin && hash(pin.items) !== hash(items)) || (allowed.size && used.some(id => !allowed.has(id)))) throw stale();
     matches[0]!.criterionIDs = goal.criteria.map(c => c.id);
     // No synthetic lesson criterion creates new permission to quote.

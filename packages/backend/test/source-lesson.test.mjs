@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { TutorService } from "../dist/tutor.js";
+import { liveEventSchema } from "../dist/tutor-live-history.js";
 import { tutorLiveSession } from "../dist/tutor-live.js";
 import { tutorCatalogSchema, tutorStartSchema, tutorTurnSchema } from "../dist/tutor-lesson.js";
 import { materialCatalog } from "../dist/material-catalog.js";
-import { entities, sources, subjects, tutorRecordings, tutorSessions, tutorTurns } from "../dist/schema.js";
+import { entities, operations, practiceSessions, sources, subjects, tutorRecordings, tutorSessions, tutorTurns } from "../dist/schema.js";
 
 const owner = randomUUID(), subject = randomUUID(), sourceID = randomUUID();
 const signal = new AbortController().signal;
@@ -44,17 +45,29 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
       { ...part, role: "work", segmentID: "w", visibility: "private", text: "CANARY" }] };
   edit(fields);
   const turns = [], voices = [], requests = [], sessions = [];
+  const head = { id: subject, revisionId: "revision", archived: false, catalogs: 0 };
   const db = {
+    execute: async () => {},
     transaction: f => f(db),
-    select: () => ({ from: table => ({ where: () => {
-      if (table === sources) return { orderBy: () => [{ id: sourceID, kind: "text" }] };
-      if (table === entities) return [{ record: { id, kind: "material", isRetired: false, fields } }];
-      const rows = table === subjects ? [{ id: subject, revisionId: "revision" }]
-        : table === tutorSessions ? [...sessions] : table === tutorRecordings ? [] : assert.fail("unexpected table");
-      return Object.assign(rows, { for: () => rows, orderBy: () => ({ limit: () =>
-        rows.map(row => ({ id: row.id, reading: row.state.settings.reading })) }) });
-    } }) }),
+    select: () => ({ from: table => ({
+      innerJoin: () => ({ where: () => ({ as: () => {}, orderBy: () => ({ limit: () => [] }) }) }),
+      where: () => {
+        if (table === operations) return [];
+        if (table === tutorTurns || table === practiceSessions) return { orderBy: () => ({ limit: () => [] }) };
+        if (table === sources) {
+          const ready = head.archived ? [] : [{ id: sourceID, kind: "text" }];
+          return Object.assign(ready, { orderBy() { head.catalogs++; return ready; } });
+        }
+        if (table === entities) return [{ record: { id, kind: "material", isRetired: false, fields } }];
+        const rows = table === subjects ? [head]
+          : table === tutorSessions ? [...sessions] : table === tutorRecordings ? [] : assert.fail("unexpected table");
+        return Object.assign(rows, { for: () => rows, orderBy: () => ({ limit: () =>
+          rows.map(row => ({ id: row.id, reading: row.state.settings.reading, title: row.state.objective.title,
+            readingGoal: row.state.objective, readingPin: row.state.sourcePin, objectiveID: row.objectiveId,
+            objectiveVersion: row.objectiveVersion })) }) });
+      } }) }),
     insert: table => ({ values: row => {
+      if (table === operations) return;
       if (table === tutorTurns) return turns.push(row);
       assert.equal(table, tutorSessions);
       sessions.push({ ...row, createdAt: new Date(), finished: false });
@@ -66,7 +79,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     } }) }),
   };
   const ai = {
-    vault: { seal: () => "sealed" },
+    vault: { seal: () => "sealed", open: () => ({ expires: Date.now() + 10_000 }) },
     createTutorVoiceSession: async (_user, _sdp, context) => {
       voices.push(tutorLiveSession(context));
       return { sessionID: "peer" };
@@ -88,12 +101,22 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   const view = () => service.presentation(owner, sessions[0].id);
   const voice = (greet, plan) => service.voice(owner, sessions[0].id, sessions[0].version, "sdp",
     signal, greet, true, 4, plan, false, !greet);
+  const streamID = randomUUID();
+  const phrase = (text, changes = {}) => {
+    const { id, version, state: { current } } = sessions[0];
+    return service.recordSpeech(owner, id, liveEventSchema.parse({ operationID: randomUUID(), expectedVersion: version,
+      receiptToken: "offline".repeat(4), phraseID: randomUUID(), streamID, role: "student", origin: "typed",
+      text, revision: 1, startMs: 2000 * version, endMs: 2000 * version + 1000, boardID: current.board.id,
+      promptVersion: 1, uncertain: false, visual: false, liveAssistance: false, ...changes }));
+  };
+  const general = () => service.catalog(owner, subject, { ...focus, query: "" });
+  const progress = () => service.speechProgress(owner, sessions[0].id);
   const turn = (action, message = "") => {
     const { id, version, state: { current } } = sessions[0];
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
       action, message, boardID: current.board.id, work: current.work }), signal);
   };
-  return { open, view, catalog, voice, turn, input, turns, voices, requests, sessions, part };
+  return { open, view, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part };
 }
 
 test("ungraded start, local Live plan, typed check, new task and reconnect share one approved edition", async () => {
@@ -146,6 +169,7 @@ test("replaced source and altered pin block start, resume and further provider c
   const stale = { code: "TUTOR_STALE", statusCode: 409 };
   await assert.rejects(f.view(), stale);
   pin.items = items;
+  f.head.revisionId = randomUUID();
   f.part.text = "A revised section";
   for (const action of [f.open, f.view, f.catalog, () => f.voice(false), () => f.turn("hint")]) await assert.rejects(action(), stale);
   assert.deepEqual(f.voices, []);
@@ -214,4 +238,84 @@ test("long passage and data openings point to an intact sentence or specific col
   });
   await table.open();
   assert.match((await table.view()).board.instructions, /Mass.*Speed/u);
+});
+
+test("ordinary text stems, choices and subparts arrive on the opening board in source order", async () => {
+  const f = await fixture("question", "Find its average speed.", fields => {
+    const line = { ...fields.parts[0], role: "reading" };
+    fields.parts.unshift({ ...line, segmentID: "stem", text: "A train travels 10 km in 5 minutes." });
+    fields.parts.push({ ...line, segmentID: "a1", text: "A. 2 km/min" },
+      { ...line, segmentID: "b1", text: "B. 5 km/min" },
+      { ...line, segmentID: "sub", text: "Explain the units." });
+  });
+  await f.open();
+  assert.equal((await f.view()).board.instructions,
+    "A train travels 10 km in 5 minutes.\nFind its average speed.\nA. 2 km/min\nB. 5 km/min\nExplain the units.");
+});
+
+test("recent lessons share one revision check and archived excerpts never escape in general history", async () => {
+  const f = await fixture("reading", "Formerly public text.");
+  await f.open();
+  await f.open();
+  const count = f.head.catalogs;
+  assert.equal((await f.catalog()).sessions.length, 2);
+  assert.equal(f.head.catalogs, count);
+  f.head.revisionId = randomUUID();
+  const refreshed = await f.catalog();
+  assert.equal(refreshed.sessions.length, 2);
+  assert.equal(f.head.catalogs, count + 1);
+  assert.doesNotMatch(JSON.stringify(refreshed), /readingGoal|readingPin|segmentID/u);
+  f.head.archived = true;
+  f.head.revisionId = randomUUID();
+  const general = await f.general();
+  assert.deepEqual(general.sessions, []);
+  assert.doesNotMatch(JSON.stringify(general), /Formerly public text/u);
+  assert.equal(f.head.catalogs, count + 2);
+  await assert.rejects(f.catalog(), { code: "TUTOR_STALE", statusCode: 409 });
+});
+
+test("Live gates every new phrase and visual on the subject head, refreshing only after unrelated edits", async () => {
+  const f = await fixture("reading", "A force has direction.");
+  await f.open();
+  await f.voice(true, "local");
+  const count = f.head.catalogs;
+  await f.phrase("It might point upwards.");
+  await f.view();
+  await f.progress();
+  assert.equal(f.head.catalogs, count);
+  f.head.revisionId = randomUUID();
+  await f.phrase("Could it also point downwards?");
+  await f.view();
+  await f.progress();
+  assert.equal(f.head.catalogs, count + 1);
+  await f.phrase("That depends on the object.");
+  assert.equal(f.head.catalogs, count + 1);
+  const version = f.sessions[0].version;
+  f.head.revisionId = randomUUID();
+  f.part.correction = "Updated content";
+  const stale = { code: "TUTOR_STALE", statusCode: 409 };
+  await assert.rejects(f.phrase("Can you draw it?", { requestGraph: true }), stale);
+  await assert.rejects(f.phrase("What if the object is heavier?", { origin: "speech" }), stale);
+  await assert.rejects(f.progress(), stale);
+  assert.equal(f.sessions[0].version, version);
+  assert.equal(f.turns.length, 4);
+});
+
+test("approved text and corrections stay in untrusted content on typed and Live requests", async () => {
+  for (const corrected of [false, true]) {
+    const marker = "FROSTED_ORCHID";
+    const f = await fixture("reading", corrected ? "Old wording." : marker, fields => {
+      if (corrected) fields.parts[0].correction = marker;
+    });
+    await f.open();
+    const view = await f.view();
+    await f.voice(true, "focused");
+    await f.turn("explain");
+    const voice = f.voices[0];
+    const privileged = [view.livePlan, view.liveBrief, voice.instructions, f.requests[0].instructions,
+      ...voice.input.filter(m => m.role === "developer" || m.role === "system")];
+    assert.equal(JSON.stringify(privileged).includes(marker), false);
+    assert.ok(JSON.stringify(voice.input.filter(m => m.role === "user")).includes(marker));
+    assert.ok(JSON.stringify(f.requests[0].input.courseSources).includes(marker));
+  }
 });
