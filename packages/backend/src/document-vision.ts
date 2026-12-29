@@ -105,20 +105,29 @@ Never put your description into text, cells or marks. Use empty strings and arra
 
 function validateReading(value: Reading) {
   const fail = (message: string) => { throw new DomainError("INVALID_READING", message); };
+  // An unescaped LaTeX command can still be valid JSON. For instance
+  // "\frac" becomes a form feed followed by "rac". Whitespace folding
+  // would turn this into a different equation with no apparent error.
+  const control = (s: string) => /\p{Cc}/u.test(s.replace(/\r?\n/gu, ""));
   const keys = new Set<string>();
   for (const [i, part] of value.parts.entries()) {
     const [x,y,r,b] = part.region;
     if (x! >= r! || y! >= b!) fail("Give a nonempty region for part " + i);
     if (keys.has(part.key)) fail("Give every part a different key. Repeated key " + part.key);
     if (part.parent !== null && !keys.has(part.parent)) fail("Use an earlier key for the parent of " + part.key);
+    if ([part.key,part.parent ?? "",part.text,...part.cells,part.marks,part.diagram,part.uncertainty].some(control) ||
+        part.role === "equation" && part.text.includes("\n"))
+      fail("Unexpected control character in part " + i + ". Use one line per equation. Double each backslash in JSON notation or use Unicode symbols.");
     if (part.diagram.trim() && part.role !== "figure") fail("Use diagram only on a figure. Put labels under it.");
     if (part.role === "figure" && !part.text.trim() && !part.diagram.trim() && !part.uncertainty.trim())
       fail("Describe the visible geometry of a textless figure in diagram, or specify what is unreadable.");
     keys.add(part.key);
     if (part.cells.join(" | ").length + part.text.length > 1790) fail("Split the long row or block at part " + i);
   }
-  for (const {from,to} of value.links) if (!keys.has(from) || !keys.has(to)) fail("Use existing keys for both ends of each arrow.");
-  if (JSON.stringify(value).includes("\\u0000")) fail("Omit null characters.");
+  for (const {from,to,label} of value.links) {
+    if (!keys.has(from) || !keys.has(to)) fail("Use existing keys for both ends of each arrow.");
+    if (control(label)) fail("Use plain text or double each backslash in the JSON arrow label.");
+  }
 }
 
 export interface Recognition {

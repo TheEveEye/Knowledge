@@ -280,7 +280,7 @@ test("page selection never expands an invalid PDF request to the whole file", as
   assert.deepEqual(f.calls, []);
 });
 
-test("repair malformed geometry only on the rejected page and keep an empty page as a locator", async t => {
+async function temporaryDiagnostics(t) {
   // structured() retains encrypted diagnostics on a validation retry.
   const root = await mkdtemp(join(tmpdir(), "knowledge-reading-"));
   const old = { SOURCE_DIRECTORY: process.env.SOURCE_DIRECTORY, AI_ENCRYPTION_KEY: process.env.AI_ENCRYPTION_KEY,
@@ -295,6 +295,38 @@ test("repair malformed geometry only on the rejected page and keep an empty page
   process.env.SOURCE_DIRECTORY = root;
   process.env.AI_ENCRYPTION_KEY = "11".repeat(32);
   delete process.env.AI_ENCRYPTION_KEY_FILE;
+}
+
+test("valid JSON can corrupt notation before whitespace folding, retry the page without guessing a repair", async t => {
+  await temporaryDiagnostics(t);
+  for (const broken of [
+    part("a","equation","\frac{x}{y}"),
+    part("a","equation","x \neq y"),
+    part("a","step","sin \theta"),
+    part("a","row","",{ cells: ["\rho", "S"] }),
+    part("a","body","note",{ marks: "check \beta" }),
+  ]) {
+    const f = fixture((page, signal, issues) => {
+      if (!issues.length) return { turn: "0", parts: [broken], links: [] };
+      assert.match(issues[0],/control character.*backslash/u);
+      return { turn: "0", links: [], parts: [
+        part("a","equation","\\frac{x}{y} \\neq \\theta"),
+        part("b","row","",{ cells: ["Check\nthis", "P"] }),
+      ] };
+    });
+    const result = await f.run(photos(1));
+    assert.deepEqual(f.calls,[1,1]);
+    assert.equal(f.checkpoints.length,1);
+    assert.equal(result[0].text,"\\frac{x}{y} \\neq \\theta");
+    assert.equal(result[1].reading.cells[0],"Check\nthis");
+    const retry = fixture(reading,f.saved());
+    assert.deepEqual(await retry.run(photos(1)),result);
+    assert.deepEqual(retry.calls,[]);
+  }
+});
+
+test("repair malformed geometry only on the rejected page and keep an empty page as a locator", async t => {
+  await temporaryDiagnostics(t);
   const f = fixture((page, signal, issues) => {
     if (page === 1) return { turn: "0", parts: [], links: [] };
     if (!issues.length) return { turn: "0", parts: [part("t", "body", "", { diagram: "A line" })], links: [] };
