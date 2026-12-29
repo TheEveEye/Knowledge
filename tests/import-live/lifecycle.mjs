@@ -205,6 +205,25 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   assert.deepEqual(scopeFor((await api(base + "/sources")).items), readingPages);
   assert.deepEqual(scopeFor((await api(base + "/snapshot")).sources), readingPages);
   assert.deepEqual(await api(source + "/download"), pdf);
+  // Open the preceding page in a separate draft before committing either.
+  // Never apply existing approvals or silently change an in-flight range.
+  const wider = { ...op(), ...reuse, rereadOriginal: true, readingPages: { ...readingPages, first: 1 } };
+  await request("POST", imports, { ...wider, readingPages: { ...wider.readingPages, total: 5 } }, 400, "INVALID_PAGES");
+  const extra = await api(imports, wider);
+  assert.notEqual(extra.sourceID, upload.sourceID);
+  assert.deepEqual(await api(imports, wider), extra);
+  await request("POST", imports, { ...wider, ...op() }, 409, "DRAFT_EXISTS");
+  await request("POST", imports, { ...wider, readingPages: undefined }, 409, "OPERATION_REUSED");
+  await completed(extra.jobID);
+  const separate = "/imports/" + extra.importID;
+  const expanded = await api(separate);
+  assert.ok(expanded.draft.materials.every(m => !m.selected));
+  assert.deepEqual((await api("/sources/" + extra.sourceID)).readingPages, wider.readingPages);
+  assert.deepEqual([...new Set(pdfCalls.at(-1).input.lines.map(l => l.page))], [1,2,3]);
+  assert.ok(!pdfCalls.at(-1).raw.includes(harbors[3]));
+  await request("DELETE", separate, change(expanded.version));
+  assert.deepEqual((await api(first.path)).draft, first.draft);
+  assert.deepEqual((await api(source)).readingPages, readingPages);
   const saved = await save(first.path);
   const original = await api(source);
   assert.deepEqual(original.readingPages, readingPages);
@@ -240,7 +259,7 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   const entries = await revision(await save(copy.path));
   assert.deepEqual(entries.find(m => m.id === item.id), originalItem);
   assert.equal(entries.find(m => m.id === addition.id).fields.parts[0].sourceID, full.sourceID);
-  assert.deepEqual(calls.slice(initial), ["harbors", "harbors", "harbors"]);
+  assert.deepEqual(calls.slice(initial), Array(4).fill("harbors"));
 }
 
 try {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { MaterialDraft } from "@knowledge/contracts";
+import type { MaterialDraft, ReadingPages } from "@knowledge/contracts";
 import { validateSkills } from "./material-catalog.js";
 import { interpretMaterial, isFigureLocator, preserveMaterial, proposeLinks, restrictedEvidence, reviseMaterial, visibility, type MaterialEdit, type Interpretation } from "./material-reading.js";
 import { z } from "zod";
@@ -320,21 +320,28 @@ export class ImportService {
         jobID: job?.id ?? null, progress: job?.progress ?? {} };
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
   }
-  async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string, objectiveSelection?: AISelection, materialsOnly = false, rereadOriginal = false) {
-    const settings = importSettings(selection, objectiveSelection, materialsOnly);
+  async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string,
+    objectiveSelection?: AISelection, materialsOnly = false, rereadOriginal = false, readingPages?: ReadingPages) {
+    if (readingPages && !rereadOriginal) throw new DomainError("INVALID_PAGES", "Choose a new reading to change pages.");
+    const settings = importSettings(selection, objectiveSelection, materialsOnly, readingPages);
     const input = { action: "createImport", subjectID, sourceID, ...settings, ...(rereadOriginal && { rereadOriginal }) };
     const receipt = await completedOperation(this.db, userId, operationID, input);
     if (receipt) return receipt;
     return mutation(this.db, userId, operationID, input, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
       const source = requireValue((await tx.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID))))[0]);
-      const [existing] = await tx.select({ id: imports.id }).from(imports).where(and(eq(imports.userId, userId), eq(imports.subjectId, subjectID),
+      const [existing] = await tx.select({ status: imports.status }).from(imports).where(and(eq(imports.userId, userId), eq(imports.subjectId, subjectID),
         eq(imports.sourceId, sourceID), ne(imports.status, "saved"))).limit(1);
-      if (existing) throw new DomainError("DRAFT_EXISTS", "This source already has a draft. Open that draft to continue.", 409);
+      // A slice may start halfway through an answer or example. Let the
+      // owner request a separate reading without losing the first draft.
+      if (existing && !(existing.status === "review" && rereadOriginal && source.readingPages))
+        throw new DomainError("DRAFT_EXISTS", "This source already has a draft. Open that draft to continue.", 409);
       if (source.archived || source.status !== "ready") throw new DomainError("SOURCE_NOT_READY", source.error ?? "Source preparation has not completed.", 409);
       if (rereadOriginal) {
         if (materialsOnly || !["images","pdf"].includes(source.kind))
           throw new DomainError("INVALID_SOURCE", "Select an import model to read the original pages.");
+        if (readingPages && (source.kind !== "pdf" || source.readingPages && source.readingPages.total !== readingPages.total))
+          throw new DomainError("INVALID_PAGES", "The page selection does not match this PDF.");
         const [copyInReview] = await tx.select({ id:imports.id }).from(imports)
           .innerJoin(jobs,and(eq(jobs.userId,userId),eq(jobs.subjectId,subjectID),eq(jobs.importId,imports.id)))
           .where(and(eq(imports.userId,userId),eq(imports.subjectId,subjectID),ne(imports.status,"saved"),
@@ -345,7 +352,8 @@ export class ImportService {
         const files = new FileStore();
         const stored = await files.put(await files.bytes(source.storageKey));
         if (stored.digest !== source.digest) throw new DomainError("SOURCE_CHANGED", "Check the original before importing.", 409);
-        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title.slice(0,218) + " (new reading)",
+        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title.slice(0,218).toWellFormed() + " (new reading)",
+          readingPages: readingPages ?? null,
           photos: source.photos, kind: source.kind, digest: stored.digest, storageKey: stored.key, byteCount: stored.byteCount }).returning();
         const id = requireValue(copy).id;
         await invalidate(tx, userId, "sources", subjectID, 1);

@@ -206,8 +206,11 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.get("/subjects/:subjectID/imports", r => { const q = pageSchema.parse(r.query); return importer.list(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.post("/subjects/:subjectID/imports", r => {
-      const b = z.strictObject({ operationID: uuid, sourceID: uuid, rereadOriginal: z.boolean().optional(), ...importSettings }).parse(r.body);
-      return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID, b.objectiveSelection ?? undefined, b.materialsOnly, b.rereadOriginal);
+      const b = z.strictObject({ operationID: uuid, sourceID: uuid, rereadOriginal: z.boolean().optional(),
+        readingPages: readingPagesSchema.optional(), ...importSettings })
+        .refine(v => !v.readingPages || v.rereadOriginal === true, "Choose a new reading to change pages.").parse(r.body);
+      return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID,
+        b.objectiveSelection ?? undefined, b.materialsOnly, b.rereadOriginal, b.readingPages);
     });
     app.get("/imports", r => { const q = pageSchema.parse(r.query); return importer.allDrafts(userID(r), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.get("/imports/:importID", r => importer.display(userID(r), parseID(r, "importID")));
