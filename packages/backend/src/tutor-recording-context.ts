@@ -59,7 +59,8 @@ function possibleReference(prior: VisualUse | null | undefined, board: TutorBoar
 
 // Store an exact, bounded projection of this lesson. No submitted answer is
 // replaced by its old grade. Never import a recap, private draft or prior attempt.
-export async function lessonContext(db: Database, row: Recording, calls: RecordedCall[],
+export async function lessonContext(db: Database, row: Pick<Recording, "userId" | "subjectId" | "sessionId" | "latestId">,
+  calls: readonly Pick<RecordedCall, "streamId" | "ordinal">[],
   sessionGoals?: Map<string, number>): Promise<ReviewContext> {
   const { userId, subjectId } = row;
   return db.transaction(async tx => {

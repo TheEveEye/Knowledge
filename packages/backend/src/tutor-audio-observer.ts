@@ -35,6 +35,10 @@ const observation = z.strictObject({
   audio: z.array(z.strictObject({ call: number, startMs: z.number().int().nonnegative(), endMs: number })).max(16),
 });
 const response = z.strictObject({ observations: z.array(observation).max(64) });
+export function observationContract() {
+  return { version: policyVersion, instructions, maxContextBytes,
+    schema: z.toJSONSchema(response, { target: "draft-7", io: "input" }) as JSONObject };
+}
 type Observation = z.output<typeof observation>;
 export type AudioRun = {
   revision: number; startedAt: string; elapsedMs: number; model: string; effort: string; policy: string;
@@ -71,6 +75,16 @@ function valid(item: Observation, context: ReviewContext) {
       !item.audio.some(a => a.call === page.call) &&
       !cited.some(m => m.role === "learner" && m.goal === page.goal && (m.call === undefined || m.call === page.call)))) return false;
   return !!item.audio.length || cited.some(m => m.role === "learner");
+}
+
+// Check the returned references against the original evidence. An empty
+// review is valid, but a review with only unmatched citations failed.
+export function checkedObservations(text: string, context: ReviewContext) {
+  if (Buffer.byteLength(text) > 500_000) throw new DomainError("INVALID_AI_RESPONSE", "Review too large.");
+  const output = response.parse(JSON.parse(text));
+  const observations = output.observations.filter(o => valid(o, context));
+  const withheld = output.observations.length - observations.length;
+  return { observations, withheld, unmatched: withheld > 0 && !observations.length };
 }
 
 function digest(value: Buffer) { return createHash("sha256").update(value).digest("hex"); }
@@ -140,7 +154,7 @@ export async function prepareAudioReview(db: Database, ai: AIService, row: Recor
       inputText = JSON.stringify(modelContext(context));
     }
   }
-  const schema = prior?.schema ?? z.toJSONSchema(response, { target: "draft-7", io: "input" }) as JSONObject;
+  const schema = prior?.schema ?? observationContract().schema;
   const version = prior?.version ?? policyVersion;
   const policy = prior?.instructions ?? instructions;
   const model = prior?.selection ?? selection;
@@ -171,11 +185,10 @@ export async function observeAudio(ai: AIService, user: string, frozen: FrozenRe
   // once, using recorded duration if the provider omits the input breakdown.
   const audioTokens = receipt.audioTokens ?? frozen.context.calls.reduce((sum, c) => sum + c.durationMs / 50, 0);
   run.estimatedUSD = ((receipt.inputTokens + audioTokens) * 8 + receipt.outputTokens * 40) / 1_000_000;
-  if (Buffer.byteLength(receipt.text) > 500_000) throw new DomainError("INVALID_AI_RESPONSE", "Review too large.");
-  const output = response.parse(JSON.parse(receipt.text));
-  run.observations = output.observations.filter(o => valid(o, frozen.context));
-  run.withheld = output.observations.length - run.observations.length;
-  if (run.withheld && !run.observations.length) throw new DomainError("INVALID_AI_RESPONSE", "Unmatched evidence.");
+  const { observations, withheld, unmatched } = checkedObservations(receipt.text, frozen.context);
+  run.observations = observations;
+  run.withheld = withheld;
+  if (unmatched) throw new DomainError("INVALID_AI_RESPONSE", "Unmatched evidence.");
 }
 
 export function startRun(row: Recording): AudioRun {

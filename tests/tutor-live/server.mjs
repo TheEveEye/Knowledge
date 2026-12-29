@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertOffline, networkAudit } from "./offline.mjs";
 import { writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createApp } from "../../apps/api/dist/app.js";
@@ -7,14 +8,19 @@ import { createDatabase } from "../../apps/api/dist/db/client.js";
 import { makeFixture, motion, letter } from "./fixture.mjs";
 
 assert.match(process.env.DB_HOST, /^\/tmp\/tutor-live\.[A-Za-z0-9]+$/);
-const origin = "http://127.0.0.1:8088";
-assert.equal(process.env.AUTH_BASE_URL, origin);
+const origin = process.env.AUTH_BASE_URL;
+const port = Number(new URL(origin).port);
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+assert.equal(origin, "http://127.0.0.1:" + port);
+const lane = process.env.REHEARSAL_LANE || "";
+assert.match(lane, /^[a-z0-9-]{0,64}$/);
+const folder = ".data/outputs/tutor-live" + (lane ? "/" + lane : "");
+const interactive = process.argv[3] === "--teach";
 Object.assign(process.env, {
   EMAIL_AUTH_ENABLED: "true", EMAIL_API_KEY: "re_local_only",
   AUTH_SECRET: randomBytes(32).toString("hex"), AI_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
-  OPENAI_API_KEY: "local-only", CHATGPT_SELF_HOSTED_ENABLED: "true", AI_API_DAILY_REQUEST_LIMIT: "1",
+  OPENAI_API_KEY: "local-only", CHATGPT_SELF_HOSTED_ENABLED: "true", AI_API_DAILY_REQUEST_LIMIT: interactive ? "2" : "1",
 });
-globalThis.fetch = async () => { throw Error("Unexpected network request"); };
 const config = loadConfig();
 const { db, pool } = createDatabase(config);
 const app = createApp(config);
@@ -26,9 +32,12 @@ app.addHook("onResponse", async (req, reply) => {
     console.log(req.method, req.routeOptions.url, reply.statusCode);
   }
 });
-try {
+async function scripted() {
   const scenario = process.argv[3] ?? "valid";
-  const topic = scenario === "repair" ? letter : motion;
+  assert.match(scenario, /^[a-z0-9-]{1,64}$/);
+  const spec = ["valid","repair","retry","rejected","delegate"].includes(scenario)
+    ? null : (await import("./cases/" + scenario + ".mjs")).default;
+  const topic = spec?.topic ?? (scenario === "repair" ? letter : motion);
   const fixture = await makeFixture(app, db, topic);
   const login = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin },
     payload: { email: fixture.email, password: fixture.password } });
@@ -40,7 +49,16 @@ try {
   if (process.argv[2]) {
     const { rehearse } = await import("./session.mjs");
     const trace = async () => (await app.inject({ method: "GET", headers, url: path + "/diagnostics" })).json().events;
-    report = await rehearse({ app, fixture, pool, device: process.argv[2], scenario, topic, requests, trace });
+    report = await rehearse({ app, fixture, pool, device: process.argv[2], scenario, topic, requests, trace, spec, port, folder });
+  }
+}
+try {
+  if (interactive) {
+    const { teach } = await import("./teach.mjs");
+    await teach({ app, db, pool, port, requests, device: process.argv[2], run: lane,
+      course: process.argv[4], condition: process.argv[5] });
+  } else {
+    await scripted();
   }
 } finally {
   const watchdog = setTimeout(() => {
@@ -50,11 +68,13 @@ try {
   await app.close();
   await pool.end();
   clearTimeout(watchdog);
+  assertOffline();
 }
 // A native WebRTC worker can outlive a closed connection. This process
 // owns one disposable lesson and exits only after Fastify and PG close.
 if (report) {
-  writeFileSync(".data/outputs/tutor-live/" + report.scenario + ".json", JSON.stringify(report, null, 2) + "\n");
+  report.network = networkAudit();
+  writeFileSync(folder + "/" + report.scenario + ".json", JSON.stringify(report, null, 2) + "\n");
   console.log("PASS", report.scenario, report.illustrationResponses, "visible", report.shown, "finished", report.finished);
 }
 process.exit(0);

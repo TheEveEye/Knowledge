@@ -1,33 +1,15 @@
 import assert from "node:assert/strict";
+import { setLocalResponder } from "./offline.mjs";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { checkPaper, play, speech } from "./media.mjs";
-import { LocalLive, until } from "./peer.mjs";
+import { TextPeer, textOffer, until } from "./peer.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const put = (id, kind, xy, label, ink = "primary") => ({
-  action: "put", object: { id, kind, xy, ink, label, fill: false, group: "", at: [] },
-});
-const valid = {
-  mode: "create", title: "Two carts", help: "givens", description: "Cart A and cart B on a straight track.",
-  operations: [put("track", "line", [50, 222, 550, 222], ""),
-    put("a", "box", [92, 152, 187, 217], "A", "blue"),
-    put("b", "box", [413, 152, 508, 217], "B", "teal"),
-    put("right", "arrow", [140, 113, 241, 113], "", "blue"),
-    put("left", "arrow", [460, 113, 359, 113], "", "teal")],
-};
-const invalid = { ...valid, operations: [put("bad", "line", [100, 160, 801, 200], "")] };
-const journey = {
-  mode: "create", title: "The letter", help: "givens", description: "Follow the letter from Mira through Joel to Sam.",
-  operations: [put("mira", "box", [35, 115, 145, 180], "Mira", "blue"),
-    put("toJoel", "arrow", [155, 147, 235, 147], "", "blue"),
-    put("joel", "box", [245, 115, 355, 180], "Joel", "teal"),
-    put("toSam", "arrow", [365, 147, 445, 147], "", "teal"),
-    put("sam", "box", [455, 115, 565, 180], "Sam", "primary")],
-};
+import { valid, journey, invalid } from "./plans.mjs";
 
-async function simctl(id, args, extra = {}) {
+export async function simctl(id, args, extra = {}) {
   const running = spawnSync("pgrep", ["-lx", "xcodebuild"], { encoding: "utf8" });
   assert.equal(running.status, 1, "Check active builds before using CoreSimulator");
   const { stdout } = await promisify(execFile)("xcrun", ["simctl", args[0], id, ...args.slice(1)], {
@@ -36,7 +18,38 @@ async function simctl(id, args, extra = {}) {
   return stdout;
 }
 
-export async function rehearse({ app, fixture, pool, device, scenario, topic, requests, trace }) {
+export function modelReply(plan) {
+  const response = { status: "completed", output: [{ type: "message", content: [
+    { type: "output_text", text: JSON.stringify(plan) },
+  ] }] };
+  return new Response("data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n",
+    { headers: { "content-type": "text/event-stream" } });
+}
+
+export async function launch({ device, fixture, port, live, retry = false, interactive = false }) {
+  const directory = (await simctl(device, ["get_app_container", bundle, "data"])).trim() + "/tmp";
+  assert.ok(directory.includes("/" + device + "/data/Containers/Data/Application/"));
+  for (const name of ["retry", "learner.pcm", "finish"]) rmSync(directory + "/" + name, { force: true });
+  await simctl(device, ["launch", bundle], {
+    SIMCTL_CHILD_REHEARSAL_PORT: String(port),
+    ...(live instanceof TextPeer && {
+      SIMCTL_CHILD_REHEARSAL_TEXT_KEY: live.key, SIMCTL_CHILD_REHEARSAL_TEXT_OFFER: textOffer,
+    }),
+    SIMCTL_CHILD_REHEARSAL_INTERACTIVE: interactive ? "1" : "0",
+    SIMCTL_CHILD_REHEARSAL_RETRY: retry ? "1" : "0",
+    SIMCTL_CHILD_KNOWLEDGE_LOCAL_API: "1", SIMCTL_CHILD_REHEARSAL_PASSWORD: fixture.password,
+    SIMCTL_CHILD_REHEARSAL_SUBJECT: fixture.subjectId, SIMCTL_CHILD_REHEARSAL_SESSION: fixture.sessionId,
+  });
+  return directory;
+}
+
+const bundle = "dev.kiwiapps.Knowledge.Rehearsal";
+export async function terminate(device, live) {
+  try { await simctl(device, ["terminate", bundle]); } catch {}
+  live.close();
+}
+
+export async function rehearse({ app, fixture, pool, device, scenario, topic, requests, trace, spec, port, folder }) {
   assert.match(device, /^[A-F0-9-]{36}$/);
   const cases = {
     valid: { plans: [valid], statuses: [200] },
@@ -48,24 +61,31 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
     retry: { plans: [{ ...valid, mode: "clarify", operations: [] }, invalid, invalid],
       statuses: [409, 400], delays: [4300, 7900, 10000] },
   };
-  assert.ok(Object.hasOwn(cases, scenario));
-  const { plans, statuses } = cases[scenario];
-  const expectShown = statuses.at(-1) === 200;
-  const opening = await speech("tutor", topic.prompt);
-  const speechLine = await speech("tutor", "Thanks. We can stop here.");
-  const question = await speech("student", topic.request);
-  const response = await speech("tutor", expectShown ? topic.followUp : topic.fallback);
-  const answer = await speech("student", topic.answer);
-  const finish = await speech("student", "You can finish the lesson now.");
-  const live = new LocalLive(), attempts = [], faults = [];
-  const folder = ".data/outputs/tutor-live";
+  const test = spec ?? cases[scenario];
+  const { plans, statuses } = test;
+  const retry = test.retry ?? (scenario === "retry");
+  let aborted = 0;
+  const delegated = test.delegated ?? scenario === "delegate";
+  const expectShown = test.expectedShown ?? (statuses.at(-1) === 200);
+  const expectedReceipts = test.expectedReceipts ?? statuses.length;
+  const expectedSaved = test.expectedSaved ?? (delegated ? [] : statuses.map(s => s === 200 ? "shown" : "unavailable"));
+  const audio = process.env.REHEARSAL_AUDIO === "1";
+  const line = audio ? speech : (role, words) => ({ role, words });
+  const opening = await line("tutor", topic.prompt);
+  const speechLine = await line("tutor", "Thanks. We can stop here.");
+  const question = await line("student", topic.request);
+  const response = await line("tutor", expectShown ? topic.followUp : topic.fallback);
+  const answer = await line("student", topic.answer);
+  const finish = await line("student", test.finish ?? "You can finish the lesson now.");
+  const attempts = [], faults = [];
+  const live = audio ? new (await import("./audio.mjs")).AudioPeer() : new TextPeer(app.server);
   mkdirSync(folder, { recursive: true });
   const screen = folder + "/" + scenario + ".png";
+  for (const suffix of [".failure.json", ".json", ".png"]) rmSync(folder + "/" + scenario + suffix, { force: true });
   const capture = () => simctl(device, ["io", "screenshot", screen]);
   const state = async () => (await pool.query("select state,finished,version from knowledge.tutor_sessions where id=$1",
     [fixture.sessionId])).rows[0];
-  const bundle = "dev.kiwiapps.Knowledge.Rehearsal";
-  globalThis.fetch = async (url, opts) => {
+  setLocalResponder(async (url, opts) => {
     try {
       assert.equal(opts.method, "POST");
       const body = JSON.parse(opts.body);
@@ -76,96 +96,121 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       attempts.push(input);
       const plan = plans[attempts.length - 1];
       assert.ok(plan, "Unexpected extra model call");
-      const latency = cases[scenario].delays?.[attempts.length - 1];
+      const latency = test.delays?.[attempts.length - 1];
       if (latency) await delay(latency, undefined, { signal: opts.signal });
-      const response = { status: "completed", output: [{ type: "message", content: [
-        { type: "output_text", text: JSON.stringify(plan) },
-      ] }] };
-      return new Response("data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n",
-        { headers: { "content-type": "text/event-stream" } });
+      return modelReply(plan);
     } catch (error) {
+      if (opts.signal?.aborted && error.name === "AbortError" && aborted < (test.expectedAborts ?? 0)) {
+        aborted++;
+        throw error;
+      }
       console.error("Script failed", error.message);
       faults.push(error);
       throw error;
     }
-  };
+  });
   try {
-    await app.listen({ host: "127.0.0.1", port: 8088 });
-    const directory = (await simctl(device, ["get_app_container", bundle, "data"])).trim() + "/tmp";
-    assert.ok(directory.includes("/" + device + "/data/Containers/Data/Application/"));
-    for (const name of ["retry", "learner.pcm"]) rmSync(directory + "/" + name, { force: true });
-    await simctl(device, ["launch", bundle], {
-      SIMCTL_CHILD_REHEARSAL_RETRY: scenario === "retry" ? "1" : "0",
-      SIMCTL_CHILD_KNOWLEDGE_LOCAL_API: "1", SIMCTL_CHILD_REHEARSAL_PASSWORD: fixture.password,
-      SIMCTL_CHILD_REHEARSAL_SUBJECT: fixture.subjectId, SIMCTL_CHILD_REHEARSAL_SESSION: fixture.sessionId,
-    });
-    await until("Live audio channel", () => { if (faults[0]) throw faults[0]; return live.channel?.readyState === "open"; }, 25000);
+    await app.listen({ host: "127.0.0.1", port });
+    const directory = await launch({ device, fixture, port, live, retry });
+    await until("Live event channel", () => {
+      if (live.error || faults[0]) throw live.error ?? faults[0];
+      return live.open;
+    }, 25000);
     await play(live, directory, opening);
     await until("recorded question", async () => (await state()).version >= 2);
-    if (scenario === "delegate") {
+    let fragments = [];
+    if (delegated) {
       live.emit({ type: "session.delegation.created", offset_ms: live.sent * 10,
         delegation: { id: "display-fixture", target: "client" } });
     } else {
-      await play(live, directory, question, true);
+      fragments = await play(live, directory, question, test.fragments ?? true, async count => {
+        if (count === test.planAfterFragment) await until("initial request before late fragment", () => attempts.length > 0);
+      });
     }
-    await until("illustration request", () => attempts.length > 0);
-    if (scenario === "delegate") assert.equal(attempts[0].speaker, "tutor");
-    const confirmed = () => live.events.filter(e => /Drawing visible|No new visual appeared/.test(e.content ?? e.instructions ?? ""));
-    await until("visibility or failure receipt", () => confirmed().length > 0);
-    if (scenario === "retry") {
+    if (test.afterRequest) await test.afterRequest({ live, directory, attempts, state, until, play, question, fragments });
+    const confirmed = () => live.events.filter(e => /Drawing visible|Current visual confirmed|No new visual appeared/.test(e.content ?? e.instructions ?? ""));
+    if (plans.length) await until("illustration request", () => attempts.length > 0);
+    if (delegated && plans.length) assert.equal(attempts[0].speaker, "tutor");
+    if (expectedReceipts) await until("visibility or failure receipt", () => confirmed().length > 0);
+    else await until("saved request", async () => (await state()).state.history.some(m => m.role === "student" && m.text.includes(question.words)));
+    if (retry) {
       assert.ok(live.heard(/No new visual appeared/));
+      // Capture the failed state before invoking the same retry action.
+      // Host OCR verifies both the message and the button in the pixels.
+      if (test.phone) {
+        const failed = folder + "/" + scenario + "-before.png";
+        await simctl(device, ["io", "screenshot", failed]);
+        await test.checkPaper(failed, false);
+      }
       writeFileSync(directory + "/retry", "");
       await until("explicit button action", () => confirmed().length >= 2, 26000);
       assert.equal(attempts[1].request, "Draw the current setup on the notebook.");
     }
-    const shown = live.heard(/Drawing visible/);
+    const shown = live.heard(test.phone ? /Current visual confirmed/ : /Drawing visible/);
+    assert.ok(!live.heard(test.phone ? /Drawing visible/ : /Current visual confirmed/));
     assert.equal(shown, expectShown);
-    assert.equal(live.heard(/No new visual appeared/), !shown);
+    assert.equal(live.heard(/No new visual appeared/), test.expectedFailure ?? (statuses.some(s => s !== 200) && expectedReceipts > 0));
     assert.equal(attempts.length, plans.length);
     assert.deepEqual(requests, statuses);
-    if (statuses.includes(400) || scenario === "repair") assert.ok(attempts.at(-1).validationIssues.length);
+    if ((statuses.includes(400) && attempts.length > 1) || scenario === "repair") assert.ok(attempts.at(-1).validationIssues.length);
     await capture();
-    const pixels = await checkPaper(screen, expectShown);
+    const pixels = await (test.checkPaper ?? checkPaper)(screen, expectShown);
+    if (test.checkDisplay) await test.checkDisplay(live);
     await play(live, directory, response);
     const outcomes = async () => (await state()).state.history.filter(m => m.live?.visualOutcome).map(m => m.live.visualOutcome);
     await until("saved follow-up", async () => (await state()).state.history.some(m => m.role === "tutor" && m.text.includes(response.words)));
-    // A proactive Tutor delegation is not a learner request. Only the latter
-    // has a requestedVisual turn to settle. Both must reach the next answer.
-    if (scenario !== "delegate") assert.equal((await outcomes()).length, statuses.length);
+    if (test.checkFollowUp) await test.checkFollowUp({ capture, state, trace });
+    // A spoken request can also be followed by a delegation. A bare
+    // proactive delegation need not have a requestedVisual turn.
+    assert.equal((await outcomes()).length, expectedSaved.length);
     await play(live, directory, answer);
     await until("saved learner answer", async () => (await state()).state.history.some(m => m.role === "student" && m.text.includes(answer.words)));
     const { rows: [turn] } = await pool.query("select payload from knowledge.tutor_turns where session_id=$1 and action='live' order by version desc limit 1", [fixture.sessionId]);
     assert.ok(turn.payload.speech, "Missing saved learner response");
     assert.equal(Boolean(turn.payload.speech.illustration), shown, "Answer context must match the notebook");
-    if (shown) assert.equal(turn.payload.speech.illustration.board.sketch.scene.shapes.length, 5);
+    if (shown) assert.equal(turn.payload.speech.illustration.board.sketch.scene.shapes.length, test.expectedShapes ?? 5);
+    if (test.checkAnswer) await test.checkAnswer(turn.payload.speech);
     await play(live, directory, speechLine);
     await play(live, directory, finish);
     await until("lesson finish", async () => (await state()).finished);
     await until("Live shutdown", () => live.events.some(e => e.type === "session.close"));
     const saved = await outcomes();
-    assert.deepEqual(saved, scenario === "delegate" ? [] : statuses.map(s => s === 200 ? "shown" : "unavailable"));
+    assert.deepEqual(saved, expectedSaved);
     const events = await trace();
-    assert.ok(events.some(e => e.text.includes("First inbound audio energy observed")), "Tutor audio never reached the app");
-    assert.ok(live.incoming > 5, "Peer did not decode learner audio");
-    if (scenario !== "delegate") assert.ok(events.some(e => e.kind === "student" && e.text.includes("notebook")));
-    assert.equal(confirmed().length, statuses.length);
+    const firstAudioConfirmed = events.some(e => e.text.includes("First inbound audio energy observed"));
+    assert.equal(firstAudioConfirmed, audio, "Audio diagnostics must match the test transport");
+    if (audio) assert.ok(live.incoming > 5, "Peer did not decode learner audio");
+    if (live.error) throw live.error;
+    assert.ok(live.admitted);
+    if (!delegated) assert.ok(events.some(e => e.kind === "student" && e.text.trim()));
+    assert.equal(confirmed().length, expectedReceipts);
+    assert.deepEqual(requests, statuses);
+    assert.equal(attempts.length, plans.length);
     assert.equal(live.events.filter(e => e.type === "session.close").length, 1);
+    assert.equal(aborted, test.expectedAborts ?? 0);
     assert.equal(faults.length, 0);
     const report = { scenario, topic: topic.title, model: "scripted", voiceHandshakes: 1, drawingAttempts: attempts.length,
       illustrationResponses: requests, repairReason: attempts.at(-1)?.validationIssues?.[0], saved,
       shown, pixels, answerIncludesDiagram: Boolean(turn.payload.speech.illustration),
-      firstAudioConfirmed: true, receivedFramesWithSignal: live.incoming,
+      transport: audio ? "webrtc" : "transcript", firstAudioConfirmed, receivedFramesWithSignal: live.incoming ?? 0,
       finalVersion: (await state()).version, finished: true, shutdownReceived: true };
     return report;
   } catch (error) {
     try { await capture(); } catch {}
     const row = await state();
+    const messages = live.events.map(e => e.content ?? e.instructions).filter(Boolean);
+    const diagnostics = (await trace().catch(() => [])).slice(-20).map(e => [e.kind, e.text]);
+    writeFileSync(folder + "/" + scenario + ".failure.json", JSON.stringify({
+      scenario, message: error.message, fault: faults[0]?.message, history: row.state.history.map(m =>
+        ({ role: m.role, text: m.text, revision: m.live?.revision, visual: m.live?.requestedVisual, outcome: m.live?.visualOutcome })),
+      diagnostics, messages, requests, aborted,
+      attempts: attempts.map(a => ({ request: a.request, issues: a.validationIssues })),
+    }, null, 2) + "\n");
     console.log("script history", row.state.history.map(m => [m.role, m.text, m.live?.visualOutcome]));
     console.log({ version: row.version, sent: live.sent, received: live.incoming, events: live.events.map(e => e.type),
-      attempts: attempts.length, peer: live.peer.connectionState });
+      attempts: attempts.length, peer: live.peer?.connectionState ?? live.channel?.readyState });
     throw faults[0] ?? error;
   } finally {
-    try { await simctl(device, ["terminate", bundle]); } catch {}
-    live.close();
+    await terminate(device, live);
   }
 }

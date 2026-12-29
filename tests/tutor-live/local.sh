@@ -13,11 +13,21 @@ cleanup() {
 trap cleanup EXIT
 initdb -U rehearsal --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C -D "$tmp/db" >/dev/null
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-c listen_addresses='' -k $tmp" -w start >/dev/null
-psql -X -h "$tmp" -U rehearsal -d postgres -v ON_ERROR_STOP=1 -c 'create role knowledge_api login' >/dev/null
+env -i HOME="$tmp" PATH="$PATH" psql -X -h "$tmp" -U rehearsal -d postgres -v ON_ERROR_STOP=1 -c 'create role knowledge_api login' >/dev/null
 isolated() {
   env -i PATH="$PATH" REHEARSAL_HOME="$HOME" HOME="$tmp" TMPDIR="$tmp" DB_HOST="$tmp" DB_NAME=postgres DB_USER="$1" DB_PASSWORD=fixture \
-    SOURCE_DIRECTORY="$tmp/sources" AUTH_BASE_URL=http://127.0.0.1:8088 LOG_LEVEL=silent \
-    node "$2" "${@:3}"
+    SOURCE_DIRECTORY="$tmp/sources" AUTH_BASE_URL="http://127.0.0.1:${REHEARSAL_PORT:-8088}" LOG_LEVEL=silent \
+    REHEARSAL_LANE="${REHEARSAL_LANE:-}" REHEARSAL_AUDIO="${REHEARSAL_AUDIO:-0}" REHEARSAL_TURNS="${REHEARSAL_TURNS:-8}" \
+    node --import ./tests/tutor-live/offline.mjs "$2" "${@:3}"
 }
 isolated rehearsal apps/api/dist/db/migrate.js
-isolated knowledge_api tests/tutor-live/server.mjs "$@"
+if [[ ${1:-} == --review-test ]]; then
+  isolated knowledge_api tests/tutor-live/review.test.mjs
+elif [[ ${1:-} == --resources-test ]]; then
+  isolated knowledge_api tests/tutor-live/resources.test.mjs
+elif [[ ${1:-} == --stress ]]; then
+  shift
+  isolated knowledge_api tests/tutor-live/stress.mjs "$@"
+else
+  isolated knowledge_api tests/tutor-live/server.mjs "$@"
+fi

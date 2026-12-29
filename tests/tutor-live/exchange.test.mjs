@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createExchange, inbox, next, runFolder, submit } from "./exchange.mjs";
+import { learnerRecord } from "./learner-record.mjs";
+import { lanes, readOptions, scenarios } from "./options.mjs";
+import { assessment, checkEvidence, rubric } from "./assessment.mjs";
+
+test("role packets are scoped, ordered, validated and atomically answered once", async t => {
+  const root = mkdtempSync(join(tmpdir(),"tutor-exchange-"));
+  t.after(() => rmSync(root,{ force:true,recursive:true }));
+  assert.throws(() => runFolder("../other"));
+  assert.throws(() => inbox(root,"learner/../tutor-1"));
+  const exchange = createExchange(root);
+  const a = exchange.ask("learner",{ profile:"only here" });
+  const b = exchange.ask("tutor-1",{ task:"visible exercise" });
+  assert.deepEqual((await next(root,"tutor-1",0)).input,{ task:"visible exercise" });
+  assert.deepEqual(await next(root,"tutor-2",0),{ waiting:true });
+  await assert.rejects(submit(root,"learner",2,{ action:"say",words:"later" }));
+  await assert.rejects(submit(root,"learner",1,{ action:"delegate" }));
+  await assert.rejects(submit(root,"tutor-1",1,{ action:"say",words:"",hidden:true }));
+  await submit(root,"learner",1,{ action:"wait" });
+  const replies = await Promise.allSettled(["first","second"].map(words =>
+    submit(root,"tutor-1",1,{ action:"delegate",words })));
+  assert.equal(replies.filter(r => r.status === "fulfilled").length,1);
+  assert.deepEqual(await a, { action:"wait" });
+  assert.equal((await b).action,"delegate");
+  await assert.rejects(submit(root,"tutor-1",1,{ action:"wait" }));
+  exchange.end("tutor-1");
+  assert.deepEqual(await next(root,"tutor-1",0),{ closed:true });
+  await assert.rejects(exchange.ask("tutor-1",{}));
+  await assert.rejects(exchange.ask("planner-1",{ instructions:"expired" },{ timeout:1 }),/No local response/u);
+  exchange.end("planner-1");
+  await assert.rejects(submit(root,"planner-1",1,{}));
+});
+
+test("prior evidence is bounded, intact, and tied to the same learner and goal", () => {
+  const model = learnerRecord();
+  const first = { userId:"u",subjectId:"s",objectiveID:"g",objectiveVersion:"v",criterionID:"c",sessionId:"one" };
+  const second = { ...first,sessionId:"two" };
+  const fact = { title:"Explanation",observation:"Needed a hint.",moments:[1,2],goals:[1] };
+  const long = { ...fact,observation:"Ü".repeat(1500) };
+  const report = { status:"complete",carry:[fact,long],observations:[fact,long,{}],withheld:2 };
+  assert.deepEqual(model.prior(first),[]);
+  assert.throws(() => model.record(first,{ ...report,status:"failed" }));
+  model.record(first,report);
+  assert.equal(model.snapshot().visits[0].excluded,3);
+  assert.throws(() => model.record(first,report));
+  assert.throws(() => model.prior(first));
+  assert.deepEqual(model.prior(second),[fact]);
+  model.prior(second)[0].observation = "unearned";
+  assert.deepEqual(model.prior(second),[fact]);
+  for (const field of ["userId","subjectId","objectiveID","objectiveVersion","criterionID"]) {
+    assert.throws(() => model.prior({ ...second,[field]:"changed" }));
+  }
+  model.record(second,{status:"complete",carry:[],observations:[],withheld:0});
+  assert.equal(model.snapshot().proficiencyUpdated,false);
+  assert.equal(model.snapshot().visits.length,2);
+});
+
+test("a paired evaluation must cite real turns, moments and observer items", () => {
+  const example = { timeline:[{ T:1 }],journal:[{ M:2,role:"learner" }],observations:[{}] };
+  const examples = { A:[example,example],B:[example,example] };
+  const visit = { scores:Object.fromEntries(Object.keys(rubric).map(k => [k,null])),teaching:"T1 asked.",
+    visual:"T1 had no display.",grading:"M2 counted.",unsupported:[1],missed:[2],leakage:[] };
+  const arm = { visits:[visit,visit],transfer:"unobserved",basis:"No attempt." };
+  const value = { A:arm,B:arm,comparison:"Both omitted.",priority:"Check transfer." };
+  assert.deepEqual(checkEvidence(value,examples),assessment.parse(value));
+  for (const invalid of [{ teaching:"T8 asked." },{ grading:"M4 counted." },{ missed:[1] },{ unsupported:[2] },
+    { scores:{ ...visit.scores,visualUse:2 } },{ scores:{ ...visit.scores,continuity:1 } }]) {
+    const changed = structuredClone(value);
+    Object.assign(changed.A.visits[0],invalid);
+    assert.throws(() => checkEvidence(changed,examples));
+  }
+});
+
+test("the fleet never silently skips a case or launches audio in teaching mode", () => {
+  for (const jobs of [1,2,3,8]) {
+    const pool = lanes(readOptions(["--all","--jobs",String(jobs)]));
+    assert.deepEqual(pool.flatMap(l => l.queue).sort(),scenarios.toSorted());
+    for (const lane of pool) assert.ok(lane.queue.every(n => n.startsWith("phone-") === lane.type.startsWith("iPhone")));
+  }
+  assert.equal(readOptions([]).audio,false);
+  assert.equal(readOptions(["--teach","scale","review","--run","abc"]).course,"scale");
+  for (const flags of [["--teach","lever","review","--audio","--run","a"],["--teach","bad","current"],
+    ["--audio","timing-replay"],["--jobs","9"],["valid","valid"],["--port","1"],["--run","../bad"]]) {
+    assert.throws(() => readOptions(flags));
+  }
+});

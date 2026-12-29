@@ -29,9 +29,10 @@ export const letter = {
   answer: "Joel received it from Mira and passed it on to Sam.",
 };
 
-export async function makeFixture(app, db, lesson) {
-  const email = "rehearsal@example.test", password = randomBytes(22).toString("hex");
-  const signup = await app.inject({ method: "POST", url: "/api/auth/sign-up/email",
+export async function makeFixture(app, db, lesson, { email = "rehearsal@example.test", remoteAddress, resource } = {}) {
+  const course = resource && await import("./resources.mjs");
+  const password = randomBytes(22).toString("hex");
+  const signup = await app.inject({ method: "POST", url: "/api/auth/sign-up/email", remoteAddress,
     headers: { origin: process.env.AUTH_BASE_URL }, payload: { email, password, name: "Rehearsal" } });
   assert.equal(signup.statusCode, 200, "Failed to create a disposable test account");
   const [{ id: userId }] = await db.update(t.user).set({ emailVerified: true })
@@ -47,6 +48,7 @@ export async function makeFixture(app, db, lesson) {
     id: hash(title), version: hash(quote), title, dimension: "application", teachingIntent: criterion.meaning,
     demonstrationForms: ["explain"], criteria: [criterion], conceptID, conceptIDs: [conceptID],
     materialIDs: [conceptID], prerequisiteConceptIDs: [],
+    ...(course && { openingActivity: { kind: "prompt", prompt, criterionIndices: [0], labels: [], points: [] } }),
   };
   const [{ parts: [part] }] = objectiveInputs([conceptID], [concept], new Map([[sourceKey(sourceID, segmentID), quote]]), new Map());
   assert.ok(part, "The synthetic concept must support an objective");
@@ -60,15 +62,20 @@ export async function makeFixture(app, db, lesson) {
   await db.transaction(async tx => {
     await tx.insert(t.subjects).values({ userId, id: subjectId, name: title, normalizedName: title.toLowerCase(), version: 1, revisionId: randomUUID() });
     await tx.insert(t.sources).values({ ...owner, id: sourceID, title, kind: "text", storageKey: randomUUID(),
-      digest: hash(quote), byteCount: quote.length, status: "ready" });
+      digest: hash(quote), byteCount: Buffer.byteLength(quote), status: "ready" });
     await tx.insert(t.passages).values({ ...owner, sourceId: sourceID, id: segmentID, ordinal: 0, text: quote });
-    await tx.insert(t.entities).values({ ...owner, id: conceptID, kind: "concept", record: concept });
-    await tx.insert(t.objectiveGroups).values({ ...owner, conceptId: conceptID, status: "ready", signature,
-      data: { policy: objectivePolicy, parts: [{ signature, units, bindings, unresolved: [], objectives: [goal] }] } });
+    const group = { status: "ready", signature,
+      data: { policy: objectivePolicy, parts: [{ signature, units, bindings, unresolved: [], objectives: [goal] }] } };
+    if (course) await course.publishCourse(tx, owner, concept, goal, group, resource);
+    else {
+      await tx.insert(t.entities).values({ ...owner, id: conceptID, kind: "concept", record: concept });
+      await tx.insert(t.objectiveGroups).values({ ...owner, conceptId: conceptID, ...group });
+    }
     await tx.insert(t.aiConnections).values({ userId, id: connectionID, label: "Local script", clientId: "test",
       providerSubject: "fixture", credentials: new CredentialVault().seal({ accessToken: "fixture",
         expiresAt: Date.now() + 3600000 }, userId + ":" + connectionID) });
   });
+  if (course) return course.startCourse(db, { email, password, userId, subjectId, sessionId }, settings, lesson, resource);
   const catalog = await tutorCatalog(db, userId, subjectId, { ...scope, query: "" }, "selected");
   assert.deepEqual(catalog.objectives, [goal], "The regular Tutor catalog must accept the proof");
   // Start with a prepared task, before the first Live handshake. No course design call.
