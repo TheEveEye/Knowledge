@@ -482,7 +482,8 @@ test("focus is ignored on corrections, uncertain claims and missing spans", asyn
 });
 
 test("a worked opening can identify an intermediate relation but never quotes a final or solitary equation", async () => {
-  for (const formula of ["P + Q = R", "W_load = F d", "A = v × t"]) for (const final of [true, false]) {
+  for (const [formula,display] of [["P + Q = R"], ["W_load = F d","\\(W_{load} = F d\\)"],
+      ["τ_{rod} = T x","\\(τ_{rod} = T x\\)"], ["A = v × t"], ["A + B = \\text{run_test}"]]) for (const final of [true, false]) {
     const f = await fixture("example", formula, fields => {
       fields.parts.unshift({ ...fields.parts[0], segmentID: "method", text: "Using vector addition", focus: "vector addition" });
       fields.parts[1].reading = { role: "step", method: "text", parentID: null };
@@ -491,7 +492,8 @@ test("a worked opening can identify an intermediate relation but never quotes a 
     await f.open();
     const board = (await f.view()).board.instructions;
     assert.match(board, /vector addition/u);
-    assert.equal(board.includes(formula), !final);
+    assert.equal(board.includes(display ?? formula), !final);
+    if (!final && !display) assert.doesNotMatch(board,/\\\(/u);
     assert.doesNotMatch(board, /3822/u);
     await f.voice(true, "local");
     assert.match(f.voices[0].input.at(-1).content[0].text, /selected example/u);

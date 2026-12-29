@@ -148,7 +148,11 @@ struct TutorConversation: View {
                     Text(message.role == "tutor" ? "Tutor" : message.isLive ? "You · Live" : message.action == "voice" ? "You · Transcript" : "You")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    Text(message.text).textSelection(.enabled)
+                    if message.role == "tutor" {
+                        TutorBoardText(message.text).textSelection(.enabled)
+                    } else {
+                        Text(verbatim: message.text).textSelection(.enabled)
+                    }
                     if let reactions = message.acknowledgments, !reactions.isEmpty {
                         Text("You · \(reactions.joined(separator: " · "))")
                             .font(.subheadline).foregroundStyle(.secondary)

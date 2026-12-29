@@ -131,6 +131,7 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   assert.doesNotMatch(JSON.stringify(evidence),/845|CANARY/);
   const selected = await f.resolve(m), opening = startReading(selected,readingGoal(selected));
   assert.match(opening.text,/8\.45.*linked update/);
+  assert.doesNotMatch(opening.text,/\|/u);
 });
 
 test("an inaccessible, altered or ambiguous note holds only the affected lesson and its dependents", async () => {

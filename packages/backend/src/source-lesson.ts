@@ -146,6 +146,18 @@ function originalTask({ parts, item }: MaterialDelivery, page: string) {
   return "Use the full question" + page + " in your reading. Which detail sets the first constraint on your answer?";
 }
 
+// A transcription can use a grouped subscript without math delimiters.
+// Typeset only a small symbolic relation. Never reinterpret commands,
+// a task's prose, a filename or the verbatim source quotation.
+function showRelation(text: string) {
+  const term = /\p{L}(?:_(?:[\p{L}\d]+|\{[\p{L}\d]+\}))?/gu;
+  if (!text.includes("_") || !/^[\d =+−\-·×*]+$/u.test(text.replace(term,"")) ||
+      /\p{L}{2,}/u.test(text.replace(/_(?:[\p{L}\d]+|\{[\p{L}\d]+\})/gu,""))) return text;
+  const formula = text.replace(/_(?:([\p{L}\d]+)|\{([\p{L}\d]+)\})/gu,
+    (_, plain:string, grouped:string) => "_{" + (plain ?? grouped) + "}");
+  return "\\(" + formula + "\\)";
+}
+
 function exampleTask(parts: MaterialPart[], page: string, name?: string) {
   const local = parts.filter(p => !p.context && !p.label);
   const setup = local.find(p => certain(p) && p.text.length <= 140 && p.reading?.role === "given");
@@ -164,7 +176,7 @@ function exampleTask(parts: MaterialPart[], page: string, name?: string) {
       symbol(left) && factors.length === 2 && factors.every(symbol);
   });
   const which = name ? "the example about “" + name + "”" : "the worked example";
-  if (relation) return "In " + which + page + ", what does each term in “" + relation.text + "” represent?";
+  if (relation) return "In " + which + page + ", what does each term in “" + showRelation(relation.text) + "” represent?";
   if (setup) return "“" + setup.text + "”\nWhich part of this setup determines the first step, and why?";
   return "In " + which + page + ", what would you do first, and which detail justifies that step?";
 }
@@ -177,7 +189,8 @@ function openingText(resolved: Reading) {
   if (kind === "question") return originalTask(resolved.delivery, page);
   if (focus.concern) return "The wording" + page + " may be unclear. Which detail should we check against the original first?";
   if (focus.correctionFrom) {
-    const updated = text.length <= 180 ? "You changed this line to “" + text + "”. " : "";
+    const change = focus.reading?.cells?.length ? focus.reading.cells.join(" · ") : text;
+    const updated = change.length <= 180 ? "You changed this line to “" + change + "”. " : "";
     return updated + "Which detail in the linked update supports your change, and what difference does it make?";
   }
   if (kind === "example") return exampleTask(parts, page, name);
