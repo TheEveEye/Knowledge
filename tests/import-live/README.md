@@ -15,7 +15,7 @@ JSON
 bash tests/import-live/local.sh "$lab/import.json" "$lab/record"
 ```
 
-Files use absolute paths and kinds `text`, `markdown`, `pdf` or `images` (one JPEG or PNG per upload). Use `"materialsOnly":true` in place of `"objectives":true` for the deterministic text-only storage check. Both settings default to false.
+Files use absolute paths and kinds `text`, `markdown`, `pdf` or `images` (one JPEG or PNG per upload). Omit `objectives` to try the default study guide. Use `"materialsOnly":true` in place of `"objectives":true` for the deterministic storage check. Both settings default to false.
 
 For each **Awaiting processor N** line send a fresh independent Codex agent with no inherited conversation only the instruction to execute this command from the repository root and follow its output. Substitute the absolute folder and integer. Start concurrent requests promptly.
 
@@ -41,6 +41,19 @@ bash tests/import-live/smoke.sh
 ```
 
 Replay repeats upload, worker validation, review and persistence. It consumes only matching recorded requests, including the production instructions, schemas and image hashes. A test preload records UUIDs allocated by the import and source-review modules during initial analysis because they break ties when sorting evidence. Replay reinstates those IDs only inside those modules and translates references to fresh source IDs. Unmatched, missing, changed and unused turns fail the run. Verify the recording’s provenance separately from its digest. Use only trusted local files. A changed import implementation may need fresh roles.
+
+To isolate a change after transcription, replace `replay` and `pin` with `pagesFrom` and `pagesPin`. The inputs, settings and document-reading requests must still match. Only these page responses are reused. Start fresh participants for every **Awaiting processor** line, using its number even if earlier numbers were skipped. The new recording identifies the pinned pages and can itself be replayed.
+
+## Walk through the local app
+
+The optional library fixture starts a loopback-only server, a worker and a new throwaway database. Use an isolated **Knowledge Local** simulator with the local API flag and a matching port. Keep the fixture directory private. Check that the port is free before starting.
+
+```sh
+env -i HOME="$HOME" PATH="$PATH" REHEARSAL_PORT=8088 \
+  bash tests/tutor-live/local.sh --import-library "$lab/library" "$lab/replay.json"
+```
+
+Once ready, `signin.json` provides temporary login details for an empty account and, if you supplied one or more pinned replay manifests, a second account with those subjects. The fixture supplies a local model listing. Upload new material or start a typed reading lesson and use the processor workflow above with the library output directory. This is the only mode that accepts a typed Tutor exchange. Use the single-session lab for simulated voice. Stop with `touch "$lab/library/stop"` in another shell. Confirm shutdown, check `network.json` and remove the disposable simulator.
 
 ## Read the evidence
 

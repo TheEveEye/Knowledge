@@ -21,7 +21,9 @@ export const importManifest = z.strictObject({
     kind: z.enum(["markdown", "text", "images", "pdf"]) })).min(1).max(32),
   objectives: z.boolean().optional(), materialsOnly: z.boolean().optional(),
   replay: path.optional(), pin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).refine(value => !!value.replay === !!value.pin && !(value.objectives && value.materialsOnly));
+  pagesFrom: path.optional(), pagesPin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).refine(value => !!value.replay === !!value.pin && !!value.pagesFrom === !!value.pagesPin &&
+  !(value.replay && value.pagesFrom) && !(value.objectives && value.materialsOnly));
 
 function prepare({ title, kind, path }) {
   const stat = lstatSync(path);
@@ -70,7 +72,7 @@ export async function account(app, db, email, remoteAddress) {
   return { fixture: { email, password, userId, selection }, api };
 }
 
-export async function importCourse({ app, db, manifest, output, email = "rehearsal@example.test", remoteAddress }) {
+export async function importCourse({ app, db, manifest, output, email = "rehearsal@example.test", remoteAddress, existing }) {
   assertOffline();
   assert.ok(process.execArgv.includes("./tests/tutor-live/offline.mjs") &&
     process.execArgv.includes("./tests/import-live/preload.mjs"), "Use the offline import launcher");
@@ -78,20 +80,20 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
   assert.equal(process.env.SOURCE_DIRECTORY, process.env.DB_HOST + "/sources");
   assert.equal(process.env.CHATGPT_SELF_HOSTED_ENABLED, "true");
   assert.ok(!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === "local-only");
-  const { subject, files, objectives = false, materialsOnly = false, replay, pin } = importManifest.parse(manifest);
-  fresh(output, replay);
+  const { subject, files, objectives = false, materialsOnly = false, replay, pin, pagesFrom, pagesPin } = importManifest.parse(manifest);
+  fresh(output, replay ?? pagesFrom);
   const sources = files.map(file => {
     const { metadata, sha256 } = prepare(file);
     return { ...metadata, sha256 };
   });
-  const recording = exchange(output, { subject, sources, objectives, materialsOnly }, { replay, pin });
+  const recording = exchange(output, { subject, sources, objectives, materialsOnly }, { replay, pin, pagesFrom, pagesPin });
   const before = networkAudit();
   const controller = new AbortController();
   const started = Date.now(), imports = [], identifiers = [];
   let worker, workerError;
   setLocalResponder(recording.handle);
   try {
-    const { fixture, api } = await account(app, db, email, remoteAddress);
+    const { fixture, api } = existing ?? await account(app, db, email, remoteAddress);
     const { selection, userId } = fixture;
     const { subject: { id: subjectId } } = await api("/subjects", { name: subject, operationID: randomUUID() });
     const owned = table => and(eq(table.userId, userId), eq(table.subjectId, subjectId));
@@ -162,7 +164,7 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
     const entries = await db.select({ record: t.entities.record }).from(t.entities).where(owned(t.entities));
     write(join(output, "entries.json"), entries.map(item => item.record));
     write(join(output, "objectives.json"), await db.select().from(t.objectiveGroups).where(owned(t.objectiveGroups)));
-    write(join(output, "result.json"), { ...result, mode: replay ? "replay" : "record",
+    write(join(output, "result.json"), { ...result, mode: replay ? "replay" : pagesFrom ? "record-with-pinned-pages" : "record",
       renderer: "offline PDF.js and @napi-rs/canvas", imports, network, jobs: await jobs() });
     return { ...fixture, api, subjectId, imports, digest: result.digest, responsePosts: result.responsePosts };
   } catch (error) {

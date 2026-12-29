@@ -51,10 +51,11 @@ const workerFormats = new Set([
   "objectives_plan", "objectives_verify",
 ].map(kind => "knowledge_" + kind));
 
-function unpack(directory, body) {
+function unpack(directory, body, manual) {
   const request = JSON.parse(body);
   assert.ok(request.store === false && request.stream === true && request.text?.format?.strict === true &&
-    request.text.format.type === "json_schema" && workerFormats.has(request.text.format.name) &&
+    request.text.format.type === "json_schema" && (workerFormats.has(request.text.format.name) ||
+      manual && request.text.format.name === "knowledge_tutor_exchange") &&
     typeof request.instructions === "string" && !request.tools && request.input.length === 1 &&
     request.input[0].role === "user", "Expected one structured worker request");
   const { content } = request.input[0];
@@ -81,7 +82,9 @@ function references(json, ids) {
     (key === "sourceID" || key === "importSourceID") && ids.has(value) ? ids.get(value) : value);
 }
 
-function replayTurns(root, source, pin) {
+const pageRead = "knowledge_document_reading";
+
+function replayTurns(root, source, pin, pagesOnly = false) {
   const { digest: expected, recording, imports } = read(join(root, "result.json"));
   assert.ok(expected === pin && fingerprint(recording) === pin, "Import recording digest mismatch");
   assert.ok(fingerprint(recording.source) === fingerprint(source), "Import source or settings changed");
@@ -96,8 +99,9 @@ function replayTurns(root, source, pin) {
     const answer = read(join(dir, "reply.json"));
     assert.ok(fingerprint(request) === requestHash && fingerprint(answer) === replyHash, "Recording changed");
     verifyPages(dir, request);
-    return { requestHash, answer, offset };
-  });
+    return { requestHash, answer, offset, name: request.text.format.name };
+  }).filter(turn => !pagesOnly || turn.name === pageRead);
+  if (pagesOnly) assert.ok(unused.length, "No document readings in this recording");
   const original = new Map(), current = new Map();
   return {
     identifiers: recording.identifiers,
@@ -128,13 +132,15 @@ function replayTurns(root, source, pin) {
   };
 }
 
-export function exchange(output, source, { replay, pin }) {
+export function exchange(output, source, { replay, pin, pagesFrom, pagesPin }) {
+  assert.ok(!(replay && pagesFrom) && !!pagesFrom === !!pagesPin, "Choose one pinned source of responses");
   const history = replay && replayTurns(replay, source, pin);
+  const pages = pagesFrom && replayTurns(pagesFrom, source, pagesPin, true);
   const turns = [];
   let failure;
   return {
     identifiers: history?.identifiers,
-    bind: history?.bind,
+    bind: history?.bind ?? pages?.bind,
     check() { if (failure) throw failure; },
     async handle(url, options) {
       try {
@@ -146,14 +152,16 @@ export function exchange(output, source, { replay, pin }) {
         signal.throwIfAborted();
         const id = turns.length + 1, dir = join(output, String(id));
         mkdirSync(dir, { mode: 0o700 });
-        const request = unpack(dir, options.body);
+        const request = unpack(dir, options.body, source.manual === true);
         const turn = { requestHash: fingerprint(request), name: request.text.format.name };
+        const prior = history || (turn.name === pageRead && pages);
+        if (pages && prior) turn.pageRecording = pagesPin;
         turns.push(turn);
         const started = Date.now(), expires = started + 240_000;
-        write(join(dir, "request.json"), { request, expires: history ? 0 : expires });
+        write(join(dir, "request.json"), { request, expires: prior ? 0 : expires });
         try {
           const path = join(dir, "reply.json");
-          if (history) write(path, await history.respond(request, signal));
+          if (prior) write(path, await prior.respond(request, signal));
           else {
             console.log("Awaiting processor", id, turn.name);
             while (!existsSync(path)) {
@@ -183,6 +191,7 @@ export function exchange(output, source, { replay, pin }) {
     finish(identifiers) {
       if (failure) throw failure;
       history?.complete();
+      pages?.complete();
       const recording = { source, turns, identifiers };
       return { digest: pin ?? fingerprint(recording), ...(history ? { replayed: recording } : { recording }), responsePosts: turns.length };
     },

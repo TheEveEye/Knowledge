@@ -59,6 +59,47 @@ test("wrong provider, other roles and cancellation cannot produce an import resp
   assert.throws(() => active.finish(), /aborted/);
 });
 
+test("the library simulator can rehearse a typed reading turn without opening that format to course importers", async t => {
+  const task = post("a", "One pear.", "knowledge_tutor_exchange");
+  await assert.rejects(exchange(directory(t), {}, {}).handle(endpoint, task), /structured worker/);
+  const root = directory(t);
+  const manual = exchange(root, { manual: true }, {});
+  const waiting = manual.handle(endpoint, task);
+  reply(join(root, "1"), { text: "What do you already know?", supplemental: false });
+  assert.match(await (await waiting).text(), /already know/);
+  assert.equal(manual.finish().responsePosts, 1);
+});
+
+test("a new guide may reuse exact page readings and must record fresh organizational decisions", async t => {
+  const prior = directory(t), source = { subject: "Fruit" }, sourceID = randomUUID();
+  const initial = exchange(prior, source, {});
+  const page = () => post(sourceID, "Page", "knowledge_document_reading");
+  const guide = title => post(sourceID, title, "knowledge_study_guide");
+  for (const [i, request] of [page(), guide("Prior")].entries()) {
+    const waiting = initial.handle(endpoint, request);
+    reply(join(prior, String(i + 1)), { id: i + 1 });
+    await waiting;
+  }
+  const result = initial.finish();
+  writeFileSync(join(prior, "result.json"), JSON.stringify({ ...result, imports: [{ sourceID }] }));
+  const options = { pagesFrom: prior, pagesPin: result.digest };
+  const root = directory(t), revision = exchange(root, source, options);
+  await revision.handle(endpoint, page());
+  assert.throws(() => pending(join(root, "1")), /answered or expired/);
+  const waiting = revision.handle(endpoint, guide("Revised"));
+  const packet = pending(join(root, "2"));
+  assert.match(packet.input[0].content, /Revised/);
+  reply(join(root, "2"), { id: 3 });
+  await waiting;
+  const next = revision.finish();
+  assert.equal(next.recording.turns[0].pageRecording, result.digest);
+  assert.equal(next.recording.turns[1].pageRecording, undefined);
+  assert.notEqual(next.digest, result.digest);
+  assert.throws(() => exchange(directory(t), source, options).finish(), /Unused/);
+  await assert.rejects(exchange(directory(t), source, options).handle(endpoint,
+    post(sourceID, "Edited page", "knowledge_document_reading")), /No matching/);
+});
+
 test("only the import ID stream is replayed, and it must be exhausted exactly", async () => {
   const ids = await collectIDs(undefined, async () => { entityID(); entityID(); });
   await collectIDs(ids, async () => assert.deepEqual([entityID(), entityID()], ids));

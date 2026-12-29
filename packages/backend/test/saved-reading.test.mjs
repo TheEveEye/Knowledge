@@ -11,7 +11,9 @@ import { MaterialService } from "../dist/materials.js";
 import { RecallService } from "../dist/recall.js";
 import { designVersion } from "../dist/recall-design.js";
 
-const local = /^\/tmp\/tutor-live\.[A-Za-z0-9]{6,8}$/u.test(process.env.DB_HOST);
+const local = /^\/tmp\/tutor-live\.[A-Za-z0-9]{6,8}$/u.test(process.env.DB_HOST) &&
+  process.env.SOURCE_DIRECTORY === process.env.DB_HOST + "/sources" &&
+  process.execArgv.includes("./tests/tutor-live/offline.mjs");
 test("correcting a saved reading revokes old quotations for chat and Recall",
   { skip: !local && "Use the offline Tutor fixture's disposable database" }, async suite => {
     const { assertOffline, networkAudit } = await import("../../../tests/tutor-live/offline.mjs");
