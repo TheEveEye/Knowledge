@@ -82,6 +82,7 @@ struct MaterialDetail: View {
                         if item.value("links").array.contains(where: ReviewReading.proposedSetup) {
                             Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = true }
                         }
+                        updates(item)
                     }
                     if delivered.count == 2 && regular {
                         Section {
@@ -216,6 +217,28 @@ struct MaterialDetail: View {
             if items.count == 1, let first = items.first {
                 if first.value("task") != .null { Button("Practice", systemImage: StudyTool.practice.icon) { selectedPart = nil; sessionIntent = "practice" } }
                 if available.count > 1 { Button("Compare", systemImage: "rectangle.split.2x1") { comparing = true } }
+                if first.value("canReceiveCorrection").flag,
+                   !library.updateNotes(for: first.materialSources.first ?? "").isEmpty {
+                    Button("Correct from another file", systemImage: "pencil.and.list.clipboard") { editing = true }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func updates(_ item: CloudJSON) -> some View {
+        let readings = library.updatedReadings(for: item)
+        if !readings.isEmpty {
+            Section {
+                ForEach(readings, id: \.cloudID) { reading in
+                    NavigationLink { MaterialDetail(items: [reading]) } label: {
+                        MaterialLabel(item: reading, sourceName: library.readingName(reading.materialSources.first ?? ""))
+                    }
+                }
+                if ["assignment", "question"].contains(item.text("role")) {
+                    Button("Include an updated reading", systemImage: "text.badge.plus") { editing = true }
+                }
+            } header: {
+                Text("Updated with this note")
             }
         }
     }
@@ -325,6 +348,7 @@ private struct MaterialReading: View {
     let intent: String
     let focus: String?
     @Binding var original: SourcePreviewRequest?
+    @Environment(CloudLibraryStore.self) private var library
 
     var body: some View {
         let parts = entry.value("parts").array
@@ -348,7 +372,10 @@ private struct MaterialReading: View {
             }
             let reading = p.value("reading")
             if !p.text("correction").isEmpty {
-                Label("Corrected reading", systemImage: "pencil").font(.caption).foregroundStyle(.secondary)
+                let source = p.value("correctionFrom").text("sourceID")
+                let name = parts.contains { $0.text("sourceID") == source } ? library.readingName(source) : nil
+                Label(name.map { "Your correction · " + $0 } ?? "Your correction", systemImage: "pencil")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             }
             if let concern = p["concern"]?.string ?? reading["uncertainty"]?.string, !concern.isEmpty {
                 Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
@@ -386,6 +413,9 @@ private struct MaterialReading: View {
                         .fontWeight(reading.text("role") == "heading" ? .semibold : .regular)
                         .textSelection(.enabled)
                 }
+            }
+            if intent == "study", !p.text("correction").isEmpty, p.text("text") != p.text("correction") {
+                DisclosureGroup("Original wording") { Text(p.text("text")).textSelection(.enabled) }
             }
             if intent != "practice", let diagram = reading["diagram"]?.string, !diagram.isEmpty {
                 DisclosureGroup("AI interpretation · May contain answers") {

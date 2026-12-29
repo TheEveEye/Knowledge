@@ -28,6 +28,7 @@ struct MaterialEditor: View {
     @State private var join = ""
     @State private var split = ""
     @State private var corrections: [String: String] = [:]
+    @State private var correctionSources: [String: CloudJSON] = [:]
     @State private var labelChoices: [String: Bool] = [:]
     @State private var saving = false
     @State private var error: String?
@@ -239,6 +240,20 @@ struct MaterialEditor: View {
 
     @ViewBuilder private var checks: some View {
         let issue = ReviewReading.concern(item)
+        if editor == nil && ["question", "assignment"].contains(role) {
+            let updates = library.updatedReadings(for: item)
+            if !updates.isEmpty {
+                Section {
+                    ForEach(updates, id: \.cloudID) { reading in
+                        linkToggle(reading.text("title"), "uses", reading.cloudID)
+                    }
+                } header: {
+                    Text("Include an updated reading")
+                } footer: {
+                    Text("This task uses a note you linked to another reading. Include that reading if you need it to answer the task.")
+                }
+            }
+        }
         if needsContext {
             Section("Missing context") {
                 if let other = excludedContext.first {
@@ -254,7 +269,11 @@ struct MaterialEditor: View {
                 linksRow
             }
         }
-        if let issue, issue != ReviewReading.setupWarning, !ReviewReading.missingContext(item) {
+        if item.value("hasCorrectionSource").flag && !item.value("canDiscuss").flag && !needsContext {
+            Section {
+                Label("Check the linked note in the corrected reading before starting a lesson.", systemImage: "link")
+            }
+        } else if let issue, issue != ReviewReading.setupWarning, !ReviewReading.missingContext(item) {
             Section {
                 Label(issue, systemImage: issue == ReviewReading.answerWarning ? "eye.slash" : "exclamationmark.triangle")
                 if issue != ReviewReading.answerWarning {
@@ -309,8 +328,15 @@ struct MaterialEditor: View {
                 ), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Corrected reading")
-                Text("The original stays unchanged. Clear this field to use the original reading.")
+                Text("The original stays unchanged. Clear this field to restore it and remove any link.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            if editor == nil, part.value("correctionFrom") != .null ||
+                item.value("canReceiveCorrection").flag && ["body", "given", "row"].contains(detail.text("role")) {
+                ReadingUpdate(sourceID: part.text("sourceID"), reference: Binding(
+                    get: { correctionSources[segment] ?? part.value("correctionFrom") },
+                    set: { correctionSources[segment] = $0 }
+                ))
             }
         } else {
             Button("Correct reading", systemImage: "pencil") { editingReadings.insert(segment) }
@@ -471,10 +497,25 @@ struct MaterialEditor: View {
                 return .object(["segmentID": part.value("segmentID"), "include": .bool(choice)])
             })
         }
-        if !corrections.isEmpty {
-            values["corrections"] = .array(corrections.keys.sorted().map { key in
-                .object(["segmentID": .string(key), "text": .string(corrections[key] ?? "")])
-            })
+        if !corrections.isEmpty || !correctionSources.isEmpty {
+            var changes: [CloudJSON] = []
+            for part in parts {
+                let key = part.text("segmentID")
+                guard corrections[key] != nil || correctionSources[key] != nil else { continue }
+                let original = ReviewReading.transcription(part)
+                let wording = (corrections[key] ?? part.value("correction").string ?? original).trimmed
+                let reference = correctionSources[key] ?? part.value("correctionFrom")
+                if reference != .null && (wording == original.trimmed || wording.isEmpty && correctionSources[key] != nil) {
+                    error = "Enter your correction before linking the supporting note."
+                    return
+                }
+                var change: [String: CloudJSON] = ["segmentID": .string(key), "text": .string(wording == original.trimmed ? "" : wording)]
+                if editor == nil && (correctionSources[key] != nil || reference != .null) {
+                    change["from"] = wording.isEmpty ? .null : reference
+                }
+                changes.append(.object(change))
+            }
+            values["corrections"] = .array(changes)
         }
         guard values.count > 1 else { dismiss(); return }
         saving = true

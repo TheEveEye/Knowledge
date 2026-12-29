@@ -17,6 +17,7 @@ struct TutorReadingReference: View {
     private var title: String {
         let first = reference.value("parts").array.first?.text("sourceID")
         let name = library.sources.first { $0.cloudID == first }?.text("title") ?? "Reading"
+        if kind == "update" { return "Linked update · " + name }
         let pages = Set((lines ?? []).map { $0.part.value("page").int }.filter { $0 > 0 })
         if pages.count == 1, let page = pages.first { return name + " · Page \(page)" }
         return name
@@ -63,6 +64,28 @@ struct TutorReadingReference: View {
         if kind == "figure", let line = rows.first {
             MaterialDiagram(item: item, part: line.part, labels: line.labels, maxHeight: notebook ? 172 : 280)
                 .id(line.id)
+        } else if kind == "update", let change = rows.last?.part {
+            VStack(alignment: .leading, spacing: 8) {
+                let note = change.value("correctionFrom")
+                ForEach(rows.filter { $0.part.text("sourceID") == note.text("sourceID") }) { row in
+                    let heading = row.part.value("reading").text("role") == "heading"
+                    let witness = row.part.text("segmentID") == note.text("segmentID")
+                    Text(heading ? row.part.text("text").readingHeading : row.part.text("text"))
+                        .font(.callout.weight(heading || witness ? .medium : .regular))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
+                let name = library.readingName(change.text("sourceID"))
+                Label(name.map { "Your correction · " + $0 } ?? "Your correction", systemImage: "pencil")
+                    .font(.subheadline.weight(.medium))
+                ForEach(rows.filter { $0.part.text("sourceID") == change.text("sourceID") }) { row in
+                    Text(row.part.text("text"))
+                        .font(.callout.weight(row.part.value("reading").text("role") == "table" ? .semibold : .regular))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else if kind == "table" {
             ScrollView(.horizontal) {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -120,6 +143,14 @@ struct TutorReadingReference: View {
                   kind != "table" || resolved.allSatisfy({ !$0.part.value("reading").value("cells").array.isEmpty }) else {
                 failed = true
                 return
+            }
+            if kind == "update" {
+                let change = resolved.last!.part
+                let note = change.value("correctionFrom")
+                guard !change.text("correction").isEmpty, change.text("text") == change.text("correction"),
+                      note.text("sourceID") != change.text("sourceID"),
+                      resolved.contains(where: { $0.part.text("sourceID") == note.text("sourceID") &&
+                          $0.part.text("segmentID") == note.text("segmentID") }) else { failed = true; return }
             }
             lines = resolved
         } catch {
