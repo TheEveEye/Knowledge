@@ -19,6 +19,7 @@ struct CloudImportReviewView: View {
     @State private var reviewReader = UUID()
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var reviewingItem: MaterialReviewSelection?
+    @State private var sectionChoices: StudySectionChoices?
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
     private var source: CloudJSON? { library.sources.first { $0.text("id") == draft.text("sourceID") } }
     private var sourceTitle: String {
@@ -212,6 +213,9 @@ struct CloudImportReviewView: View {
         .sheet(item: $reviewDecision) { decision in
             if let editor { CloudImportChangesView(editor: editor, decision: decision, onSaved: finishSave) }
         }
+        .sheet(item: $sectionChoices) { choices in
+            if let editor { StudySectionPicker(choices: choices, editor: editor).cloudConnectionGate() }
+        }
         .sheet(item: $reviewingItem) { selected in
             if let editor {
                 MaterialEditor(item: selected.item, parts: selected.item.value("parts").array, version: selected.version,
@@ -230,8 +234,10 @@ struct CloudImportReviewView: View {
     }
 
     private var sourceOverview: some View {
-        Section {
-            VStack(alignment: .leading) {
+        let choices = isGuide ? materials.filter(StudySectionChoices.canChoose) : []
+        let count = choices.count(where: { $0.value("selected").flag })
+        return Section {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(sourceTitle).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 if let subject = library.activeSubject {
                     Label(subject.name, systemImage: "book.closed").font(.subheadline).foregroundStyle(.secondary)
@@ -245,12 +251,24 @@ struct CloudImportReviewView: View {
                 }
                 if materials.isEmpty {
                     Text("No material was found. Check the original or try importing a clearer copy.")
-                } else if !hasSelection && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
-                    Text("Open an item and turn on Include to save this import.")
+                } else if !hasSelection && choices.isEmpty && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
+                    Text("Open an item and turn on Include to save this import.").font(.subheadline)
                 } else if isGuide && hasSelection {
                     Text("Save to study these notes with Tutor. Tap any item to check the reading or leave it out.")
                         .font(.subheadline)
                 }
+            }
+            if !choices.isEmpty, let version = reviewVersion {
+                Button {
+                    sectionChoices = StudySectionChoices(materials, version: version)
+                } label: {
+                    LabeledContent {
+                        Text("\(count) of \(choices.count)")
+                    } label: {
+                        Label("Choose sections", systemImage: "checklist")
+                    }
+                }
+                .disabled(committing || hasPendingSave || rechecking || editor?.chatEditing == true || editor?.requiresReview == true)
             }
             if let source, let pages = PDFReadingPages(source.value("readingPages")) {
                 NavigationLink {

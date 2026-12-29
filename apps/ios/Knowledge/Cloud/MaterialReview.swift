@@ -12,7 +12,7 @@ enum ReviewReading {
             ["solution", "response", "deleted"].contains(part.value("reading").text("role"))
     }
 
-    static func protectedTitle(_ item: CloudJSON) -> Bool {
+    nonisolated static func protectedTitle(_ item: CloudJSON) -> Bool {
         if protectedRoles.contains(item.text("role")) || item.text("issue") == answerWarning { return true }
         let parts = item.value("parts").array
         return parts.first.map(hidden) == true
