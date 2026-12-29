@@ -2,7 +2,7 @@
 
 New objective preparation uses grouped goals with separate success criteria. Unrestricted 0.2.2 and 0.2.3 topic and gap lessons can select one matching aid from the approved study edition or compact note. The central question from [Tutor Experience](Tutor-Experience.md) is whether a learner can make and justify a fresh decision after receiving help.
 
-On a new import, enable **Prepare learning objectives**. Existing subjects keep their approved goals, editions and task versions. Starting a new lesson can use the resources they already have. It cannot create missing practice. Viewing the subject or starting Tutor never triggers regeneration.
+For [discussion of a saved reading](Tutor-First-Session.md#starting-from-a-saved-reading), skip objective preparation. Choose **Prepare learning objectives** during import if you want to generate skills and criterion-specific practice. Existing subjects keep their approved goals, editions and task versions. Starting a new lesson can use the resources they already have. It cannot create missing practice. Viewing the subject or starting Tutor never triggers regeneration.
 
 ## How preparation and selection work
 

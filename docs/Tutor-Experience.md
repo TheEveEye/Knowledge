@@ -16,21 +16,23 @@ Tutor should give one person that kind of attention. It should remember the poin
 
 Recall remains useful for remembering material over time. Tutor investigates what the student understands, how they reason and where they need help. A pattern in Recall can suggest a topic. A forgotten term can be worth practising in Recall. Keep the two records and their scheduling decisions distinct.
 
-We chose a **general-purpose Tutor inside Knowledge** using imported subjects and existing learning objectives, starting with a limited set of interactive tools. Psychology and mathematics were the main development examples. English was an important check that the design works when several answers can be defensible.
+A student can start **Tutor** from a saved reading before preparing any learning objectives. They can also choose a verified skill when they want practice against specific criteria. Psychology and mathematics were the main development examples. English was an important check that the design works when several answers can be defensible.
 
-## Three ways to start the same conversation
+## Ways to start the same conversation
 
 > I think adaptive. I want to be able to pick a topic and have the tutor figure out what I need to learn, but also be able to come in with a specific question or problem and have it work through that with me.
 
 | Entry | What the student brings | What Tutor does first |
 |---|---|---|
+| **Reading** | A saved section, question, example or set of data | Work from the selected material. Ask about a specific detail and help the student reason through it without grading. |
+| **Skill** | A verified goal linked to a file or section | Start practice on that goal and keep the chosen passage available as evidence. |
 | **Topic** | A subject, broad topic, subtopic or recommendation | Choose a useful starting point from the material and previous work. Ask one concrete, answerable question or present a small activity. Learn from the response without a separate placement quiz. |
 | **Problem** | A question, a confusing step, a drawing or work on paper | Let the student choose voice or keyboard first. Then invite them to describe or show the problem. Find the relevant knowledge for them. Stay with the original problem until it is resolved or the student redirects. |
 | **Gaps** | A wish to work on something that has repeatedly held them back | Show the specific difficulty, why it matters and the attempts behind it. Let the student choose. Check whether it is still a problem before reteaching it. If there is little evidence, let them describe the difficulty. |
 
 > Just keep going. You don't need to like ask me every five seconds what I want. You're the tutor. You're supposed to guide the session.
 
-The student can pick a narrow starting point without committing to a whole lesson on that one fact. **Stage 2 sleep** belongs to **Sleep and sleep stages**. Start there, then connect it to deep sleep and the repeating cycle. If a student confuses two stages, have them decide which recording fits and explain the clue they used. Giving the answer and asking them to repeat it shows very little. When the idea is clear, continue within the chosen topic without a permission question. Respect a pause, correction or change of direction. Ask before a longer detour or leaving that topic. Keep one review for the session, with the evidence for each idea still available.
+In a guided Topic lesson, the student can pick a narrow starting point without committing to a whole lesson on that one fact. **Stage 2 sleep** belongs to **Sleep and sleep stages**. Start there, then connect it to deep sleep and the repeating cycle. If a student confuses two stages, have them decide which recording fits and explain the clue they used. Giving the answer and asking them to repeat it shows very little. When the idea is clear, continue within the chosen topic without a permission question. Respect a pause, correction or change of direction. Ask before a longer detour or leaving that topic. Keep one review for the session, with the evidence for each idea still available.
 
 Selecting **Problem** keeps the start screen in place. It must not open a session or microphone immediately. There is no need to identify the right objective among hundreds, configure a graph, or attach a photo before starting. During the conversation the student can show a photo or turn on the camera. Someone who starts in Topic can bring up a problem just as naturally.
 
@@ -88,7 +90,7 @@ The original idea was to move from shallow processing towards deeper thinking. W
 
 ### From notes to a teachable objective
 
-Prepare the material in the background around import so the student can start learning without a **Prepare objectives** step. Faster importing should preserve extraction quality, qualifications, the direction of relationships and the passages that support them. Use the existing concepts, facts, connections and teacher intent where available. Prepare the capability and success criteria in advance. Adapt the activities during the lesson.
+A [saved reading](Import-Architecture.md) is enough for discussion. When the student opts into objective preparation, use the accepted concepts, facts, connections and supporting passages to define the capability and its success criteria before assessing an answer. Adapt the activities during the lesson.
 
 | Level | Example |
 |---|---|

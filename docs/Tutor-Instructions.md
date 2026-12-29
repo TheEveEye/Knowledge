@@ -6,6 +6,16 @@
 
 The [shared teaching instructions](../packages/backend/src/tutor-reasoning.ts) apply to Baseline voice and structured teaching. They ask Tutor to use the learner's words and work, accept concise reasoning, clarify confusing instructions and give requested help directly. They leave room for a useful contrast or a clear ending. Feedback, challenge and scope come from the selected settings. The app supplies course excerpts, learner text and board content as data.
 
+## Teaching from a saved reading
+
+The [reading opening](../packages/backend/src/source-lesson.ts) depends on the selected material. For an original task, [Live](../packages/backend/src/tutor-live.ts) supplies missing setup, clarifies unfamiliar wording and asks the original question once. Keep the givens, constraints and requested evidence intact. Leave the method and answer to the learner.
+
+For a worked example, ask about the setup, an intermediate relation or the meaning of a term in context. A table can invite a comparison between named rows. An application can start with one explicitly hypothetical situation. In text, a learner can request an example at the start of an eligible passage or application. Check uncertain wording against the original before reasoning from it.
+
+Give one clue for a hint and teach the missing idea for an explanation. Keep worked comparisons until after the learner’s attempt. Protected answers and saved student work stay outside the supplied reading. Distinguish corrections and interpretations from original wording. When the student adds a reading, explain what it contributes and cite its page if available. A detail missing from the supplied sections may still be elsewhere in the file.
+
+These [discussions](Tutor-First-Session.md#starting-from-a-saved-reading) are ungraded. The objective checks and guided Topic transitions below apply to lessons with prepared goals.
+
 ## Comparing the voice versions
 
 Choose **Session options → Developer settings → Tutor version** before starting a new session. The iOS app defaults to **Tutor 0.2.3** when there is no saved choice for this account and server. An existing session keeps its selection across reconnects and guided handoffs. A new lesson started from a review uses the current selection. Text teaching stays the same.

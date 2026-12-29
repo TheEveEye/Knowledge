@@ -6,7 +6,7 @@ This design expands on the [Tutor experience](Tutor-Experience.md). For current 
 
 ## Decisions for the first session
 
-1. **Start from a topic or a specific problem.** A student who picks a topic can press Start and let Tutor choose a useful opening. A student who arrives with a problem gets help with that problem straight away. They can redirect the conversation at any point without starting over.
+1. **Start with what the student brings.** A student can open a saved reading for discussion or pick a linked skill for focused practice. A student who picks a topic can press Start and let Tutor choose a useful opening. A student who arrives with a problem gets help with that problem straight away. They can redirect the conversation at any point without starting over.
 2. **Explain when asked, then check understanding.** Give the student room to work something out when they have the tools. If they say they have no idea or ask for an explanation, answer directly. Follow with one opportunity to contribute or apply the idea. Adapt the balance to the material, the student's understanding and the teacher's intention.
 3. **Give brief help automatically and ask before a longer detour.** A reminder, definition or worked step can stay inside the current problem. Explain the reason and ask before starting a separate prerequisite exercise or lesson. Preserve the exact place to return to. A student can decline or come back early.
 4. **Revisit difficulties when they become relevant.** If the same difficulty keeps blocking progress, offer a dedicated session and let the student decide. Remembering a difficulty does not authorize Tutor to start a lesson or put one on the student's schedule.
@@ -18,9 +18,23 @@ This design expands on the [Tutor experience](Tutor-Experience.md). For current 
 
 ## Prototype in Knowledge
 
+### Starting from a saved reading
+
+Choose an eligible section and preview the lesson book to see the selected text, supporting passages and any excerpts. The [server](../packages/backend/src/source-lesson.ts) builds the opening question directly from that material. It needs no concept, prepared objective or model call. The student can ask for a hint, explain their reasoning or request another question about the same reading.
+
+The [lesson book](../packages/backend/src/lesson-sources.ts), typed discussion and Live use the same selection. Tutor pins the focus and the versions of the reading and its linked material. Starting from a preview rechecks that selection. If a pinned passage changes, reopen the section from the subject. An unavailable original blocks further discussion. An unrelated edit can leave the lesson intact.
+
+During an eligible discussion the student can preview and [add one more reading](../packages/backend/src/lesson-consultation.ts) from the same file. It must fit in full without displacing existing material. The question and draft stay in place. A voice connection using the old selection must reconnect. The option closes at sign-off and is unavailable for an original question.
+
+The student can revisit the conversation and available readings after finishing. Even an explicit check here is feedback on reasoning. This path has no marking criteria, proficiency update, gap recommendation or assigned next practice.
+
+### Choosing a linked skill
+
+When a saved file or section supports a verified skill, selecting it starts one objective with its own criteria. Tutor checks the link and both versions, then favors the selected passage over equally relevant examples. In review, a short passage can show the source of the goal if it still supports it. That passage alone cannot establish what Tutor said or what the student demonstrated. See [how imported material becomes lesson evidence](Import-Architecture.md).
+
 ### Shape of a lesson
 
-The [session arc](../packages/backend/src/tutor-session-arc.ts) follows six teaching decisions. Any part the student has already demonstrated can be skipped. A question about how the lesson is going gets a direct answer without a grade.
+For a prepared objective, the [session arc](../packages/backend/src/tutor-session-arc.ts) follows six teaching decisions. Any part the student has already demonstrated can be skipped. A question about how the lesson is going gets a direct answer without a grade.
 
 | Phase | Tutor's responsibility |
 |---|---|
@@ -31,7 +45,7 @@ The [session arc](../packages/backend/src/tutor-session-arc.ts) follows six teac
 | Consolidation | Connect the reasoning to the purpose. Check a remaining point only if it would change the conclusion. |
 | Closing | Say what the student did, acknowledge relevant help or uncertainty, and explicitly end the lesson. Leave room for interruption. |
 
-The planner chooses a starting goal and up to three related ideas. It favors objectives that teach a connection to the starting idea. Each transition rechecks the material within the original source boundary and drops stale or repeated goals. Two components can both connect to the starting idea without a direct link between them. The text view keeps the feedback beside the next task. A student can ask where they are in the lesson without submitting an answer.
+In guided Topic lessons the planner chooses a starting goal and up to three related ideas. It favors objectives that teach a connection to the starting idea. Each transition rechecks the material within the original source boundary and drops stale or repeated goals. Two components can both connect to the starting idea without a direct link between them. The text view keeps the feedback beside the next task. A student can ask where they are in the lesson without submitting an answer.
 
 The outline, current task and verified observations serve different purposes. Completing the outline establishes no grade or lasting proficiency. An explanation can demonstrate several aspects of one objective. When a learner volunteers the mechanism behind an example, Tutor can recognize both in conversation if their own words establish each. Formal assessment and transfer stay tied to the assigned criteria. No negative judgment follows from omitting a detail that nobody asked for.
 

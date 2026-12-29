@@ -12,6 +12,8 @@ Open **Diagnostics → Timeline** and refresh after pending checks finish. Expan
 
 ## Reading a turn
 
+For a [direct reading lesson](Tutor-First-Session.md#starting-from-a-saved-reading), compare the opening with the lesson book. Check which passages were excerpted, which visual reached Tutor and whether the learner added a reading before the reply. A missing rubric or grade is expected. The checks below describe objective lessons.
+
 For [criterion-specific resources](Tutor-Educational-Resources.md), first identify the pinned `resourceMode`, eligible cases and guides. Then check the brief's `selection.resource` and `included` flag. Match the **whole** `recordID` to the phone's delivery digest. The opening focus can stay identical while the selected aid changes. An observation-only replacement withdraws an earlier option. A resource in the record establishes neither delivery nor a learner attempt.
 
 1. **Identify the episode.** Use the lesson ID, voice stream, board, prompt revision and episode. A reconnect can start a different stream in the same lesson. A guided handoff can keep the stream but start a different lesson record. Use the previous session link and matching phrase or question reference. Never pair two events by their nearest timestamp alone.
