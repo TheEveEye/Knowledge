@@ -3,7 +3,7 @@ import { materialRoles, materialRelations, type MaterialDraft, type MaterialPart
 import { z } from "zod";
 import { DomainError, hash, jsonArray, jsonObject, requireValue, stringValue } from "./core.js";
 import { proposeNeighbors } from "./material-neighbors.js";
-import { key, keySection, inlineKey, taskSection } from "./document-headings.js";
+import { key, keySection, inlineKey, protectedSection, taskSection } from "./document-headings.js";
 import { materialWarnings } from "./material-warnings.js";
 import { isColumnDivider } from "./document-tables.js";
 import { diagramLabel, instructionTask, structure, unitRole } from "./material-structure.js";
@@ -93,7 +93,8 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     if (isColumnDivider(r)) continue;
     const root = roots.get(p.id);
     const heading = r?.role === "heading" && (!root || root === p.id);
-    let role = classify(p, hint);
+    const protection = protectedSection(s);
+    let role: MaterialRole = protection ?? classify(p, hint);
     // An unfamiliar instruction can still be the next numbered member
     // of an exercise. Require the previous task and consecutive numbering.
     const lastTask = questions.at(-1);
@@ -113,7 +114,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       diagramLabel(p, passages.get(note));
     if (label) role = "context";
     const exerciseHeading = taskSection.test(s);
-    if (!ancestor && (heading || keySection.test(s) || exerciseHeading && privateSection)) {
+    if (!ancestor && (heading || protection || keySection.test(s) || exerciseHeading && privateSection)) {
       privateSection = visibility(role) === "open" ? undefined : role;
       if (!privateSection) {
         section = captions.get(p.id) ?? s;
@@ -127,7 +128,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       if (privateSection) hidden.set(p.id, privateSection);
       // A section title can contain the entire premise of a problem.
       // Let the guide cite it, while keeping boilerplate out of the text.
-      const marker = exerciseHeading || keySection.test(s) || /^(?:(?:worked )?examples?|exemp(?:el|les?)|steps?|steg)\s*:?$/iu.test(s);
+      const marker = exerciseHeading || protection || keySection.test(s) || /^(?:(?:worked )?examples?|exemp(?:el|les?)|steps?|steg)\s*:?$/iu.test(s);
       if (source.length > 1 && !root && (!hint?.references.length || r?.method === "layout") &&
           (marker || !keepHeadings && (role === "reading" || r?.method === "layout" && role === "context"))) continue;
     }

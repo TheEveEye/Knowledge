@@ -48,6 +48,22 @@ test("an unseen page might introduce a key, so leading continuations never reach
   assert.deepEqual(assembleGuide(continuation, []).map(m => m.selected), [false]);
 });
 
+test("running key headings and private writing never reopen a solution as public study material", async () => {
+  for (const header of ["Solutions continued", "Answers to exercises", "Facit kapitel 2", "My work",
+    "Chapter 2 — Answer key (continued)", "Solutions for unit 4", "Mes réponses", "Respuestas a los ejercicios"]) {
+    const text = await source("# " + header + "\n3. SECRET-A\n4. SECRET-B\n# Exercises\n1. Choose a rail line.");
+    for (const range of [undefined, { first: 2, last: 2, total: 4 }]) {
+      const input = guideInput("src", text, range);
+      assert.deepEqual(input.lines.map(l => l.part.text), ["1. Choose a rail line."], header);
+      assert.doesNotMatch(JSON.stringify(guideWindows(input)), /SECRET/);
+    }
+  }
+  for (const header of ["Solutions in chemistry", "Key concepts", "Work and energy"]) {
+    const text = await source("# " + header + "\nA short explanation.");
+    assert.equal(guideInput("src", text).lines.length, 2);
+  }
+});
+
 test("a numbered key can follow tasks recognized only in the guide, without teaching from its words", async () => {
   const text = "# Questions\n1. Is one source sufficient? Give reasons.\n2. Suggest another record.\n# Answer key\n1. SECRET-A\n2. SECRET-B";
   const input = guideInput("src", await source(text));
