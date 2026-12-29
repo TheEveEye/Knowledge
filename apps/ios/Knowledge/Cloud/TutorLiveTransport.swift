@@ -628,12 +628,17 @@ import UIKit
         return channel.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
 
-    func stop() {
-        guard phase != .closing, phase != .closed else { return }
+    func stop(immediately: Bool = false) {
+        guard phase != .closed else { return }
+        if phase == .closing {
+            if immediately { finish() }
+            return
+        }
         let draining = send(.object(["type": .string("session.close")]))
         phase = .closing
+        // A revoked reading cannot keep a peer alive for the close receipt.
+        guard draining, !immediately else { finish(); return }
         releaseMedia()
-        guard draining else { finish(); return }
         // The view can release its transport immediately. Retain only until
         // session.closed or this deadline, without forwarding late events.
         deadline = Task { [self] in

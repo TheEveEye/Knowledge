@@ -27,6 +27,7 @@ struct TutorSessionView: View {
     @State private var retry = 0
     @State private var loading = false
     @State private var mayStartVoice = true
+    @State private var staleOnOpen = false
 
     private var unavailableReason: String? {
         // Use local labels only. The server error and account details
@@ -59,7 +60,7 @@ struct TutorSessionView: View {
     }
 
     private var subtitle: String {
-        guard let controller else { return "" }
+        guard let controller, !controller.readingChanged else { return "" }
         if controller.isClosing && !controller.lesson.finished && controller.action != .finish { return "Wrapping up…" }
         if let review = controller.lesson.audioReview, !controller.lesson.finished {
             if controller.voice.recordingProblem || review.problem { return "Check audio review" }
@@ -74,7 +75,9 @@ struct TutorSessionView: View {
 
     var body: some View {
         Group {
-            if let controller {
+            if staleOnOpen || controller?.readingChanged == true {
+                TutorChangedReading(model: controller)
+            } else if let controller {
                 TutorLessonView(model: controller, reviewingEarlierGoal: reviewingEarlierGoal)
                     #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
                     .task { await TutorRehearsalView.handleControls(controller) }
@@ -86,7 +89,14 @@ struct TutorSessionView: View {
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: library.displayedRevisionID) { _, revision in
+            guard available, revision != nil, let controller,
+                  let reading = controller.lesson.settings.reading,
+                  reading.item(in: library.subjectMaterials) == nil else { return }
+            controller.invalidateReading()
+        }
         .task(id: available ? retry : -1) {
+            guard !staleOnOpen else { return }
             if let unavailableReason {
                 controller?.suspend(reason: unavailableReason, interrupted: library.activeSubjectID == subjectID)
                 return
@@ -121,7 +131,12 @@ struct TutorSessionView: View {
                 value.appear(startVoice: beginCall, preparation: beginCall && retry == 0 ? voicePreparation : nil)
                 mayStartVoice = false
             } catch is CancellationError { voicePreparation?.cancel() }
-            catch {
+            catch let failure as CloudFailure where failure.code == "TUTOR_STALE" {
+                voicePreparation?.cancel()
+                guard !Task.isCancelled else { return }
+                mayStartVoice = false
+                staleOnOpen = true
+            } catch {
                 voicePreparation?.cancel()
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -140,6 +155,50 @@ struct TutorSessionView: View {
             voicePreparation?.cancel()
             controller?.suspend(reason: "Left the lesson screen")
         }
+    }
+}
+
+private struct TutorChangedReading: View {
+    let model: TutorSessionController?
+    @State private var notebook = false
+
+    var body: some View {
+        List {
+            Section {
+                Label("Reading changed", systemImage: "doc.badge.clock").font(.headline)
+                Text("This lesson can’t continue with the old version. Go back and open the current reading from your subject to start a new lesson.")
+            }
+            if let model {
+                let pending = model.pendingWords
+                if model.hasText || !pending.isEmpty {
+                    Section {
+                        if model.hasText { Text(model.draft).textSelection(.enabled) }
+                        if !pending.isEmpty { Text(pending).textSelection(.enabled) }
+                    } header: {
+                        Text("Draft and unconfirmed messages")
+                    } footer: {
+                        Text("Copy anything you want to keep before leaving.")
+                    }
+                }
+                Section {
+                    NavigationLink("Conversation") {
+                        TutorConversation(model: model).navigationTitle("Conversation")
+                    }
+                    if !model.notebookHistory.entries.isEmpty {
+                        Button("Notebook pages") { notebook = true }
+                            .sheet(isPresented: $notebook) {
+                                TutorNotebookHistoryView(entries: model.notebookHistory.entries).cloudConnectionGate()
+                            }
+                    }
+                    if model.lesson.board.kind != "prompt" || !model.work.strokes.isEmpty {
+                        NavigationLink("View board") {
+                            TutorWorkReview(board: model.lesson.board, original: model.work).navigationTitle("Board")
+                        }
+                    }
+                }
+            }
+        }
+        .modifier(ImportReadingWidth())
     }
 }
 

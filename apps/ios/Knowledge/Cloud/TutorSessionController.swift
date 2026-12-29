@@ -72,6 +72,11 @@ final class TutorSessionController {
     private(set) var saving = false
     private(set) var retryingAssessments = false
     private(set) var needsReload = false
+    private(set) var readingChanged = false
+    var pendingWords: String {
+        journal.entries.map { ($0.phrase.role == "student" ? "You\n" : "Tutor\n") + $0.phrase.text }
+            .joined(separator: "\n\n")
+    }
     private(set) var reloading = false
     private var lessonError: String?
     private var saveError: String?
@@ -191,6 +196,9 @@ final class TutorSessionController {
         self.draft = lesson.draft
         diagnostics = TutorDiagnostics(library: library, path: Self.path(for: lesson.id), lesson: lesson)
         voice.diagnostics = diagnostics
+        if lesson.settings.reading != nil {
+            voice.onStaleReading = { [weak self] in self?.invalidateReading() }
+        }
         voice.onPhrase = { [weak self] phrase in self?.capture(phrase) }
         voice.onFinishRequest = { [weak self] phrase in self?.finishByVoice(phrase) }
         voice.onResume = { [weak self] reason in
@@ -405,6 +413,7 @@ final class TutorSessionController {
     }
 
     func appear(startVoice: Bool, preparation: TutorLivePreparation? = nil) {
+        guard !readingChanged else { preparation?.cancel(); return }
         visible = true
         sceneActive = true
         drainJournal()
@@ -440,7 +449,7 @@ final class TutorSessionController {
         waiting = nil
         if preparingVoice { operation?.cancel() }
         let paused = interrupted && voice.active
-        voice.stop(interrupted: paused)
+        voice.stop(interrupted: paused, immediately: readingChanged)
         if paused { voice.error = "Voice paused. Resume when you’re ready or continue with text." }
         leaveVoiceWorkspace()
         journal.resetContext()
@@ -789,7 +798,7 @@ final class TutorSessionController {
                 let receipt = try await send(.save, session: snapshot, edits: edits, draft: text, help: help, extra: extra)
                 let updated = extra.isEmpty ? nil : try await read(receipt)
                 let version = receipt.version
-                guard snapshot.version == lesson.version else { return }
+                guard !readingChanged, snapshot.version == lesson.version else { return }
                 if let updated {
                     guard updated.board.id == snapshot.board.id, updated.current?.version == snapshot.current?.version else {
                         throw CloudFailure(code: "VERSION_CONFLICT", message: "The exercise changed. Reload this session.")
@@ -833,6 +842,7 @@ final class TutorSessionController {
             "draft": .string(draft), "message": .string(message), "liveAssistance": .bool(help)
         ]
         fields.merge(extra, uniquingKeysWith: { current, _ in current })
+        guard !readingChanged else { throw CancellationError() }
         if let request {
             func current() -> Bool {
                 !Task.isCancelled && visible && editable && !interacting && voice.active && request.stamp == voice.stamp &&
@@ -854,6 +864,7 @@ final class TutorSessionController {
             defer { preparingVoice = false }
             do { plan = try await library.mutate(path + "/turns", fields: preview, streaming: true) }
             catch {
+                if session.settings.reading != nil, (error as? CloudFailure)?.code == "TUTOR_STALE" { throw error }
                 if !current() {
                     if !Task.isCancelled { voice.discard(request) }
                     throw OutdatedVoiceRequest()
@@ -1053,6 +1064,7 @@ final class TutorSessionController {
                 committed = true
                 let expected = receipt.version
                 var result = try await read(receipt)
+                guard !readingChanged else { return }
                 let changedWhileWaiting = work != edits || interacting || (request != nil && (draft != input || liveAssistance != help))
                 let superseded = request != nil && stamp != voice.stamp
                 if changedWhileWaiting, let request { voice.discard(request) }
@@ -1066,6 +1078,7 @@ final class TutorSessionController {
                     let restored = try await send(.restore, session: result, edits: result.work, draft: preserved,
                                                   help: false, extra: extra)
                     result = try await read(restored)
+                    guard !readingChanged else { return }
                 }
                 let keepEdits = result.board.id == snapshot.board.id && work != edits
                 let keepText = draft != input
@@ -1355,7 +1368,7 @@ final class TutorSessionController {
     }
 
     func reload() {
-        guard !reloading, !retryingAssessments, action == nil, !saving, journalTask == nil else { return }
+        guard !readingChanged, !reloading, !retryingAssessments, action == nil, !saving, journalTask == nil else { return }
         reloading = true
         stopVoice(reason: "Reloading lesson")
         lessonError = nil
@@ -1368,6 +1381,7 @@ final class TutorSessionController {
             }
             do {
                 let latest = try await Self.fetch(lesson.id, subjectID: lesson.subjectID, library: library)
+                guard !readingChanged else { return }
                 installing = true
                 journal.reconcile(with: latest)
                 expiredConversation = nil
@@ -1431,9 +1445,26 @@ final class TutorSessionController {
         }
     }
 
+    // A changed source invalidates the entire pinned lesson. Freeze writes
+    // before stopVoice flushes the transcript so the last words remain
+    // copyable here and never get retried against the new reading.
+    func invalidateReading() {
+        guard lesson.settings.reading != nil, !readingChanged else { return }
+        readingChanged = true
+        needsReload = true
+        saveDelay?.cancel()
+        progressTask?.cancel()
+        notebookReview.clear()
+        stopVoice(reason: "Reading changed")
+    }
+
     private func fail(_ failure: Error, saving: Bool = false) {
         let code = (failure as? CloudFailure)?.code
         diagnostics.record("error", code.flatMap { $0.isEmpty ? nil : $0 } ?? (saving ? "Could not save work." : "Could not complete the lesson request."))
+        if code == "TUTOR_STALE", lesson.settings.reading != nil {
+            invalidateReading()
+            return
+        }
         if ["VERSION_CONFLICT", "TUTOR_STALE", "TUTOR_FINISHED", "TUTOR_GAP_CHANGED", "MUTATION_UNCERTAIN"].contains(code) {
             needsReload = true
         }
@@ -2194,6 +2225,8 @@ extension TutorSessionController {
                 } catch {
                     guard let self, !Task.isCancelled else { return }
                     switch (error as? CloudFailure)?.code {
+                    case "TUTOR_STALE" where self.lesson.settings.reading != nil:
+                        self.invalidateReading()
                     case "TUTOR_FIGURE_UNAVAILABLE":
                         self.failIllustration(entry, reason: "No verified course figure for the current exercise.",
                             notice: "There’s no matching figure available from the notes. You can ask Tutor for a new sketch.")
@@ -2541,11 +2574,13 @@ private extension TutorSessionController {
                     // This is a receipt lookup on retry, never a new grading
                     // request or voice connection. Keep the original operation.
                     try Task.checkCancellation()
+                    guard !readingChanged else { return }
                     receipt = try await entry.send(version: before, client: library.client)
                 }
                 guard UUID(uuidString: receipt.text("sessionID")) == id,
                       receipt.value("version").int == before + 1 else { throw KnowledgeAccountError.invalidResponse }
                 let result = try await read(Receipt(version: before + 1, session: receipt["session"]))
+                guard !readingChanged else { return }
                 guard lesson.id == id, lesson.version == before, result.id == id,
                       result.board.id == lesson.board.id, result.current?.version == lesson.current?.version else {
                     throw CloudFailure(code: "VERSION_CONFLICT", message: "The active exercise changed. Reload this session.")
@@ -2748,7 +2783,7 @@ private extension TutorSessionController {
                     "expectedVersion": .number(version), "boardID": .string(lesson.board.id), "version": .number(message.version)
                 ])
                 let updated = try await read(Receipt(version: version + 1, session: value["session"]))
-                guard updated.id == lesson.id, lesson.version == version else { return }
+                guard !readingChanged, updated.id == lesson.id, lesson.version == version else { return }
                 lesson = updated
                 if draft.isEmpty { draft = updated.draft; revisionDraft += 1 }
                 diagnostics.installed(updated)
@@ -2804,7 +2839,11 @@ private extension TutorSessionController {
                     }
                     delay = 400
                 } catch is CancellationError { return }
-                catch { delay = min(15_000, delay * 2) }
+                catch let failure as CloudFailure where failure.code == "TUTOR_STALE" && self.lesson.settings.reading != nil {
+                    guard !Task.isCancelled, self.lesson.id == id else { return }
+                    self.invalidateReading()
+                    return
+                } catch { delay = min(15_000, delay * 2) }
             }
         }
     }

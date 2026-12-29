@@ -247,8 +247,12 @@ final class TutorVoice {
         guard usesC21 || usesLiveTeacher, let diagnostics, diagnostics.canMark, diagnostics.status.traceVersion == 1 else { return nil }
         return diagnostics.deliveries
     }
+    @ObservationIgnored var onStaleReading: (() -> Void)?
     @ObservationIgnored var onInterruption: (() -> Void)?
     @ObservationIgnored private var transport: TutorLiveTransport?
+    // The final event can be rejected after End voice. Reach a draining
+    // peer without extending its lifetime beyond its normal close timeout.
+    @ObservationIgnored private weak var closingTransport: TutorLiveTransport?
     @ObservationIgnored private var connection = UUID()
     @ObservationIgnored private var tappedAt = ContinuousClock.now
     @ObservationIgnored private var waitingForFirstWords = false
@@ -412,7 +416,13 @@ final class TutorVoice {
                 body["recording"] = .object(["recordingID": .string(recordingID.uuidString.lowercased()),
                                               "streamID": .string(key.uuidString.lowercased())])
             }
-            let response = try await client.json(path + query, method: "POST", body: .object(body))
+            let response: CloudJSON
+            do {
+                response = try await client.json(path + query, method: "POST", body: .object(body))
+            } catch let failure as CloudFailure where failure.code == "TUTOR_STALE" {
+                if let self, key == self.connection, !Task.isCancelled { self.onStaleReading?() }
+                throw failure
+            }
             guard let self, key == self.connection, !Task.isCancelled else { throw CancellationError() }
             // Never reopen a paid peer to negotiate an older protocol. The
             // conversation and tool paths must agree before transmitting audio.
@@ -565,7 +575,11 @@ final class TutorVoice {
         error = nil
     }
 
-    func stop(interrupted: Bool = false) {
+    func stop(interrupted: Bool = false, immediately: Bool = false) {
+        if immediately {
+            closingTransport?.stop(immediately: true)
+            transport?.stop(immediately: true)
+        }
         if interrupted, active, !audioInterrupted {
             audioInterrupted = true
             recordingMarkers?.mark("interrupted")
@@ -634,7 +648,10 @@ final class TutorVoice {
         connecting = false
         active = false
         finishTypedQuestion(accepted: false)
-        transport?.stop()
+        if let transport, !immediately {
+            closingTransport = transport
+            transport.stop()
+        }
         transport = nil
         let callback = onEnd
         onEnd = nil
