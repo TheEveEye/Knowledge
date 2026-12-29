@@ -117,8 +117,26 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
       action, message, boardID: current.board.id, work: current.work }), signal);
   };
-  return { open, view, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part };
+  return { open, view, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item };
 }
+
+test("study previews prefer a question to its drawing labels and omit worked calculations", async () => {
+  const setup = f => {
+    const [part] = f.parts;
+    part.reading = { method: "vision", role: "figure", parentID: null };
+    f.parts.splice(1, 0,
+      { ...part, role: "reading", text: "m", segmentID: "m", reading: { method: "vision", role: "body", parentID: "s" } },
+      { ...part, role: "example", text: "SECRET = 42", segmentID: "t", reading: { method: "vision", role: "step", parentID: null } });
+  };
+  const example = await fixture("figure", "[figure]", setup);
+  assert.equal(example.item.preview, undefined);
+  const question = await fixture("figure", "[figure]", f => {
+    setup(f);
+    f.parts.push({ ...f.parts[0], segmentID: "q", role: "question", text: "What does this label represent?",
+      reading: { method: "vision", role: "question", parentID: null } });
+  });
+  assert.equal(question.item.preview, "What does this label represent?");
+});
 
 test("ungraded start, local Live plan, typed check, new task and reconnect share one approved edition", async () => {
   const f = await fixture();

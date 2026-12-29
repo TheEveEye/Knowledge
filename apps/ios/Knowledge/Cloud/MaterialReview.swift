@@ -57,15 +57,23 @@ enum ReviewReading {
     }
 
     static func excerpt(_ parts: [CloudJSON], title: String) -> String {
-        var lines = [String]()
-        for part in parts where !hidden(part) && !part.value("label").flag {
+        let visible = parts.filter { !hidden($0) }
+        let figures = Set(visible.filter { $0.value("reading").text("role") == "figure" }.map { $0.text("segmentID") })
+        let candidates = visible.filter { part in
+            let reading = part.value("reading")
+            return !part.value("label").flag && !figures.contains(reading.text("parentID"))
+                && !["heading", "blank", "annotation", "step", "equation"].contains(reading.text("role"))
+                && part.text("role") != "example"
+        }
+        // Prefer the actual task over a nearby section label or worked result.
+        let task = candidates.first { ["question", "assignment"].contains($0.text("role")) }
+        for part in (task.map { [$0] } ?? []) + candidates {
             let correction = part.text("correction")
             let text = correction.isEmpty ? transcription(part).trimmed : correction
-            guard !text.isEmpty, text != title else { continue }
-            lines.append(String(text.prefix(240)))
-            if lines.count == 2 { break }
+            guard !text.isEmpty, !text.hasPrefix(title), !title.hasPrefix(text) else { continue }
+            return text.count > 180 ? String(text.prefix(177)) + "…" : text
         }
-        return lines.joined(separator: "\n")
+        return ""
     }
 }
 
@@ -180,9 +188,9 @@ private struct MaterialReviewRow: View {
             let excerpt = hidden ? "" : ReviewReading.excerpt(parts, title: title)
             if !excerpt.isEmpty {
                 Text(excerpt).font(.subheadline).lineLimit(3)
-            } else if !hidden, let figure = parts.first(where: { !ReviewReading.hidden($0) && !$0.value("reading").text("diagram").isEmpty }) {
-                Text("AI description · \(figure.value("reading").text("diagram"))")
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+            } else if !hidden, parts.contains(where: { !ReviewReading.hidden($0) && $0.value("reading").text("role") == "figure" }) {
+                Label("Includes a diagram", systemImage: "photo")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             if !hidden && parts.contains(where: { !ReviewReading.hidden($0) && !$0.text("correction").isEmpty }) {
                 Label("Your correction", systemImage: "pencil").font(.footnote).foregroundStyle(.secondary)

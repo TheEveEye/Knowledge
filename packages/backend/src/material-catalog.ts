@@ -3,7 +3,7 @@ import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, normalizeName, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
-import { independent, inseparable, interpretMaterial, materialID, previewText, visibility } from "./material-reading.js";
+import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
@@ -124,8 +124,11 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const visible = m.parts.filter(p => p.visibility === "open" && !p.label && !p.addition);
     if (canDiscuss && visible.length) {
       item.pages = distinct(visible.flatMap(p => p.page === null ? [] : [p.page]));
-      const sample = visible.find(p => p.reading?.role !== "heading" && p.reading?.role !== "blank" &&
-        p.reading?.role !== "annotation" && !p.reading?.uncertainty && !p.concern && !/^\[\w+\]$/u.test(p.text));
+      const drawings = new Set(visible.filter(p => p.reading?.role === "figure").map(p => p.segmentID));
+      const samples = visible.filter(p => !drawings.has(p.reading?.parentID ?? "") && p.role !== "example" &&
+        !["heading","blank","annotation","step","equation"].includes(p.reading?.role ?? "") &&
+        !p.reading?.uncertainty && !p.concern && !/^\[\w+\]$/u.test(p.text) && !inseparable(p));
+      const sample = samples.find(p => isPrompt(p.role)) ?? samples[0];
       const excerpt = sample && previewText(sample.correction ?? sample.text).replace(/\s+/gu, " ").trim();
       if (excerpt && !excerpt.startsWith(item.title)) {
         item.preview = excerpt.length <= 160 ? excerpt : excerpt.slice(0,157).toWellFormed().trimEnd() + "…";
