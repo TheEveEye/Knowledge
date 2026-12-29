@@ -15,22 +15,43 @@ import { collectIDs } from "./identifiers.mjs";
 import { digest, exchange } from "./exchange.mjs";
 
 const path = z.string().refine(isAbsolute);
+const page = z.int().positive();
+const range = z.strictObject({ first: page, last: page, total: page })
+  .refine(({ first, last, total }) => first <= last && last <= total && (first > 1 || last < total),
+    "Choose part of the PDF, or omit readingPages for the entire file");
 export const importManifest = z.strictObject({
   subject: z.string().min(1).max(160),
   files: z.array(z.strictObject({ title: z.string().min(1).max(240), path,
-    kind: z.enum(["markdown", "text", "images", "pdf"]) })).min(1).max(32),
+    kind: z.enum(["markdown", "text", "images", "pdf"]), readingPages: range.optional() })).min(1).max(32),
   objectives: z.boolean().optional(), materialsOnly: z.boolean().optional(),
   replay: path.optional(), pin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   pagesFrom: path.optional(), pagesPin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).refine(value => !!value.replay === !!value.pin && !!value.pagesFrom === !!value.pagesPin &&
-  !(value.replay && value.pagesFrom) && !(value.objectives && value.materialsOnly));
+  !(value.replay && value.pagesFrom) && !(value.objectives && value.materialsOnly))
+  .refine(value => value.files.every(file => !file.readingPages ||
+    (file.kind === "pdf" && !value.materialsOnly && !value.objectives)), "readingPages requires a PDF study guide");
 
-function prepare({ title, kind, path }) {
+export function prepare({ title, kind, path, readingPages }) {
   const stat = lstatSync(path);
   assert.ok(stat.isFile() && stat.size > 0 && stat.size <= maximumSourceBytes, "Expected a local source up to 25 MiB");
   const bytes = readFileSync(path);
   const photos = kind === "images" ? [{ name: basename(path), byteCount: bytes.length }] : undefined;
-  return { bytes, metadata: { title, kind, photos }, sha256: digest(bytes) };
+  return { bytes, metadata: { title, kind, photos, ...(readingPages && { readingPages }) }, sha256: digest(bytes) };
+}
+
+// Check all extracted passages, including structural lines absent from the guide.
+export function checkReading(sourceID, { first, last }, passages, materials) {
+  const pages = new Map();
+  for (const { id, page } of passages) {
+    assert.ok(Number.isInteger(page) && first <= page && page <= last, "Passage outside readingPages");
+    pages.set(id, page);
+  }
+  const parts = materials.flatMap(item => item.parts);
+  assert.ok(parts.length, "Empty scoped reading");
+  for (const { sourceID: owner, segmentID, page } of parts) {
+    assert.equal(owner, sourceID, "Unexpected reading source");
+    assert.ok(pages.has(segmentID) && pages.get(segmentID) === page, "Reading part does not match passage page");
+  }
 }
 
 export function fresh(output, replay) {
@@ -117,6 +138,7 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
         await delay(200);
       }
     }
+    const scoped = new Map();
     for (const [i, file] of files.entries()) {
       const { bytes, metadata, sha256 } = prepare(file);
       assert.equal(sha256, sources[i].sha256, "Source changed during import");
@@ -140,6 +162,15 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
       const review = await api(route);
       write(join(output, "review-" + (i + 1) + ".json"), review);
       assert.equal(review.status, "review");
+      if (file.readingPages) {
+        milestone.readingPages = file.readingPages;
+        assert.equal(review.sourceID, sourceID);
+        assert.equal(review.draft.guide, true);
+        const passages = await db.select({ id: t.passages.id, page: t.passages.page }).from(t.passages)
+          .where(and(owned(t.passages), eq(t.passages.sourceId, sourceID)));
+        checkReading(sourceID, file.readingPages, passages, review.draft.materials);
+        scoped.set(sourceID, { readingPages: file.readingPages, passages });
+      }
       milestone.reviewMs = Date.now() - started;
       const save = await api(route + "/save", { operationID: randomUUID(), expectedVersion: review.version,
         expectedSelection: selection });
@@ -151,6 +182,7 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
       const source = await api("/sources/" + sourceID);
       assert.equal(source.status, "ready");
       assert.equal(source.digest, sha256);
+      if (file.readingPages) assert.deepEqual(source.readingPages, file.readingPages);
       assert.equal(digest(await api("/sources/" + sourceID + "/download")), sha256, "Original download changed");
     }
     controller.abort();
@@ -162,6 +194,12 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
     assert.equal(network.responsePosts - before.responsePosts, result.responsePosts);
     assert.equal(network.livePosts, before.livePosts);
     const entries = await db.select({ record: t.entities.record }).from(t.entities).where(owned(t.entities));
+    for (const [sourceID, { readingPages, passages }] of scoped) {
+      const approved = entries.filter(({ record }) => record.kind === "material" &&
+        (record.fields.sourceID === sourceID || record.fields.parts.some(part => part.sourceID === sourceID)))
+        .map(({ record }) => record.fields);
+      checkReading(sourceID, readingPages, passages, approved);
+    }
     write(join(output, "entries.json"), entries.map(item => item.record));
     write(join(output, "objectives.json"), await db.select().from(t.objectiveGroups).where(owned(t.objectiveGroups)));
     write(join(output, "result.json"), { ...result, mode: replay ? "replay" : pagesFrom ? "record-with-pinned-pages" : "record",

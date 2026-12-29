@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { courseInput, replayOpening } from "./course-input.mjs";
-import { readManifest, startImportedSession } from "./imported.mjs";
+import { originalKey, readManifest, startImportedSession } from "./imported.mjs";
 import { readOptions } from "./options.mjs";
 import { participantInput } from "./participant.mjs";
 import { evidencePacket } from "./quality.mjs";
@@ -82,16 +82,26 @@ test("observers see the real course material without import labels or hidden pat
 });
 
 test("match imports by ordered originals, intent and learner controls regardless of concept names or openings",()=>{
+  const sha256 = "a".repeat(64), readingPages = {first:2,last:3,total:4};
+  assert.equal(originalKey({sha256}),sha256);
+  const key = originalKey({sha256,readingPages});
+  assert.match(key,/^[a-f0-9]{64}$/u);
+  assert.equal(key,originalKey({sha256,readingPages:{total:4,last:3,first:2}}));
   const row = arm=>({
     run:arm,device:"tablet",result:{learnerBudget:4},state:{initial:{attention:3}},
     spec:{id:arm,course:{...structuredClone(course),import:{arm,concept:arm,manifest:arm+".json"}},
       lab:{strategy:"standard",seed:3,dynamics:{speed:0}}},
-    lesson:{task:arm,imported:{digest:arm,originals:["first","second"]}},
+    lesson:{task:arm,imported:{digest:arm,originals:[key,"second"]}},
     rating:{scores:{diagnosis:1}},panel:{final:{transfer:{outcome:"partial"}}},
   });
   const a = row("a"), b = row("b");
   assert.deepEqual(strategyPairs([b,a]).map(pair=>pair.importArms),[["a","b"]]);
   for (const change of [
+    r=>r.lesson.imported.originals[0]=sha256,
+    r=>r.lesson.imported.originals[0]=originalKey({sha256:"b".repeat(64),readingPages}),
+    ...[{first:1},{last:4},{total:5}].map(change=>r=>{
+      r.lesson.imported.originals[0]=originalKey({sha256,readingPages:{...readingPages,...change}});
+    }),
     r=>r.lesson.imported.originals.reverse(),r=>r.spec.course.lesson.title="Different lesson",
     r=>r.spec.course.profile.goal="Other",r=>r.spec.course.resource.transfer.answer="Changed key",
     r=>r.spec.course.criteria=[],r=>r.spec.lab.strategy="faded",r=>r.spec.lab.dynamics.speed++,

@@ -1,7 +1,7 @@
 // The only input to the processor is its own pinned, local import manifest.
 // The session always starts through the same endpoints as a student selection.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
@@ -65,6 +65,13 @@ export async function startImportedSession(db, fixture, title, {concept,reading}
     objectiveID:goal.id,guidedTopic:true});
 }
 
+// Compare like readings across arms, preserving the file digest for whole sources.
+export function originalKey({sha256,readingPages}) {
+  if (!readingPages) return sha256;
+  const {first,last,total} = readingPages;
+  return hash("sha256",JSON.stringify(["readingPages",sha256,first,last,total]));
+}
+
 export async function makeImportedFixture(app,db,course,{email,remoteAddress,validate=false}={}) {
   const { assertOffline,networkAudit,setLocalResponder } = await import("./offline.mjs");
   const { importCourse } = await import("../import-live/course.mjs");
@@ -75,7 +82,7 @@ export async function makeImportedFixture(app,db,course,{email,remoteAddress,val
   const { userId,subjectId,password,digest,responsePosts,api } = fixture;
   assert.equal(digest,manifest.pin,"Imported material changed");
   assert.equal(networkAudit().responsePosts-before.responsePosts,responsePosts);
-  const originals = fixture.imports.map(source=>source.sha256);
+  const originals = fixture.imports.map(originalKey);
   const {sessionID:sessionId} = await startImportedSession(db,fixture,course.lesson.title,course.import);
   const [{state}] = await db.select({state:tutorSessions.state}).from(tutorSessions).where(and(
     eq(tutorSessions.userId,userId),eq(tutorSessions.subjectId,subjectId),eq(tutorSessions.id,sessionId)));

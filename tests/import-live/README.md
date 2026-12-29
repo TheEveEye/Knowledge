@@ -17,6 +17,14 @@ bash tests/import-live/local.sh "$lab/import.json" "$lab/record"
 
 Files use absolute paths and kinds `text`, `markdown`, `pdf` or `images` (one JPEG or PNG per upload). Omit `objectives` to try the default study guide. Use `"materialsOnly":true` in place of `"objectives":true` for the deterministic storage check. Both settings default to false.
 
+For a study guide covering part of a PDF, keep the full original and add `readingPages` to that file in the manifest.
+
+```json
+{"subject":"Fruit","files":[{"title":"Orchards","kind":"pdf","path":"/private/fruit.pdf","readingPages":{"first":2,"last":3,"total":12}}]}
+```
+
+Count physical pages from one, including covers. Both endpoints are inclusive and `total` must match the full PDF. Omit the range for a whole file. A range requires both `objectives` and `materialsOnly` to be false or absent. Replay and `pagesFrom` require the same range. The harness checks extracted passages, draft and saved material against the selected pages and verifies the full download by digest. Tutor comparisons match both the original file and its selected range.
+
 For each **Awaiting processor N** line send a fresh independent Codex agent with no inherited conversation only the instruction to execute this command from the repository root and follow its output. Substitute the absolute folder and integer. Start concurrent requests promptly.
 
 ```sh
@@ -43,6 +51,18 @@ bash tests/import-live/smoke.sh
 Replay repeats upload, worker validation, review and persistence. It consumes only matching recorded requests, including the production instructions, schemas and image hashes. A test preload records UUIDs allocated by the import and source-review modules during initial analysis because they break ties when sorting evidence. Replay reinstates those IDs only inside those modules and translates references to fresh source IDs. Unmatched, missing, changed and unused turns fail the run. Verify the recording’s provenance separately from its digest. Use only trusted local files. A changed import implementation may need fresh roles.
 
 To isolate a change after transcription, replace `replay` and `pin` with `pagesFrom` and `pagesPin`. The inputs, settings and document-reading requests must still match. Only these page responses are reused. Start fresh participants for every **Awaiting processor** line, using its number even if earlier numbers were skipped. The new recording identifies the pinned pages and can itself be replayed.
+
+Run the manifest, recording and page checks after the root build with the offline guard. These tests require no database or processor.
+
+```sh
+(
+  tmp=$(mktemp -d /tmp/tutor-live.XXXXXXXX) || exit 1
+  trap 'rm -r -- "$tmp"' EXIT
+  env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" DB_HOST="$tmp" DB_NAME=postgres DB_USER=knowledge_api \
+    AUTH_BASE_URL=http://127.0.0.1:19050 node --import ./tests/tutor-live/offline.mjs \
+    --test --test-isolation=none tests/import-live/course.test.mjs
+)
+```
 
 ## Walk through the local app
 

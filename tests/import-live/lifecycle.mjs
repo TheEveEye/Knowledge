@@ -4,6 +4,7 @@ import { assertOffline, networkAudit, setLocalResponder } from "../tutor-live/of
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { harborPDF, harbors } from "./harbors.mjs";
 import { eq } from "drizzle-orm";
 
 assert.deepEqual(process.execArgv, ["--import", "./tests/tutor-live/offline.mjs", "--import", "./tests/import-live/preload.mjs"]);
@@ -16,7 +17,7 @@ Object.assign(process.env, {
   OPENAI_API_KEY: "local-only", AI_API_DAILY_REQUEST_LIMIT: "1",
 });
 
-const { account } = await import("./course.mjs");
+const { account, checkReading } = await import("./course.mjs");
 const { loadConfig } = await import("../../apps/api/dist/config.js");
 const { createDatabase } = await import("../../apps/api/dist/db/client.js");
 const { createApp } = await import("../../apps/api/dist/app.js");
@@ -33,7 +34,7 @@ const log = Buffer.from(Array.from({ length: 155 }, (_, i) =>
 const replacement = { funding: "api", connectionID: null, model: "fixture-retry", reasoning: "automatic" };
 const op = () => ({ operationID: randomUUID() });
 const change = version => ({ ...op(), expectedVersion: version });
-const calls = [];
+const calls = [], pdfCalls = [];
 const resume = Promise.withResolvers(), returnReply = Promise.withResolvers();
 let failure, worker, controller;
 function check() {
@@ -60,6 +61,12 @@ setLocalResponder(async (url, options) => {
         assert.equal(input.lines.length, 1);
         calls.push("sheet");
         delta = JSON.stringify({ sections: [section(n, "Identify the buoy", "question")] });
+      } else if (input.lines[0].page != null) {
+        calls.push("harbors");
+        pdfCalls.push({ raw: options.body, input });
+        const sections = input.lines.filter(line => line.kind === "heading")
+          .map(line => section(line.n, line.text, "reading"));
+        delta = JSON.stringify({ sections });
       } else {
         assert.match(text, /^Tide log /);
         calls.push(n === 1 ? "first" : retry ? "retry" : "held");
@@ -89,9 +96,9 @@ async function client(name) {
   const { email, password, selection } = fixture, origin = process.env.AUTH_BASE_URL;
   const login = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin }, payload: { email, password } });
   assert.equal(login.statusCode, 200);
-  async function request(method, path, payload, status = 200, code) {
+  async function request(method, path, payload, status = 200, code, headers) {
     const res = await app.inject({ method, url: "/api/v1" + path, payload,
-      headers: { origin, authorization: "Bearer " + login.headers["set-auth-token"] } });
+      headers: { origin, authorization: "Bearer " + login.headers["set-auth-token"], ...headers } });
     check();
     assert.equal(res.statusCode, status, path + " " + res.body.slice(0, 250));
     if (code) assert.equal(res.json().code, code);
@@ -123,6 +130,117 @@ function completed(id) {
     assert.ok(["queued", "running", "completed"].includes(row.status), row.status + " " + row.error);
     return row.status === "completed" && row;
   });
+}
+
+async function selectedPages({ api, request, other, selection, base, materials, save }) {
+  const pdf = harborPDF(), imports = base + "/imports";
+  const readingPages = { first: 2, last: 3, total: 4 };
+  const submit = (options, status, code) => request("POST", imports + "/upload", pdf, status, code, {
+    "content-type": "application/octet-stream",
+    "x-knowledge-import": Buffer.from(JSON.stringify({ ...op(), title: "Harbors", kind: "pdf",
+      selection, readingPages, ...options })).toString("base64"),
+  });
+  const initial = calls.length, jobsBefore = (await db.select().from(t.jobs)).length;
+  for (const invalid of [{ first: 0 }, { first: 2.5 }, { first: 4 }, { last: 5 }, { first: 1, last: 4 }, { total: undefined }])
+    await submit({ readingPages: { ...readingPages, ...invalid } }, 400, "INVALID_REQUEST");
+  for (const invalid of [{ kind: "text" }, { kind: "markdown" }, { kind: "images" }, { materialsOnly: true }, { objectiveSelection: selection }])
+    await submit(invalid, 400, "INVALID_PAGES");
+  assert.equal((await db.select().from(t.jobs)).length, jobsBefore);
+
+  // The range is valid in isolation, but this file has four pages. Neither
+  // preparation nor retry may fall back to reading the entire document.
+  const mismatch = { ...readingPages, total: 5 };
+  const bad = await submit({ readingPages: mismatch });
+  async function failed() {
+    const row = await until(async () => {
+      const current = await job(bad.jobID);
+      assert.ok(["queued", "running", "failed"].includes(current.status));
+      return current.status === "failed" && current;
+    });
+    assert.match(row.error, /selected pages do not match/i);
+    assert.deepEqual(row.input.readingPages, mismatch);
+    assert.deepEqual((await api("/sources/" + bad.sourceID + "/passages")).items, []);
+    assert.equal(calls.length, initial);
+    return row;
+  }
+  const rejected = await failed();
+  await api("/jobs/" + bad.jobID + "/control", { ...change(rejected.version), action: "retry", selection: replacement });
+  assert.equal((await failed()).selection.model, replacement.model);
+
+  const operation = op(), upload = await submit(operation);
+  assert.deepEqual(await submit(operation), upload);
+  await submit({ ...operation, readingPages: { ...readingPages, first: 1 } }, 409, "OPERATION_REUSED");
+  await submit({ ...operation, readingPages: undefined }, 409, "OPERATION_REUSED");
+  const source = "/sources/" + upload.sourceID, reuse = { sourceID: upload.sourceID, selection };
+  for (const suffix of ["", "/passages", "/download"]) await other("GET", source + suffix, undefined, 404, "NOT_FOUND");
+  await other("POST", imports, { ...op(), ...reuse, rereadOriginal: true }, 404, "NOT_FOUND");
+  const { subject: alternate } = await api("/subjects", { ...op(), name: "Other waters" });
+  await request("POST", "/subjects/" + alternate.id + "/imports", { ...op(), ...reuse }, 404, "NOT_FOUND");
+
+  async function review(receipt, sourceID, pages) {
+    const scoped = sourceID === upload.sourceID;
+    const finished = await completed(receipt.jobID);
+    assert.deepEqual(finished.input.readingPages, scoped ? readingPages : undefined);
+    const path = "/imports/" + receipt.importID;
+    const { sourceID: owner, draft, version } = await api(path);
+    assert.equal(owner, sourceID);
+    const rows = (await api("/sources/" + sourceID + "/passages")).items;
+    const numbers = pages.flatMap(page => [page, page, page]);
+    assert.deepEqual(rows.map(p => p.page), numbers);
+    assert.deepEqual(draft.materials.flatMap(m => m.parts.map(p => p.page)), numbers);
+    checkReading(sourceID, { first: pages[0], last: pages.at(-1) }, rows, draft.materials);
+    const { raw, input } = pdfCalls.at(-1);
+    assert.deepEqual(input.lines.map(p => p.page), numbers);
+    assert.deepEqual(input.neighbors, []);
+    for (const [i, name] of harbors.entries()) assert.equal(raw.includes(name), pages.includes(i + 1));
+    if (scoped) {
+      assert.equal(sourceID, upload.sourceID);
+      assert.match(raw, /PDF pages 2–3 of 4/);
+      assert.match(draft.reviewNotes.join(" "), /pages 2–3 of 4.*full PDF is saved/);
+    }
+    return { path, draft, version };
+  }
+  const first = await review(upload, upload.sourceID, [2, 3]);
+  const scopeFor = list => list.find(s => s.id === upload.sourceID).readingPages;
+  assert.deepEqual(scopeFor((await api(base + "/sources")).items), readingPages);
+  assert.deepEqual(scopeFor((await api(base + "/snapshot")).sources), readingPages);
+  assert.deepEqual(await api(source + "/download"), pdf);
+  const saved = await save(first.path);
+  const original = await api(source);
+  assert.deepEqual(original.readingPages, readingPages);
+  assert.ok(original.reviewNotes.includes(first.draft.reviewNotes[0]));
+
+  const [item] = first.draft.materials, segmentID = item.parts[1].segmentID;
+  const correction = "Waves at Birch reached the east pier.";
+  await request("PATCH", materials, { ...change(saved.version), edit: { id: item.id, corrections: [{ segmentID, text: correction }] } });
+  for (const invalid of [{ materialsOnly: true }, { objectiveSelection: selection }])
+    await request("POST", imports, { ...op(), ...reuse, ...invalid }, 400, "INVALID_PAGES");
+  await request("POST", imports, { ...op(), ...reuse, readingPages }, 400, "INVALID_REQUEST");
+  const repeat = { ...op(), ...reuse };
+  const again = await api(imports, repeat);
+  await request("POST", imports, { ...repeat, rereadOriginal: true }, 409, "OPERATION_REUSED");
+  const reused = await review(again, upload.sourceID, [2, 3]);
+  const approved = list => list.find(m => m.id === item.id).parts.find(p => p.segmentID === segmentID);
+  assert.equal(approved(reused.draft.materials).correction, correction);
+  const previous = await save(reused.path);
+  const revision = row => revisionSnapshot(db, row.userId, row.id, row.revisionId);
+  const originalItem = (await revision(previous)).find(m => m.id === item.id);
+  assert.equal(originalItem.fields.parts.find(p => p.segmentID === segmentID).correction, correction);
+
+  const full = await api(imports, { ...op(), ...reuse, rereadOriginal: true });
+  assert.notEqual(full.sourceID, upload.sourceID);
+  const copy = await review(full, full.sourceID, [1, 2, 3, 4]);
+  assert.ok(copy.draft.materials.every(m => !m.selected));
+  assert.equal((await api("/sources/" + full.sourceID)).readingPages, undefined);
+  assert.deepEqual(await api("/sources/" + full.sourceID + "/download"), pdf);
+  assert.deepEqual((await api(source)).readingPages, readingPages);
+  assert.deepEqual((await api(source + "/passages")).items.map(p => p.page), [2, 2, 2, 3, 3, 3]);
+  const addition = copy.draft.materials[0];
+  await request("PATCH", copy.path + "/materials", { ...change(copy.version), edit: { id: addition.id, selected: true } });
+  const entries = await revision(await save(copy.path));
+  assert.deepEqual(entries.find(m => m.id === item.id), originalItem);
+  assert.equal(entries.find(m => m.id === addition.id).fields.parts[0].sourceID, full.sourceID);
+  assert.deepEqual(calls.slice(initial), ["harbors", "harbors", "harbors"]);
 }
 
 try {
@@ -279,6 +397,7 @@ try {
   assert.ok(!(await api(materials)).items.some(m => m.id === item.id));
 
   assert.deepEqual(calls.slice(4), ["ask", "ask", "sheet"]);
+  await selectedPages({ api, request, other, selection, base, materials, save });
   const ledger = await db.select().from(t.aiRequests);
   assert.equal(ledger.length, calls.length);
   assert.deepEqual(ledger.filter(row => row.funding === "api").map(row => row.model), [replacement.model]);
