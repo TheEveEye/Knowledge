@@ -16,7 +16,11 @@ struct MaterialDetail: View {
     @State private var retry = 0
     @State private var working: String?
     @State private var message = ""
-    @State private var editing = false
+    private enum Edit: String, Identifiable {
+        case details, correction
+        var id: String { rawValue }
+    }
+    @State private var editing: Edit?
     @State private var comparing = false
     @State private var comparison: CloudJSON?
     @State private var sessionIntent: String?
@@ -80,7 +84,7 @@ struct MaterialDetail: View {
                     if intent == "study", items.count == 1, let item = items.first {
                         ReadingTutorLink(item: item)
                         if item.value("links").array.contains(where: ReviewReading.proposedSetup) {
-                            Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = true }
+                            Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = .details }
                         }
                         updates(item)
                     }
@@ -138,13 +142,14 @@ struct MaterialDetail: View {
             if intent == "study", let item = items.first, items.count == 1, let first = delivered.first,
                item.value("editable").flag, active {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Edit") { editing = true }
-                        .sheet(isPresented: $editing) {
+                    Button("Edit") { editing = .details }
+                        .sheet(item: $editing) { edit in
                             MaterialEditor(item: item, parts: first.value("parts").array.filter { !$0.value("context").flag },
-                                           version: library.displayedSubjectVersion ?? 0) {
-                                editing = false
+                                           version: library.displayedSubjectVersion ?? 0, updateOnly: edit == .correction) {
+                                editing = nil
                                 dismiss()
                             }
+                            .presentationSizing(.form)
                         }
                 }
             }
@@ -220,7 +225,7 @@ struct MaterialDetail: View {
                 if available.count > 1 { Button("Compare", systemImage: "rectangle.split.2x1") { comparing = true } }
                 if first.value("canReceiveCorrection").flag,
                    !library.updateNotes(for: first.materialSources.first ?? "").isEmpty {
-                    Button("Correct from another file", systemImage: "pencil.and.list.clipboard") { editing = true }
+                    Button("Correct from another file", systemImage: "pencil.and.list.clipboard") { editing = .correction }
                 }
             }
         }
@@ -236,7 +241,7 @@ struct MaterialDetail: View {
                     }
                 }
                 if ["assignment", "question"].contains(item.text("role")) {
-                    Button("Include an updated reading", systemImage: "text.badge.plus") { editing = true }
+                    Button("Include an updated reading", systemImage: "text.badge.plus") { editing = .details }
                 }
             } header: {
                 Text("Updated with this note")
@@ -393,7 +398,7 @@ private struct MaterialReading: View {
                     .id([item.cloudID, item.text("version"), line.id])
             }
             let cells = reading.value("cells").array
-            if !cells.isEmpty && p.text("correction").isEmpty {
+            if !cells.isEmpty {
                 HStack(alignment: .firstTextBaseline) {
                     ForEach(cells.indices, id: \.self) { i in
                         Text(cells[i].string ?? "").frame(maxWidth: .infinity, alignment: .leading)

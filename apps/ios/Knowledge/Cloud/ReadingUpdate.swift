@@ -134,8 +134,11 @@ private struct UpdatePassages: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                                     Image(systemName: selected == part ? "checkmark.circle.fill" : "circle")
                                         .accessibilityHidden(true)
-                                    Text(part.text("text")).foregroundStyle(.primary)
+                                    Text(part.text("text")).foregroundStyle(Color(uiColor: .label))
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
                             }
                             .accessibilityAddTraits(selected == part ? .isSelected : [])
                         }

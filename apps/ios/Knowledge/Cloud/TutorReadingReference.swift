@@ -64,7 +64,7 @@ struct TutorReadingReference: View {
         if kind == "figure", let line = rows.first {
             MaterialDiagram(item: item, part: line.part, labels: line.labels, maxHeight: notebook ? 172 : 280)
                 .id(line.id)
-        } else if kind == "update", let change = rows.last?.part {
+        } else if kind == "update", let change = rows.first(where: { $0.part.value("correctionFrom") != .null })?.part {
             VStack(alignment: .leading, spacing: 8) {
                 let note = change.value("correctionFrom")
                 ForEach(rows.filter { $0.part.text("sourceID") == note.text("sourceID") }) { row in
@@ -78,31 +78,16 @@ struct TutorReadingReference: View {
                 let name = library.readingName(change.text("sourceID"))
                 Label(name.map { "Your correction · " + $0 } ?? "Your correction", systemImage: "pencil")
                     .font(.subheadline.weight(.medium))
-                ForEach(rows.filter { $0.part.text("sourceID") == change.text("sourceID") }) { row in
-                    Text(row.part.text("text"))
-                        .font(.callout.weight(row.part.value("reading").text("role") == "table" ? .semibold : .regular))
-                        .fixedSize(horizontal: false, vertical: true)
+                if change.value("reading").text("role") == "row" {
+                    table(rows.filter { $0.part.text("sourceID") == change.text("sourceID") })
+                } else {
+                    Text(change.text("text")).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if kind == "table" {
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
-                    ForEach(rows) { row in
-                        let cells = row.part.value("reading").value("cells").array
-                        GridRow {
-                            ForEach(cells.indices, id: \.self) { i in
-                                Text(cells[i].string ?? "")
-                                    .fontWeight(row.id == rows.first?.id ? .semibold : .regular)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                .font(.callout)
-            }
-            .scrollBounceBehavior(.basedOnSize)
+            table(rows)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows) { row in
@@ -116,6 +101,28 @@ struct TutorReadingReference: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func table(_ rows: [ReadingLine]) -> some View {
+        ScrollView(.horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+                ForEach(rows) { row in
+                    let cells = row.part.value("reading").value("cells").array
+                    GridRow {
+                        ForEach(cells.indices, id: \.self) { i in
+                            Text(cells[i].string ?? "")
+                                .fontWeight(row.id == rows.first?.id ? .semibold : .regular)
+                        }
+                        if !row.part.text("correction").isEmpty {
+                            Image(systemName: "pencil").accessibilityLabel("Your correction")
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .font(.callout)
+        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func fetch() async {
@@ -145,12 +152,22 @@ struct TutorReadingReference: View {
                 return
             }
             if kind == "update" {
-                let change = resolved.last!.part
+                let changes = resolved.filter { $0.part.value("correctionFrom") != .null }
+                guard changes.count == 1, let change = changes.first?.part else { failed = true; return }
                 let note = change.value("correctionFrom")
                 guard !change.text("correction").isEmpty, change.text("text") == change.text("correction"),
                       note.text("sourceID") != change.text("sourceID"),
                       resolved.contains(where: { $0.part.text("sourceID") == note.text("sourceID") &&
                           $0.part.text("segmentID") == note.text("segmentID") }) else { failed = true; return }
+                if change.value("reading").text("role") == "row" {
+                    let table = resolved.filter { $0.part.text("sourceID") == change.text("sourceID") }
+                    let width = change.value("reading").value("cells").array.count
+                    guard width >= 2, table.first?.part.value("reading").text("role") == "table",
+                          table.allSatisfy({ $0.part.value("reading").value("cells").array.count == width }) else {
+                        failed = true
+                        return
+                    }
+                }
             }
             lines = resolved
         } catch {

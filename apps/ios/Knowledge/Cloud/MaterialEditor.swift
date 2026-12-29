@@ -11,6 +11,7 @@ struct MaterialEditor: View {
     let parts: [CloudJSON]
     let editor: CloudImportEditor?
     let candidates: [CloudJSON]
+    let updateOnly: Bool
     let done: () -> Void
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -29,6 +30,7 @@ struct MaterialEditor: View {
     @State private var split = ""
     @State private var corrections: [String: String] = [:]
     @State private var correctionSources: [String: CloudJSON] = [:]
+    @State private var validUpdate = false
     @State private var labelChoices: [String: Bool] = [:]
     @State private var saving = false
     @State private var error: String?
@@ -39,11 +41,12 @@ struct MaterialEditor: View {
     @State private var skills: [CloudJSON] = []
 
     init(item: CloudJSON, parts: [CloudJSON], version: Int, editor: CloudImportEditor? = nil,
-         candidates: [CloudJSON] = [], done: @escaping () -> Void) {
+         candidates: [CloudJSON] = [], updateOnly: Bool = false, done: @escaping () -> Void) {
         self.item = item
         self.parts = parts
         self.editor = editor
         self.candidates = candidates
+        self.updateOnly = updateOnly
         self.done = done
         _version = State(initialValue: version)
         _title = State(initialValue: item.text("title"))
@@ -367,28 +370,35 @@ struct MaterialEditor: View {
         }
     }
 
+    @ViewBuilder private var sections: some View {
+        Section {
+            if editor != nil && item.value("priorVersion") == .null { Toggle("Include in import", isOn: $included) }
+            if ReviewReading.protectedTitle(item) {
+                DisclosureGroup("Show hidden title and details", isExpanded: $revealTitle) { details }
+            } else { details }
+        }
+        checks
+        if !proposedSetup.isEmpty && !needsContext {
+            SharedSetupReview(links: proposedSetup, draft: editor == nil ? nil : candidates, approved: $approveGivens)
+                .id(proposedSetup)
+        }
+        contextPreview
+        ForEach(parts, id: \.self) { part in readingSection(part) }
+        if editor != nil && item.value("priorVersion") == .null { boundaries }
+        if !needsContext && completeContext.isEmpty { Section { linksRow } }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    if editor != nil && item.value("priorVersion") == .null { Toggle("Include in import", isOn: $included) }
-                    if ReviewReading.protectedTitle(item) {
-                        DisclosureGroup("Show hidden title and details", isExpanded: $revealTitle) { details }
-                    } else { details }
-                }
-                checks
-                if !proposedSetup.isEmpty && !needsContext {
-                    SharedSetupReview(links: proposedSetup, draft: editor == nil ? nil : candidates, approved: $approveGivens)
-                        .id(proposedSetup)
-                }
-                contextPreview
-                ForEach(parts, id: \.self) { part in readingSection(part) }
-                if editor != nil && item.value("priorVersion") == .null { boundaries }
-                if !needsContext && completeContext.isEmpty { Section { linksRow } }
+                if updateOnly {
+                    ReadingCorrectionForm(parts: parts, corrections: $corrections, references: $correctionSources,
+                                          ready: $validUpdate)
+                } else { sections }
             }
             .onChange(of: proposedSetup) { approveGivens = false }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(editor == nil ? "Edit material" : "Review material")
+            .navigationTitle(updateOnly ? "Correct reading" : editor == nil ? "Edit material" : "Review material")
             .task(id: role) {
                 guard ["question", "assignment"].contains(role), let subject = library.loadedSubjectID,
                       !library.conceptIndex.concepts.isEmpty, skills.isEmpty else { return }
@@ -405,7 +415,7 @@ struct MaterialEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     ImportConfirmationButton(title: "Save", busyTitle: "Saving…", isBusy: saving, action: save)
-                        .disabled(saving || title.trimmed.isEmpty)
+                        .disabled(saving || title.trimmed.isEmpty || updateOnly && !validUpdate)
                 }
             }
             .errorAlert("Edit material", message: $error)
