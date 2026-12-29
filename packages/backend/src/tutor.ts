@@ -817,7 +817,12 @@ export class TutorService {
       previousEvidence: settings.sourceIDs.length ? [] : teachingEvidence(history, [goal]),
       proficiency: objectiveState(history, goal),
     }, settings.curveControls, reserved);
-    if (!opening.board) return;
+    // The automatic transition must deliver a real exercise. An invitation
+    // is useful at manual entry but cannot be heard as a reserved task.
+    if (!opening.board || opening.firstCase) {
+      guide.outline = [];
+      return;
+    }
     if (trace && reserved) trace.reserved = reserved.origin ?? reserved.path ?? "unknown";
     const guidedPrompt = opening.board.kind === "prompt" ? opening.text : "Let’s look at " + topic + " on the board.";
     lesson.guidedNext = { objectiveID: goal.id, objectiveVersion: goal.version, proof: hash(goal), topic, guidedPrompt, opening,

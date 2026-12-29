@@ -48,31 +48,28 @@ const copy = {
     done: "Já terminamos o que estava previsto.", waiting: "Ainda não começamos o problema.", problem: "Seu problema" },
 } satisfies Record<ReviewLanguage, object>;
 
-function lessonPlan(lesson: TutorLesson, language: ReviewLanguage, preview: boolean) {
+function lessonPosition(lesson: TutorLesson, language: ReviewLanguage) {
   const { guide, guidedNext } = lesson;
   if (!guide || !guidedNext || !guide.outline?.length || lesson.settings.sourceIDs.length ||
       lesson.suggestion || lesson.suspended || lesson.detour) return;
-  const step = guide.steps, total = step + guide.outline.length, next = guidedNext.topic;
-  if (!preview) return {
-    en: `We’re on part ${step} of ${total}. Next up is ${next}.`,
-    de: `Wir sind bei Teil ${step} von ${total}. Danach geht es um ${next}.`,
-    es: `Vamos por la parte ${step} de ${total}. Después veremos ${next}.`,
-    fr: `Nous sommes à la partie ${step} sur ${total}. Ensuite, on verra ${next}.`,
-    it: `Siamo alla parte ${step} di ${total}. Poi vedremo ${next}.`,
-    pt: `Estamos na parte ${step} de ${total}. Depois veremos ${next}.`,
-  }[language];
-  if (step !== 1 || !guide.startTopic) return;
-  const topics = [next, ...(guidedNext.outlook ?? []).map(item => item.topic)];
-  const first = guide.startTopic, rest = new Intl.ListFormat(language).format(topics);
-  if (first.length + rest.length > 155) return;
+  const step = guide.steps, total = step + guide.outline.length;
+  // Future labels have never been checked against the current answer.
   return {
-    en: `We’ll start with ${first} and connect it to ${rest}.`,
-    de: `Wir beginnen mit ${first} und schauen uns den Zusammenhang mit ${rest} an.`,
-    es: `Empezaremos con ${first} y lo relacionaremos con ${rest}.`,
-    fr: `On commencera par ${first} et on fera le lien avec ${rest}.`,
-    it: `Inizieremo con ${first} per poi collegarlo a ${rest}.`,
-    pt: `Começaremos com ${first} e veremos a ligação com ${rest}.`,
+    en: `We’re on part ${step} of ${total}.`,
+    de: `Wir sind bei Teil ${step} von ${total}.`,
+    es: `Vamos por la parte ${step} de ${total}.`,
+    fr: `On est à la partie ${step} sur ${total}.`,
+    it: `Siamo alla parte ${step} di ${total}.`,
+    pt: `Estamos na parte ${step} de ${total}.`,
   }[language];
+}
+
+// The broader outcome may fall back to an answer-bearing title. Only
+// present the purpose checked against the task before a first attempt.
+function reviewedPurpose(lesson: TutorLesson) {
+  const { settings } = lesson;
+  if (settings.mode === "topic" && !settings.sourceIDs.length && !settings.reading &&
+      !lesson.detour && !lesson.suspended && !lesson.suggestion) return lesson.material?.outcome;
 }
 
 export function sessionOutcome(lesson: TutorLesson) {
@@ -164,8 +161,11 @@ export function controlText(lesson: TutorLesson, intent: "status" | "finish", ch
   if ("pendingGoal" in lesson) return words.waiting + " " + lesson.current.board.instructions;
   if (lesson.current.wrapped && finalGoal) return [words.done, summary].filter(Boolean).join(" ");
   const reminder = lesson.suggestion?.question || (lesson.current.wrapped ? "" : question);
+  if (lesson.current.firstCase && lesson.current.prompt.version === 1 && !lesson.lastLiveVersion) {
+    return [reviewedPurpose(lesson) || words.waiting, reminder].filter(Boolean).join(" ");
+  }
   const status = finalGoal && !lesson.detour && !lesson.suggestion ? words.final :
-    lessonPlan(lesson, language ?? "en", false) ?? words.active;
+    lessonPosition(lesson, language ?? "en") ?? words.active;
   return [status,
     reminder || summary || sessionOutcome(lesson)].filter(Boolean).join(" ");
 }
@@ -350,11 +350,7 @@ export function sessionArc(lesson: TutorLesson, checks: Attempt[], state: {
   const phase = teachingPhase(lesson, checks, finalGoal, progress);
   const ongoing: SessionArc = { phase, outcome };
   if (phase === "orientation" && !lesson.liveRoot && !outdated && !("pendingGoal" in lesson)) {
-    // The verified one-line outcome can orient a single skill too. The
-    // broader session outcome may fall back to an answer-bearing title.
-    const preview = lessonPlan(lesson, reviewLanguage(lesson) ?? "en", true) ??
-      (!lesson.settings.sourceIDs.length && !lesson.settings.reading && lesson.settings.mode === "topic" &&
-        !lesson.detour && !lesson.suspended && !lesson.suggestion && lesson.material?.outcome);
+    const preview = reviewedPurpose(lesson);
     if (preview) ongoing.preview = preview;
   }
   const last = history.at(-1);

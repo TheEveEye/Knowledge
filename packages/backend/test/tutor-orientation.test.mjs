@@ -5,7 +5,8 @@ import { tutorLiveSession } from "../dist/tutor-live.js";
 import { advanceLesson, newLesson } from "../dist/tutor-lesson.js";
 import { teach } from "../dist/tutor-teaching.js";
 import * as openings from "../dist/tutor-opening.js";
-import { sessionArc } from "../dist/tutor-session-arc.js";
+import { controlText, sessionArc } from "../dist/tutor-session-arc.js";
+import { TutorService } from "../dist/tutor.js";
 
 const goal = (title, meaning, quote) => ({
   id: "goal", version: "edition", conceptID: randomUUID(), title, teachingIntent: title,
@@ -38,7 +39,7 @@ test("a missing first task offers a concrete next action without asking for an u
     { current: { ...lesson.current, draft: "I think" } }, { detour: "another" }, { suspended: lesson.current },
     { suggestion: {} }, { history: [...lesson.history, ...lesson.history] }, { pendingGoal: null },
     { settings: { ...settings, reading: { id: "one" } } }, { settings: { ...settings, mode: "problem" } },
-    { current: { ...lesson.current, wrapped: true } }, { liveRoot: { id: "started" } },
+    { current: { ...lesson.current, wrapped: true } }, { lastLiveVersion: 2 }, { spokenOpening: {} },
   ]) assert.equal(openings.offerFirstCase({ ...lesson, ...change }), false);
   const concrete = { ...noCase, openingActivity: { kind: "prompt", labels: [], points: [], criterionIndices: [0],
     prompt: "You can count trees on only two streets. How would you select streets to represent the city?" } };
@@ -46,6 +47,57 @@ test("a missing first task offers a concrete next action without asking for an u
   assert.equal(ready.text, concrete.openingActivity.prompt);
   assert.deepEqual(ready.targetCriterionIDs, ["criterion"]);
   assert.equal(openings.offerFirstCase(newLesson(settings, concrete, ready)), false);
+});
+
+test("asking for status keeps the unattempted case choice, including after an explicit change of goal", () => {
+  const settings = { mode: "topic", question: "", sourceIDs: [], selection: { funding: "api", model: "test" } };
+  const reply = topic(noCase);
+  const lesson = newLesson(settings, noCase, reply);
+  lesson.liveRoot = randomUUID();
+  lesson.material = { outcome: "Choose an approach to count migrating birds." };
+  assert.equal(openings.offerFirstCase(lesson), true);
+  const text = controlText(lesson, "status", [], true, lesson.current.prompt.text);
+  assert.match(text, /migrating birds/);
+  assert.doesNotMatch(text, /last part/i);
+  const turn = { expectedVersion:1, action:"ask", message:"Where are we?", draft:"",
+    boardID:lesson.current.board.id, work:lesson.current.work };
+  const { next, observations } = advanceLesson(lesson, turn, { ...reply, board:null, text }, false, undefined, "status");
+  assert.deepEqual(observations,[]);
+  assert.equal(openings.offerFirstCase(next),true);
+  assert.equal(openings.offerFirstCase({ ...next, history:[...next.history,{action:"live",role:"tutor",text:"A new task."}] }), false);
+});
+
+test("automatic handoff reserves an exercise only, and the itinerary cannot name the answer to an earlier exercise", async () => {
+  const settings = { mode: "topic", question: "", sourceIDs: [], selection: { funding: "api", model: "test" } };
+  const common = { dimension:"application", conceptIDs:[], prerequisiteConceptIDs:[], materialIDs:[] };
+  const initial = { ...common, ...goal("Identify a source of bias","Recognize convenience sampling.","Selection depends on who is nearby."),
+    id:"start", openingActivity:{kind:"prompt", labels:[], points:[],criterionIndices:[0],
+      prompt:"A student interviews only nearby friends. What sampling method is this?"} };
+  const lesson = newLesson(settings,initial,topic(initial));
+  const next = { ...common,...noCase,criteria:noCase.criteria.map(c=>({ ...c,
+    evidence:c.evidence.map(e=>({ ...e, segmentID:"other" })) })) };
+  const outline = [{ id:next.id,version:next.version }];
+  lesson.guide = { title:"Survey design",steps:1,startTopic:"Survey bias",visitedConceptIDs:[initial.conceptID],
+    earlierPrompts:[],seenPassages:[],outline };
+  const db = {select:()=>({from:()=>({where:()=>[{ id:next.conceptID, name:"Convenience sampling" }]})})};
+  const service = new TutorService(db,{});
+  service.shortlist = async () => ({ data:{objectives:[next]},history:[] });
+  service.initialExercise = async () => ({reply:topic(next)});
+  await service.planNext(db,"learner","subject",lesson);
+  assert.equal(lesson.guidedNext,undefined);
+  assert.deepEqual(lesson.guide.outline,[]);
+  lesson.guide.outline = outline;
+  const concrete = { ...next, openingActivity:{...initial.openingActivity,prompt:"You can interview three classes. How would you select them?"} };
+  service.initialExercise = async () => ({reply:topic(concrete)});
+  await service.planNext(db,"learner","subject",lesson);
+  assert.equal(lesson.guidedNext.guidedPrompt,concrete.openingActivity.prompt);
+  lesson.guidedNext.outlook = [{ topic:"Private answer" }];
+  lesson.material = { outcome:"Identify a source of bias in a survey." };
+  const preview = sessionArc(lesson,[],{version:1,finished:false,outdated:false,finalGoal:false}).preview;
+  assert.match(preview,/source of bias/i);
+  const status = controlText(lesson,"status",[],false,lesson.current.prompt.text);
+  assert.match(status,/1 of 2/);
+  assert.doesNotMatch(preview + status,/convenience sampling|private answer/i);
 });
 
 test("a capability is not a checked activity or a license to echo its solution", () => {

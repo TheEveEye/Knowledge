@@ -200,9 +200,12 @@ function clarification(goal: LearningObjective) {
 
 export function offerFirstCase(lesson: TutorLesson) {
   const { current, settings, history } = lesson;
-  return current.firstCase === true && current.prompt.version === 1 && history.length === 1 &&
-    history[0]?.action === "start" && settings.mode === "topic" && !settings.reading &&
-    !("pendingGoal" in lesson) && !lesson.liveRoot && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
+  // A typed status interruption preserves the original prompt version.
+  // A spoken task may already have replaced it without changing the board.
+  return current.firstCase === true && current.prompt.version === 1 && !lesson.spokenOpening && !lesson.lastLiveVersion &&
+    history[0]?.action === "start" && history.slice(1).every(m => m.action === "ask" && !m.live) &&
+    settings.mode === "topic" && !settings.reading &&
+    !("pendingGoal" in lesson) && !lesson.suspended && !lesson.detour && !lesson.suggestion &&
     !current.wrapped && !current.draft && !current.work.strokes.length && current.board.kind === "prompt";
 }
 
