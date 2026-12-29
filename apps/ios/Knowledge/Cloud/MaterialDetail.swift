@@ -188,7 +188,15 @@ struct MaterialDetail: View {
     }
 
     private func focus(_ entry: CloudJSON) -> String? {
-        entry.value("item").cloudID == items.first?.cloudID ? segmentID : nil
+        guard let item = items.first, entry.value("item").cloudID == item.cloudID else { return nil }
+        if let segmentID { return segmentID }
+        // A search hit is a local reading aid. It must not change the
+        // requested scope or separate an individual row from its table.
+        guard intent == "study", let hit = item.value("match")["segmentID"]?.string,
+              entry.value("parts").array.contains(where: {
+                  !$0.value("context").flag && $0.text("segmentID") == hit && $0.value("reading").text("role") != "row"
+              }) else { return nil }
+        return hit
     }
 
     private var related: [CloudJSON] {

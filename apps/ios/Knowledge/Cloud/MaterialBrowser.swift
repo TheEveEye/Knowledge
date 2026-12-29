@@ -36,6 +36,15 @@ struct MaterialLabel: View {
     var showPreview = false
     var sourceName: String?
     @Environment(\.dynamicTypeSize) private var size
+
+    private func excerpt(_ match: CloudJSON) -> AttributedString {
+        var text = AttributedString(match.text("excerpt"))
+        if let range = text.range(of: match.text("term")) {
+            text[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return text
+    }
+
     var body: some View {
         Label {
             VStack(alignment: .leading) {
@@ -45,7 +54,12 @@ struct MaterialLabel: View {
                     .foregroundStyle(Color.primary)
                     .lineLimit(size.isAccessibilitySize || showPreview ? nil : 3)
                 let preview = item.text("preview")
-                if showPreview && !preview.isEmpty && !preview.hasPrefix(title) && !title.hasPrefix(preview) {
+                if let match = item["match"] {
+                    if match.value("corrected").flag {
+                        Label("Your correction", systemImage: "pencil").font(.footnote.weight(.medium))
+                    }
+                    Text(excerpt(match)).font(.callout).foregroundStyle(Color.primary)
+                } else if showPreview && !preview.isEmpty && !preview.hasPrefix(title) && !title.hasPrefix(preview) {
                     Text(preview).font(.callout).foregroundStyle(Color.primary)
                 }
                 Text([sourceName ?? "", materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),

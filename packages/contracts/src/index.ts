@@ -87,6 +87,8 @@ export interface MaterialSummary {
   hasCorrectionSource?: true;
   /** Search response only. Some of the requested words were absent. */
   partialMatch?: boolean;
+  /** Search response only. Text around a hit in an open, previewable local passage. */
+  match?: { segmentID: string; excerpt: string; term: string; corrected?: true };
   /** True only when the reviewed reading can start a source-led lesson. */
   lesson?: boolean;
   /** Locations in this edition's public reading. Never unfiltered source text or pixels. */

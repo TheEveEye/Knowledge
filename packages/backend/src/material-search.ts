@@ -1,6 +1,7 @@
 import type { MaterialPart, MaterialSummary } from "@knowledge/contracts";
 import { normalizeName } from "./core.js";
-import { inseparable } from "./material-reading.js";
+import { displayCells } from "./document-tables.js";
+import { inseparable, previewLines, previewText } from "./material-reading.js";
 
 // Keep literal phrases (including symbols and short identifiers) ahead of
 // word matches. Common question words should not select an unrelated passage.
@@ -24,6 +25,37 @@ function tokens(s: string) {
 // actual signs (including direction) and the spaces between words.
 const math = (text: string) => text.replace(/−/gu, "-").replace(/′/gu, "'")
   .replace(/\s*([=<>+*^±≠≤≥∫-])\s*/gu, "$1");
+
+// Locate the hit in the original spelling, never by slicing at an offset
+// from a possibly longer or shorter normalized string.
+function passageMatch(parts: MaterialPart[], needle: string, terms: Set<string>) {
+  let best: { part: MaterialPart; text: string; start: number; term: string; score: number } | undefined;
+  for (const part of previewLines(parts)) {
+    const text = previewText(displayCells(part)?.join(" · ") ?? part.correction ?? part.text).replace(/\s+/gu, " ").trim();
+    const normalized = normalizeName(text);
+    const at = normalized.indexOf(needle);
+    if (at >= 0 && needle.length <= 100) {
+      const literal = text.slice(at, at + needle.length);
+      if (normalizeName(literal) === needle) {
+        best = { part, text, start: at, term: literal, score: Infinity };
+        break;
+      }
+    }
+    const found = new Set(tokens(normalized).filter(word => terms.has(word)));
+    if (!found.size || found.size <= (best?.score ?? 0)) continue;
+    for (const word of text.matchAll(/[\p{L}\p{M}\p{N}]+(?:['’_][\p{L}\p{M}\p{N}]+)*/gu)) {
+      if (word[0].length > 100 || !tokens(normalizeName(word[0])).some(t => found.has(t))) continue;
+      best = { part, text, start: word.index, term: word[0], score: found.size };
+      break;
+    }
+  }
+  if (!best) return;
+  const { part, text, start, term } = best;
+  const left = Math.max(0, Math.min(start - 48, text.length - 160));
+  const excerpt = (left ? "…" : "") + text.slice(left, left + 160).toWellFormed().trim() +
+    (left + 160 < text.length ? "…" : "");
+  return { segmentID: part.segmentID, excerpt, term, ...(part.correction && { corrected: true as const }) };
+}
 
 export function searchMaterials(query: string, summaries: MaterialSummary[], parts: (id: string) => MaterialPart[],
   sourceName: (id: string) => string | undefined) {
@@ -95,5 +127,9 @@ export function searchMaterials(query: string, summaries: MaterialSummary[], par
     }
     ranked.push({ item: partial ? { ...item, partialMatch: true } : item, group: partial ? 0 : 1, score });
   }
-  return ranked.sort((a,b) => b.group - a.group || b.score - a.score).map(r => r.item);
+  return ranked.sort((a,b) => b.group - a.group || b.score - a.score).map(({ item }) => {
+    if (!item.editable || !item.canDiscuss || needle.length < 2) return item;
+    const match = passageMatch(parts(item.id), needle, broaden ? terms : new Set());
+    return match ? { ...item, match } : item;
+  });
 }

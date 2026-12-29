@@ -30,6 +30,14 @@ export function inseparable(p: MaterialPart) {
   return [p.text, p.correction, p.reading?.marks, ...p.reading?.cells ?? []]
     .some(text => !!text && (inlineKey.test(text) || key.test(clean(text))));
 }
+/** Listing an item should not expose an answer, a detached label or a doubtful transcription. */
+export function previewLines(parts: MaterialPart[]) {
+  const drawings = new Set(parts.filter(p => p.reading?.role === "figure").map(p => p.segmentID));
+  return parts.filter(p => p.visibility === "open" && !p.context && !p.label && !p.addition &&
+    !drawings.has(p.reading?.parentID ?? "") && p.role !== "example" &&
+    !["heading","blank","annotation","step","equation","figure"].includes(p.reading?.role ?? "") &&
+    !p.reading?.uncertainty && !p.concern && !/^\[\w+\]$/u.test(p.text) && !inseparable(p));
+}
 export function taskLabel(p: MaterialPart) {
   const text = clean(p.text);
   return !/[?？؟]/u.test(text) && !task.test(text) && !instructionTask(text) &&

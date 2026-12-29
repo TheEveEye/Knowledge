@@ -61,3 +61,40 @@ test("hidden work, excluded context, inseparable answer cells and superseded tex
   }
   assert.equal(search("quartz pink")[0].id, "0");
 });
+
+test("a result locates a matching passage even when the ordinary preview and the title do not", () => {
+  const search = collection(["Le rivage", [
+    { segmentID: "a", text: "Look at the photo." },
+    { segmentID: "b", text: "The tide chart shows the time." },
+    { segmentID: "c", text: "Compare them. ".repeat(20) + "Check the marées d’équinoxe today. " + "Long paragraph. ".repeat(18) },
+  ], { editable: true, canDiscuss: true, preview: "Look at the photo." }]);
+  const before = structuredClone(search(""));
+  const result = search("marees")[0];
+  assert.equal(result.match.segmentID, "c");
+  assert.equal(result.match.term, "marées");
+  assert.match(result.match.excerpt, /^….*Check the marées d’équinoxe today\..*…$/u);
+  assert.ok(result.match.excerpt.length <= 164);
+  assert.equal(search("time tide")[0].match.segmentID, "b");
+  assert.equal(search("rivage")[0].match, undefined);
+  assert.deepEqual(search(""), before);
+});
+
+test("search previews use only current student-facing text and never project a suspect or blocked line", () => {
+  const options = { editable: true, canDiscuss: true };
+  const search = collection(["Reading", [
+    { segmentID: "a", text: "Discard this old description.", correction: "A shorter caption." },
+    { segmentID: "b", text: "Sapphire label", label: true },
+    { segmentID: "c", text: "Look at the silt.", concern: "Possible error" },
+    { segmentID: "d", text: "Cinnabar", reading: { uncertainty: "blurred" } },
+    { segmentID: "e", text: "Agate", role: "example" },
+    { segmentID: "f", text: "Graphite", reading: { role: "step" } },
+    { segmentID: "g", text: "Quartz", reading: { role: "figure" } },
+    { segmentID: "h", text: "Talc", reading: { role: "body", parentID: "g" } },
+  ], options], ["Other", [{ segmentID: "i", text: "Feldspar" }], { ...options, canDiscuss: false }]);
+  assert.deepEqual(search("old description"), []);
+  assert.deepEqual(search("CAPTION")[0].match, {
+    segmentID: "a", excerpt: "A shorter caption.", term: "caption", corrected: true,
+  });
+  for (const q of ["Sapphire", "silt", "cinnabar", "agate", "graphite", "quartz", "talc", "feldspar"])
+    assert.ok(search(q).every(i => !i.match), q);
+});
