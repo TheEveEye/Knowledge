@@ -104,6 +104,13 @@ function available(row: Row, version: number, reviewing = false) {
   if (row.finished && !reviewing) throw new DomainError("TUTOR_FINISHED", "This session is finished. You can still view your work.", 409);
 }
 
+function readingClosed(row: Row, lesson: TutorLesson) {
+  // Spoken sign-off precedes the finish mutation. A direct reading is
+  // always a single ungraded goal, with no pending assessments.
+  return row.finished || lesson.current.wrapped || (lesson.lastLiveVersion === row.version &&
+    sessionArc(lesson, [], { version:row.version, finished:false, outdated:false, finalGoal:true }).closeVersion === row.version);
+}
+
 export async function checkObjective(db: Database | Transaction, userID: string, subjectID: string, lesson: TutorLesson) {
   const { topicID, conceptID, sourceIDs } = lesson.settings;
   const goal = lesson.objective;
@@ -168,11 +175,12 @@ export class TutorService {
   async readings(userID: string, id: string, options: {choices?: "1" | undefined; preview?: string | undefined} = {}) {
     return this.db.transaction(async tx => {
       const row = await this.session(userID,id,tx);
-      const { objective, settings, sourcePin, current } = storedLesson(row);
+      const lesson = storedLesson(row);
+      const { objective, settings, sourcePin } = lesson;
       if (!settings.reading || !sourcePin || settings.sourceIDs.length || settings.topicID || settings.conceptID ||
           settings.reading.id !== objective.reading?.id || settings.reading.version !== objective.reading.version) throw stale();
       await ownedSubject(tx,userID,row.subjectId);
-      const closed = row.finished || current.wrapped;
+      const closed = readingClosed(row,lesson);
       if (closed && options.preview) throw additionUnavailable();
       const book = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin,closed ? {} : options);
       if (closed && options.choices) return { version:row.version, readingVersion:objective.version, ...book, choices:[] };
@@ -1406,7 +1414,7 @@ export class TutorService {
         if (reply || settings.reading) await checkObjective(tx, userID, subjectID, next);
         if (turn.addReading) {
           if (!settings.reading || !next.sourcePin || !objective.reading || objective.reading.additional ||
-              objective.reading.kind === "question" || current.wrapped) throw additionUnavailable();
+              objective.reading.kind === "question" || readingClosed(locked,lesson)) throw additionUnavailable();
           const { id, version } = turn.addReading;
           const resolve = readingResolver(tx,userID,subjectID);
           const updated = await resolve(settings.reading,{ id,version }).catch(error => {

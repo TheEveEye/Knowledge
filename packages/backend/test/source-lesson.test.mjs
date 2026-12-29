@@ -328,13 +328,19 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
   assert.equal(f.requests.length,1);
 });
 
-test("a voice peer must reconnect to append speech after a reading is added on another device", async () => {
+async function trainReading() {
+  let update;
   const f = await fixture("reading","The train leaves at noon.",(m,linked) => {
     m.structure = 3;
     m.parts.length = 1;
-    linked.push({ ...m, id: randomUUID(), order: 1,
-      parts: [{ ...m.parts[0], segmentID: "gate", text: "The gate closes ten minutes before departure." }] });
+    update = { ...m.parts[0], segmentID:"note", text:"Boarding closes ten minutes before departure." };
+    linked.push({ ...m, id: randomUUID(), order: 1, parts:[update] });
   });
+  return { f, update };
+}
+
+test("a voice peer must reconnect to append speech after a reading is added on another device", async () => {
+  const { f } = await trainReading();
   await f.open();
   const old = await f.voice(true);
   await f.phrase("It leaves at twelve.");
@@ -352,13 +358,7 @@ test("a voice peer must reconnect to append speech after a reading is added on a
 
 test("after admission and before every dispatch Tutor rechecks even a newly added passage", async () => {
   for (const phase of ["text","voice","repair","unrelated"]) {
-    let update;
-    const f = await fixture("reading","The train leaves at noon.",(m,linked) => {
-      m.structure = 3;
-      m.parts.length = 1;
-      update = { ...m.parts[0], segmentID:"note", text:"Boarding closes ten minutes before departure." };
-      linked.push({ ...m, id: randomUUID(), order: 1, parts:[update] });
-    });
+    const { f, update } = await trainReading();
     await f.open();
     const { choices: [choice] } = await f.readings({choices:"1"});
     await f.turn("save","",{draft:"",addReading:{...choice, reviewed:true}});
@@ -381,6 +381,23 @@ test("after admission and before every dispatch Tutor rechecks even a newly adde
       assert.equal(f.sessions[0].version,2);
     }
   }
+});
+
+test("a confirmed spoken ending closes the reading picker before the final save", async () => {
+  const { f } = await trainReading();
+  await f.open();
+  const { choices: [choice] } = await f.readings({choices:"1"});
+  await f.voice(true);
+  await f.phrase("End this session.",{origin:"speech"});
+  await f.phrase("We'll stop here for today.",{role:"tutor",origin:"speech"});
+  const closing = await f.view();
+  assert.equal(closing.sessionArc.closeVersion,closing.version);
+  assert.equal(closing.finished,false);
+  const book = await f.readings({choices:"1"});
+  assert.deepEqual(book.choices,[]);
+  assert.equal(book.items.length,1);
+  await assert.rejects(f.readings({preview:choice.id}), {code:"READING_UNAVAILABLE"});
+  await assert.rejects(f.turn("save","",{draft:"",addReading:{...choice, reviewed:true}}),{code:"READING_UNAVAILABLE"});
 });
 
 test("the reading picker rejects tasks, protection, dependencies, ambiguous structure and clipped additions", async () => {
