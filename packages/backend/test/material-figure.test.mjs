@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { DomainError } from "../dist/core.js";
+import { FileStore } from "../dist/files.js";
+import { MaterialService } from "../dist/materials.js";
+import { entities, passages, sources, subjects } from "../dist/schema.js";
+
+const sourceID = "7aab4acc-e884-4ffd-a9c2-9ecd9528b058";
+const id = "fbde81a4-2650-4b46-bc3b-cb126733bf50";
+const other = "45c9ed3c-3a4b-4245-bc00-300f1b1b8c5c";
+const drawing = { segmentID: "f", sourceID, text: "[figure]", page: 1, role: "figure", visibility: "open",
+  reading: { role: "figure", method: "vision", parentID: null, diagram: "Two lines cross.",
+    region: [100,100,500,400], turn: 90 } };
+const none = { jpeg: null };
+
+async function setup(change = {}) {
+  const part = { ...structuredClone(drawing), ...change };
+  const entry = { id, sourceID, role: "example", order: 0, selected: true, structure: 3, title: "Sketch",
+    links: [], collection: null, author: null, issue: null, protectedFields: [], parts: [part] };
+  const entries = [entry];
+  const owners = [{ revisionId: "revision" }];
+  const originals = [{ id: sourceID, kind: "pdf", digest: "digest", storageKey: "key", photos: null }];
+  const page = [{ id: "f", text: part.text, reading: structuredClone(part.reading) }];
+  let active = 0;
+  const db = {
+    async transaction(f, options) {
+      assert.equal(options.accessMode,"read only");
+      active++;
+      try { return await f(db); } finally { active--; }
+    },
+    select: () => ({ from: table => ({ leftJoin: () => ({ where: () => ({ orderBy: () => [] }) }), where: () => {
+      if (table === subjects) return owners;
+      if (table === sources) return Object.assign(originals,{ orderBy: () => originals });
+      if (table === passages) return page;
+      assert.equal(table,entities);
+      return entries.map(fields => ({ record: { id: fields.id, kind: "material", isRetired: false, fields } }));
+    } }) }),
+  };
+  const service = new MaterialService(db,{});
+  const body = async () => ({ id, version: (await service.search("owner","subject","")).items.find(i => i.id === id).version,
+    sourceID, segmentID: "f" });
+  const request = await body();
+  const controller = new AbortController();
+  const load = (render, input = request, signal = controller.signal) => service.figure("owner","subject",input,signal,render);
+  return { entry, entries, owners, originals, page, body, request, load, controller, active: () => active };
+}
+
+test("a figure preview returns only a rotated bounded JPEG and a partial flag", async t => {
+  const fixture = await setup();
+  const { page, load, active } = fixture;
+  const canvas = createCanvas(1000,1000), c = canvas.getContext("2d");
+  c.fillStyle = "red";
+  c.fillRect(0,0,1000,1000);
+  c.fillStyle = "white";
+  c.fillRect(100,100,400,280);
+  const bytes = await canvas.encode("jpeg",98);
+  t.mock.method(FileStore.prototype,"bytes",async key => {
+    assert.equal(active(),0);
+    assert.equal(key,"key");
+    return bytes;
+  });
+  page.push({ id: "next", text: "[figure]", reading: { role: "figure", region: [100,380,500,800] } });
+  const result = await load(async input => {
+    assert.equal(active(),0);
+    page.reverse();
+    return input;
+  });
+  assert.deepEqual(Object.keys(result).sort(),["jpeg","partial"]);
+  assert.ok(result.partial);
+  assert.match(result.jpeg,/^\/9j\//u);
+  const image = await loadImage(Buffer.from(result.jpeg,"base64"));
+  assert.deepEqual([image.width,image.height],[272,400]);
+  const out = createCanvas(image.width,image.height).getContext("2d");
+  out.drawImage(image,0,0);
+  const pixels = out.getImageData(0,0,image.width,image.height).data;
+  for (let i=0; i<pixels.length; i+=4) assert.ok(pixels[i]-pixels[i+1] < 40);
+  page.shift();
+  assert.deepEqual(await load(async () => { throw new DomainError("UNREADABLE_PAGE","Unreadable"); }),none);
+  assert.equal((await load(async () => bytes)).partial,false);
+});
+
+test("only the pinned local figure is eligible, never a page, protected work, context, or arbitrary segment", async t => {
+  const file = t.mock.method(FileStore.prototype,"bytes",async () => Buffer.alloc(0));
+  const { load, request, body, entry, entries, page, owners } = await setup();
+  for (const change of [{ id: other },{ sourceID: other },{ version: "0".repeat(64) },{ segmentID: "unknown" }])
+    assert.deepEqual(await load(undefined,{ ...request,...change }),none);
+  for (const change of [{ sourceID: "x" },{ region: [0,0,1000,1000] },{ segmentID: "" }])
+    await assert.rejects(load(undefined,{ ...request,...change }),{ name: "ZodError" });
+  for (const change of [{ visibility: "private" },{ role: "work" },{ correction: "X" },{ role: "solution" },
+    { reading: { ...drawing.reading, region: [0,0,1000,1000] } },{ reading: { ...drawing.reading, region: null } }])
+    assert.deepEqual(await (await setup(change)).load(),none);
+  page.push({ id: "work", text: "CANARY", reading: { role: "response", region: [110,120,400,300] } });
+  assert.deepEqual(await load(),none);
+  page.pop();
+  const reading = { method: "vision", role: "body", parentID: null, region: [150,150,180,180] };
+  entry.parts.push({ ...drawing, segmentID: "unrelated", role: "reading", text: "Other", reading });
+  page.push({ id: "unrelated", text: "Other", reading });
+  assert.deepEqual(await load(undefined,await body()),none);
+  entry.parts.pop();
+  page.pop();
+  entries.push({ ...entry,id: other });
+  entry.links = [{ relation: "uses", targetID: other, origin: "learner" }];
+  entry.parts = [{ ...drawing, role: "reading", text: "Explanation", segmentID: "text",
+    reading: { method: "vision", role: "body", parentID: null } }];
+  assert.deepEqual(await load(undefined,await body()),none);
+  owners.pop();
+  await assert.rejects(load(),{ code: "NOT_FOUND" });
+  assert.equal(file.mock.callCount(),0);
+});
+
+test("approval, file identity, excluded neighbors and ownership are rechecked after conversion", async t => {
+  const jpeg = await createCanvas(500,500).encode("jpeg",90);
+  t.mock.method(FileStore.prototype,"bytes",async () => jpeg);
+  for (const mutate of [f => { f.entry.title = "Updated"; }, f => f.originals.pop(),
+    f => { f.originals[0].digest = "changed"; },f => f.controller.abort(),
+    f => f.page.push({ id: "new", text: "CANARY", reading: { role: "response", region: [700,700,780,780] } })]) {
+    const f = await setup();
+    let rendered = false;
+    assert.deepEqual(await f.load(async () => { rendered = true; mutate(f); return jpeg; }),none);
+    assert.ok(rendered);
+  }
+  const f = await setup();
+  await assert.rejects(f.load(async () => { f.owners.pop(); return jpeg; }),{ code: "NOT_FOUND" });
+});
+
+test("rapid scrolling bounds concurrent renders, drops queued cancellations and releases both slots", async t => {
+  const { load } = await setup();
+  const jpeg = await createCanvas(500,500).encode("jpeg",90);
+  t.mock.method(FileStore.prototype,"bytes",async () => jpeg);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  let active = 0, peak = 0, count = 0;
+  const render = async () => {
+    peak = Math.max(peak,++active);
+    if (++count === 2) started.resolve();
+    await resume.promise;
+    active--;
+    return jpeg;
+  };
+  const pending = [load(render),load(render)];
+  await started.promise;
+  const removed = new AbortController();
+  const queued = load(render,undefined,removed.signal);
+  for (let i=0; i<7; i++) pending.push(load(render));
+  assert.deepEqual(await load(render),none);
+  removed.abort();
+  assert.deepEqual(await queued,none);
+  pending.push(load(render));
+  resume.resolve();
+  for (const result of await Promise.all(pending)) assert.ok(result.jpeg);
+  assert.equal(peak,2);
+  assert.equal(count,10);
+});

@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { MaterialDelivery, MaterialPart } from "@knowledge/contracts";
 import { DomainError, hash, requireValue } from "./core.js";
-import type { Database } from "./database.js";
+import type { Database, Transaction } from "./database.js";
 import { FileStore } from "./files.js";
 import { render } from "./document-vision.js";
 import { inseparable, isPrompt, visibility } from "./material-reading.js";
@@ -32,17 +32,37 @@ function inset([l,t,r,b]: Box, [x,y,right,bottom]: Box): Box | undefined {
 // content must never turn a region request into permission for a page.
 export async function materialVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, signal: AbortSignal) {
-  const result = await visual(db,owner,subject,item,segmentID,signal,false,render);
+  const selected = await selectVisual(db,owner,subject,item,segmentID,"material");
+  const result = selected && await renderVisual(selected,signal,render);
   return result && "jpeg" in result ? result : undefined;
 }
 
 export async function lessonVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, signal: AbortSignal, renderPage = render) {
-  return visual(db,owner,subject,item,segmentID,signal,true,renderPage);
+  const selected = await selectVisual(db,owner,subject,item,segmentID,"lesson");
+  return selected && renderVisual(selected,signal,renderPage);
 }
 
-async function visual(db: Database, owner: string, subject: string, item: MaterialDelivery,
-  segmentID: string | undefined, signal: AbortSignal, lesson: boolean, renderPage: typeof render) {
+// Resolve the exact page and its exclusions in one snapshot. The caller
+// releases the transaction before reading bytes, then checks a fresh
+// snapshot against the same source and every passage on the page.
+export async function figurePreview(tx: Transaction, owner: string, subject: string, item: MaterialDelivery,
+  sourceID: string, segmentID: string) {
+  const selected = await selectVisual(tx,owner,subject,item,segmentID,"preview");
+  if (!selected || selected.sourceID !== sourceID || selected.p.segmentID !== segmentID) return;
+  const { source, rows, region } = selected;
+  if (!rectangle(region) || (region[0] === 0 && region[1] === 0 && region[2] === 1000 && region[3] === 1000)) return;
+  const proof = hash([source.storageKey, source.digest, source.photos, source.kind,
+    rows.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
+  return { proof, async crop(signal: AbortSignal, renderPage = render) {
+    const result = await renderVisual(selected,signal,renderPage);
+    if (result && "jpeg" in result && result.region && result.jpeg.length <= 2 * 1024 * 1024)
+      return { jpeg: result.jpeg.toString("base64"), partial: !!result.partial };
+  } };
+}
+
+async function selectVisual(db: Database | Transaction, owner: string, subject: string, item: MaterialDelivery,
+  segmentID: string | undefined, intent: "material" | "lesson" | "preview") {
   if (item.help.length || item.item.task || isPrompt(item.item.role) || item.parts.some(inseparable)) return;
   const candidates = item.parts.filter(p => p.page && safe(p) &&
     (p.role === "figure" || p.role === "original" || p.reading?.method === "vision"));
@@ -52,15 +72,19 @@ async function visual(db: Database, owner: string, subject: string, item: Materi
     candidates.find(q => q.role === "figure") ?? candidates[0];
   if (!p?.page) return;
   const page = p.page, sourceID = p.sourceID;
-  const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q)).map(q => [q.segmentID,q]));
+  // For a standalone preview, a neighboring passage in the same item
+  // has no pixel permission. Only include the sketch and its own labels.
+  const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q) &&
+    (intent !== "preview" || q === p || (!q.context && q.reading?.parentID === p.segmentID &&
+      q.reading.role === "body"))).map(q => [q.segmentID,q]));
   const rows = await db.select({ id: passages.id, text: passages.text, reading: passages.reading }).from(passages)
     .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
   if (!rows.some(row => row.id === p.segmentID)) return;
   const denied: Box[] = [];
   const region = p.reading?.region;
   let box = region, neighbor: string | undefined;
-  const turn = lesson ? p.reading?.turn ?? 0 : 0;
-  if (lesson) {
+  const turn = intent === "material" ? 0 : p.reading?.turn ?? 0;
+  if (intent !== "material") {
     if (p.role !== "figure" || !rectangle(region) || ![0,90,180,270].includes(turn)) return;
     const present = new Set(rows.map(row => row.id));
     if (item.parts.some(q => q.sourceID === sourceID && q.page === page && !present.has(q.segmentID))) return;
@@ -98,15 +122,23 @@ async function visual(db: Database, owner: string, subject: string, item: Materi
   const [source] = await db.select().from(sources).where(and(eq(sources.id,sourceID),eq(sources.userId,owner),
     eq(sources.subjectId,subject),eq(sources.archived,false),eq(sources.status,"ready")));
   if (!source || (source.kind !== "images" && source.kind !== "pdf")) return;
+  return { p, page, sourceID, source, complete, denied, box, turn, region, rows, issue: item.item.issue };
+}
+
+async function renderVisual(selected: NonNullable<Awaited<ReturnType<typeof selectVisual>>>,
+  signal: AbortSignal, renderPage: typeof render) {
+  const { p, page, sourceID, source, complete, denied, box, turn, region, issue } = selected;
+  signal.throwIfAborted();
   const bytes = await new FileStore().bytes(source.storageKey);
+  signal.throwIfAborted();
   const start = source.photos?.slice(0,page-1).reduce((n,photo) => n + photo.byteCount,0) ?? 0;
   const input = source.photos ? bytes.subarray(start,start + requireValue(source.photos[page-1]).byteCount) : bytes;
   // A description can't be cropped or redacted. Even a withheld row
   // outside the rectangle disqualifies it. Never substitute one for a
   // missing source, a changed edition or a denied visual.
   function fallback() {
-    const diagram = p?.reading?.diagram?.trim();
-    if (!complete || !p || p.role !== "figure" || !diagram || diagram.length > 800 || item.item.issue ||
+    const diagram = p.reading?.diagram?.trim();
+    if (!complete || p.role !== "figure" || !diagram || diagram.length > 800 || issue ||
         p.reading?.uncertainty || p.concern || inseparable({ ...p, text: diagram }) ||
         /\b(?:answer|correct|solution|response|key|hint|student|work|marked answer|facit|svar)\b/iu.test(diagram)) return;
     return { segmentID: p.segmentID, sourceID, page, machineInterpretation: diagram };

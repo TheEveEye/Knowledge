@@ -247,6 +247,16 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.post("/subjects/:subjectID/materials/open", r =>
       materials.read(userID(r), parseID(r, "subjectID"), materialScope.parse(r.body)));
+    app.post("/subjects/:subjectID/materials/figure", { bodyLimit: 2048 }, async (r, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const controller = new AbortController();
+      const disconnected = () => controller.abort();
+      reply.raw.once("close", disconnected);
+      try {
+        return await materials.figure(userID(r), parseID(r, "subjectID"), r.body,
+          AbortSignal.any([shutdown.signal, controller.signal, AbortSignal.timeout(15_000)]));
+      } finally { reply.raw.off("close", disconnected); }
+    });
     app.post("/subjects/:subjectID/materials/sessions", r => {
       const b = z.strictObject({ operationID: uuid, scope: materialScope }).parse(r.body);
       return materials.start(userID(r), parseID(r, "subjectID"), b.operationID, b.scope);

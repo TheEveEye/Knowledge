@@ -5,7 +5,7 @@ import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { DomainError, expected, jsonObject, learningCommand, mutation, ownedSubject, requireValue } from "./core.js";
 import { publicReading } from "./lesson-reading.js";
-import { materialVisual } from "./material-visual.js";
+import { figurePreview, materialVisual } from "./material-visual.js";
 import { snapshot, writeRevision } from "./library.js";
 import { imports, materialSessions as sessions, sources } from "./schema.js";
 import { asJSON, mutationSchema, selectionSchema, uuid } from "./structured.js";
@@ -13,6 +13,7 @@ import { materialCatalog, validateSkills } from "./material-catalog.js";
 import { reviseMaterial, type MaterialEdit } from "./material-reading.js";
 
 const version = z.string().regex(/^[a-f0-9]{64}$/u);
+const figureRequest = z.strictObject({ id: uuid, version, sourceID: uuid, segmentID: z.string().min(1).max(200) });
 const choice = z.strictObject({ id: uuid, version, taskVersion: version.optional(), segmentID: z.string().min(1).max(200).optional() });
 export const materialScope = z.strictObject({ items: z.array(choice).min(1).max(8), sourceIDs: z.array(uuid).min(1).max(256),
   topicID: uuid.optional(), conceptID: uuid.optional(), intent: z.enum(["study","tutor","practice"]) });
@@ -93,6 +94,54 @@ export class MaterialService {
       return { revisionID: row.revisionId, items: clientItems(scope,items) };
     }, readOnly);
   }
+  // Scrolling can request many previews together. Limit simultaneous
+  // page decodes and discard cancelled requests before catalog work.
+  private previewSlots = 2;
+  private previewQueue = new Set<() => void>();
+  async figure(owner: string, subject: string, body: unknown, signal: AbortSignal,
+    renderPage?: typeof import("./document-vision.js").render) {
+    const { id, version, sourceID, segmentID } = figureRequest.parse(body);
+    const unavailable = { jpeg: null };
+    if (signal.aborted || this.previewQueue.size >= 8) return unavailable;
+    if (this.previewSlots) this.previewSlots--;
+    else {
+      const acquired = await new Promise<boolean>(resolve => {
+        const take = () => { signal.removeEventListener("abort",cancel); resolve(true); };
+        const cancel = () => { this.previewQueue.delete(take); resolve(false); };
+        this.previewQueue.add(take);
+        signal.addEventListener("abort",cancel,{ once: true });
+      });
+      if (!acquired) return unavailable;
+    }
+    const select = () => this.db.transaction(async tx => {
+      await ownedSubject(tx,owner,subject);
+      const catalog = await materialCatalog(tx,owner,subject,true);
+      const item = catalog.summaries.find(m => m.id === id && m.version === version);
+      if (!item?.lesson || !item.sourceIDs.includes(sourceID)) return;
+      const [delivery] = catalog.deliver({ items: [{ id, version }], sourceIDs: item.sourceIDs, intent: "tutor" });
+      const focus = delivery?.parts.find(p => !p.context && p.segmentID === segmentID);
+      if (!delivery || !focus || focus.sourceID !== sourceID || focus.role !== "figure" || focus.label ||
+          focus.reading?.role !== "figure" || focus.visibility !== "open") return;
+      return figurePreview(tx,owner,subject,delivery,sourceID,segmentID);
+    },readOnly);
+    try {
+      if (signal.aborted) return unavailable;
+      const selected = await select();
+      if (!selected || signal.aborted) return unavailable;
+      const crop = await selected.crop(signal,renderPage);
+      if (!crop || signal.aborted) return unavailable;
+      const current = await select();
+      return current?.proof === selected.proof && !signal.aborted ? crop : unavailable;
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && "code" in error && error.code === "ENOENT")) return unavailable;
+      throw error;
+    } finally {
+      const next = this.previewQueue.values().next().value;
+      if (next) { this.previewQueue.delete(next); next(); }
+      else this.previewSlots++;
+    }
+  }
+
   async start(owner: string, subjectID: string, operationID: string, scope: Scope) {
     const receipt = await mutation(this.db, owner, operationID, { action: "openMaterial", subjectID, scope }, async tx => {
       const subject = await ownedSubject(tx, owner, subjectID, true);
