@@ -44,7 +44,7 @@ private struct MaterialEvidenceSource: View {
                     } else {
                         if !reference.quote.isEmpty { Text(reference.quote).textSelection(.enabled) }
                         InlineErrorMessage(message: "This original passage is unavailable.")
-                        NavigationLink("Read source") { CloudSourcePassagesView(sourceID: id.uuidString.lowercased()) }
+                        NavigationLink("View original source") { CloudSourcePassagesView(sourceID: id.uuidString.lowercased()) }
                     }
                 } else if !reference.quote.isEmpty {
                     Text(reference.quote).textSelection(.enabled)

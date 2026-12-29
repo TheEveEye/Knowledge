@@ -15,6 +15,8 @@ struct SourceDetailContent: View {
 
     @State private var query = ""
     @State private var searching = false
+    @State private var expanded: Set<String> = []
+    @State private var showDetails = false
     @State private var result: (request: Search, passages: [SourceSegment])?
     @State private var destination: SourceAnchor?
     @State private var selectedMatch: (id: String, text: String)?
@@ -45,7 +47,7 @@ struct SourceDetailContent: View {
             .modifier(ImportReadingWidth())
             .navigationTitle(title)
             .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: "Search source")
+            .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: "Search full transcript")
             .searchToolbarBehavior(.minimize)
             .task(id: request) {
                 guard let document, !request.text.isEmpty else { result = nil; return }
@@ -54,7 +56,7 @@ struct SourceDetailContent: View {
                 }
             }
             .onChange(of: document?.id, initial: true) {
-                if let focus, document?[focus] != nil { destination = .passage(focus) }
+                if let focus, document?[focus] != nil { jump(to: .passage(focus)) }
             }
             .onChange(of: destination) {
                 guard let destination else { return }
@@ -72,13 +74,20 @@ struct SourceDetailContent: View {
                             Button("Cited passage", systemImage: "text.quote") { jump(to: .passage(focus)) }
                         }
                         Button("Beginning", systemImage: "arrow.up.to.line") { jump(to: .beginning) }
-                        Section {
+                        if document.sections.count > 1 {
+                            if expanded.count == document.sections.count {
+                                Button("Collapse transcript") { expanded.removeAll() }
+                            } else {
+                                Button("Show full transcript") { expanded = Set(document.sections.map(\.id)) }
+                            }
+                        }
+                        Toggle("Show passage details", isOn: $showDetails)
+                        Section("Transcript · May include answers") {
                             ForEach(document.starts) { start in
                                 Button {
                                     jump(to: .passage(start.id))
                                 } label: {
-                                    let name = start.reading.text("role") == "heading" ? start.text : start.locationLabel
-                                    Text(name.isEmpty ? document.label(for: start) : name)
+                                    Text(location(start, document: document))
                                 }
                             }
                         }
@@ -94,39 +103,99 @@ struct SourceDetailContent: View {
         } else if document.passages.isEmpty, reader.source.text("error").isEmpty {
             ContentUnavailableView("No passages available", systemImage: "doc.text")
         }
-        if !document.passages.isEmpty {
-            let showLines = document.isTableLine(focus) || document.isTableLine(selectedMatch?.id)
-            Section(document.hasTranscriptions ? "Source readings" : "Original passages") {
-                ForEach(showLines ? document.passages : document.overview) { passage in
+        ForEach(document.sections) { section in
+            transcript(section, document: document)
+        }
+    }
+
+    private func location(_ passage: SourceSegment, document: SourceReadings) -> String {
+        let heading = passage.reading.text("role") == "heading" && passage.uncertainty.isEmpty
+            ? passage.text : nil
+        let label = [passage.page.map { "Page \($0)" }, heading].compactMap { $0 }.joined(separator: " · ")
+        return label.isEmpty ? document.label(for: passage) : label
+    }
+
+    private func transcript(_ section: SourceReadings.ReadingSection, document: SourceReadings) -> some View {
+        let start = section.start
+        let name = start.page == nil && start.reading.text("role") != "heading" ? "Source text"
+            : location(start, document: document)
+        let isOpen = expanded.contains(section.id)
+        return Section {
+            if let page = start.page, let sourceID = UUID(uuidString: reader.source.cloudID) {
+                CloudSourceRegion(sourceID: sourceID, page: page, isPhoto: reader.source.text("kind") == "images",
+                                  segment: start, controlsFirst: true)
+            }
+            Button {
+                if isOpen { expanded.remove(section.id) }
+                else { expanded.insert(section.id) }
+            } label: {
+                Label(isOpen ? "Hide transcript" : "Show transcript", systemImage: isOpen ? "chevron.down" : "chevron.right")
+                    .frame(minHeight: 44)
+                    .foregroundStyle(Color(.label))
+            }
+            .accessibilityLabel("\(isOpen ? "Hide" : "Show") transcript, \(name)")
+            if isOpen {
+                let showLines = showDetails || document.isTableLine(focus, in: section) ||
+                    document.isTableLine(selectedMatch?.id, in: section)
+                ForEach(showLines ? section.lines : section.overview) { passage in
                     VStack(alignment: .leading) {
                         if !showLines, let table = document.tables[passage.id] {
                             sourceTable(table, document: document)
                         } else {
-                            SourcePassageContent(passage: passage, document: document,
-                                                 quote: passage.id == focus ? quote : "", cited: passage.id == focus,
-                                                 match: selectedMatch?.id == passage.id ? selectedMatch?.text ?? "" : "")
-                        }
-                        let links = passage.reading.value("links").array
-                        ForEach(links.indices, id: \.self) { i in
-                            let link = links[i]
-                            if let target = document[link.text("targetID")] {
-                                Button { jump(to: .passage(target.id)) } label: {
-                                    Label {
-                                        Text(link.text("label") + " → " + target.text)
-                                            .foregroundStyle(Color(.label))
-                                    } icon: { Image(systemName: "arrow.turn.down.right") }
-                                    .font(.subheadline)
-                                    .frame(minHeight: 44)
-                                }
-                                .buttonStyle(.borderless)
-                            }
+                            line(passage, document: document)
                         }
                     }
-                    .accessibilityFocused($focusedPassage, equals: .passage(passage.id))
                     .id(SourceAnchor.passage(passage.id))
                 }
             }
+        } header: {
+            Text(name).textCase(nil).accessibilityAddTraits(.isHeader)
         }
+    }
+
+    private func line(_ passage: SourceSegment, document: SourceReadings) -> some View {
+        let role = passage.reading.text("role")
+        let selected = passage.id == focus || passage.id == selectedMatch?.id
+        let links = passage.reading.value("links").array
+        return VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                if selected {
+                    Text("Source transcript · May include answers").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if showDetails || selected || !passage.uncertainty.isEmpty || !passage.reading.text("marks").isEmpty ||
+                    ["row", "blank", "response", "solution", "deleted", "annotation"].contains(role) {
+                    SourcePassageContent(passage: passage, document: document,
+                                         quote: passage.id == focus ? quote : "", cited: passage.id == focus,
+                                         match: selectedMatch?.id == passage.id ? selectedMatch?.text ?? "" : "")
+                } else if role == "figure", passage.text == "[figure]" {
+                    Label("Figure in the original", systemImage: "photo").foregroundStyle(.secondary)
+                } else if role == "heading" {
+                    Text(verbatim: passage.text).font(.headline).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                } else {
+                    Text(verbatim: passage.text).textSelection(.enabled)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityFocused($focusedPassage, equals: .passage(passage.id))
+            if showDetails || selected {
+                ForEach(links.indices, id: \.self) { i in
+                    let link = links[i]
+                    if let target = document[link.text("targetID")] {
+                        Button { jump(to: .passage(target.id)) } label: {
+                            VStack(alignment: .leading) {
+                                Text("Go to \(document.label(for: target))")
+                                if !link.text("label").isEmpty {
+                                    Text("Link label · \(link.text("label"))").font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+        .listRowSeparator(showDetails || selected ? .automatic : .hidden)
     }
 
     private func sourceTable(_ table: SourceReadings.Table, document: SourceReadings) -> some View {
@@ -160,7 +229,7 @@ struct SourceDetailContent: View {
             if result.passages.isEmpty {
                 ContentUnavailableView.search(text: request.text)
             } else {
-                Section("Results · \(result.passages.count)") {
+                Section("Transcript results · \(result.passages.count) · May include answers") {
                     ForEach(result.passages) { passage in
                         let text = passage.text
                         let range = text.localizedStandardRange(of: request.text)
@@ -190,8 +259,10 @@ struct SourceDetailContent: View {
     private func jump(to anchor: SourceAnchor, match: String = "") {
         searching = false
         query = ""
-        if case .passage(let id) = anchor { selectedMatch = (id, match) }
-        else { selectedMatch = nil }
+        if case .passage(let id) = anchor {
+            if let sectionID = reader.readings?.sectionID(for: id) { expanded.insert(sectionID) }
+            selectedMatch = (id, match)
+        } else { selectedMatch = nil }
         destination = anchor
     }
 }
@@ -205,10 +276,6 @@ private struct SourceDetails: View {
     var body: some View {
         let photos = source.value("photos").array
         Section {
-            if let date = CloudDates.date(source.text("createdAt")) {
-                Text("Imported \(date.formatted(date: .abbreviated, time: .shortened))")
-                    .foregroundStyle(.secondary)
-            }
             if photos.isEmpty {
                 openOriginal(nil, title: "Open original file")
             } else {
@@ -235,6 +302,15 @@ private struct SourceDetails: View {
                 }
             }
             if !source.text("error").isEmpty { InlineErrorMessage(message: source.text("error")) }
+        } header: {
+            Text("Original source").textCase(nil)
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("The original and transcript may include answers and personal notes. The transcript can contain errors or miss diagrams.")
+                if let date = CloudDates.date(source.text("createdAt")) {
+                    Text("Imported \(date.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
         }
         .id(SourceAnchor.beginning)
         let notes = source.value("reviewNotes").array.compactMap(\.string)

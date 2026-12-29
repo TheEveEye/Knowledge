@@ -122,7 +122,7 @@ struct ImportCoverageSection: View {
                     CloudSourcePassagesView(sourceID: draft.sourceID.uuidString.lowercased())
                 } label: {
                     VStack(alignment: .leading) {
-                        Label("Read source", systemImage: "doc.text")
+                        Label("View original source", systemImage: "doc.text")
                         let extracted = coverage.count { $0.disposition == .extracted }
                         Text("\(extracted) used for concepts · \(excluded.count) other passages · \(coverage.count - extracted - excluded.count) uncertain")
                             .font(.subheadline).foregroundStyle(.secondary)
