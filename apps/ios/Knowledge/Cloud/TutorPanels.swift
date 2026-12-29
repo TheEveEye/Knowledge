@@ -208,6 +208,41 @@ struct TutorConversation: View {
     }
 }
 
+/// A checked source behind one assessed goal. The lesson may have used
+/// separate practice examples, so don't imply the tutor quoted this line.
+private struct TutorGoalSource: View {
+    let source: TutorSession.GoalSource
+    let subjectID: UUID
+    let finalGoal: Bool
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        if library.loadedSubjectID == subjectID,
+           let item = library.subjectMaterials.first(where: {
+               $0.cloudID == source.id && $0.text("version") == source.version
+           }),
+           let file = library.sources.first(where: { $0.cloudID == source.sourceID }) {
+            Section(finalGoal ? "Source for the final goal" : "Source for this goal") {
+                VStack(alignment: .leading, spacing: 8) {
+                    let name = file.text("title")
+                    Text(source.page.map { name + " · Page \($0)" } ?? name)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    if source.equation == true {
+                        TutorBoardText(source.text, equation: true).textSelection(.enabled)
+                    } else {
+                        Text(verbatim: source.text).textSelection(.enabled)
+                    }
+                }
+                NavigationLink {
+                    MaterialDetail(items: [item], segmentID: source.segmentID)
+                } label: {
+                    Label("Read in context", systemImage: "book")
+                }
+            }
+        }
+    }
+}
+
 struct TutorProgressContent: View {
     let model: TutorSessionController
     var reviewingEarlierGoal = false
@@ -293,9 +328,6 @@ struct TutorProgressContent: View {
                     } else if let recap, recap != goal {
                         Text(recap).textSelection(.enabled)
                     }
-                    if !lesson.settings.question.isEmpty && lesson.settings.question != goal {
-                        Text(lesson.settings.question).textSelection(.enabled)
-                    }
                     if lesson.editable, let detour = lesson.detour {
                         VStack(alignment: .leading) {
                             Text(detour)
@@ -306,6 +338,13 @@ struct TutorProgressContent: View {
                     }
                     if recap == nil { skillHistory }
                 }
+            }
+            if !lesson.settings.question.isEmpty && lesson.settings.question != goal {
+                Section("Your question") { Text(lesson.settings.question).textSelection(.enabled) }
+            }
+            if lesson.finished, !lesson.outdated, let source = lesson.goalSource {
+                TutorGoalSource(source: source, subjectID: lesson.subjectID,
+                                finalGoal: !reviewingEarlierGoal && lesson.guidedTopic?.earlier.isEmpty == false)
             }
             TutorAssessmentStatus(model: model, earlierGoal: reviewingEarlierGoal)
         }

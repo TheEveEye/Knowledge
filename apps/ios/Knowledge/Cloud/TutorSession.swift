@@ -1,6 +1,18 @@
 import Foundation
 
 nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
+    // Keep the passage out of the session's inline value, which is also
+    // passed through the active voice and notebook views.
+    final class GoalSource: Decodable, Sendable {
+        let id: String
+        let version: String
+        let sourceID: String
+        let segmentID: String
+        let page: Int?
+        let text: String
+        let equation: Bool?
+    }
+
     struct Settings: Decodable, Sendable {
         let mode: String
         let voiceVersion: TutorVoiceVersion?
@@ -338,6 +350,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     let outdated: Bool
     let settings: Settings
     let readingItems: [TutorReading]?
+    let goalSource: GoalSource?
     let objective: CloudLearningObjective
     let board: TutorBoard
     var work: TutorBoardWork

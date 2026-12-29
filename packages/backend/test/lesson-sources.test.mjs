@@ -39,6 +39,23 @@ async function setup(items, segmentID, page) {
   return { start, load, item, originals, goal, scope, db };
 }
 
+test("a long task can show its own short setup without promoting a method, a partial line or the answer", async () => {
+  const setupLine = part("given","Two identical carts are on separate tracks. " + "The coast is clear. ".repeat(13), {
+    reading:{ role:"body",method:"text",parentID:null }
+  });
+  const task = part("ask","Which cart gets to the other end first? Give a reason.",{ role:"question" });
+  const key = part("answer","CANARY",{ role:"solution",visibility:"answer" });
+  const make = lines => setup([reading("main",lines,{role:"question"})]);
+  const { item } = await make([part("top","Cars",{reading:{role:"heading",method:"text",parentID:null}}),setupLine,task,key]);
+  assert.deepEqual(item.reference,{kind:"setup",parts:[{sourceID:"one",segmentID:"given"}]});
+  assert.equal((await make([part("given","Both start at rest."),task,key])).item.reference,undefined);
+  for (const change of [{role:"example"},{correction:"edited"},{concern:"uncertain"},{reading:{role:"step",method:"text",parentID:null}},
+    {text:"word ".repeat(160)},{reading:{role:"body",method:"text",parentID:null,uncertainty:"uncertain"}}]) {
+    assert.notEqual((await make([{...setupLine,...change},task,key])).item.reference?.kind,"setup");
+  }
+  assert.notEqual((await make([task,setupLine,key])).item.reference?.kind,"setup");
+});
+
 test("the opening identifies both complete accounts in public order, without steps, answers or neighbors", async () => {
   const prompt = reading("prompt", [
     part("q","Does the report support the letter?",{role:"question"}),

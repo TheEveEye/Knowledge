@@ -373,6 +373,9 @@ private struct TutorLessonView: View {
               !inCall || !model.exerciseHidden, lesson.board.kind == "prompt",
               lesson.history.first?.text == lesson.board.instructions,
               let item = reading.item(in: library.subjectMaterials) else { return nil }
+        // The file link beside the prompt already opens all supporting
+        // details. Reserve the top of the workspace for actual evidence.
+        if item.value("reference").text("kind") == "reading" { return nil }
         if item.value("reference") == .null {
             if lesson.objective.reading?.showPassage == true {
                 // Keep the text alongside the first invitation only.
@@ -426,9 +429,7 @@ private struct TutorLessonView: View {
             VStack(alignment: .leading, spacing: model.usesNotebook ? 8 : 20) {
                 TutorWorkspaceSection { status }
                 if let item = referenceItem {
-                    TutorReadingReference(item: item, model: model, notebook: model.usesNotebook, offerOriginal: !inCall) {
-                        panel = .reading
-                    }
+                    TutorReadingReference(item: item, model: model, notebook: model.usesNotebook, offerOriginal: !inCall)
                     .id(lesson.objective.version)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         referenceHeight = height
@@ -786,7 +787,7 @@ private struct TutorLessonView: View {
     }
 
     @ToolbarContentBuilder private var lessonToolbar: some ToolbarContent {
-        if lesson.settings.reading != nil {
+        if lesson.settings.reading != nil, !lesson.finished, inCall || displayedPrompt == nil {
             ToolbarItem(placement: .primaryAction) {
                 Button("View reading", systemImage: "book") { panel = .reading }
                     .disabled(model.action == .finish)
@@ -1151,22 +1152,34 @@ private struct TutorLessonView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if !inCall, !model.readingChanged, !lesson.outdated, let scope = lesson.objective.reading {
-                    Button { panel = .reading } label: {
-                        HStack(spacing: 6) {
-                            Label(scope.title, systemImage: "book")
-                            Image(systemName: "chevron.right").imageScale(.small)
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
-                    }
-                    .tint(Color(uiColor: .label))
-                    .disabled(model.action == .finish)
-                }
+                if !inCall { readingLink }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var readingLink: some View {
+        if !model.readingChanged, !lesson.outdated, let scope = lesson.objective.reading,
+           let item = lesson.settings.reading?.item(in: library.subjectMaterials) {
+            let file = scope.files == 1 ? library.readingName(item.guideSource) : nil
+            Button { panel = .reading } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "book")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(scope.title).fontWeight(.medium)
+                        if let file { Text(file).foregroundStyle(.secondary) }
+                    }
+                    Image(systemName: "chevron.right").imageScale(.small)
+                }
+                .font(.subheadline)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel(scope.title)
+            .accessibilityValue(file ?? "")
+            .tint(Color(uiColor: .label))
+            .disabled(model.action == .finish)
+        }
     }
 
     @ViewBuilder private var notebook: some View {
@@ -1299,7 +1312,12 @@ private struct TutorLessonView: View {
             removed: model.removedAudioReview, open: { panel = .audioReview })
         if lesson.settings.reading != nil {
             Section {
-                Button("View reading", systemImage: "book") { panel = .reading }
+                if let first = lesson.history.first, first.role == "tutor", first.action == "start" {
+                    TutorPromptText(text: first.text)
+                }
+                readingLink
+            } header: {
+                Text("Where you started")
             } footer: {
                 Text("This lesson was ungraded. Your Recall schedule hasn’t changed.")
             }

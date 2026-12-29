@@ -7,7 +7,6 @@ struct TutorReadingReference: View {
     let model: TutorSessionController
     let notebook: Bool
     let offerOriginal: Bool
-    let openReading: () -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var expanded = true
     @State private var lines: [ReadingLine]?
@@ -31,8 +30,8 @@ struct TutorReadingReference: View {
     var body: some View {
         if kind == "original" {
             fallback("Check the drawing in the original. It may also show answers.")
-        } else if kind == "reading" || failed {
-            fallback("Use the full reading for the supporting details.")
+        } else if failed {
+            fallback("Open the reading to check the supporting details.")
         } else {
             DisclosureGroup(isExpanded: $expanded) {
                 if let lines {
@@ -57,12 +56,7 @@ struct TutorReadingReference: View {
     }
 
     private func fallback(_ explanation: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(explanation).font(.subheadline)
-            Button("View reading", systemImage: "book", action: openReading)
-                .buttonStyle(.bordered)
-                .tint(Color(uiColor: .label))
-        }
+        Label(explanation, systemImage: "book").font(.subheadline)
     }
 
     @ViewBuilder private func evidence(_ rows: [ReadingLine]) -> some View {
@@ -149,6 +143,12 @@ struct TutorReadingReference: View {
                   kind != "table" || resolved.allSatisfy({ !$0.part.value("reading").value("cells").array.isEmpty }) else {
                 failed = true
                 return
+            }
+            if kind == "setup", resolved.contains(where: {
+                lesson.board.instructions.contains($0.part.text("text").trimmed)
+            }) {
+                // A short variant of this question already includes its givens.
+                expanded = false
             }
             if kind == "update" {
                 let changes = resolved.filter { $0.part.value("correctionFrom") != .null }

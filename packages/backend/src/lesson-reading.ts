@@ -99,9 +99,20 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
     exercise && context.length === 1 && context[0]!.role === "table" && direct(context[0]!);
   const accounts = exercise && context.length > 0 && context.every(m => m.role === "account" && direct(m));
   if (!table && !accounts) {
-    if (exercise && (context.length || open.reduce((n,p) => n + p.text.length + 1,0) > 361))
-      return { kind: "reading", parts: [] };
-    return;
+    if (!exercise || (!context.length && open.reduce((n,p) => n + p.text.length + 1,0) <= 361)) return;
+    // The question can fit on the board without its setup. Keep a short
+    // local stem with it. Never surface a worked example, another
+    // reading, the text after the question or an isolated line of a table.
+    const first = open.findIndex(p => isPrompt(p.role) && p.reading?.role !== "heading");
+    const stem = open.slice(0,Math.max(0,first)).filter(p => p.reading?.role !== "heading");
+    if (!context.length && !item.issue && stem.length && stem.length <= 6 &&
+        stem.reduce((n,p) => n + p.text.length,0) <= 720 && stem.every(p =>
+          !p.context && !p.label && !p.addition && !p.concern && !p.correction && !p.reading?.uncertainty &&
+          !p.reading?.marks && !p.reading?.cells && !inseparable(p) && !/[?？؟]\s*$/u.test(p.text) &&
+          ["reading","context"].includes(p.role) && ["body","given"].includes(p.reading?.role ?? ""))) {
+      return { kind:"setup", parts:stem.map(ref) };
+    }
+    return { kind:"reading", parts:[] };
   }
   const lines = open.filter(p => !!p.context === exercise);
   if (item.issue || !lines.length || lines.length > 10 || lines.reduce((n,p) => n + p.text.length,0) > 720 ||
