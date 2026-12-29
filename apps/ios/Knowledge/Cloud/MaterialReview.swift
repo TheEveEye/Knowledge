@@ -13,7 +13,7 @@ enum ReviewReading {
     }
 
     nonisolated static func protectedTitle(_ item: CloudJSON) -> Bool {
-        if protectedRoles.contains(item.text("role")) || item.text("issue") == answerWarning { return true }
+        if item.value("startsMidSection").flag || protectedRoles.contains(item.text("role")) || item.text("issue") == answerWarning { return true }
         let parts = item.value("parts").array
         return parts.first.map(hidden) == true
     }
@@ -84,16 +84,17 @@ enum ReviewReading {
 struct MaterialReviewSection: View {
     let items: [CloudJSON]
     let query: String
+    var choices: StudySectionChoices? = nil
     let select: (CloudJSON) -> Void
 
     static func matches(_ item: CloudJSON, query: String) -> Bool {
         let term = query.trimmed
         if term.isEmpty { return true }
-        if term.lowercased().hasPrefix("page "), let page = Int(term.dropFirst(5)), page > 0,
-           item.value("parts").array.contains(where: { $0.value("page").int == page }) { return true }
         if [ReviewReading.title(item), materialKind(item.text("role")), ReviewReading.concern(item) ?? ""]
             .contains(where: { $0.localizedStandardContains(term) }) { return true }
         guard !ReviewReading.protectedTitle(item) else { return false }
+        if term.lowercased().hasPrefix("page "), let page = Int(term.dropFirst(5)), page > 0,
+           item.value("parts").array.contains(where: { !ReviewReading.hidden($0) && $0.value("page").int == page }) { return true }
         if [item.text("author"), item.text("collection")].contains(where: { $0.localizedStandardContains(term) }) { return true }
         return item.value("parts").array.contains {
             !ReviewReading.hidden($0) && ($0.text("text").localizedStandardContains(term) || $0.text("correction").localizedStandardContains(term))
@@ -103,24 +104,42 @@ struct MaterialReviewSection: View {
     private struct Row: Identifiable {
         let item: CloudJSON
         let missing: Bool
+        let support: [CloudJSON]
         let concern: String?
         var id: String { item.cloudID }
         var needsReview: Bool { item.value("selected").flag && (missing || concern != nil && concern != ReviewReading.answerWarning) }
 
-        init(_ item: CloudJSON, excluded: Set<String>) {
+        init(_ item: CloudJSON, excluded: [String: CloudJSON]) {
             self.item = item
-            missing = ReviewReading.missingContext(item) || item.value("links").array.contains {
-                ReviewReading.contextLink($0) && excluded.contains($0.text("targetID"))
+            var seen = Set<String>()
+            let targets = item.value("links").array.compactMap { link -> CloudJSON? in
+                let id = link.text("targetID")
+                guard ReviewReading.contextLink(link), seen.insert(id).inserted else { return nil }
+                return excluded[id]
             }
-            concern = missing ? "A supporting item is missing. Check the context links." : ReviewReading.concern(item)
+            missing = ReviewReading.missingContext(item) || !targets.isEmpty
+            support = ReviewReading.protectedTitle(item) ? [] : targets.filter {
+                !ReviewReading.protectedTitle($0) && $0.text("role") != "notice" && !$0.value("parts").array.isEmpty
+            }
+            if !missing || !item.value("selected").flag { concern = ReviewReading.concern(item) }
+            else if support.isEmpty { concern = "A supporting section is missing. Open this item to check its links." }
+            else { concern = "Supporting material excluded" }
         }
     }
 
     var body: some View {
-        let excluded = Set(items.filter { !$0.value("selected").flag }.map(\.cloudID))
-        let rows = items.filter { Self.matches($0, query: query) }.map { Row($0, excluded: excluded) }
+        let excluded = Dictionary(items.filter { !$0.value("selected").flag }.map { ($0.cloudID, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        let matches = items.filter { Self.matches($0, query: query) }
+        let rows = matches.filter {
+            // The overview already explains the opening fragment and offers earlier pages.
+            choices == nil || !query.trimmed.isEmpty || !$0.value("startsMidSection").flag
+        }.map { Row($0, excluded: excluded) }
+        if let choices {
+            StudySectionSummary(choices: choices, items: items, matches: matches, searching: !query.trimmed.isEmpty)
+        }
         if query.trimmed.isEmpty {
-            let flagged = rows.filter(\.needsReview)
+            let flagged = rows.filter { $0.needsReview && (choices == nil || $0.missing) }
             if let first = flagged.first(where: \.missing) ?? flagged.first {
                 Section {
                     issue(first)
@@ -136,24 +155,71 @@ struct MaterialReviewSection: View {
                 }
             }
         }
-        if !rows.isEmpty {
-            Section(query.trimmed.isEmpty ? "In source order" : "Materials") {
-                ForEach(rows) { row in
-                    if row.item.value("startsMidSection").flag {
-                        MaterialReviewRow(item: row.item, concern: row.concern)
-                    } else {
-                        Button { select(row.item) } label: {
-                            MaterialReviewRow(item: row.item, concern: row.concern)
+        if let choices {
+            let study = rows.filter { StudySectionChoices.canChoose($0.item) }
+            let other = rows.filter { !StudySectionChoices.canChoose($0.item) }
+            if !study.isEmpty {
+                Section("Study sections") {
+                    ForEach(study) { row in
+                        HStack(alignment: .top, spacing: 6) {
+                            StudySectionToggle(choices: choices, item: row.item)
+                            detail(row, selectable: true)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Review the reading, edit it or change what to include")
                     }
                 }
+            }
+            if !other.isEmpty {
+                Section("Other material") {
+                    ForEach(other) { row in detail(row) }
+                }
+            }
+        } else if !rows.isEmpty {
+            Section(query.trimmed.isEmpty ? "In source order" : "Materials") {
+                ForEach(rows) { row in detail(row) }
             }
         }
     }
 
-    private func issue(_ row: Row) -> some View {
+    @ViewBuilder private func detail(_ row: Row, selectable: Bool = false) -> some View {
+        if row.item.value("startsMidSection").flag {
+            MaterialReviewRow(item: row.item, concern: row.concern)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { select(row.item) } label: {
+                    HStack {
+                        MaterialReviewRow(item: row.item, concern: row.concern, showsSelection: !selectable)
+                        if selectable {
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Review or correct this item")
+                if row.item.value("selected").flag { supportActions(row) }
+            }
+        }
+    }
+
+    @ViewBuilder private func supportActions(_ row: Row) -> some View {
+        ForEach(row.support, id: \.cloudID) { target in
+            let title = ReviewReading.title(target)
+            if let choices, StudySectionChoices.canChoose(target) {
+                Button {
+                    choices.set(true, for: [target])
+                } label: {
+                    Label("Include “\(title)”", systemImage: "plus.circle")
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+            } else {
+                Button("Review “\(title)”") { select(target) }.buttonStyle(.borderless)
+            }
+        }
+    }
+
+    @ViewBuilder private func issue(_ row: Row) -> some View {
         Button { select(row.item) } label: {
             Label {
                 VStack(alignment: .leading) {
@@ -169,13 +235,17 @@ struct MaterialReviewSection: View {
             }
             .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .accessibilityHint("Review and correct this item")
+        supportActions(row)
     }
 }
 
 private struct MaterialReviewRow: View {
     let item: CloudJSON
     let concern: String?
+    var showsSelection = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let parts = item.value("parts").array
@@ -186,16 +256,17 @@ private struct MaterialReviewRow: View {
         let metadata = [ReviewReading.pageLabel(parts), hidden ? "" : materialKind(item.text("role")), author, collection]
             .filter { !$0.isEmpty && $0 != title }
         VStack(alignment: .leading) {
-            if !item.value("selected").flag {
+            if showsSelection && !item.value("selected").flag {
                 Label("Excluded", systemImage: "minus.circle").font(.subheadline.weight(.medium))
             }
             if !metadata.isEmpty {
-                Text(metadata.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(metadata.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
-            Text(title).font(.headline).lineLimit(3)
+            Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
             let excerpt = hidden ? "" : ReviewReading.excerpt(parts, title: title)
             if !excerpt.isEmpty {
-                Text(excerpt).font(.subheadline).lineLimit(3)
+                Text(excerpt).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             } else if !hidden, parts.contains(where: { !ReviewReading.hidden($0) && $0.value("reading").text("role") == "figure" }) {
                 Label("Includes a diagram", systemImage: "photo")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -205,7 +276,7 @@ private struct MaterialReviewRow: View {
             }
             if let concern {
                 Label(concern, systemImage: concern == ReviewReading.answerWarning ? "eye.slash" : "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.subheadline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             } else if hidden || parts.contains(where: ReviewReading.hidden) {
                 Label("Includes hidden text", systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
             }

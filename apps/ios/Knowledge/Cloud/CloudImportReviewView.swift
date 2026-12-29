@@ -19,7 +19,16 @@ struct CloudImportReviewView: View {
     @State private var reviewReader = UUID()
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var reviewingItem: MaterialReviewSelection?
-    @State private var sectionChoices: StudySectionChoices?
+    @State private var sectionError: String?
+    // Share the passage-review lock with the editor, including across windows.
+    private var sectionKey: String {
+        CloudImportEditor.Review.passage("section-selection").actionKey(for: importID)
+    }
+    private var changingSections: Bool { library.busyActions.contains(sectionKey) }
+    private var sectionChoices: StudySectionChoices? {
+        guard isGuide, let reviewVersion else { return nil }
+        return StudySectionChoices(version: reviewVersion, apply: changeSections)
+    }
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
     private var source: CloudJSON? { library.sources.first { $0.text("id") == draft.text("sourceID") } }
     private var sourceTitle: String {
@@ -108,10 +117,12 @@ struct CloudImportReviewView: View {
                         if !reviewQuery.trimmed.isEmpty && !materials.contains(where: { MaterialReviewSection.matches($0, query: reviewQuery) }) {
                             ContentUnavailableView.search(text: reviewQuery)
                         }
-                        MaterialReviewSection(items: materials, query: reviewQuery) { item in
+                        MaterialReviewSection(items: materials, query: reviewQuery, choices: sectionChoices) { item in
+                            guard !acknowledging, !editor.chatEditing else { return }
                             reviewingItem = MaterialReviewSelection(item: item, version: editor.version)
                         }
-                            .disabled(committing || hasPendingSave || rechecking || editor.chatEditing)
+                            .disabled(committing || hasPendingSave || rechecking || editor.chatEditing ||
+                                      changingJob || editor.requiresReview || library.busyActions.contains("deleteDraft-" + importID))
                     } else {
                         CloudImportReviewSections(editor: editor, title: sourceTitle, onRecheck: recheck, isRechecking: rechecking,
                                                   evidence: $selection.evidence, query: reviewQuery) { item in
@@ -122,7 +133,7 @@ struct CloudImportReviewView: View {
                 }
                 .disabled(acknowledging)
                 .modifier(ImportReadingWidth())
-                .searchable(text: $reviewQuery, isPresented: $searching, placement: .toolbar, prompt: "Search import")
+                .searchable(text: $reviewQuery, isPresented: $searching, placement: .toolbar, prompt: isGuide ? "Search by title, text or page" : "Search import")
                 .searchToolbarBehavior(.minimize)
                 .toolbar {
                     if sizeClass == .compact { DefaultToolbarItem(kind: .search, placement: .topBarTrailing) }
@@ -167,8 +178,9 @@ struct CloudImportReviewView: View {
             }
             if draft.text("status") == "review" {
                 ToolbarItem(placement: .confirmationAction) {
-                    ImportConfirmationButton(title: currentDecision == nil ? "Save" : "Changes", busyTitle: saveProgress,
-                                             isBusy: committing, action: save)
+                    ImportConfirmationButton(title: currentDecision == nil ? "Save" : "Changes",
+                                             busyTitle: changingSections ? "Updating…" : saveProgress,
+                                             isBusy: committing || changingSections, action: save)
                     .disabled(committing || hasPendingSave || rechecking || acknowledging || changingJob ||
                               !hasSelection || editor?.requiresReview == true || editor?.chatEditing == true)
                 }
@@ -213,9 +225,7 @@ struct CloudImportReviewView: View {
         .sheet(item: $reviewDecision) { decision in
             if let editor { CloudImportChangesView(editor: editor, decision: decision, onSaved: finishSave) }
         }
-        .sheet(item: $sectionChoices) { choices in
-            if let editor { StudySectionPicker(choices: choices, editor: editor).cloudConnectionGate() }
-        }
+        .errorAlert("Update sections", message: $sectionError)
         .sheet(item: $reviewingItem) { selected in
             if let editor {
                 MaterialEditor(item: selected.item, parts: selected.item.value("parts").array, version: selected.version,
@@ -234,13 +244,19 @@ struct CloudImportReviewView: View {
     }
 
     private var sourceOverview: some View {
-        let choices = isGuide ? materials.filter(StudySectionChoices.canChoose) : []
-        let count = choices.count(where: { $0.value("selected").flag })
+        let pages = source.flatMap { PDFReadingPages($0.value("readingPages")) }
+        let missingStart = isGuide && materials.contains { $0.value("startsMidSection").flag }
+        let canGoBack = missingStart && (pages?.first ?? 1) > 1
+        let selectable = isGuide && materials.contains(where: StudySectionChoices.canChoose)
         return Section {
             VStack(alignment: .leading, spacing: 6) {
                 Text(sourceTitle).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                if let subject = library.activeSubject {
-                    Label(subject.name, systemImage: "book.closed").font(.subheadline).foregroundStyle(.secondary)
+                if let subject = library.activeSubject?.name, !subject.isEmpty {
+                    Text(subject).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if missingStart {
+                    Label("This section may start on an earlier page.", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline.weight(.semibold))
                 }
                 if isGuide {
                     ForEach(draft.value("draft").value("reviewNotes").array, id: \.self) { note in
@@ -251,29 +267,25 @@ struct CloudImportReviewView: View {
                 }
                 if materials.isEmpty {
                     Text("No material was found. Check the original or try importing a clearer copy.")
-                } else if !hasSelection && choices.isEmpty && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
+                } else if selectable && !hasSelection {
+                    Text("Check the sections you want to save.").font(.subheadline)
+                } else if !missingStart && !selectable && !hasSelection && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
                     Text("Open an item and turn on Include to save this import.").font(.subheadline)
-                } else if isGuide && hasSelection {
-                    Text("Save to study these notes with Tutor. Tap any item to check the reading or leave it out.")
-                        .font(.subheadline)
                 }
             }
-            if !choices.isEmpty, let version = reviewVersion {
-                Button {
-                    sectionChoices = StudySectionChoices(materials, version: version)
-                } label: {
-                    LabeledContent {
-                        Text("\(count) of \(choices.count)")
-                    } label: {
-                        Label("Choose sections", systemImage: "checklist")
-                    }
-                }
-                .disabled(committing || hasPendingSave || rechecking || editor?.chatEditing == true || editor?.requiresReview == true)
-            }
-            if let source, let pages = PDFReadingPages(source.value("readingPages")) {
+            if let source, let pages {
                 NavigationLink {
                     MorePDFPages(source: source, current: pages)
-                } label: { Label("Study more pages", systemImage: "doc.badge.plus") }
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if canGoBack { Text("Try pages \(pages.first - 1)–\(pages.last)") }
+                            else { Text("Study more pages") }
+                            Text("Create a separate guide and keep this reading.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "doc.badge.plus") }
+                }
                 .disabled(committing || hasPendingSave || rechecking || editor?.chatEditing == true)
             }
             if draft.value("sourceID").string != nil {
@@ -285,8 +297,41 @@ struct CloudImportReviewView: View {
                 .accessibilityHint("Opens the full source, which may contain answers")
             }
         } footer: {
-            if materials.contains(where: { $0.value("parts").array.contains(where: ReviewReading.hidden) }) {
+            if materials.contains(where: { !$0.value("startsMidSection").flag && $0.value("parts").array.contains(where: ReviewReading.hidden) }) {
                 Text("Hints, answers and personal notes stay hidden in this preview. The full source may show them.")
+            }
+        }
+    }
+
+    private func changeSections(version: Int, changes: [CloudJSON]) {
+        guard let editor, !acknowledging, !committing, !rechecking, !hasPendingSave, !changingJob,
+              !editor.chatEditing, !editor.requiresReview, reviewingItem == nil, reviewDecision == nil else { return }
+        guard changes.count <= 2000 else {
+            sectionError = "Use search to change up to 2,000 sections at a time."
+            return
+        }
+        library.perform(sectionKey, reportError: { sectionError = $0 }) {
+            try await editor.flush()
+            guard editor.importID == importID, editor.version == version, reviewVersion == version,
+                  isGuide, !editor.dirty, !editor.saving, !editor.requiresReview, !editor.chatEditing,
+                  !committing, !rechecking, !hasPendingSave, !changingJob,
+                  !library.busyActions.contains("deleteDraft-" + importID),
+                  library.ready, library.isForeground, let subject = library.activeSubjectID,
+                  library.loadedSubjectID == subject, UUID(uuidString: draft.text("subjectID")) == subject else {
+                throw CloudFailure(code: "VERSION_CONFLICT", message: "The draft changed. Check the sections and try again.")
+            }
+            let result = try await library.mutate("/api/v1/imports/\(importID)/materials", method: "PATCH", fields: [
+                "expectedVersion": .number(version), "selection": .array(changes)
+            ])
+            do {
+                try await library.loadDraft(importID)
+                try editor.synchronize()
+                guard result.value("version").int == version + 1, editor.version > version else {
+                    throw KnowledgeAccountError.invalidResponse
+                }
+            } catch {
+                library.scheduleRefresh()
+                throw error
             }
         }
     }
