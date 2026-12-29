@@ -22,6 +22,46 @@ struct TutorFigureDetail: Identifiable, View {
     let board: TutorBoard
     let sketch: TutorSketch
     let ink: Ink
+
+    var body: some View {
+        DiagramDetail(title: board.title) {
+            picture
+        } details: {
+            if !board.instructions.isEmpty, board.title != board.instructions {
+                TutorBoardText(board.instructions)
+            }
+            let labels = sketch.scene?.labels.map(\.text) ?? sketch.marks.map(\.label).filter { !$0.isEmpty }
+            if !labels.isEmpty {
+                Text("Labels").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(labels.indices, id: \.self) { i in
+                    Text(verbatim: labels[i])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        if case .phone(let strokes) = ink, !strokes.isEmpty {
+            TutorFigurePaper(sketch: sketch, strokes: strokes)
+        } else {
+            TutorInsetSketch(sketch: sketch)
+                .overlay {
+                    if case .page(let image?) = ink {
+                        Image(uiImage: image)
+                            .resizable()
+                            .accessibilityHidden(true)
+                    }
+                }
+        }
+    }
+}
+
+/// Magnifies an already displayed diagram, including a bounded source
+/// crop. The viewer has no access to the page underneath that crop.
+struct DiagramDetail<Picture: View, Details: View>: View {
+    let title: String
+    @ViewBuilder let picture: () -> Picture
+    @ViewBuilder let details: () -> Details
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
     @GestureState private var magnification: CGFloat = 1
@@ -30,11 +70,11 @@ struct TutorFigureDetail: Identifiable, View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TutorBoardText(board.title)
+                    TutorBoardText(title)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     ScrollView(.horizontal) {
-                        picture
+                        picture()
                             .containerRelativeFrame(.horizontal) { width, _ in
                                 width * min(4, max(1, zoom * magnification))
                             }
@@ -46,16 +86,7 @@ struct TutorFigureDetail: Identifiable, View {
                             .updating($magnification) { value, state, _ in state = value.magnification }
                             .onEnded { zoom = min(4, max(1, zoom * $0.magnification)) }
                     )
-                    if !board.instructions.isEmpty, board.title != board.instructions {
-                        TutorBoardText(board.instructions)
-                    }
-                    let labels = sketch.scene?.labels.map(\.text) ?? sketch.marks.map(\.label).filter { !$0.isEmpty }
-                    if !labels.isEmpty {
-                        Text("Labels").font(.headline).accessibilityAddTraits(.isHeader)
-                        ForEach(labels.indices, id: \.self) { i in
-                            Text(verbatim: labels[i])
-                        }
-                    }
+                    details()
                 }
                 .textSelection(.enabled)
                 .frame(maxWidth: 850, alignment: .leading)
@@ -86,18 +117,4 @@ struct TutorFigureDetail: Identifiable, View {
         .presentationSizing(.page)
     }
 
-    @ViewBuilder private var picture: some View {
-        if case .phone(let strokes) = ink, !strokes.isEmpty {
-            TutorFigurePaper(sketch: sketch, strokes: strokes)
-        } else {
-            TutorInsetSketch(sketch: sketch)
-                .overlay {
-                    if case .page(let image?) = ink {
-                        Image(uiImage: image)
-                            .resizable()
-                            .accessibilityHidden(true)
-                    }
-                }
-        }
-    }
 }

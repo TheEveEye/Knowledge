@@ -47,6 +47,7 @@ struct MaterialDiagram: View {
     @Environment(CloudLibraryStore.self) private var library
     @State private var state: Display = .loading
     @State private var attempt = 0
+    @State private var enlarged = false
 
     private enum Display {
         case loading
@@ -72,14 +73,27 @@ struct MaterialDiagram: View {
             case .loading:
                 ProgressView("Opening diagram…")
             case .image(let image, let partial):
-                Image(image, scale: 1, label: Text(name))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: maxHeight)
-                if partial {
-                    Label("Partial diagram. Check the edges and labels in the original.", systemImage: "viewfinder")
-                        .font(.footnote).foregroundStyle(.secondary)
+                Button {
+                    enlarged = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        picture(image)
+                            .frame(maxWidth: .infinity, maxHeight: maxHeight)
+                        Label("Enlarge diagram", systemImage: "plus.magnifyingglass")
+                            .font(.subheadline)
+                    }
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $enlarged) {
+                    DiagramDetail(title: name) {
+                        picture(image)
+                    } details: {
+                        if partial { partialWarning }
+                        diagramLabels
+                    }
+                }
+                if partial { partialWarning }
             case .unavailable:
                 Label(name, systemImage: "photo")
                 Text("Open the original to see the drawing. It may include answers.")
@@ -89,11 +103,7 @@ struct MaterialDiagram: View {
                 Button("Try again", systemImage: "arrow.clockwise") { attempt += 1 }
                     .buttonStyle(.borderless)
             }
-            if !labels.isEmpty {
-                Text(labels.joined(separator: "  ·  "))
-                    .accessibilityLabel("Diagram labels, " + labels.joined(separator: ", "))
-                    .textSelection(.enabled)
-            }
+            diagramLabels
         }
         .task(id: attempt) {
             guard canRequest, let subject = library.loadedSubjectID else { state = .unavailable; return }
@@ -112,6 +122,31 @@ struct MaterialDiagram: View {
             } catch {
                 if !Task.isCancelled { state = .failed }
             }
+        }
+    }
+
+    private func picture(_ image: CGImage) -> some View {
+        Image(image, scale: 1, label: Text(name))
+            .resizable()
+            .scaledToFit()
+    }
+
+    private var partialWarning: some View {
+        Label("Partial diagram. Check the edges and labels in the original.", systemImage: "viewfinder")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var diagramLabels: some View {
+        if labels.count > 6 {
+            DisclosureGroup("Diagram labels (\(labels.count))") {
+                Text(verbatim: labels.joined(separator: "\n"))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if !labels.isEmpty {
+            Text(verbatim: labels.joined(separator: "  ·  "))
+                .accessibilityLabel("Diagram labels, " + labels.joined(separator: ", "))
+                .textSelection(.enabled)
         }
     }
 
