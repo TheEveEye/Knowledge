@@ -154,7 +154,8 @@ struct TutorConversation: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if message.supplemental {
-                        Label("Supplementary explanation", systemImage: "book").font(.footnote).foregroundStyle(.secondary)
+                        Label(message.action == "next" ? "Supplementary example" : "Supplementary explanation", systemImage: "book")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     if model.canRevise(message) {
                         Button(message.isLive ? "Correct answer" : "Correct transcript", systemImage: "pencil") { correction = message }

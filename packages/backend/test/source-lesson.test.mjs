@@ -147,6 +147,7 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   assert.deepEqual(view.objective.conceptIDs, []);
   assert.deepEqual(view.objective.criteria, []);
   assert.equal(view.board.instructions, f.part.text);
+  assert.equal(view.canTryExample, undefined);
   assert.equal(view.proficiency, null);
   assert.equal(view.nextGoal, null);
   assert.equal(view.liveGoal, null);
@@ -405,6 +406,32 @@ test("a verbatim concept invites a hypothetical application without privileged s
   await f.turn("hint");
   assert.match(f.requests[0].input.purpose, /new situation/u);
   assert.equal(f.requests[0].input.currentPrompt, view.board.instructions);
+});
+
+test("a case is offered on the opening only and requested through the selected teaching account", async () => {
+  const f = await fixture("reference", "In a circular orbit the speed depends on radius.", fields => {
+    fields.parts[0].focus = "circular orbit";
+  });
+  await f.open();
+  const before = await f.view();
+  assert.equal(before.canTryExample, true);
+  assert.equal(f.requests.length, 0);
+  await f.turn("next");
+  assert.equal(f.requests.length, 1);
+  const [{ selection, instructions, input }] = f.requests;
+  assert.equal(selection.connectionID, f.input.selection.connectionID);
+  assert.equal(input.currentPrompt, before.board.instructions);
+  assert.match(instructions,/explicitly hypothetical case/u);
+  assert.equal(input.courseSources.readings[0].parts[0].text, f.part.text);
+  const after = await f.view();
+  assert.equal(after.canTryExample, undefined);
+  assert.notEqual(after.board.id, before.board.id);
+  assert.equal(after.history.at(-1).supplemental, true);
+  assert.equal(after.proficiency, null);
+  assert.doesNotMatch(JSON.stringify(f.requests), /CANARY/u);
+  await f.voice(false, "focused");
+  assert.match(JSON.stringify(f.voices[0].input), /orbital radius doubles/u);
+  assert.doesNotMatch(f.voices[0].input.at(-1).content[0].text, /new, concrete situation/u);
 });
 
 test("an instructional section keeps its focus when a later example poses a question", async () => {

@@ -442,7 +442,9 @@ private struct TutorLessonView: View {
                 } else if showActivityChoices && (lesson.wrapped == true || offerExample) && model.editable && !model.earlierFeedback
                             && lesson.suggestion == nil && voice.media.source == nil {
                     let next: TutorAction = lesson.detour == nil ? .next : .resume
-                    let title = next == .resume ? "Return to problem" : (offerExample ? "Try a new example" : "New example")
+                    let title = next == .resume ? "Return to problem" :
+                        offerExample && lesson.settings.reading != nil ? "Give me a case to try" :
+                        offerExample ? "Try a new example" : "New example"
                     Button { model.leave(next) } label: {
                         ActionProgressLabel(title: title,
                                             systemImage: next == .next ? "arrow.right" : "arrow.uturn.backward",
@@ -1058,6 +1060,10 @@ private struct TutorLessonView: View {
             TutorBoardText(message.text)
                 .textSelection(.enabled)
                 .multilineTextAlignment(student ? .trailing : .leading)
+            if !student, message.supplemental, message.action == "next" {
+                Label("Supplementary example", systemImage: "book")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .padding(student ? .leading : .trailing, 24)
         .frame(maxWidth: .infinity, alignment: student ? .trailing : .leading)

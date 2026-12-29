@@ -32,7 +32,7 @@ import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading, type SourcePin } from "./lesson-sources.js";
-import { checkedReadingPin, discussReading, readingGoal, readingOpening, startReading } from "./source-lesson.js";
+import { checkedReadingPin, discussReading, offerReadingCase, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { notebookPage } from "./tutor-notebook.js";
@@ -600,7 +600,8 @@ export class TutorService {
         nextGoal,
         wrapped: Boolean(current.wrapped), instructionActive: current.instructionActive !== false,
         canShowStep: !row.finished && !outdated && !closing && canShowStep(lesson),
-        ...(!row.finished && !outdated && !closing && exampleAfterHelp(lesson) && { canTryExample: true }),
+        ...(!row.finished && !outdated && !closing && (settings.reading ? offerReadingCase(lesson) : exampleAfterHelp(lesson)) &&
+          { canTryExample: true }),
         acceptsConstruction: Boolean(current.lineCheck && !current.checkedConstruction && current.instructionActive !== false && !row.finished),
         sharedConstruction: current.checkedConstruction?.version ?? null,
         checkedPoints, constructionQuestion: checkedLine?.followUp ?? null,

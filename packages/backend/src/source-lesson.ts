@@ -42,6 +42,16 @@ export function readingOpening(goal: LearningObjective) {
     goal.teachingIntent === purpose.example ? "example" : "source";
 }
 
+// Ordinary reading starts remain instant. Offer a scenario on the
+// existing, learner-requested example turn only, under this session's
+// own model and funding selection. Do not replace an assigned problem.
+export function offerReadingCase({ settings, objective, history, current }: TutorLesson) {
+  return !!settings.reading && !!objective.reading && history.length === 1 &&
+    history[0]?.role === "tutor" && history[0].text === current.board.instructions &&
+    current.board.kind === "prompt" && !current.draft && !current.wrapped &&
+    (objective.teachingIntent === purpose.application || objective.teachingIntent === purpose.passage);
+}
+
 const certain = (p: MaterialPart) => p.visibility === "open" && !p.context && !p.correction && !p.concern &&
   !p.addition && !p.reading?.uncertainty && !inseparable(p);
 const worked = (p: MaterialPart) => p.role === "example" || p.reading?.role === "step";
@@ -231,6 +241,7 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
   const { objective, selection, settings } = lesson;
   if (!sources.evidence) throw new DomainError("TUTOR_STALE", "Reopen this section from the subject.", 409);
   const next = turn.action === "next";
+  const example = next && offerReadingCase(lesson);
   const policy = [
     teachingCore, teachingPreferences(settings),
     "This is ungraded. Respond to their actual reasoning without scores, mastery claims or implied checks against an answer key.",
@@ -242,7 +253,11 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
     "For an application, use their situation or offer one explicitly hypothetical case. Ask which detail matters and what alternative it rules out.",
     "Ask one concrete question at a time. If stuck, use a simpler contrast. Keep supplied numbers, units and symbols intact.",
     "Stay with the current section. Never promise a display or another goal. Use plain text. For voice keep it speakable.",
-    next ? "They requested a new task. Give one fresh, self-contained question in at most 360 characters, with all givens." : "",
+    example ? "They chose a Tutor example instead of making up a situation. In 360 characters or fewer give one short, explicitly hypothetical case. " +
+      "Use the selected reading's actual distinction or condition. Change one detail or contrast two plausible options. " +
+      "Ask for one decision and a reason. Give the needed observations, with no keyword giveaway or answer. " +
+      "Do not repeat a source example or assume facts, rules, or diagrams outside the reading. If a necessary premise is unclear, ask what to check first." :
+      next ? "They requested a new task. Give one fresh, self-contained question in at most 360 characters, with all givens." : "",
   ].join("\n");
   const { text, supplemental } = await structured(ai, userID, selection, "tutor_exchange", policy, {
     courseSources: sources.evidence, purpose: objective.teachingIntent, scope: settings.scope, practice: settings.practice,
@@ -256,5 +271,5 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
       prompt(value.text);
     }
   }, sources.image);
-  return { ...ungraded(objective, text, next), supplemental };
+  return { ...ungraded(objective, text, next), supplemental: next || supplemental };
 }
