@@ -179,6 +179,27 @@ function answerTarget(items: MaterialDraft[]) {
   };
 }
 
+// Visual readers can put the setup and the working directly under
+// one section heading. Require both the source's local structure and
+// the guide's specific task or example. Never use a heading alone.
+function followsSetup(line: Line | undefined, setup: MaterialDraft | undefined, answer: Held) {
+  const { part, order, block } = answer;
+  const r = part.reading, prior = line?.part;
+  if (!line || !setup || block || part.role !== "solution" || printedNumber(part.text) ||
+      r?.method !== "vision" || !r.parentID || prior?.reading?.parentID !== r.parentID ||
+      prior.page !== part.page || prior.reading.method !== "vision") return;
+  if (setup.role === "example" && prior.reading.role === "given" && r.role === "solution" &&
+      line.order + 1 === order) return setup;
+  // Several consecutive equations may already form a single response
+  // under the printed question. Do not recover a loose numbered key.
+  if (!isPrompt(setup.role) || !isPrompt(prior.role) || !isPrompt(line.owner.role)) return;
+  const first = line.owner.parts.findIndex(p => p.segmentID === prior.segmentID) + 1;
+  const count = order - line.order;
+  if (first && line.owner.parts[first+count-1]?.segmentID === part.segmentID &&
+      line.owner.parts.slice(first, first+count).every(p => p.role === "solution" && !printedNumber(p.text) &&
+        p.reading?.parentID === r.parentID && ["solution","step","equation"].includes(p.reading.role))) return setup;
+}
+
 export function assembleGuide(input: GuideInput, pages: Guide[]) {
   const { lines, sourceID } = input;
   const items: MaterialDraft[] = [], bySegment = new Map<string, MaterialDraft>();
@@ -263,7 +284,8 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
   const visible = lines.filter(l => byLine.has(l.n));
   let leading: MaterialDraft | undefined;
   let latest = -1;
-  for (const { anchor, order, part, block } of held.sort((a,b) => a.order - b.order)) {
+  for (const row of held.sort((a,b) => a.order - b.order)) {
+    const { anchor, order, part, block } = row;
     while (visible[latest + 1] && visible[latest + 1]!.order < order) latest++;
     if ((input.scope?.first ?? 1) > 1 && order < (lines[0]?.order ?? Infinity) && part.visibility === "private") {
       if (!leading) {
@@ -293,9 +315,16 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     // printed parent and guide must agree. Keep the answer folded.
     const nested = container?.role === "reference" && container === preceding && proposed === container &&
       direct?.reading?.role === "body" && anchor === parentID && part.visibility === "answer";
-    const target = explicit ?? (nested ? container : match?.(part, order, proposed));
+    const local = !input.scope && (!container || direct?.reading?.role === "heading")
+      ? followsSetup(visible[latest], preceding, row) : undefined;
+    const target = explicit ?? local ?? (nested ? container : match?.(part, order, proposed));
+    // A calculation on the preceding table or diagram belongs with
+    // that display only when the guide cites the display itself.
+    const illustration = target && target === preceding && target === proposed && part.role === "solution" &&
+      (target.role === "table" || target.role === "figure") && (!container || container === target) &&
+      !printedNumber(part.text) && target.parts.some(p => p.segmentID === anchor && p.reading?.role === target.role);
     const host = parent ?? (explicit ? undefined : continuation) ??
-      (target?.selected && (nested || isPrompt(target.role) || target.role === "example" ||
+      (target?.selected && (nested || illustration || isPrompt(target.role) || target.role === "example" ||
         target.parts.some(p => isPrompt(p.role)) || part.visibility === "private") ? target : undefined);
     if (host) {
       host.parts.push(part);

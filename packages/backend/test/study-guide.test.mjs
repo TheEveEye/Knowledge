@@ -248,6 +248,55 @@ test("a solution section can explicitly identify its worked example and preserve
   assert.equal(two.parts.length, 1);
 });
 
+test("the calculation on a table stays folded beside the cited display, never guessed from a nearby heading", async () => {
+  const rows = "# Observations\n| Site | Change |\n| --- | --- |\n| West | 3 |\n| East | 4 |\n";
+  const example = "## Worked example\nSECRET explanation.";
+  const link = (needs, before = "") => assemble(rows+before+example,
+    [section(1,"table"),...(before ? [section(5,"reading")] : []),section(before ? 6 : 5,"solution",{needs})]);
+  const [table, extra] = await link([2]);
+  assert.equal(extra,undefined);
+  assert.equal(table.parts.at(-1).visibility,"answer");
+  assert.doesNotMatch(JSON.stringify(publicReading({item:table,parts:table.parts})),/SECRET/);
+  for (const needs of [[],[1],[3],[2,4]]) assert.equal((await link(needs)).at(-1).selected,false);
+  assert.equal((await link([2],"A separate setup.\n")).at(-1).selected,false);
+  const numbered = await assemble(rows+"2. SECRET",[section(1,"table"),section(5,"solution",{needs:[2]})]);
+  assert.equal(numbered.at(-1).selected,false);
+});
+
+test("reconcile visual givens and consecutive written steps with their specific setup under a shared heading", () => {
+  const source = [
+    ["heading","Results", null],
+    ["body","Here is one method.","a"],
+    ["given","A sample of ten.","a"],
+    ["solution","SECRET calculation","a"],
+    ["step","SECRET result","d"],
+    ["heading","A new method",null],
+    ["figure","[figure]","f"],
+    ["equation","x = ?","f"],
+    ["equation","x = 2h","f"],
+    ["equation","x = 4","f"],
+    ["body","Compare cases.","f"],
+  ].map(([role,text,parentID],i) => ({ id:"abcdefghijk"[i], text, page:1, section:null,
+    reading:{role,method:"vision",parentID} }));
+  const run = (parts, scope) => {
+    const input = guideInput("src",parts,scope);
+    const plan = { sections:[section(1,"reference"),section(3,"example"),section(4,"question"),section(7,"reading")] };
+    checkGuide(guideWindows(input)[0],plan);
+    return assembleGuide(input,[plan]);
+  };
+  const items = run(source);
+  const ids = items => items.filter(i => i.selected).map(i => i.parts.map(p => p.segmentID).join(""));
+  assert.deepEqual(ids(items),["ab","cde","fghij","k"]);
+  const view = items.map(item=>publicReading({item,parts:item.parts}));
+  assert.doesNotMatch(JSON.stringify(view),/SECRET|2h|x = 4/);
+  for (const change of [{ text:"1. SECRET" }, { page:2 }, { reading:{role:"solution",parentID:null,method:"vision"} }]) {
+    const changed = structuredClone(source);
+    Object.assign(changed[3],change);
+    assert.ok(!ids(run(changed)).join("").includes("d"));
+  }
+  assert.ok(!ids(run(source,{first:1,last:1,total:2})).join("").includes("d"));
+});
+
 test("a guide can point to an exact concept and an uncertain line, never introduce a new claim", async () => {
   const original = "A method.\nDiffusion moves particles.\nMaybe it always stops.";
   const settings = { focus: {line:2,phrase:"Diffusion"}, checks: [{line:3,kind:"condition"}] };
