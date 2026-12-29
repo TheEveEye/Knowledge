@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import type { MaterialChoice } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
 import { entities, learningEvents as e, practiceSessions as p, recallMaterials as m, recallSessions as r,
   recallTargets as t, subjects, tutorSessions as l } from "./schema.js";
@@ -14,11 +15,13 @@ type Session = {
   id: string; subjectID: string; title: string; updatedAt: Date; finished: boolean; meaningful: boolean;
   tool: "practice" | "tutor" | "recall"; voice?: boolean;
   objectiveID?: string; objectiveVersion?: string; status?: string; proof?: string; restricted?: boolean;
+  reading?: MaterialChoice;
 };
 type Suggestion = {
   subjectID: string; title: string; tool: "tutor" | "practice" | "recall"; reason: string;
   sessionID?: string; previousID?: string; previousTool?: string; objectiveID?: string; objectiveVersion?: string;
   conceptID?: string; criterionID?: string; revisitAt?: string; priority: number;
+  reading?: MaterialChoice;
 };
 
 // Summaries never transport work, prompts, answer keys or transcripts.
@@ -58,6 +61,7 @@ async function summaries(tx: Transaction, owner: string, subjectID?: string) {
       }
       const { id, subjectID, updatedAt, objectiveID, objectiveVersion, meaningful, restricted } = row;
       sessions.push({ id, subjectID, updatedAt, objectiveID, objectiveVersion, meaningful, restricted,
+        ...(row.reading && { reading: { id: row.reading.id, version: row.reading.version } }),
         title, tool: "tutor", finished });
     }
     const reviews = await tx.select({ id: r.id, subjectID: r.subjectId, updatedAt: r.updatedAt,
@@ -82,7 +86,8 @@ async function suggest(tx: Transaction, owner: string, subjectID: string, sessio
       const current = await tutorCatalog(tx, owner, subjectID, { ...scope, objectiveID: paused.objectiveID }, "selected");
       if (!current.objectives[0] || hash(current.objectives[0]) !== paused.proof) return null;
     }
-    return { subjectID, title: paused.title, tool: paused.tool, reason: "resume", sessionID: paused.id, priority: 0 };
+    return { subjectID, title: paused.title, tool: paused.tool, reason: "resume", sessionID: paused.id, priority: 0,
+      ...(paused.reading && { reading: paused.reading }) };
   }
   const last = sessions.find(s => s.finished && s.tool !== "recall" && s.meaningful && !s.restricted);
   if (!last?.objectiveID || last.status === "skipped") return null;

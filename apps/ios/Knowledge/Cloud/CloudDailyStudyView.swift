@@ -1,20 +1,52 @@
 import SwiftUI
 
+/// One activity request for the entire subject. Keep it attached to the
+/// list, even when there are no concepts or visible suggestions yet.
+struct StudyActivityLoader: ViewModifier {
+    let subjectID: UUID?
+    @Binding var summary: StudyActivity?
+    @Environment(CloudLibraryStore.self) private var library
+
+    private struct Request: Equatable {
+        let subject: UUID?
+        let epoch: Int
+    }
+
+    func body(content: Content) -> some View {
+        let loaded = subjectID == nil || subjectID == library.loadedSubjectID
+        let request = loaded && library.isForeground && library.supportsPractice
+            ? Request(subject: subjectID, epoch: library.studyActivityEpoch) : nil
+        content.task(id: request) {
+            guard let request else { return }
+            do {
+                if summary != nil { try await Task.sleep(for: .milliseconds(300)) }
+                let fresh = try await library.activity(for: request.subject)
+                try Task.checkCancellation()
+                summary = fresh
+            } catch { if !Task.isCancelled { summary = nil } }
+        }
+    }
+}
+
 struct CloudDailyStudyView: View {
     var subjectID: UUID?
+    var subjectActivity: StudyActivity?
     let open: (StudyRoute) -> Void
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var size
-    @State private var summary: StudyActivity?
+    @State private var libraryActivity: StudyActivity?
     @State private var why: StudyActivity.Suggestion?
     @State private var generating: StudyActivity.Suggestion?
     @State private var preparation = PracticePreparation()
     @State private var failure: String?
     @State private var showing = true
 
+    private var summary: StudyActivity? { subjectID == nil ? libraryActivity : subjectActivity }
+
     private var suggestion: StudyActivity.Suggestion? {
         if let generating { return generating }
         guard let item = summary?.suggestions.first,
+              subjectID == nil || (item.subjectID == subjectID && !item.resumesLesson),
               library.subjects.contains(where: { $0.id == item.subjectID }),
               library.laterToday[item.id].map({ !Calendar.current.isDateInToday($0) }) ?? true else { return nil }
         return item
@@ -74,7 +106,9 @@ struct CloudDailyStudyView: View {
                 if let failure { InlineErrorMessage(message: failure) }
             }
         }
-        if subjectID == nil { libraryLaunchers }
+        if subjectID == nil {
+            libraryLaunchers.modifier(StudyActivityLoader(subjectID: nil, summary: $libraryActivity))
+        }
         Section {
             Group {
                 if subjectID == nil { libraryRecall }
@@ -118,16 +152,6 @@ struct CloudDailyStudyView: View {
         .listSectionMargins(.top, 12)
         .onAppear { showing = true }
         .onDisappear { showing = false }
-        .task(id: library.isForeground && library.supportsPractice ? library.studyActivityEpoch : nil) {
-            guard library.isForeground && library.supportsPractice else { return }
-            if summary != nil { try? await Task.sleep(for: .milliseconds(300)) }
-            guard !Task.isCancelled else { return }
-            do {
-                let fresh = try await library.activity(for: subjectID)
-                try Task.checkCancellation()
-                summary = fresh
-            } catch { if !Task.isCancelled { summary = nil } }
-        }
     }
 
     private var subjectTools: some View {

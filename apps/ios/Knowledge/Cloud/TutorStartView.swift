@@ -40,6 +40,14 @@ struct ReadingTutorLink: View {
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.readingLaunch) private var launch
 
+    private var action: String {
+        switch item.text("role") {
+        case "question": "Study this question"
+        case "assignment": "Work on this assignment"
+        default: "Study this section"
+        }
+    }
+
     var body: some View {
         if let reading = TutorReading(item), let subjectID = library.loadedSubjectID, let launch {
             Button {
@@ -52,7 +60,7 @@ struct ReadingTutorLink: View {
                             Text([materialKind(item.text("role")), item.text("collection"), item.materialLocation]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(Color.secondary)
-                            Label("Start a lesson", systemImage: "arrow.forward.circle")
+                            Label(action + " · Ungraded", systemImage: "arrow.forward.circle")
                                 .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium))
                                 .padding(.top, 3)
                         }
@@ -64,8 +72,7 @@ struct ReadingTutorLink: View {
                 } else if showTitle {
                     MaterialLabel(item: item, sourceName: sourceName).foregroundStyle(Color.primary)
                 } else {
-                    Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
-                        .foregroundStyle(Color(uiColor: .label))
+                    StudyLabel("Learn with Tutor", action + " · Ungraded", icon: StudyTool.tutor.icon)
                 }
             }
         }

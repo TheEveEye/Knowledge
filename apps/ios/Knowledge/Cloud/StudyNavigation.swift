@@ -46,6 +46,9 @@ nonisolated struct StudyActivity: Decodable, Sendable {
         let sessionID, previousID, conceptID: UUID?
         let previousTool: StudyTool?
         let objectiveID, objectiveVersion, criterionID, revisitAt: String?
+        let reading: TutorReading?
+
+        var resumesLesson: Bool { tool == .tutor && sessionID != nil }
 
         var id: String {
             [subjectID.uuidString, tool.rawValue, reason, sessionID?.uuidString ?? "", objectiveID ?? "", objectiveVersion ?? "",

@@ -729,6 +729,9 @@ try {
         if (resume) {
           assert.equal(suggestion?.reason, "resume", name + " missing resume");
           assert.equal(suggestion.title, expectedTitle);
+          const reading = catalog.sessions.find(s => s.id === sessionID).reading;
+          assert.ok(reading?.id && reading.version);
+          assert.deepEqual(suggestion.reading, { id: reading.id, version: reading.version });
         } else assert.equal(suggestion, undefined);
       }
     }

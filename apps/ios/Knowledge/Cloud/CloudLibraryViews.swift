@@ -297,6 +297,7 @@ struct CloudSubjectView: View {
     @State private var path = NavigationPath()
     @State private var expandedTopics: Set<UUID> = []
     @State private var showingRoot = true
+    @State private var studyActivity: StudyActivity?
     @State private var inspector: SubjectDetail?
     @State private var chatDraft = ""
     @FocusState private var searchFocused: Bool
@@ -314,6 +315,11 @@ struct CloudSubjectView: View {
     }
     private var drafts: [CloudJSON] { library.drafts.filter { $0.text("status") != "saved" } }
     private var sources: [CloudJSON] { library.sources.filter { !$0.value("archived").flag } }
+    private var pausedLesson: StudyActivity.Suggestion? {
+        guard let item = studyActivity?.suggestions.first, item.subjectID == subjectID, item.resumesLesson,
+              library.laterToday[item.id].map({ !Calendar.current.isDateInToday($0) }) ?? true else { return nil }
+        return item
+    }
     private var isEmpty: Bool {
         isLoaded && library.conceptIndex.rows.isEmpty && library.conceptIndex.hierarchy.topics.isEmpty
             && drafts.isEmpty && library.sources.isEmpty && library.subjectMaterials.isEmpty && search.isEmpty
@@ -396,6 +402,7 @@ struct CloudSubjectView: View {
             if isLoaded && !isEmpty { subjectRows }
         }
         .environment(\.subjectInspector, usesInspector ? $inspector : nil)
+        .modifier(StudyActivityLoader(subjectID: subjectID, summary: $studyActivity))
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
         .scrollDismissesKeyboard(.interactively)
@@ -531,8 +538,23 @@ struct CloudSubjectView: View {
             return query.isEmpty || source.readingName.localizedStandardContains(query)
         }
         if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
+            let paused = pausedLesson
+            if let paused, let sessionID = paused.sessionID {
+                Section {
+                    Button { push(StudyRoute.session(.tutor, subjectID, sessionID)) } label: {
+                        StudyLabel(paused.reading == nil ? "Resume lesson" : "Resume lesson · Ungraded",
+                                   paused.title, icon: "play.circle.fill")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Later", systemImage: "clock") { library.hideStudySuggestion(paused.id) }
+                    }
+                }
+            }
             let suggestion = items.suggestedReading
-            if let suggestion, !inspectingMaterial {
+            if let suggestion, !inspectingMaterial, TutorReading(suggestion) != paused?.reading {
                 let name = sources.first { $0.cloudID == suggestion.guideSource }?.readingName ?? ""
                 SuggestedReading(item: suggestion, sourceName: name)
             }
@@ -574,7 +596,7 @@ struct CloudSubjectView: View {
                 }
             }
             if !concepts.isEmpty {
-                CloudDailyStudyView(subjectID: subjectID) { push($0) }
+                CloudDailyStudyView(subjectID: subjectID, subjectActivity: studyActivity) { push($0) }
                 if !usesInspector {
                     Section {
                         NavigationLink(value: Destination.map(nil)) { CloudConceptMapLabel() }
