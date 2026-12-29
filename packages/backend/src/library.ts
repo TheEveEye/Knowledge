@@ -127,7 +127,7 @@ export async function writeRevision(tx: Transaction, userId: string, subject: ty
   const old = new Map(before.map(r => [r.id, r])), next = new Map(after.map(r => [r.id, r]));
   const changes: EntityChange[] = [...new Set([...old.keys(), ...next.keys()])].sort().flatMap(id => {
     const a = old.get(id) ?? null, b = next.get(id) ?? null;
-    return canonical(a) === canonical(b) ? [] : [{ before: a, after: b }];
+    return a === b || canonical(a) === canonical(b) ? [] : [{ before: a, after: b }];
   });
   const revisionID = randomUUID(), manifest: Record<string, string> = {};
   const changedIDs = new Set(changes.map(c => (c.after ?? c.before)!.id));

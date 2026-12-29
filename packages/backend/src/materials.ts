@@ -77,7 +77,9 @@ export class MaterialService {
       const subject = await ownedSubject(tx, owner, subjectID, true);
       expected(subject.version, version);
       if (edit.join || edit.splitAt || edit.labels || edit.selected !== undefined) throw new DomainError("INVALID_EDIT", "Change boundaries during import review.");
-      const before = await snapshot(tx, owner, subjectID), after = structuredClone(before);
+      const before = await snapshot(tx, owner, subjectID);
+      // Approval reads sibling givens but only changes links on the edited reading.
+      const after = before.map(r => r.id === edit.id ? structuredClone(r) : r);
       const record = requireValue(after.find(r => !r.isRetired && r.kind === "material" && r.id === edit.id));
       const sourceID = (record.fields as unknown as MaterialDraft).parts[0]?.sourceID;
       const original = sourceID && (await tx.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, owner),
