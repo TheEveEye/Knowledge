@@ -3,7 +3,7 @@ import { materialRoles, materialRelations, type MaterialDraft, type MaterialPart
 import { z } from "zod";
 import { DomainError, hash, jsonArray, jsonObject, requireValue, stringValue } from "./core.js";
 import { proposeNeighbors } from "./material-neighbors.js";
-import { key, keySection, inlineKey, protectedSection, taskSection } from "./document-headings.js";
+import { key, keySection, inlineKey, protectedSection, taskSection, teacherSection } from "./document-headings.js";
 import { materialWarnings } from "./material-warnings.js";
 import { isColumnDivider } from "./document-tables.js";
 import { diagramLabel, instructionTask, structure, unitRole } from "./material-structure.js";
@@ -94,8 +94,8 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
     if (isColumnDivider(r)) continue;
     const root = roots.get(p.id);
     const heading = r?.role === "heading" && (!root || root === p.id);
-    const protection = protectedSection(s);
-    let role: MaterialRole = protection ?? classify(p, hint);
+    const staff = teacherSection(s), protection = protectedSection(s);
+    let role: MaterialRole = staff ? "rubric" : protection ?? classify(p, hint);
     // An unfamiliar instruction can still be the next numbered member
     // of an exercise. Require the previous task and consecutive numbering.
     const lastTask = questions.at(-1);
@@ -115,7 +115,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
       diagramLabel(p, passages.get(note));
     if (label) role = "context";
     const exerciseHeading = taskSection.test(s);
-    if (!ancestor && (heading || protection || keySection.test(s) || exerciseHeading && privateSection)) {
+    if (!ancestor && (heading || staff || protection || keySection.test(s) || exerciseHeading && privateSection)) {
       privateSection = visibility(role) === "open" ? undefined : role;
       if (!privateSection) {
         section = captions.get(p.id) ?? s;
@@ -576,7 +576,10 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
 }
 
 export function independent(item: MaterialDraft, parts: MaterialPart[]) {
-  return isPrompt(item.role) && !item.issue && parts.some(p => isPrompt(p.role) && p.visibility === "open") &&
+  // A chapter heading can be phrased as a question answered immediately
+  // by its body. Require a task of its own outside the heading.
+  return isPrompt(item.role) && !item.issue &&
+    parts.some(p => !p.context && isPrompt(p.role) && p.visibility === "open" && p.reading?.role !== "heading") &&
     parts.every(p => p.visibility !== "open" || (
       p.reading?.method !== "vision" && !p.reading?.uncertainty && !p.reading?.marks &&
       !["response","deleted","solution","annotation"].includes(p.reading?.role ?? "") &&

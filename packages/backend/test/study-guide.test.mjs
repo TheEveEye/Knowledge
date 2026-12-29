@@ -4,7 +4,7 @@ import { extractPassages } from "../dist/files.js";
 import { guideInput, guideWindows, checkGuide, guideSchema, assembleGuide } from "../dist/study-guide.js";
 import { planGuide } from "../dist/study-guide-worker.js";
 import { readingScope } from "../dist/reading-pages.js";
-import { reviseMaterial } from "../dist/material-reading.js";
+import { independent, interpretMaterial, reviseMaterial } from "../dist/material-reading.js";
 import { canStartReading, publicReading, readingFocus } from "../dist/lesson-reading.js";
 
 const source = t => extractPassages(Buffer.from(t), "markdown");
@@ -65,6 +65,33 @@ test("running key headings and private writing never reopen a solution as public
     const text = await source("# " + header + "\nA short explanation.");
     assert.equal(guideInput("src", text).lines.length, 2);
   }
+});
+
+test("staff-only inserts remain protected even when the reader suggests ordinary text", async () => {
+  for (const header of ["For the teacher", "Scoring guide: SECRET", "Instructor only", "Lärarhandledning",
+    "Anhang 2 – Für Lehrkräfte", "Notas para los docentes", "Réservé au professeur", "Give two points for SECRET."]) {
+    const text = await source("1. Describe the change in shape.\n" + header + "\n1. SECRET\n# Exercises\n2. Draw an alternative.");
+    const input = guideInput("src", text);
+    assert.deepEqual(input.lines.map(l => l.part.text), ["1. Describe the change in shape.", "2. Draw an alternative."], header);
+    assert.doesNotMatch(JSON.stringify(guideWindows(input)), /SECRET/);
+    const suggestions = text.map(({id}) => ({ segmentID:id, role:"reading", references:[] }));
+    const items = interpretMaterial("src", text, suggestions);
+    const secret = items.flatMap(m => m.parts).filter(p => p.text.includes("SECRET"));
+    assert.ok(secret.length && secret.every(p => p.visibility === "answer"));
+    assert.ok(items.some(m => m.parts.some(p => p.visibility === "open" && p.text.includes("alternative"))));
+  }
+  for (const title of ["Answer key questions about rivers", "A guide for teachers", "The instructor notes a change"]) {
+    const input = guideInput("src", await source("# " + title + "\nDraw the new river path."));
+    assert.equal(input.lines.length, 2, title);
+  }
+});
+
+test("question headings over explanations are not independent tasks", async () => {
+  const [chapter] = interpretMaterial("src", await source("## What is the median?\nIt is the middle value of an ordered set."));
+  assert.equal(chapter.parts[0].reading.role, "heading");
+  assert.equal(independent(chapter, chapter.parts), false);
+  const [task] = await assemble("## Number sets\nFind the median of 8, 4 and 6.", [section(1, "question")]);
+  assert.ok(independent(task, task.parts));
 });
 
 test("a numbered key can follow tasks recognized only in the guide, without teaching from its words", async () => {
