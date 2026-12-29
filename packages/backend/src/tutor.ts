@@ -31,7 +31,8 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading, type SourcePin } from "./lesson-sources.js";
+import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
+import { recentReadingFields, visibleReadingTitle } from "./recent-readings.js";
 import { checkedReadingPin, discussReading, offerReadingCase, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
@@ -156,11 +157,7 @@ export class TutorService {
       objectiveID: tutorSessions.objectiveId, objectiveVersion: tutorSessions.objectiveVersion,
       id: tutorSessions.id, title: sql<string>`CASE WHEN ${tutorSessions.state} ? 'pendingGoal'
         THEN 'Your problem' ELSE coalesce(${tutorSessions.state}#>>'{guide,title}', ${tutorSessions.state}->'objective'->>'title') END`,
-      reading: sql<TutorSettings["reading"] | null>`${tutorSessions.state}#>'{settings,reading}'`,
-      readingGoal: sql<LearningObjective | null>`case when ${tutorSessions.state}#>'{settings,reading}' is not null
-        then ${tutorSessions.state}->'objective' end`,
-      readingPin: sql<SourcePin | null>`case when ${tutorSessions.state}#>'{settings,reading}' is not null
-        then ${tutorSessions.state}->'sourcePin' end`,
+      ...recentReadingFields,
       restricted: sql<boolean>`jsonb_array_length(${tutorSessions.state}->'settings'->'sourceIDs') > 0`,
       voiceVersion: sql<string | null>`case when ${tutorSessions.state} ? 'lastLiveVersion' or ${tutorSessions.state} ? 'spokenOpening'
         then ${tutorSessions.state}#>>'{settings,voiceVersion}' end`,
@@ -181,20 +178,14 @@ export class TutorService {
     const subject = input.reading || recent.some(r => r.reading) ? await ownedSubject(tx, userID, subjectID) : null;
     const resolve = readingResolver(tx, userID, subjectID);
     const sessions = [];
-    for (const { objectiveID, objectiveVersion, reading, readingPin, readingGoal: goal, ...summary } of recent) {
+    for (const row of recent) {
+      const { objectiveID, objectiveVersion, reading, readingPin, readingGoal, readingTitle, ...summary } = row;
       if (!reading) {
         sessions.push(summary);
         continue;
       }
-      // Never publish the saved title or resume link after a correction,
-      // including a changed comparison in a different source.
-      if (!goal || goal.id !== objectiveID || goal.version !== objectiveVersion) continue;
-      try {
-        await checkedReadingPin(resolve, subject!.revisionId, reading, goal, readingPin);
-        sessions.push({ ...summary, title: goal.title, reading });
-      } catch (error) {
-        if (!(error instanceof DomainError) || error.code !== "TUTOR_STALE") throw error;
-      }
+      const title = await visibleReadingTitle(resolve, subject!.revisionId, row);
+      if (title) sessions.push({ ...summary, title, reading });
     }
     if (input.reading) {
       if (!sessions.length) await resolve(input.reading);

@@ -1,7 +1,9 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Database, Transaction } from "./database.js";
 import { entities, learningEvents as e, practiceSessions as p, recallMaterials as m, recallSessions as r,
-  recallTargets as t, tutorSessions as l } from "./schema.js";
+  recallTargets as t, subjects, tutorSessions as l } from "./schema.js";
+import { readingResolver } from "./lesson-sources.js";
+import { recentReadingFields, visibleReadingTitle } from "./recent-readings.js";
 import { DomainError, hash, ownedSubject, requireValue } from "./core.js";
 import { recentGuidedLesson } from "./tutor-topic-summary.js";
 import { tutorCatalog } from "./tutor-catalog.js";
@@ -23,6 +25,7 @@ type Suggestion = {
 // This separate read can finish after the library is already usable.
 async function summaries(tx: Transaction, owner: string, subjectID?: string) {
   const sessions: Session[] = [];
+  const readers = new Map<string, ReturnType<typeof readingResolver>>();
   for (const finished of [false, true]) {
     const limit = finished ? 30 : 100;
     const practice = await tx.select({ id: p.id, subjectID: p.subjectId, title: p.title, status: p.status,
@@ -33,16 +36,30 @@ async function summaries(tx: Transaction, owner: string, subjectID?: string) {
       .orderBy(desc(p.updatedAt)).limit(limit);
     for (const row of practice) sessions.push({ ...row, tool: "practice", finished });
     const lessons = await tx.select({ id: l.id, subjectID: l.subjectId, updatedAt: l.updatedAt,
+      revision: subjects.revisionId, ...recentReadingFields,
       title: sql<string>`coalesce(${l.state}#>>'{guide,title}', ${l.state}#>>'{objective,title}', 'Tutor')`,
       objectiveID: l.objectiveId, objectiveVersion: l.objectiveVersion,
       restricted: sql<boolean>`jsonb_array_length(${l.state}#>'{settings,sourceIDs}') > 0`,
       meaningful: sql<boolean>`${l.version} > 1 and (coalesce(${l.state}#>>'{current,draft}', '') <> '' or
         jsonb_path_exists(${l.state}, '$.history[*] ? (@.role == "student")') or
         ${l.state}#>'{current,lastSubmission}' <> 'null'::jsonb)`,
-    }).from(l).where(and(eq(l.userId, owner), subjectID ? eq(l.subjectId, subjectID) : undefined,
+    }).from(l).innerJoin(subjects, and(eq(subjects.userId, l.userId), eq(subjects.id, l.subjectId)))
+      .where(and(eq(l.userId, owner), subjectID ? eq(l.subjectId, subjectID) : undefined,
       eq(l.finished, finished), recentGuidedLesson, sql`not (${l.state} ? 'pendingGoal')`))
       .orderBy(desc(l.updatedAt)).limit(limit);
-    for (const row of lessons) sessions.push({ ...row, tool: "tutor", finished });
+    for (const row of lessons) {
+      let title = row.title;
+      if (row.reading) {
+        const resolve = readers.get(row.subjectID) ?? readingResolver(tx, owner, row.subjectID);
+        readers.set(row.subjectID, resolve);
+        const current = await visibleReadingTitle(resolve, row.revision, row);
+        if (!current) continue;
+        title = current;
+      }
+      const { id, subjectID, updatedAt, objectiveID, objectiveVersion, meaningful, restricted } = row;
+      sessions.push({ id, subjectID, updatedAt, objectiveID, objectiveVersion, meaningful, restricted,
+        title, tool: "tutor", finished });
+    }
     const reviews = await tx.select({ id: r.id, subjectID: r.subjectId, updatedAt: r.updatedAt,
       title: sql<string>`coalesce(${entities.record}#>>'{fields,name}', case when ${r.state} ? 'practiceID' then 'One review' else 'Recall' end)`,
       voice: sql<boolean>`coalesce(${r.state}->>'mode', 'text') = 'voice'`,

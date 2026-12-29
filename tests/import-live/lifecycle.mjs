@@ -364,7 +364,7 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   assert.deepEqual(await api(source + "/download"), pdf);
 }
 
-async function updatedReading({ api, request, other, base, materials, upload, save, head }) {
+async function updatedReading({ api, request, other, base, materials, upload, save, head, launch, history }) {
   const start = calls.length;
   const bytes = Buffer.from([timetable, "1. When does the winter ferry leaving at noon arrive?"].join("\n"));
   const file = await upload("Ferry timetable", bytes);
@@ -416,11 +416,17 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
       update(from).corrections[0].text);
   }
 
+  const dependent = linked.get(task.id);
+  const lesson = await api(base + "/tutor/sessions", { ...launch, ...op(), reading: pin(dependent) });
+  await history(lesson.sessionID, dependent.title);
+
   // Both archiving the file and changing just the note's edition invalidate the
   // saved reading and its dependent task. Study must still allow repair.
   const archive = async archived => request("PATCH", base + "/sources/" + note.sourceID,
     { ...change((await head()).version), archived });
   async function stale() {
+    await history(lesson.sessionID);
+    await request("GET", "/tutor/sessions/" + lesson.sessionID, undefined, 409, "TUTOR_STALE");
     const items = await catalog();
     for (const { id } of [reading, task]) {
       await unavailable(linked.get(id));
@@ -436,6 +442,7 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
   await stale();
   await archive(false);
   await open(linked.get(task.id), "tutor");
+  await history(lesson.sessionID, dependent.title);
   await edit({ id: witness.id, title: "Winter timetable notice" });
   await stale();
   const revised = { ...from, ...pin((await catalog()).get(witness.id)) };
@@ -561,17 +568,46 @@ try {
   assert.equal(updated.version, opening.version + 1);
   assert.ok(!JSON.stringify(updated).includes(key));
 
+  const correction = "1. Which mark identifies the leeward buoy?";
+  async function history(sessionID, expectedTitle, resume = false) {
+    const catalog = await api(base + "/tutor/catalog", { query: "", topicID: null, conceptID: null, objectiveID: null, sourceIDs: [] });
+    for (const [name, list] of [["Tutor", catalog], ["Global", await api("/study/activity")],
+      ["Subject", await api("/study/activity?subjectID=" + id)]]) {
+      const summary = JSON.stringify(list);
+      for (const privateText of [key, prompt, correction, turn.message, bulletin, limit]) {
+        assert.ok(!summary.includes(privateText), name + " exposed private lesson content");
+      }
+      if (expectedTitle === undefined) {
+        assert.ok(!summary.includes(sessionID), name + " still offers a stale lesson");
+        continue;
+      }
+      assert.equal(list.sessions.find(s => s.id === sessionID)?.title, expectedTitle, name + " lesson title");
+      if (list !== catalog) {
+        const suggestion = list.suggestions.find(s => s.sessionID === sessionID);
+        if (resume) {
+          assert.equal(suggestion?.reason, "resume", name + " missing resume");
+          assert.equal(suggestion.title, expectedTitle);
+        } else assert.equal(suggestion, undefined);
+      }
+    }
+  }
+  await history(lesson.sessionID, title, true);
+  const unrelated = catalog.items.find(m => m.sourceIDs.includes(b.sourceID));
+  await request("PATCH", materials, { ...change(saved.version), edit: { id: unrelated.id, title: "Pier observations" } });
+  await history(lesson.sessionID, title, true);
+  await api(session);
+
   // Correct the source while a reply is in flight. It must not be published.
   const pending = request("POST", session + "/turns", ask(updated, "Check again."), 409, "TUTOR_STALE")
     .catch(error => { failure ??= error; });
-  const correction = "1. Which mark identifies the leeward buoy?";
   try {
     await until(() => calls.length === 6);
-    await request("PATCH", materials, { ...change(saved.version), edit: { id: item.id,
+    await request("PATCH", materials, { ...change((await head()).version), edit: { id: item.id,
       corrections: [{ segmentID: question.parts[0].segmentID, text: correction }] } });
   } finally { returnReply.resolve(); }
   await pending;
   check();
+  await history(lesson.sessionID);
   await request("GET", session, undefined, 409, "TUTOR_STALE");
   await request("POST", session + "/turns", ask(updated, "Still there?"), 409, "TUTOR_STALE");
   const [stored] = await db.select().from(t.tutorSessions).where(eq(t.tutorSessions.id, lesson.sessionID));
@@ -602,14 +638,17 @@ try {
   const view = await api(current);
   assert.ok(JSON.stringify(view).includes(correction));
   assert.ok(!JSON.stringify(view).includes(key));
+  await history(reopened.sessionID, fresh.title);
+  await history(lesson.sessionID);
   await request("PATCH", base + "/sources/" + a.sourceID, { ...change(latest.version), archived: true });
+  await history(reopened.sessionID);
   await request("GET", current, undefined, 409, "TUTOR_STALE");
   await request("POST", current + "/turns", ask(view, "Where is it?"), 409, "TUTOR_STALE");
   assert.ok(!(await api(materials)).items.some(m => m.id === item.id));
 
   assert.deepEqual(calls.slice(4), ["ask", "ask", "sheet"]);
   await selectedPages({ api, request, other, selection, base, materials, save });
-  await updatedReading({ api, request, other, base, materials, upload, save, head });
+  await updatedReading({ api, request, other, base, materials, upload, save, head, launch, history });
   const ledger = await db.select().from(t.aiRequests);
   assert.equal(ledger.length, calls.length);
   assert.deepEqual(ledger.filter(row => row.funding === "api").map(row => row.model), [replacement.model]);
