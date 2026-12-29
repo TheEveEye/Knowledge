@@ -18,6 +18,11 @@ test("automatic reading titles end on a complete question or mark a shortened so
   assert.equal(title("Can the groups meet? Why?"),"Can the groups meet? Why?");
   const caption = title("The river has " + "many small islands ".repeat(9));
   assert.match(caption, /(?:many|small|islands)…$/u);
+  const text = "The river has " + "many small islands ".repeat(9);
+  const delivery = publicReading({ item: { title: "Not approved", role: "reading" },
+    parts: [{ visibility: "open", role: "reading", text }] });
+  assert.equal(delivery.item.title, caption);
+  assert.equal(delivery.parts[0].text, text);
   for (const str of ["龍".repeat(165), "x".repeat(98) + "📒" + "z".repeat(9)]) {
     const clipped = title(str);
     assert.ok(clipped.length <= 100 && clipped.endsWith("…") && clipped.isWellFormed() && !clipped.includes("�"));

@@ -1,6 +1,6 @@
 import type { MaterialDelivery, MaterialDraft, MaterialPart, MaterialSummary } from "@knowledge/contracts";
 import { displayCells } from "./document-tables.js";
-import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
+import { inseparable, isFigureLocator, isPrompt, readingTitle, visibility } from "./material-reading.js";
 import { materialWarnings, solutionWarning } from "./material-warnings.js";
 
 const eligible = (role: MaterialPart["role"]) => visibility(role) === "open" && role !== "notice" && role !== "original";
@@ -179,7 +179,7 @@ export function publicReading({ item, parts }: MaterialDelivery): MaterialDelive
   const topic = projected.find(p => p.focus)?.focus;
   const title = isPrompt(item.role) ? "Source task" : topic ?? (item.role === "example" ? "Worked example" :
     lead && isFigureLocator(lead.text,lead.reading) ? "Source diagram" :
-    !lead || lead.concern || lead.correction ? "Source reading" : lead.text.slice(0,100).toWellFormed());
+    !lead || lead.concern || lead.correction ? "Source reading" : readingTitle(lead.text) || "Source reading");
   const author = item.author && projected.some(p => !p.context && p.text.includes(item.author!)) ? item.author : null;
   const { id, version, role, sourceIDs, order, origin, editable, canDiscuss } = item;
   return { item: { id, version, title, role, sourceIDs, order, origin, editable, canDiscuss, author,
