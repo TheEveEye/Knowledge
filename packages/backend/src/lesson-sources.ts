@@ -31,10 +31,24 @@ export async function quotationAccess(db: Database, owner: string, subject: stri
   return { mayQuote:(ref: Evidence) => (!permitted.size || permitted.has(ref.sourceID)) && check(ref) };
 }
 
+type Witness = { sourceID:string; segmentID:string; id:string };
 type Match = ReadingSelection & {
   exclusions?: Exclusion[];
-  witnesses?: { sourceID:string; segmentID:string; id:string }[];
+  witnesses?: Witness[];
 };
+
+// For an invitation without a task yet, choose the most broadly supported
+// passage in the already eligible item. Ties stay in original order.
+function sharedWitness(witnesses: Witness[]) {
+  const skills = new Map<string, Set<string>>();
+  for (const w of witnesses) {
+    const k = key(w.sourceID,w.segmentID);
+    if (!skills.has(k)) skills.set(k,new Set());
+    skills.get(k)!.add(w.id);
+  }
+  const count = (w: Witness) => skills.get(key(w.sourceID,w.segmentID))!.size;
+  return witnesses.reduce<Witness | undefined>((best,w) => !best || count(w) > count(best) ? w : best, undefined);
+}
 
 async function readingIndex(tx: Transaction, owner: string, subject: string) {
   const catalog = await materialCatalog(tx,owner,subject,true);
@@ -178,7 +192,8 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
         .map(e => ({ sourceID:p.sourceID, segmentID:p.segmentID, id:e.id })) ?? [];
     });
     const criterionIDs = [...new Set(witnesses.map(e => e.id))];
-    const focus = witnesses.find(e => criteria?.includes(e.id)) ?? witnesses[0];
+    const focus = !pin && !criteria?.length ? sharedWitness(witnesses) :
+      witnesses.find(e => criteria?.includes(e.id)) ?? witnesses[0];
     if (!focus) {
       if (pin) throw stale();
       continue;

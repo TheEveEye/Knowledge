@@ -311,6 +311,24 @@ test("the ordinary curriculum path still requires a genuine current witness", as
   assert.equal(updated.mayQuote(goal.criteria[0].evidence[0]),false);
 });
 
+test("until an exercise has a target, pin the passage supporting most distinct skills inside the same reading", async () => {
+  const entry = reading("book",[part("first","The volume is fixed."),part("later","Temperature changes pressure at fixed volume."),
+    part("last","Pressure changes with temperature.")]);
+  const { db, goal, item } = await setup([entry]);
+  delete goal.reading;
+  const refs = entry.parts.map(({ sourceID,segmentID,text }) => ({ sourceID,segmentID,quote:text }));
+  goal.criteria = [{ id:"fixed", evidence:[refs[0],refs[0],refs[0],refs[1],refs[2]] },
+    { id:"effect", evidence:[refs[1],refs[2]] }];
+  const start = target => resolveLessonSources(db,"owner","subject",goal,[],undefined,target);
+  const { pin } = await start([]);
+  assert.equal(pin.items[0].segmentID,"later");
+  assert.equal(pin.items[0].id,item.id);
+  assert.equal((await reviewPassage(db,"owner","subject",goal,[],pin)).text,entry.parts[1].text);
+  assert.equal((await start(["fixed"])).pin.items[0].segmentID,"first");
+  assert.equal((await resolveLessonSources(db,"owner","subject",goal,[],pin,["fixed"])).matches[0].segmentID,"first");
+  assert.equal((await reviewPassage(db,"owner","subject",goal,[],pin)).segmentID,"later");
+});
+
 test("the review links the saved focus to one exact passage, even if a different criterion would win now", async () => {
   const entry = reading("book",[part("first","Adjacent CANARY"),part("later","A free end reflects without inversion.")]);
   const { db, goal, originals, item } = await setup([entry]);
