@@ -5,25 +5,64 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { readOptions, lanes, scenarios } from "./options.mjs";
-import { courses } from "./courses.mjs";
-import { write } from "./exchange.mjs";
+import { runFolder, write } from "./exchange.mjs";
+import { inspectLesson } from "./quality.mjs";
+import { report } from "./report.mjs";
 
 const options = readOptions(process.argv.slice(2));
-if (options.list) {
-  console.log("Scripted", scenarios.join(" "));
-  console.log("Teaching", Object.keys(courses).join(" "), "(current or review)");
+if (options.help) {
+  console.log([
+    "npm run test:tutor-live -- --session CASE[,CASE] --run NAME [--jobs 1..8] [--turns 2..20] [--phone] [--port FIRST] [--config FILE]",
+    "Use --list or --validate CASE[,CASE] with optional --config FILE to check the cases.",
+    "A session waits for independent Codex roles. Read tests/tutor-live/README.md for the coordinator prompt.",
+    "node tests/tutor-live/status.mjs NAME",
+    "node tests/tutor-live/role.mjs SLOT ROLE brief",
+    "node tests/tutor-live/compare.mjs NEW-REPORT NAME [NAME ...]",
+    "Scripted checks use --all or space-separated check names. Add --audio only for a separate media check.",
+  ].join("\n"));
   process.exit(0);
 }
-const { run, root, port, jobs, audio, course, condition, turns } = options;
+if (options.list) {
+  console.log("Scripted", scenarios.join(" "));
+  console.log("Single session", Object.keys(options.catalog).join(" "));
+  process.exit(0);
+}
+function validate(cases) {
+  const unique = [...new Map(cases.map(item => [item.id,item])).values()];
+  execFileSync("bash",["tests/tutor-live/local.sh","--validate"], {
+    stdio:["pipe","inherit","inherit"], input:JSON.stringify(unique),
+    env:{ HOME:process.env.HOME, PATH:process.env.PATH },
+  });
+}
+function buildBackend() {
+  execFileSync("npm",["run","build"],{stdio:"inherit"});
+}
+if (options.validate) {
+  buildBackend();
+  validate(options.validate);
+  process.exit(0);
+}
+const { run, root, port, jobs, audio, course, condition, turns, sessions } = options;
 const pool = lanes(options);
 const build = resolve(".data/rehearsal-build");
 const ocr = join(build,"CheckRecovery");
 const results = [];
+const slots = new Set();
+const git = (...args) => spawnSync("git",args,{encoding:"utf8"}).stdout?.trim();
+const revision = git("rev-parse","--short=12","HEAD");
+const modified = !!git("status","--porcelain","--","tests/tutor-live","packages","apps","package*.json");
+const stamp = { revision, modified, node:process.version, started:new Date().toISOString() };
+function failSlot(slot,reason) {
+  if (!slots.delete(slot)) return;
+  write(join(runFolder(slot),"failed.json"), { failed:true,reason });
+}
 const active = new Set();
+const cancel = new AbortController();
 const created = new Set();
 let stopping = false;
 function stop() {
   stopping = true;
+  cancel.abort();
   for (const p of active) {
     // Signal only the local.sh group that this worker launched. The shell
     // removes its own Unix-socket cluster on exit.
@@ -46,10 +85,6 @@ function create(type) {
   assert.match(device,/^[A-F0-9-]{36}$/u);
   created.add(device);
   return device;
-}
-function boot(device) {
-  simulator("boot",device);
-  simulator("bootstatus",device);
 }
 function destroy(device) {
   if (!created.has(device)) return;
@@ -88,12 +123,12 @@ function compile(device) {
 }
 
 function local(device, name, index) {
-  const args = course ? ["--teach",course,condition] : [name];
+  const args = sessions ? ["--session"] : course ? ["--teach",course,condition] : [name];
   return new Promise((ok,fail) => {
     const child = spawn("bash", ["tests/tutor-live/local.sh",device,...args], {
       detached:true, stdio:["ignore","inherit","inherit"],
       env:{ HOME:process.env.HOME, PATH:process.env.PATH, REHEARSAL_PORT:String(port+index),
-        REHEARSAL_LANE:run, REHEARSAL_AUDIO:audio ? "1" : "0", REHEARSAL_TURNS:String(turns) },
+        REHEARSAL_LANE:sessions ? name : run, REHEARSAL_AUDIO:audio ? "1" : "0", REHEARSAL_TURNS:String(turns) },
     });
     active.add(child);
     child.once("error", fail);
@@ -117,18 +152,24 @@ async function worker({ queue,type,device }, index) {
   for (const name of queue) {
     if (stopping) return;
     const start = Date.now();
-    const outcome = { name, type, passed:false };
+    const outcome = { name, type, scenario:sessions?.[name]?.id, passed:false };
     results.push(outcome);
     try {
       console.log("Running",name,"on",type,"port",port+index);
       await local(device,name,index);
-      outcome.recovery = recovery(name);
-      const report = JSON.parse(readFileSync(join(root, (course ? "result" : name) + ".json")));
+      if (!sessions) outcome.recovery = recovery(name);
+      const folder = sessions ? runFolder(name) : root;
+      const report = JSON.parse(readFileSync(join(folder, (sessions || course ? "result" : name) + ".json")));
       assert.equal(report.network.blocked,0);
-      if (course) assert.ok(report.reports.length === 2 && report.reports.every(v => v.finished));
+      if (sessions) {
+        assert.ok(report.finished && report.mode === "single");
+        const judgment = await inspectLesson(folder,cancel.signal);
+        console.log("PASS",name,"independent evaluation",judgment.findings.length,"findings");
+      } else if (course) assert.ok(report.reports.length === 2 && report.reports.every(v => v.finished));
       else assert.ok(report.finished && report.shutdownReceived && report.transport === (audio ? "webrtc" : "transcript"));
       outcome.passed = true;
     } catch (error) {
+      if (sessions) failSlot(name,stopping ? "interrupted" : "session or evaluation failed");
       outcome.failure = error.message;
       console.error("FAILED",name,error.message);
     }
@@ -139,37 +180,70 @@ async function worker({ queue,type,device }, index) {
 mkdirSync(dirname(root),{recursive:true});
 mkdirSync(root,{mode:0o700});
 console.log("Tutor run",root);
-for (let i=0; i<Math.min(jobs,pool.length); i++) {
-  const probe = spawnSync("lsof",["-nP","-iTCP:"+(port+i),"-sTCP:LISTEN"]);
-  assert.equal(probe.status,1,"Use a free loopback port with --port");
-}
-execFileSync("npm",["run","build"],{stdio:"inherit"});
-execFileSync(process.execPath,["--test","packages/backend/test/tutor-*.test.mjs","tests/tutor-live/offline.test.mjs",
-  "tests/tutor-live/exchange.test.mjs"],{stdio:"inherit"});
-if (audio) {
-  // Audio dependencies are installed separately. No installs on the
-  // default transcript path or during a test run.
-  await import("@roamhq/wrtc");
-}
 let built = false;
 try {
+  if (sessions) {
+    for (const [slot,spec] of Object.entries(sessions)) {
+      const folder = runFolder(slot);
+      if (folder !== root) mkdirSync(folder,{mode:0o700});
+      slots.add(slot);
+      const device = pool.find(lane => lane.queue.includes(slot)).type;
+      write(join(folder,"scenario.json"),{ ...spec, device, build:stamp, batch:run });
+      console.log("Session",slot,"uses",spec.id);
+    }
+    write(join(root,"batch.json"),{ slots:options.names, jobs, turns, build:stamp });
+  }
+  for (let i=0; i<Math.min(jobs,pool.length); i++) {
+    const probe = spawnSync("lsof",["-nP","-iTCP:"+(port+i),"-sTCP:LISTEN"]);
+    assert.equal(probe.status,1,"Use a free loopback port with --port");
+  }
+  buildBackend();
+  if (sessions) validate(Object.values(sessions));
+  execFileSync(process.execPath,["--test","packages/backend/test/tutor-*.test.mjs","tests/tutor-live/offline.test.mjs",
+    "tests/tutor-live/exchange.test.mjs","tests/tutor-live/audit.test.mjs"],{stdio:"inherit"});
+  if (audio) {
+    // Probe in an isolated child. Do not retain native peer threads in
+    // the scheduler, which has to exit on its own after all runs finish.
+    execFileSync(process.execPath, ["--input-type=module","-e","import '@roamhq/wrtc'; process.exit(0)"],
+      { cwd:resolve("tests/tutor-live"), stdio:"inherit", env:{ PATH:process.env.PATH } });
+  }
   while (pool.length && !stopping) {
     const batch = pool.splice(0,jobs);
     for (const lane of batch) {
       if (stopping) break;
+      // Start cold boots together. Wait for readiness before installing
+      // or accepting any actions. Never run simctl during compilation.
       lane.device = create(lane.type);
-      boot(lane.device);
+      console.log("Booting",lane.type,lane.device);
+      simulator("boot",lane.device);
+    }
+    for (const lane of batch) {
+      if (stopping) break;
+      simulator("bootstatus",lane.device);
       if (!built) { compile(lane.device); built = true; }
       simulator("install",lane.device,join(build,"Build/Products/Debug-iphonesimulator/Knowledge.app"));
     }
     const statuses = await Promise.allSettled(batch.map(worker));
-    for (const lane of batch) destroy(lane.device);
+    for (const lane of batch) if (lane.device) destroy(lane.device);
     for (const status of statuses) if (status.status === "rejected") throw status.reason;
   }
 } finally {
-  write(join(root,"run.json"), { run, audio, jobs, course, condition, interrupted:stopping, results });
-  for (const device of created) destroy(device);
+  const complete = !stopping && results.length === options.names.length && results.every(r => r.passed);
+  try {
+    for (const slot of slots) if (!results.some(r => r.name === slot && r.passed)) {
+      failSlot(slot,stopping ? "interrupted" : "setup failed");
+    }
+    write(join(root,"run.json"), { run, audio, jobs, course, condition, interrupted:stopping,
+      build:stamp, expected:options.names, complete, results });
+  } finally {
+    const errors = [];
+    for (const device of created) {
+      try { destroy(device); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors,"Failed to remove rehearsal devices");
+  }
 }
 const passed = results.filter(r => r.passed).length;
 console.log(passed + "/" + options.names.length, "passed in",root);
 if (stopping || passed !== options.names.length) process.exitCode = 1;
+else if (sessions) report(options.names, join(root,"report.html"));

@@ -2,6 +2,9 @@
 # Keep the fixture off every developer database. Expose only a temporary Unix socket.
 set -euo pipefail
 umask 077
+# On macOS a process with no locale can start CoreFoundation threads
+# during PostgreSQL startup. Keep the fixture independent of login state.
+export LC_ALL=C
 cd "$(dirname "$0")/../.."
 node -e 'if (process.versions.node.split(".")[0] !== "24") throw Error("Use Node 24")'
 for command in initdb pg_ctl psql; do command -v "$command" >/dev/null || { echo "Missing $command" >&2; exit 1; }; done
@@ -12,7 +15,10 @@ cleanup() {
 }
 trap cleanup EXIT
 initdb -U rehearsal --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C -D "$tmp/db" >/dev/null
-pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-c listen_addresses='' -k $tmp" -w start >/dev/null
+if ! pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-c listen_addresses='' -k $tmp" -w start >/dev/null; then
+  tail -n 15 "$tmp/pg.log" >&2
+  exit 1
+fi
 env -i HOME="$tmp" PATH="$PATH" psql -X -h "$tmp" -U rehearsal -d postgres -v ON_ERROR_STOP=1 -c 'create role knowledge_api login' >/dev/null
 isolated() {
   env -i PATH="$PATH" REHEARSAL_HOME="$HOME" HOME="$tmp" TMPDIR="$tmp" DB_HOST="$tmp" DB_NAME=postgres DB_USER="$1" DB_PASSWORD=fixture \

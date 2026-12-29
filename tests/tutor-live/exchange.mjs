@@ -63,19 +63,25 @@ export function createExchange(root) {
     const id = (counts.get(role) ?? 0) + 1;
     counts.set(role, id);
     const stem = join(dir, String(id).padStart(3, "0"));
-    const start = Date.now();
-    write(stem + ".input.json", { id, role, input });
+    signal?.throwIfAborted();
+    const expires = Date.now() + timeout;
+    write(stem + ".input.json", { id, role, input, expires });
     console.log("Awaiting", role, id, "in", dir);
-    while (Date.now() - start < timeout) {
-      signal?.throwIfAborted();
-      if (existsSync(stem + ".output.json")) {
-        const response = read(stem + ".output.json");
-        assert.equal(response.id, id);
-        return check(role, response.value);
+    try {
+      while (Date.now() < expires) {
+        signal?.throwIfAborted();
+        if (existsSync(stem + ".output.json")) {
+          const response = read(stem + ".output.json");
+          assert.equal(response.id, id);
+          return check(role, response.value);
+        }
+        await delay(120, undefined, { signal });
       }
-      await delay(120, undefined, { signal });
+      throw Error("No local response for " + role + " #" + id);
+    } catch (error) {
+      end(role);
+      throw error;
     }
-    throw Error("No local response for " + role + " #" + id);
   }
   return { ask, end, counts };
 }
@@ -84,11 +90,15 @@ export async function next(root, role, wait) {
   const dir = inbox(root, role);
   const end = Date.now() + wait;
   do {
-    if (existsSync(join(dir, "closed.json")) || existsSync(join(root, "stopped.json"))) return { closed: true };
+    const stopped = join(root,"stopped.json");
+    if (existsSync(join(dir,"closed.json")) || existsSync(join(root,"failed.json")) ||
+        (existsSync(stopped) && (role !== "evaluator" || !read(stopped).completed))) return { closed:true };
     if (existsSync(dir)) {
       for (const name of readdirSync(dir).sort()) {
         if (!name.endsWith(".input.json") || existsSync(join(dir, name.replace(".input.", ".output.")))) continue;
-        return read(join(dir, name));
+        const packet = read(join(dir, name));
+        if (packet.expires <= Date.now()) return { closed:true };
+        return packet;
       }
     }
     if (wait) await delay(300);
@@ -99,9 +109,14 @@ export async function next(root, role, wait) {
 export async function submit(root, role, id, value) {
   const current = await next(root, role, 0);
   assert.equal(current.id, id, "Packet expired, already answered or out of order");
-  if (role === "evaluator") {
+  if (role === "evaluator" && current.input.kind === "session") {
+    const { checkQuality } = await import("./quality.mjs");
+    checkQuality(value, current.input);
+  } else if (role === "evaluator") {
     const { checkEvidence } = await import("./assessment.mjs");
     checkEvidence(value, current.input.examples);
   }
-  write(join(inbox(root, role), String(id).padStart(3, "0") + ".output.json"), { id, value: check(role, value) });
+  const checked = check(role,value);
+  assert.equal((await next(root,role,0)).id,id,"Packet expired or already answered");
+  write(join(inbox(root, role), String(id).padStart(3, "0") + ".output.json"), { id, value:checked });
 }

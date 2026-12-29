@@ -1,0 +1,100 @@
+// Reconcile the independent decisions, actual screen handoffs and saved
+// turns. A completed script or a positive teaching judgment alone is not
+// evidence that the lesson ran through the app.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { inbox } from "./exchange.mjs";
+
+const load = path => JSON.parse(readFileSync(path,"utf8"));
+const stem = i => String(i).padStart(3,"0");
+const view = path => "frames/" + basename(path);
+
+export function auditSession(root, spec, lesson, result) {
+  const { network } = result;
+  assert.ok(result.mode === "single" && result.finished && lesson.finished && lesson.shutdown);
+  assert.equal(result.scenario,spec.id);
+  assert.equal(result.audio,"unavailable");
+  assert.equal(network.blocked,0);
+  assert.equal(network.loopbackListens,1);
+  assert.ok(network.postgresConnectAttempts > 0);
+  assert.equal(network.livePosts,1);
+  assert.equal(network.responsePosts,lesson.attempts.length);
+  assert.equal(result.turns,lesson.turns.length);
+  assert.equal(result.plans,lesson.attempts.length);
+  assert.equal(result.attachments,lesson.saved.filter(v => v.drawingAttached).length);
+  assert.equal(lesson.saved.at(-1)?.action,"finish");
+  assert.equal(lesson.saved.at(-1)?.version,lesson.finalVersion);
+  assert.ok(lesson.journal.some(m => m.role === "student"));
+  const counts = { "tutor-1":0,learner:0,"planner-1":0 };
+  const rendered = new Set(), shared = new Set(), proposals = [];
+  const packet = role => {
+    const id = ++counts[role], path = join(inbox(root,role),stem(id));
+    const input = load(path + ".input.json"), reply = load(path + ".output.json");
+    assert.ok(input.id === id && input.role === role && reply.id === id);
+    return { input:input.input, value:reply.value };
+  };
+  let pending = [], current, previousVersion = lesson.initialVersion;
+  for (const [i,t] of lesson.turns.entries()) {
+    assert.equal(t.index,i+1);
+    assert.ok(["tutor","learner"].includes(t.role));
+    const role = t.role === "tutor" ? "tutor-1" : "learner";
+    const { input, value } = packet(role);
+    assert.equal(value.action,t.action);
+    assert.equal(value.words,t.words);
+    if (t.role === "learner") {
+      if (counts.learner === 1) assert.deepEqual(input.profile,spec.course.profile);
+      assert.ok(!input.instructions && !input.updates && !input.rubric);
+      assert.equal(view(input.screenshot),current);
+      assert.equal(t.seen,current);
+      const earlier = (input.earlierScreens ?? []).map(view);
+      assert.deepEqual(earlier,t.earlierScreens ?? []);
+      if (spec.batch || input.earlierScreens) assert.deepEqual(earlier,pending.slice(0,-1),
+        "Intermediate screen omitted or out of order");
+      for (const frame of [...earlier,current]) {
+        assert.ok(rendered.has(frame),"Learner was offered an unobserved screen");
+        shared.add(frame);
+      }
+      pending = [];
+    } else {
+      assert.ok(!input.profile && !input.rubric && !input.criteria);
+      if (counts[role] === 1) {
+        assert.equal(input.instructions,lesson.opening.instructions);
+        assert.deepEqual(input.input,lesson.opening.input);
+      }
+      assert.ok(t.frame,"Tutor turn missing a simulator frame");
+    }
+    if (t.frame) {
+      assert.equal(t.frame,"frames/1-" + String(t.index).padStart(2,"0") + "-view.png");
+      const bytes = readFileSync(join(root,t.frame));
+      assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a","Expected a PNG screen");
+      rendered.add(t.frame);
+      current = t.frame;
+      pending.push(t.frame);
+    }
+    if (t.words) {
+      assert.ok(t.version > previousVersion && lesson.saved.some(v => v.version === t.version),
+        "Spoken turn has no new journal version");
+    }
+    if (t.version) previousVersion = t.version;
+    for (let j=0;j<t.attempts;j++) {
+      const plan = packet("planner-1");
+      assert.ok(plan.input.instructions && plan.input.schema && plan.input.input && !plan.input.profile);
+      assert.equal(plan.value.mode,lesson.attempts[counts["planner-1"]-1].mode);
+      const issues = JSON.parse(plan.input.input[0].content).validationIssues;
+      assert.ok(Array.isArray(issues) && issues.every(s => typeof s === "string"));
+      const text = s => typeof s === "string" ? s.slice(0,600) : "";
+      proposals.push({ turn:t.index, mode:text(plan.value.mode), title:text(plan.value.title),
+        description:text(plan.value.description), repair:issues.map(text) });
+    }
+  }
+  assert.equal(counts["tutor-1"],result.tutor);
+  assert.equal(counts.learner,result.learner);
+  assert.equal(counts["planner-1"],result.plans);
+  for (const [role,count] of Object.entries(counts)) {
+    const files = readdirSync(inbox(root,role));
+    assert.ok(files.includes("closed.json"),"A participant is still active");
+    for (const suffix of [".input.json",".output.json"]) assert.equal(files.filter(f => f.endsWith(suffix)).length,count);
+  }
+  return { screens:rendered.size, learnerScreens:shared.size, proposals };
+}

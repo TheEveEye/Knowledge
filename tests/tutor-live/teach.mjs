@@ -1,5 +1,5 @@
-// A two-visit, model-in-the-loop experiment. Local operators answer scoped
-// files. No scripted teacher, learner, planning or grading responses here.
+// Run one interactive lesson at the Live event boundary. Local operators
+// answer scoped files, without scripted Tutor or learner decisions.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { courses } from "./courses.mjs";
 import { reviewLesson } from "./review.mjs";
 import { learnerRecord } from "./learner-record.mjs";
 
-const learnerBudget = Number(process.env.REHEARSAL_TURNS ?? 8);
+export const learnerBudget = Number(process.env.REHEARSAL_TURNS ?? 8);
 assert.ok(Number.isInteger(learnerBudget) && learnerBudget >= 2 && learnerBudget <= 20);
 const tutorFormat = [
   "Act at the Live decision boundary using the supplied teaching instructions. Return one JSON action.",
@@ -27,7 +27,7 @@ const tutorFormat = [
 const learnerFormat = [
   "Respond naturally as this learner, using only your background, what you remember and the tutor's actual words and screen. The simulation has no voice or camera.",
   'Return {"action":"say","words":"..."} for a short response, {"action":"wait"} to take time, or {"action":"finish"} to press Finish. You cannot see instructions or actions off the screen.',
-  "Never solve on behalf of the teacher, invent learner work or act out a predetermined story. Preserve what you really understood across visits. Read the attached screenshot when present.",
+  "Never solve on behalf of the teacher, invent learner work or act out a predetermined story. Preserve what you really understood. Inspect each earlier screen in sequence and then the current screenshot. Something visible earlier may have disappeared.",
 ];
 
 function channelEvents(live) {
@@ -59,8 +59,8 @@ async function picture(device, root, name) {
 function safeInput(value, course, visit) {
   const text = JSON.stringify(value);
   const { openingAnswer, application, transfer } = course.resource;
-  for (const secret of [openingAnswer, application.answer, transfer.answer, ...course.criteria,
-    ...(visit === 1 ? [transfer.prompt] : [])]) {
+  for (const secret of [openingAnswer, application.answer, ...course.criteria,
+    ...(transfer ? [transfer.answer] : []), ...(transfer && visit === 1 ? [transfer.prompt] : [])]) {
     assert.ok(!text.includes(JSON.stringify(secret).slice(1, -1)), "Withheld material in role input");
   }
   return value;
@@ -87,7 +87,7 @@ function routeModels(live, planner, attempts, faults) {
   });
 }
 
-async function visitLesson({ app, device, port, pool, requests, root, exchange, course, fixture, visit, previous }) {
+export async function visitLesson({ app, device, port, pool, requests, rejected = [], root, exchange, course, fixture, visit, previous }) {
   const live = new TextPeer(app.server);
   const tutor = "tutor-" + visit, planner = "planner-" + visit;
   const attempts = [], faults = [], turns = [], transcript = [];
@@ -105,6 +105,7 @@ async function visitLesson({ app, device, port, pool, requests, root, exchange, 
   const state = await row();
   assert.equal(state.finished, false);
   let frame, cursor = 0, responses = 0, tutorTurns = 0;
+  let pendingFrames = [];
   let next = tutor, stopReason = "turn budget";
   const progress = { visit, initialVersion: state.version, task: state.state.current.prompt.text,
     priorEvidence: previous, turns, attempts };
@@ -134,19 +135,32 @@ async function visitLesson({ app, device, port, pool, requests, root, exchange, 
         transcript, updates: events.slice(cursor),
       } : {
         ...(responses === 0 && { format: learnerFormat, profile: course.profile }),
-        visit, transcript, screenshot: frame,
+        visit, transcript, earlierScreens: pendingFrames.slice(0,-1), screenshot: frame,
       };
       if (isTutor) { cursor = events.length; tutorTurns++; }
       const choice = await ask(next, packet);
       const entry = { index: round, role: isTutor ? "tutor" : "learner", ...choice };
+      if (!isTutor && frame) {
+        entry.seen = "frames/" + frame.split("/").at(-1);
+        entry.earlierScreens = pendingFrames.slice(0,-1).map(s => "frames/" + s.split("/").at(-1));
+        pendingFrames = [];
+      }
       turns.push(entry);
-      if (choice.action === "finish") { stopReason = "learner selected Finish"; break; }
+      const turnFile = join(root, "turns", visit + "-" + String(round).padStart(2, "0") + ".json");
+      if (choice.action === "finish") {
+        stopReason = "learner selected Finish";
+        write(turnFile, entry);
+        break;
+      }
       if (!isTutor) responses++;
       const before = await row(), mark = channelEvents(live).length;
-      const beforePlans = attempts.length, beforeRequests = requests.length;
+      const beforePlans = attempts.length, beforeRequests = requests.length, beforeRejects = rejected.length;
       const who = isTutor ? "tutor" : "student";
       if (choice.words) {
-        const [packet] = await play(live, directory, { role: who, words: choice.words });
+        // The caption protocol concatenates deltas. A new complete
+        // utterance from the same speaker needs a word boundary.
+        const words = transcript.at(-1)?.role === entry.role ? " " + choice.words : choice.words;
+        const [packet] = await play(live, directory, { role: who, words });
         entry.startMs = packet.start_ms;
         entry.endMs = packet.end_ms;
         transcript.push({ role: entry.role, words: choice.words });
@@ -191,12 +205,14 @@ async function visitLesson({ app, device, port, pool, requests, root, exchange, 
       entry.delivery = delivery(entry.updates);
       entry.attempts = attempts.length - beforePlans;
       entry.http = requests.slice(beforeRequests);
+      if (rejected.length > beforeRejects) entry.rejections = rejected.slice(beforeRejects);
       entry.version = (await row()).version;
       if (isTutor || entry.delivery) {
         frame = await picture(device, root, visit + "-" + String(round).padStart(2, "0"));
         entry.frame = "frames/" + frame.split("/").at(-1);
+        pendingFrames.push(frame);
       }
-      write(join(root, "turns", visit + "-" + String(round).padStart(2, "0") + ".json"), entry);
+      write(turnFile, entry);
       console.log("Visit", visit, "turn", round, entry.role, choice.action, entry.delivery ?? "", "journal", entry.version);
       next = isTutor && choice.action !== "delegate" && !entry.delivery ? "learner" : tutor;
       if (responses >= learnerBudget && !isTutor) break;
@@ -215,8 +231,12 @@ async function visitLesson({ app, device, port, pool, requests, root, exchange, 
       role: m.role, text: m.text, version: m.version, uncertain: m.live.uncertain,
       requested: m.live.requestedVisual, outcome: m.live.visualOutcome,
     }));
-    const saved = rows.map(r => ({ version: r.version, action: r.action,
-      drawingAttached: !!r.payload.speech?.illustration, display: r.payload.speech?.illustration?.board?.title }));
+    const saved = rows.map(r => {
+      const board = r.payload.speech?.illustration?.board;
+      const scene = board?.sketch?.scene;
+      return { version:r.version, action:r.action, drawingAttached:!!board, display:board?.title,
+        revision:scene?.revision, labels:scene?.labels.map(l => l.lines.join(" ")) };
+    });
     assert.ok(journal.some(m => m.role === "student"), "Missing learner evidence");
     assert.ok(saved.some(r => r.action === "finish"));
     return { ...progress, finished: final.finished, finalVersion: final.version, stopReason, journal, saved,

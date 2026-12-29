@@ -52,7 +52,7 @@ const graph = { ...motion,
   answer: "The position increases, so the velocity is positive.",
 };
 let pending = 0, peak = 0, shown = 0, streamed = 0;
-const diagnostics = { turns: 0, handshakes: 0, briefs: 0 };
+const diagnostics = { turns: 0, handshakes: 0, briefs: 0, sessionReads: 0 };
 
 // Drain all in-flight work before reporting a failure and closing Fastify.
 async function batch(items, run, limit = width) {
@@ -152,13 +152,19 @@ function committed(c, event, receipt) {
 }
 
 async function append(c, event) {
-  // These small, uncontended turns should include the current view. An old
-  // replay after finish below must include only the earlier receipt.
+  // studyCommand may return only the durable receipt if its separate
+  // presentation read fails. Mirror the iOS read path without resending
+  // the event. An included but stale or malformed view must still fail.
   const reply = await request(c, "/live-events?view=session", event);
   committed(c, event, reply);
-  assert.equal(reply.session.id, c.sessionId);
-  assert.equal(reply.session.version, c.version);
-  assert.equal(reply.session.history.find(m => m.phraseID === event.phraseID).text, event.text);
+  let session = reply.session;
+  if (!Object.hasOwn(reply,"session")) {
+    diagnostics.sessionReads++;
+    session = await request(c, "");
+  }
+  assert.equal(session.id, c.sessionId);
+  assert.equal(session.version, c.version);
+  assert.equal(session.history.find(m => m.phraseID === event.phraseID).text, event.text);
 }
 
 async function exercise(clients) {

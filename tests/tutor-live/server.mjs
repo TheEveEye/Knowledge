@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { assertOffline, networkAudit } from "./offline.mjs";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createApp } from "../../apps/api/dist/app.js";
 import { loadConfig } from "../../apps/api/dist/config.js";
@@ -24,7 +24,16 @@ Object.assign(process.env, {
 const config = loadConfig();
 const { db, pool } = createDatabase(config);
 const app = createApp(config);
-const requests = [];
+const requests = [], rejected = [];
+app.addHook("onSend", async (req,reply,payload) => {
+  if (req.url.endsWith("/illustrations") && reply.statusCode >= 400) {
+    // Store bounded failure categories only. No raw responses or request identifiers.
+    let code;
+    try { code = JSON.parse(String(payload)).code; } catch {}
+    rejected.push({ status:reply.statusCode,code:typeof code === "string" && /^[A-Z_]{1,60}$/u.test(code) ? code : "UNKNOWN" });
+  }
+  return payload;
+});
 let report;
 app.addHook("onResponse", async (req, reply) => {
   if (req.url.endsWith("/illustrations")) requests.push(reply.statusCode);
@@ -53,7 +62,13 @@ async function scripted() {
   }
 }
 try {
-  if (interactive) {
+  if (process.argv[2] === "--validate") {
+    const { validateCourses } = await import("./validate.mjs");
+    await validateCourses(app,db,JSON.parse(readFileSync(0,"utf8")));
+  } else if (process.argv[3] === "--session") {
+    const { single } = await import("./single.mjs");
+    await single({ app, db, pool, port, requests, rejected, device:process.argv[2], run:lane });
+  } else if (interactive) {
     const { teach } = await import("./teach.mjs");
     await teach({ app, db, pool, port, requests, device: process.argv[2], run: lane,
       course: process.argv[4], condition: process.argv[5] });
@@ -74,6 +89,7 @@ try {
 // owns one disposable lesson and exits only after Fastify and PG close.
 if (report) {
   report.network = networkAudit();
+  report.rejections = rejected;
   writeFileSync(folder + "/" + report.scenario + ".json", JSON.stringify(report, null, 2) + "\n");
   console.log("PASS", report.scenario, report.illustrationResponses, "visible", report.shown, "finished", report.finished);
 }

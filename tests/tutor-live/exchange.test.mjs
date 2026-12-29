@@ -7,6 +7,8 @@ import { createExchange, inbox, next, runFolder, submit } from "./exchange.mjs";
 import { learnerRecord } from "./learner-record.mjs";
 import { lanes, readOptions, scenarios } from "./options.mjs";
 import { assessment, checkEvidence, rubric } from "./assessment.mjs";
+import { checkQuality, teachingRubric } from "./quality.mjs";
+import { readScenarios, scenario } from "./scenario.mjs";
 
 test("role packets are scoped, ordered, validated and atomically answered once", async t => {
   const root = mkdtempSync(join(tmpdir(),"tutor-exchange-"));
@@ -32,8 +34,13 @@ test("role packets are scoped, ordered, validated and atomically answered once",
   assert.deepEqual(await next(root,"tutor-1",0),{ closed:true });
   await assert.rejects(exchange.ask("tutor-1",{}));
   await assert.rejects(exchange.ask("planner-1",{ instructions:"expired" },{ timeout:1 }),/No local response/u);
-  exchange.end("planner-1");
+  assert.deepEqual(await next(root,"planner-1",0),{ closed:true });
   await assert.rejects(submit(root,"planner-1",1,{}));
+  const stop = new AbortController();
+  const live = exchange.ask("planner-2",{ unexpected:"abort" },{ signal:stop.signal });
+  stop.abort();
+  await assert.rejects(live,{ name:"AbortError" });
+  await assert.rejects(submit(root,"planner-2",1,{}));
 });
 
 test("prior evidence is bounded, intact, and tied to the same learner and goal", () => {
@@ -74,6 +81,39 @@ test("a paired evaluation must cite real turns, moments and observer items", () 
     Object.assign(changed.A.visits[0],invalid);
     assert.throws(() => checkEvidence(changed,examples));
   }
+});
+
+test("single-session cases can repeat with isolated IDs and cannot override transport or script roles", () => {
+  const cases = readScenarios();
+  assert.throws(() => scenario.parse({ ...cases.lever,endpoint:"https://example.invalid" }));
+  assert.throws(() => scenario.parse({ ...cases.scale,dialogue:[] }));
+  const config = new URL("scenarios.json",import.meta.url).pathname;
+  const check = readOptions(["--validate","tone,pond,pond,causes","--config",config]);
+  assert.deepEqual(check.validate.map(s=>s.id),["tone","pond","causes"]);
+  assert.throws(() => readOptions(["--validate","pond","--config",config,"--audio"]));
+  assert.throws(() => readOptions(["--validate","absent"]));
+  const options = readOptions(["--session","lever,lever,causes","--jobs","2","--run","group"]);
+  assert.deepEqual(options.names,["group-01","group-02","group-03"]);
+  assert.deepEqual(lanes(options).map(l => l.queue),[["group-01","group-03"],["group-02"]]);
+  assert.ok(lanes(readOptions(["--session","scale","--run","demo","--phone"]))[0].type.startsWith("iPhone"));
+  for (const flags of [["--audio"],["--all"],["--teach","lever"],["--turns","1"],["--jobs","10"]]) {
+    assert.throws(() => readOptions(["--session","lever","--run","example",...flags]));
+  }
+});
+
+test("one lesson requires valid teaching evidence separate from drawing receipts", () => {
+  const sample = { timeline:[{ turn:1 },{ turn:2,delivery:"failed" }], visualTurns:[2] };
+  const rating = {
+    scores:Object.fromEntries(Object.keys(teachingRubric).map(k => [k,k === "visualUse" ? null : 1])),
+    findings:[{ turns:[1],evidence:"Asked a question." },{ turns:[2],evidence:"No drawing appeared." }],
+    decisions:[{ turn:2,trigger:"requested",effect:"unavailable",evidence:"Empty screen." }],
+    missedVisuals:[], unnecessaryVisuals:[], leakage:[], nextChange:"Acknowledge the missing picture.",
+  };
+  assert.deepEqual(checkQuality(rating,sample),rating);
+  assert.throws(() => checkQuality({ ...rating,decisions:[] },sample));
+  assert.throws(() => checkQuality({ ...rating,missedVisuals:[3] },sample));
+  assert.throws(() => checkQuality({ ...rating,scores:{...rating.scores,visualUse:2} },sample));
+  assert.throws(() => checkQuality({ ...rating,decisions:[{...rating.decisions[0],effect:"helpful"}] },sample));
 });
 
 test("the fleet never silently skips a case or launches audio in teaching mode", () => {

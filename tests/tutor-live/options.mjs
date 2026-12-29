@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { courses } from "./courses.mjs";
 import { runFolder } from "./exchange.mjs";
+import { readScenarios } from "./scenario.mjs";
 
 const base = ["valid","repair","rejected","retry","delegate"];
 export const scenarios = base.concat(readdirSync(new URL("./cases/", import.meta.url)).sort()
@@ -10,10 +11,20 @@ export const scenarios = base.concat(readdirSync(new URL("./cases/", import.meta
 
 export function readOptions(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
-    all: { type:"boolean" }, audio: { type:"boolean" }, jobs: { type:"string" }, list: { type:"boolean" },
+    help: { type:"boolean" }, all: { type:"boolean" }, audio: { type:"boolean" }, jobs: { type:"string" }, list: { type:"boolean" },
+    session: { type:"string" }, config: { type:"string" }, phone: { type:"boolean" }, validate: { type:"string" },
     run: { type:"string" }, teach: { type:"string" }, port: { type:"string" }, turns: { type:"string" },
   } });
-  if (values.list) return { list:true };
+  if (values.help) return { help:true };
+  if (values.list) return { list:true, catalog:readScenarios(values.config) };
+  if (values.validate != null) {
+    assert.ok(!positionals.length && Object.keys(values).every(key => ["validate","config"].includes(key)),
+      "Use --validate CASE[,CASE] with optional --config");
+    const catalog = readScenarios(values.config);
+    const ids = values.validate.split(",");
+    assert.ok(ids.length <= 64 && ids.every(id => Object.hasOwn(catalog,id)), "See --list for scenarios");
+    return { validate:[...new Set(ids)].map(id => ({ id, course:catalog[id] })) };
+  }
   const jobs = Number(values.jobs ?? 1), port = Number(values.port ?? 18088), turns = Number(values.turns ?? 8);
   assert.ok(Number.isInteger(jobs) && jobs >= 1 && jobs <= 8, "Use --jobs 1 to 8");
   assert.ok(Number.isInteger(port) && port >= 1024 && port + jobs <= 65536, "Use a free loopback port");
@@ -22,6 +33,20 @@ export function readOptions(args) {
   const run = values.run ?? "run-" + Date.now();
   const root = runFolder(run);
   let names;
+  if (values.session != null) {
+    assert.ok(!audio && !values.all && !course && !positionals.length && values.run && run.length <= 59,
+      "Use --session CASE[,CASE] --run NAME with optional --config, --turns, --jobs or --phone");
+    assert.ok(Number.isInteger(turns) && turns >= 2 && turns <= 20, "Use --turns 2 to 20");
+    const catalog = readScenarios(values.config);
+    const ids = values.session.split(",");
+    assert.ok(ids.length <= 64 && ids.every(id => Object.hasOwn(catalog,id)), "See --list for scenarios");
+    const sessions = Object.fromEntries(ids.map((id,i) => {
+      const slot = ids.length === 1 ? run : run + "-" + String(i+1).padStart(2,"0");
+      return [slot,{ id, course:catalog[id] }];
+    }));
+    return { audio, jobs, port, turns, run, root, sessions, names:Object.keys(sessions), phone:!!values.phone };
+  }
+  assert.ok(!values.config && !values.phone, "Use --config and --phone with --session");
   if (course != null) {
     assert.ok(Object.hasOwn(courses, course) && positionals.length === 1 && ["current","review"].includes(positionals[0]) &&
       !values.all && !audio && jobs === 1 && values.run, "Use --teach COURSE current|review --run NAME");
@@ -41,9 +66,10 @@ export function readOptions(args) {
 
 // Cases in a lane share an installed app, never a lesson, user, peer or
 // database. A single worker handles the two screen sizes successively.
-export function lanes({ names, jobs }) {
-  const phone = names.filter(n => n.startsWith("phone-"));
-  const pad = names.filter(n => !n.startsWith("phone-"));
+export function lanes({ names, jobs, sessions, phone:usePhone }) {
+  const onPhone = n => sessions ? !!usePhone : n.startsWith("phone-");
+  const phone = names.filter(onPhone);
+  const pad = names.filter(n => !onPhone(n));
   function split(list, type, count) {
     const active = Math.min(count, list.length);
     return Array.from({ length:active }, (_,i) => ({ type, queue:list.filter((_,k) => k % active === i) }));
