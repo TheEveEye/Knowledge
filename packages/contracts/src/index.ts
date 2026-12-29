@@ -43,7 +43,12 @@ export const materialRoles = ["reading", "account", "reference", "table", "figur
   "context", "hint", "solution", "rubric", "work", "commentary", "original", "notice"] as const;
 export type MaterialRole = typeof materialRoles[number];
 export const materialRelations = ["topic", "illustrates", "supports", "disputes", "requires", "assesses", "related", "compares", "uses", "continues", "possibleMatch"] as const;
-export type MaterialLink = { relation: typeof materialRelations[number]; targetID: string; targetVersion?: string; origin: "source" | "inferred" | "learner" };
+export interface MaterialLink {
+  relation: typeof materialRelations[number]; targetID: string; targetVersion?: string;
+  /** Source lines required by this link. Follow the lines when their reading is split. */
+  segmentIDs?: string[];
+  origin: "source" | "inferred" | "learner";
+}
 export interface MaterialPart {
   concern?: string;
   label?: boolean;

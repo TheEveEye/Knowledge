@@ -127,14 +127,17 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       if (node.missingContext || node.issue === "Required context was excluded.") missing = true;
       pending.add(node.id);
       for (const link of node.links) {
-        if (link.relation !== "uses" && link.relation !== "continues" || seen.has(link.targetID)) continue;
+        if (link.relation !== "uses" && link.relation !== "continues") continue;
         const next = live.get(link.targetID);
         const crossFile = next && next.parts.some(p => p.sourceID !== node.parts[0]?.sourceID);
         if (!next || pending.has(next.id) || pending.size > 32 || visibility(next.role) !== "open" || next.role === "notice" ||
-            (crossFile && (!saved.has(next.id) || link.origin === "inferred"))) {
+            (crossFile && (!saved.has(next.id) || link.origin === "inferred")) ||
+            link.segmentIDs?.some(segmentID => !next.parts.some(p => p.segmentID === segmentID &&
+              p.visibility === "open" && !protectedSegments.has(key(p.sourceID,p.segmentID))))) {
           missing = true;
           continue;
         }
+        if (seen.has(next.id)) continue;
         collect(next);
         seen.add(next.id);
         context.push(next);

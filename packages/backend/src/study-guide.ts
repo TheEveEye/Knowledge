@@ -131,9 +131,14 @@ const concern = {
   clear: null,
 };
 
-function connect(a: MaterialDraft, b: MaterialDraft, relation: MaterialLink["relation"]) {
-  if (a !== b && !a.links.some(l => l.relation === relation && l.targetID === b.id))
-    a.links.push({ relation, targetID: b.id, origin: "inferred" });
+function connect(a: MaterialDraft, b: MaterialDraft, relation: MaterialLink["relation"], segmentID?: string) {
+  if (a === b) return;
+  let link = a.links.find(l => l.relation === relation && l.targetID === b.id);
+  if (!link) {
+    link = { relation, targetID: b.id, origin: "inferred" };
+    a.links.push(link);
+  }
+  if (segmentID && !link.segmentIDs?.includes(segmentID)) (link.segmentIDs ??= []).push(segmentID);
 }
 
 // A key can refer to a task whose wording looked like prose before
@@ -207,7 +212,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
         if (target !== item) item.issue ??= "Check the required context.";
         continue;
       }
-      connect(item, target, "uses");
+      connect(item, target, "uses", lines[n - 1]!.part.segmentID);
     }
     for (const [kind, ids] of [["related", related], ["compares", compare]] as const) {
       for (const n of ids) {

@@ -267,6 +267,48 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
   });
 }
 
+const dependency = (l: MaterialLink) => l.relation === "uses" || l.relation === "continues";
+
+// One row per relationship in the editor, even when several required
+// lines now share a target. An item-wide choice has no narrower anchor.
+function mergedLinks(links: MaterialLink[]) {
+  const result: MaterialLink[] = [];
+  for (const l of links) {
+    const prior = result.find(x => x.relation === l.relation && x.targetID === l.targetID && x.targetVersion === l.targetVersion);
+    if (!prior) {
+      result.push({ ...l });
+      continue;
+    }
+    if (l.origin === "learner") prior.origin = l.origin;
+    if (prior.segmentIDs && l.segmentIDs) prior.segmentIDs = [...new Set([...prior.segmentIDs, ...l.segmentIDs])];
+    else delete prior.segmentIDs;
+  }
+  return result;
+}
+
+// A target's ID only identifies its first line. Follow each required line
+// through a boundary change, or require the learner to choose new context.
+function routeContext(items: MaterialDraft[], changed: Set<string>, targets: MaterialDraft[]) {
+  if (!items.length || !changed.size) return;
+  const owners = new Map<string, string>();
+  for (const m of targets) if (m.role !== "notice" && visibility(m.role) === "open") {
+    for (const p of m.parts) if (p.visibility === "open") owners.set(p.segmentID, m.id);
+  }
+  for (const m of items) {
+    if (!m.links.some(l => dependency(l) && changed.has(l.targetID))) continue;
+    m.links = mergedLinks(m.links.flatMap(l => {
+      if (!dependency(l) || !changed.has(l.targetID)) return [l];
+      const groups = Map.groupBy(l.segmentIDs ?? [], id => owners.get(id));
+      if (!groups.size || groups.has(undefined)) {
+        m.missingContext = true;
+        m.issue = "Choose the required context again after the boundary change.";
+      }
+      return [...groups].flatMap(([targetID, segmentIDs]) =>
+        targetID && targetID !== m.id ? [{ ...l, targetID, segmentIDs }] : []);
+    }));
+  }
+}
+
 // A re-read can add previously excluded passages. Retain the approved
 // boundaries and edits for any material already in the subject.
 export function preserveMaterial(items: MaterialDraft[], records: LibraryEntity[], sourceID: string, previous?: MaterialDraft[]) {
@@ -277,17 +319,31 @@ export function preserveMaterial(items: MaterialDraft[], records: LibraryEntity[
   // A corrected item can be deliberately left out of the library. Keep
   // its boundary and corrections for the next review, still unselected.
   const excluded = (previous ?? []).filter(m => !m.selected && m.protectedFields.length &&
-    m.parts.every(p => p.sourceID === sourceID && !reserved.has(p.segmentID)));
+    m.parts.every(p => p.sourceID === sourceID && !reserved.has(p.segmentID))).map(m => ({ ...m }));
   for (const m of excluded) for (const p of m.parts) reserved.add(p.segmentID);
+  const changed = new Set<string>();
   const fresh = items.flatMap(m => {
     const parts = m.parts.filter(p => !reserved.has(p.segmentID));
     if (parts.length === m.parts.length) return [{ ...m, selected: false }];
+    changed.add(m.id);
     if (!parts.length) return [];
     const first = parts[0]!;
-    return [{ ...m, parts, links: [], id: materialID(sourceID, first.segmentID), title: titleFor(first), role: first.role,
+    return [{ ...m, parts, links: m.links.filter(dependency), id: materialID(sourceID, first.segmentID), title: titleFor(first), role: first.role,
       selected: false, issue: "Check this difference from the saved reading." }];
   });
-  return offerLabels([...kept, ...excluded, ...fresh].sort((a,b) => a.order - b.order));
+  const result = [...kept, ...excluded, ...fresh].sort((a,b) => a.order - b.order);
+  routeContext(fresh, changed, result);
+  // A corrected but excluded question can still cite a passage that was
+  // regenerated with different boundaries in this review.
+  if (excluded.length && previous) {
+    const current = new Map(result.map(m => [m.id, m]));
+    const moved = previous.filter(m => {
+      const row = current.get(m.id);
+      return !row || row.parts.length !== m.parts.length || m.parts.some((p,i) => row.parts[i]?.segmentID !== p.segmentID);
+    });
+    routeContext(excluded, new Set(moved.map(m => m.id)), result);
+  }
+  return offerLabels(result);
 }
 
 const passage = (p: MaterialPart): SourcePassage => ({
@@ -418,8 +474,8 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
     delete item.missingContext;
     item.issue = null;
   }
-  if (edit.links) item.links = edit.links.map(l => item.links.find(x => x.relation === l.relation &&
-    x.targetID === l.targetID && (l.relation !== "assesses" || x.targetVersion === l.targetVersion)) ?? { ...l, origin: "learner" });
+  if (edit.links) item.links = mergedLinks(edit.links.map(l => item.links.find(x => x.relation === l.relation &&
+    x.targetID === l.targetID && (l.relation !== "assesses" || x.targetVersion === l.targetVersion)) ?? { ...l, origin: "learner" }));
   if (!isPrompt(item.role)) item.links = item.links.filter(l => l.relation !== "assesses");
   for (const change of edit.corrections ?? []) {
     const p = requireValue(item.parts.find(p => p.segmentID === change.segmentID));
@@ -436,25 +492,41 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
         item.parts.slice(at).some(p => p.reading?.role === "annotation" &&
           item.parts.slice(0,at).some(before => before.segmentID === p.reading?.parentID)))
       throw new DomainError("INVALID_SPLIT", "Keep a diagram with its labels and a task with its answer.");
-    const parts = item.parts.splice(at), p = parts[0]!;
+    const p = item.parts[at]!;
     const id = materialID(p.sourceID, p.segmentID);
     if (items.some(m => m.id === id)) throw new DomainError("INVALID_SPLIT", "This passage already starts another item.");
-    items.splice(items.indexOf(item) + 1, 0, { ...structuredClone(item), id, links: item.links.filter(l => l.relation === "topic"),
-      role: p.role, title: titleFor(p), parts, issue: parts.find(q => q.concern)?.concern ?? null,
-      order: item.order + at, protectedFields: ["splitAt"] });
+    const parts = item.parts.splice(at);
+    const tail: MaterialDraft = { ...item, id, parts, role: p.role, title: titleFor(p), order: item.order + at,
+      links: item.links.filter(l => l.relation === "topic" || dependency(l)),
+      issue: parts.find(q => q.concern)?.concern ?? item.issue,
+      protectedFields: [...fields].filter(k => k !== "title" && k !== "corrections") };
+    if (parts.some(q => q.correction)) tail.protectedFields.push("corrections");
+    if (isPrompt(item.role) && !fields.has("role") && !item.parts.some(q => isPrompt(q.role)) && parts.some(q => isPrompt(q.role)))
+      item.role = item.parts[0]!.role;
+    if (!item.parts.some(q => q.correction)) fields.delete("corrections");
+    items.splice(items.indexOf(item) + 1, 0, tail);
     item.links = item.links.filter(l => l.relation !== "assesses");
+    for (const half of [item, tail]) if (isPrompt(half.role)) half.issue ??= "Check the required context.";
+    routeContext(items, new Set([item.id]), [item, tail]);
   }
   if (edit.join) {
     const other = requireValue(items.find(m => m.id === edit.join && m.id !== item.id));
-    if (other.priorVersion || other.order <= item.order || visibility(item.role) !== "open" ||
+    if (other.priorVersion || other.order <= item.order || visibility(item.role) !== "open" || visibility(other.role) !== "open" ||
         other.parts[0]?.visibility !== "open" || other.author !== item.author || !other.selected ||
         [...item.parts,...other.parts].some(p => p.visibility === "answer" || p.visibility === "hint"))
       throw new DomainError("INVALID_JOIN", "Choose a following continuation with the same author.");
+    if (other.protectedFields.includes("role") && other.role !== item.role)
+      throw new DomainError("INVALID_JOIN", "Choose the same role before combining these items.");
     item.parts.push(...other.parts);
     item.issue ??= other.issue;
-    for (const l of other.links) link(item, l.relation, l.targetID, l.origin);
+    if (other.missingContext || other.issue === "Required context was excluded.") item.missingContext = true;
+    for (const key of other.protectedFields) if (key !== "title") fields.add(key);
+    item.links.push(...other.links.filter(l => l.relation !== "assesses" || isPrompt(item.role)));
     items.splice(items.indexOf(other), 1);
-    for (const m of items) m.links = m.links.map(l => l.targetID === other.id ? { ...l, targetID: item.id } : l).filter(l => l.targetID !== m.id);
+    for (const m of items) if (m === item || m.links.some(l => l.targetID === other.id)) {
+      m.links = mergedLinks(m.links.map(l => l.targetID === other.id ? { ...l, targetID: item.id } : l)
+        .filter(l => l.targetID !== m.id));
+    }
   }
   item.protectedFields = [...fields];
   return item;
