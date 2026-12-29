@@ -20,8 +20,9 @@ struct CloudImportReviewView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var reviewingItem: MaterialReviewSelection?
     private var draft: CloudJSON { library.drafts.first { $0.text("id") == importID } ?? .null }
+    private var source: CloudJSON? { library.sources.first { $0.text("id") == draft.text("sourceID") } }
     private var sourceTitle: String {
-        library.sources.first { $0.text("id") == draft.text("sourceID") }?.text("title")
+        source?.text("title")
             ?? library.allDrafts.first { $0.text("id") == importID }?.value("sourceTitle").string ?? "Notes"
     }
     private var job: CloudJSON? { library.currentJob(importID: importID) }
@@ -235,14 +236,27 @@ struct CloudImportReviewView: View {
                 if let subject = library.activeSubject {
                     Label(subject.name, systemImage: "book.closed").font(.subheadline).foregroundStyle(.secondary)
                 }
+                if isGuide {
+                    ForEach(draft.value("draft").value("reviewNotes").array, id: \.self) { note in
+                        if let text = note.string {
+                            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
                 if materials.isEmpty {
                     Text("No material was found. Check the original or try importing a clearer copy.")
-                } else if !hasSelection {
+                } else if !hasSelection && materials.contains(where: { $0.value("parts").array.contains { !ReviewReading.hidden($0) } }) {
                     Text("Open an item and turn on Include to save this import.")
-                } else if isGuide {
+                } else if isGuide && hasSelection {
                     Text("Save to study these notes with Tutor. Tap any item to check the reading or leave it out.")
                         .font(.subheadline)
                 }
+            }
+            if let source, let pages = PDFReadingPages(source.value("readingPages")) {
+                NavigationLink {
+                    MorePDFPages(source: source, current: pages)
+                } label: { Label("Study more pages", systemImage: "doc.badge.plus") }
+                .disabled(committing || hasPendingSave || rechecking || editor?.chatEditing == true)
             }
             if draft.value("sourceID").string != nil {
                 Button {

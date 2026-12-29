@@ -68,6 +68,7 @@ struct CloudImportModelPicker: View {
     @Binding var selection: CloudSelection
     @Binding var prepareObjectives: Bool
     @Binding var showAccount: Bool
+    var selectedPages = false
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingKey: String?
@@ -86,7 +87,10 @@ struct CloudImportModelPicker: View {
                         .foregroundStyle(Color(.label))
                     if let error { InlineErrorMessage(message: error) }
                     Toggle("Prepare learning objectives", isOn: $prepareObjectives)
-                    Text("Choose this for assessed lessons and a concept map. It takes more time and uses more of your AI allowance.")
+                        .disabled(selectedPages)
+                    Text(selectedPages
+                         ? "Choose all pages to prepare learning objectives."
+                         : "Choose this for assessed lessons and a concept map. It takes more time and uses more of your AI allowance.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if prepareObjectives {

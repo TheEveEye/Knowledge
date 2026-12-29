@@ -1,0 +1,189 @@
+import CoreGraphics
+import SwiftUI
+
+/// One-based physical page numbers, independent of the labels printed on a page.
+nonisolated struct PDFReadingPages: Equatable, Sendable {
+    let first: Int
+    let last: Int
+    let total: Int
+
+    init?(first: Int, last: Int, total: Int) {
+        guard first > 0, first <= last, last <= total else { return nil }
+        self.first = first
+        self.last = last
+        self.total = total
+    }
+
+    init?(_ json: CloudJSON) {
+        self.init(first: json.value("first").int, last: json.value("last").int, total: json.value("total").int)
+    }
+
+    var whole: Bool { first == 1 && last == total }
+    var json: CloudJSON? {
+        whole ? nil : .object(["first": .number(first), "last": .number(last), "total": .number(total)])
+    }
+    var label: String {
+        if whole { return "All \(total) pages" }
+        if first == last { return "Page \(first) of \(total)" }
+        return "Pages \(first)–\(last) of \(total)"
+    }
+}
+
+/// Retain the exact (size-limited) bytes the user previews for upload.
+/// A change in the file provider must not change the confirmed selection.
+nonisolated struct ImportPDF: Sendable {
+    let file: URL
+    let data: Data
+    let count: Int
+
+    @concurrent static func open(_ url: URL) async throws -> Self {
+        let data = try await CloudSourceReader.read(url)
+        try Task.checkCancellation()
+        guard let provider = CGDataProvider(data: data as CFData), let document = CGPDFDocument(provider),
+              document.isUnlocked, document.numberOfPages > 0 else {
+            throw CloudFailure(code: "UNREADABLE_PDF", message: "Choose an unlocked PDF with readable pages.")
+        }
+        return Self(file: url, data: data, count: document.numberOfPages)
+    }
+}
+
+struct PDFPagePicker: View {
+    private enum Choice { case all, one, range }
+
+    let data: Data
+    let total: Int
+    let onChoose: (PDFReadingPages) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var choice: Choice
+    @State private var start: String
+    @State private var end: String
+
+    init(data: Data, total: Int, current: PDFReadingPages?, onChoose: @escaping (PDFReadingPages) -> Void) {
+        self.data = data
+        self.total = total
+        self.onChoose = onChoose
+        _start = State(initialValue: String(current?.first ?? 1))
+        _end = State(initialValue: String(current?.last ?? total))
+        _choice = State(initialValue: current.map { $0.whole ? .all : $0.first == $0.last ? .one : .range } ?? .all)
+    }
+
+    private var selection: PDFReadingPages? {
+        let first = choice == .all ? 1 : Int(start) ?? 0
+        let last = choice == .all ? total : choice == .one ? first : Int(end) ?? 0
+        return PDFReadingPages(first: first, last: last, total: total)
+    }
+    private var options: some View {
+        Picker("Pages", selection: $choice) {
+            Text("All").tag(Choice.all)
+            Text("One page").tag(Choice.one)
+            Text("Range").tag(Choice.range)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if typeSize.isAccessibilitySize { options.pickerStyle(.menu) }
+                    else { options.pickerStyle(.segmented) }
+                    if choice != .all {
+                        numberField(choice == .one ? "Page" : "First page", $start)
+                        if choice == .range { numberField("Last page", $end) }
+                    }
+                    if selection == nil {
+                        InlineErrorMessage(message: "Enter page numbers from 1 to \(total) in reading order.")
+                    }
+                } header: {
+                    Text("\(total) pages in this PDF").textCase(nil)
+                } footer: {
+                    Text("Use the PDF page numbers, which may differ from the printed ones. Start at a heading so Tutor has the setup.")
+                }
+                if let selection {
+                    Section {
+                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                        layout {
+                            PageThumbnail(data: data, page: selection.first)
+                            if selection.first != selection.last {
+                                PageThumbnail(data: data, page: selection.last)
+                            }
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(.init())
+                    } header: {
+                        Text(selection.label).textCase(nil)
+                    } footer: {
+                        Text("Original pages can show answers. Knowledge saves the full PDF and analyzes only the pages you choose.")
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Pages to study")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        guard let selection else { return }
+                        onChoose(selection)
+                        dismiss()
+                    }
+                    .disabled(selection == nil)
+                }
+            }
+        }
+    }
+
+    private func numberField(_ name: String, _ text: Binding<String>) -> some View {
+        let step = Binding(get: { min(total, max(1, Int(text.wrappedValue) ?? 1)) },
+                           set: { text.wrappedValue = String($0) })
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(name).accessibilityHidden(true)
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                TextField(name, text: text)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 60, maxWidth: typeSize.isAccessibilitySize ? .infinity : 84)
+                Stepper("Adjust \(name.lowercased())", value: step, in: 1...total)
+                    .labelsHidden()
+                    .accessibilityValue(text.wrappedValue)
+            }
+        }
+    }
+}
+
+private struct PageThumbnail: View {
+    let data: Data
+    let page: Int
+    @Environment(\.displayScale) private var scale
+    @State private var rendered: (page: Int, image: CGImage?)?
+    private let height: CGFloat = 246
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                if let rendered, rendered.page == page {
+                    if let image = rendered.image {
+                        Image(decorative: image, scale: scale)
+                            .resizable().scaledToFit()
+                            .clipShape(.rect(cornerRadius: 4))
+                    } else { Text("Preview unavailable").foregroundStyle(.secondary) }
+                } else { ProgressView() }
+            }
+            .frame(maxWidth: .infinity, minHeight: 104, maxHeight: height)
+            Text("Page \(page)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .task(id: page) {
+            // Wait out rapid typing and repeated stepper taps.
+            do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
+            let image = await CloudSourceRegion.render(data: data, page: page, isPhoto: false,
+                                                       maximum: Int((height * scale).rounded(.up)))
+            if !Task.isCancelled { rendered = (page, image) }
+        }
+    }
+}

@@ -66,6 +66,7 @@ struct SuggestedReading: View {
 /// and when returning through the browser. Include references to this source
 /// in the list, but only suggest a lesson based on this source itself.
 struct SourceStudyGuide: View {
+    @Environment(CloudLibraryStore.self) private var library
     let sourceID: String
     let items: [CloudJSON]
     var sourceName = ""
@@ -74,6 +75,16 @@ struct SourceStudyGuide: View {
 
     var body: some View {
         let local = items.filter { $0.guideSource == sourceID }
+        if let source = library.sources.first(where: { $0.cloudID == sourceID }),
+           let pages = PDFReadingPages(source.value("readingPages")) {
+            Section {
+                NavigationLink {
+                    MorePDFPages(source: source, current: pages)
+                } label: { Label("Study more pages", systemImage: "doc.badge.plus") }
+            } header: {
+                Text(pages.label).textCase(nil)
+            }
+        }
         if suggestLesson, let first = local.suggestedReading {
             SuggestedReading(item: first, sourceName: sourceName)
         }
@@ -88,7 +99,7 @@ struct SourceStudyGuide: View {
         Section {
             NavigationLink {
                 CloudSourcePassagesView(sourceID: sourceID)
-            } label: { Label("Read source", systemImage: "doc.text") }
+            } label: { Label("View original source", systemImage: "doc.text") }
         }
     }
 }
@@ -201,6 +212,9 @@ struct MaterialGuideResults: View {
                         Label {
                             VStack(alignment: .leading) {
                                 Text(source.text("title"))
+                                if let pages = PDFReadingPages(source.value("readingPages")) {
+                                    Text(pages.label).font(.subheadline).foregroundStyle(.secondary)
+                                }
                                 Text(rows.guidePreview)
                                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             }

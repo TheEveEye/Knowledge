@@ -50,6 +50,12 @@ struct NewImportView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var source = Source.files
     @State private var selectedFiles: [URL] = []
+    @State private var fileRevision = UUID()
+    @State private var document: ImportPDF?
+    @State private var documentError: String?
+    @State private var pages: PDFReadingPages?
+    @State private var showingPages = false
+    @State private var pendingPages: PDFReadingPages?
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var showFiles = false
     @State private var confirmingDiscard = false
@@ -88,10 +94,17 @@ struct NewImportView: View {
         (source != .text && !notesInput.text.isEmpty)
     }
 
+    private var pdfFile: URL? {
+        guard selectedFiles.count == 1, let file = selectedFiles.first, file.pathExtension.lowercased() == "pdf" else { return nil }
+        return file
+    }
+    private var readingPages: PDFReadingPages? { source == .files && pdfFile != nil ? pages : nil }
+
     private var validation: String? {
         guard library.activeSubjectID == subjectID else { return "Reopen this subject to import your notes." }
         if titleInput.text.trimmed.utf16.count > 240 { return "Choose a title of at most 240 characters." }
         guard hasContent, source != .text else { return nil }
+        if source == .files, pdfFile != nil, let documentError { return documentError }
         do {
             let kind = try CloudSourceReader.sourceKind(files: source == .files ? selectedFiles : [],
                                                         photoCount: source == .photos ? selectedPhotos.count : 0)
@@ -101,7 +114,8 @@ struct NewImportView: View {
     }
 
     private var canStart: Bool {
-        !isPreparing && hasContent && validation == nil
+        !isPreparing && hasContent && validation == nil && (source != .files || pdfFile == nil || document?.file == pdfFile)
+            && !(prepareObjectives && readingPages != nil)
     }
 
     private var inputPicker: some View {
@@ -126,6 +140,21 @@ struct NewImportView: View {
                 Text(file.lastPathComponent)
             }
             .accessibilityElement(children: .combine)
+        }
+        if let pdfFile, documentError == nil {
+            if let document, document.file == pdfFile {
+                if document.count > 1 {
+                    Button { showingPages = true } label: {
+                        LabeledContent("Pages to study", value: pages?.label ?? "All \(document.count) pages")
+                    }
+                    Text(pages == nil ? "Choose a chapter or exercise to start sooner."
+                         : "Knowledge keeps the full PDF. Only your chosen pages go to the AI for this guide.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                HStack { ProgressView(); Text("Checking PDF pages…") }
+            }
         }
     }
 
@@ -168,7 +197,8 @@ struct NewImportView: View {
                     }
                     if let validation { InlineErrorMessage(message: validation) }
                 }
-                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives, showAccount: $showAccount)
+                CloudImportModelPicker(selection: $cloudSelection, prepareObjectives: $prepareObjectives,
+                                       showAccount: $showAccount, selectedPages: readingPages != nil)
                 if let error { Section { InlineErrorMessage(message: error).id("importError") } }
             }
             ScrollViewReader { reader in
@@ -222,6 +252,7 @@ struct NewImportView: View {
                     ImportConfirmationButton(title: "Import", busyTitle: "Importing…", isBusy: isPreparing) {
                         pendingAnalysis = cloudSelection
                         pendingObjectives = prepareObjectives
+                        pendingPages = readingPages
                         confirmingSource = true
                     }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -239,13 +270,37 @@ struct NewImportView: View {
                 do {
                     let files = try result.get()
                     guard !files.isEmpty else { return }
+                    fileRevision = UUID()
+                    document = nil
+                    documentError = nil
+                    pages = nil
                     selectedFiles = files
                     error = nil
                 }
                 catch { if (error as? CocoaError)?.code != .userCancelled { self.error = error.localizedDescription } }
             }
             .onChange(of: source) { focusedField = nil; error = nil }
-            .onChange(of: selectedFiles) { error = nil }
+            .onChange(of: selectedFiles) {
+                error = nil
+                if pdfFile == nil { document = nil; documentError = nil; pages = nil }
+            }
+            .task(id: fileRevision) {
+                guard let url = pdfFile, document == nil else { return }
+                do {
+                    let pdf = try await ImportPDF.open(url)
+                    if !Task.isCancelled, url == pdfFile { document = pdf }
+                } catch {
+                    if !Task.isCancelled, url == pdfFile { documentError = error.localizedDescription }
+                }
+            }
+            .sheet(isPresented: $showingPages) {
+                if let document {
+                    PDFPagePicker(data: document.data, total: document.count, current: pages) { selection in
+                        pages = selection.whole ? nil : selection
+                    }
+                }
+            }
+            .onChange(of: readingPages) { if readingPages != nil { prepareObjectives = false } }
             .onChange(of: selectedPhotos) { error = nil }
             .navigationDestination(item: $createdImportID) { id in
                 CloudImportReviewView(importID: id.uuidString.lowercased())
@@ -277,7 +332,12 @@ struct NewImportView: View {
     private var confirmationText: String {
         var lines: [String] = []
         if let analysis = pendingAnalysis {
-            lines.append("Knowledge will send this material for analysis using " + library.aiSelectionSummary(analysis.json) + ".")
+            if let pendingPages {
+                lines.append("Knowledge will save the entire PDF and send only " + pendingPages.label.lowercased()
+                             + " for analysis using " + library.aiSelectionSummary(analysis.json) + ".")
+            } else {
+                lines.append("Knowledge will send this material for analysis using " + library.aiSelectionSummary(analysis.json) + ".")
+            }
             if pendingObjectives {
                 lines.append("After you save, prepare learning objectives with " + library.aiSelectionSummary(analysis.forTutor.json) + ".")
             } else {
@@ -290,7 +350,7 @@ struct NewImportView: View {
 
     private func prepare() {
         guard canStart else { return }
-        guard pendingAnalysis == cloudSelection, pendingObjectives == prepareObjectives,
+        guard pendingAnalysis == cloudSelection, pendingObjectives == prepareObjectives, pendingPages == readingPages,
               TutorStartController.configured(cloudSelection, in: library) else {
             error = "The import settings changed. Check them before importing."
             return
@@ -300,6 +360,8 @@ struct NewImportView: View {
         error = nil
         let selection = cloudSelection, includeObjectives = prepareObjectives
         let files = source == .files ? selectedFiles : []
+        let pdf = source == .files && pdfFile != nil ? document : nil
+        let requestedPages = readingPages
         let photos = source == .photos ? selectedPhotos : []
         let title = titleInput.text.trimmed
         let notes = source == .text ? notesInput.text : nil
@@ -310,17 +372,20 @@ struct NewImportView: View {
                 let upload: CloudSourceReader.Upload
                 if let notes {
                     upload = .init(data: Data(notes.utf8), title: "Pasted notes", kind: "text")
+                } else if let pdf {
+                    upload = .init(data: pdf.data, title: pdf.file.deletingPathExtension().lastPathComponent, kind: "pdf")
                 } else {
                     upload = try await CloudSourceReader.collect(files: files, photos: photos)
                 }
                 try Task.checkCancellation()
                 guard library.activeSubjectID == subjectID else { throw CloudFailure(code: "SUBJECT_CHANGED", message: "Reopen this subject to import your notes.") }
-                guard cloudSelection == selection, includeObjectives == prepareObjectives,
+                guard cloudSelection == selection, includeObjectives == prepareObjectives, requestedPages == readingPages,
                       TutorStartController.configured(selection, in: library) else {
                     throw CloudFailure(code: "SELECTION_CHANGED", message: "AI settings changed. Check them before importing.")
                 }
                 let id = try await library.upload(data: upload.data, title: title.isEmpty ? upload.title : title, kind: upload.kind,
-                                                  selection: selection, prepareObjectives: includeObjectives, photos: upload.photos)
+                                                  selection: selection, prepareObjectives: includeObjectives, photos: upload.photos,
+                                                  readingPages: requestedPages)
                 if let onCreated {
                     onCreated(id)
                     dismiss()

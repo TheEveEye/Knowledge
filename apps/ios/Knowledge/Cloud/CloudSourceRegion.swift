@@ -77,10 +77,9 @@ struct CloudSourceRegion: View {
             guard let token = request else { return }
             defer { if token == request { request = nil } }
             do {
-                let path = "/api/v1/sources/" + sourceID.uuidString.lowercased() + "/download"
-                let data = try await library.client.data(path + (isPhoto ? "?page=\(page)" : ""))
+                let source = try await library.sourceBytes(sourceID.uuidString.lowercased(), page: isPhoto ? page : nil)
                 try Task.checkCancellation()
-                let image = await Self.render(data: data, page: page, isPhoto: isPhoto)
+                let image = await Self.render(data: source.data, page: page, isPhoto: isPhoto)
                 try Task.checkCancellation()
                 guard let image else { throw KnowledgeAccountError.invalidResponse }
                 preview = image
@@ -91,8 +90,8 @@ struct CloudSourceRegion: View {
         }
     }
 
-    @concurrent nonisolated private static func render(data: Data, page: Int, isPhoto: Bool) async -> CGImage? {
-        let maximum = 1800
+    @concurrent nonisolated static func render(data: Data, page: Int, isPhoto: Bool, maximum: Int = 1800) async -> CGImage? {
+        guard !Task.isCancelled, maximum > 0 else { return nil }
         if isPhoto {
             return photoThumbnail(data, allowing: [.jpeg, .png, .heic, .heif], maxPixelSize: maximum)
         }
@@ -102,6 +101,7 @@ struct CloudSourceRegion: View {
         guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
         let ratio = CGFloat(maximum) / max(bounds.width, bounds.height)
         let rotated = !sheet.rotationAngle.isMultiple(of: 180)
+        guard ratio.isFinite else { return nil }
         let width = Int(((rotated ? bounds.height : bounds.width) * ratio).rounded())
         let height = Int(((rotated ? bounds.width : bounds.height) * ratio).rounded())
         guard width > 0, height > 0,

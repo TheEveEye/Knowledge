@@ -887,7 +887,7 @@ import Observation
         guard modelRequest == request, !Task.isCancelled else { throw CancellationError() }
         models = items
     }
-    func downloadSource(_ sourceID: String, page: Int?) async throws -> SourcePreviewFile {
+    func sourceBytes(_ sourceID: String, page: Int? = nil) async throws -> (data: Data, title: String, ext: String) {
         let run = generation
         guard let id = UUID(uuidString: sourceID), let subjectID = activeSubjectID else { throw KnowledgeAccountError.invalidResponse }
         let source = try await client.json("/api/v1/sources/" + sourceID)
@@ -913,12 +913,19 @@ import Observation
         let bytes = try await client.data(path + (page.map { "?page=\($0)" } ?? ""))
         try Task.checkCancellation()
         guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
-        let file = try await SourcePreviewFile.make(bytes, title: source.text("title"), page: page, ext: ext, in: folder)
+        return (bytes, source.text("title"), ext)
+    }
+
+    func downloadSource(_ sourceID: String, page: Int?) async throws -> SourcePreviewFile {
+        let run = generation, subjectID = activeSubjectID
+        let source = try await sourceBytes(sourceID, page: page)
+        let file = try await SourcePreviewFile.make(source.data, title: source.title, page: page, ext: source.ext, in: folder)
         try Task.checkCancellation()
         guard generation == run, activeSubjectID == subjectID, isForeground else { throw CancellationError() }
         return file
     }
-    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool, photos: [CloudJSON]) async throws -> UUID {
+    func upload(data: Data, title: String, kind: String, selection: CloudSelection, prepareObjectives: Bool,
+                photos: [CloudJSON], readingPages: PDFReadingPages? = nil) async throws -> UUID {
         let run = generation
         guard let subject = activeSubject else { throw CloudFailure(code: "SUBJECT_UNAVAILABLE", message: "Choose a subject before importing.") }
         guard !data.isEmpty, data.count <= 25 * 1024 * 1024 else { throw CloudFailure(code: "SOURCE_TOO_LARGE", message: "Choose a nonempty file of at most 25 MiB.") }
@@ -926,6 +933,7 @@ import Observation
         let path = "/api/v1/subjects/" + subject.id.uuidString.lowercased() + "/imports/upload"
         var fields: [String: CloudJSON] = ["title": .string(title), "kind": .string(kind), "selection": selection.json,
                                           "objectiveSelection": prepareObjectives ? selection.forTutor.json : .null]
+        fields["readingPages"] = readingPages?.json
         if !photos.isEmpty {
             guard supportsPhotoImport else {
                 throw CloudFailure(code: "SERVER_UPDATE_REQUIRED", message: "Update the Knowledge server to import photos.")
