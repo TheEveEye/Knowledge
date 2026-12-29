@@ -2,7 +2,67 @@
 import SwiftUI
 @preconcurrency import WebRTC
 
-/// Compiled only by the disposable iPad simulator test. No production origin or existing login.
+/// A loopback-only event channel for transcript and screenshot tests. The
+/// normal Live admission request still supplies the lesson and signed receipt.
+/// This replaces only the media peer, never the app's transcript or journal.
+@MainActor final class TutorRehearsalEvents {
+    static let offer = ProcessInfo.processInfo.environment["REHEARSAL_TEXT_OFFER"]
+    static let interactive = offer != nil && ProcessInfo.processInfo.environment["REHEARSAL_INTERACTIVE"] == "1"
+    private let session: URLSession
+    private let socket: URLSessionWebSocketTask
+    private let outgoing: AsyncStream<Data>.Continuation
+    private var reader: Task<Void, Never>?
+    private var writer: Task<Void, Never>?
+
+    init(receive: @escaping @MainActor (Data) -> Void,
+         failed: @escaping @MainActor () -> Void) throws {
+        guard KnowledgeAccountClient.isLocal, let port = KnowledgeAccountClient.rehearsalPort, port >= 1024,
+              let key = ProcessInfo.processInfo.environment["REHEARSAL_TEXT_KEY"], UUID(uuidString: key) != nil,
+              let url = URL(string: "ws://127.0.0.1:\(port)/rehearsal") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        session = URLSession(configuration: .ephemeral, delegate: KnowledgeRedirectPolicy(), delegateQueue: nil)
+        socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = 1_000_000
+        let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(128))
+        outgoing = continuation
+        socket.resume()
+        reader = Task { [socket] in
+            do {
+                while !Task.isCancelled {
+                    let message = try await socket.receive()
+                    guard !Task.isCancelled else { return }
+                    switch message {
+                    case .data(let data): receive(data)
+                    case .string(let text): receive(Data(text.utf8))
+                    @unknown default: throw URLError(.cannotDecodeContentData)
+                    }
+                }
+            } catch { if !Task.isCancelled { failed() } }
+        }
+        writer = Task { [socket] in
+            do {
+                for await data in stream { try await socket.send(.data(data)) }
+            } catch { if !Task.isCancelled { failed() } }
+        }
+    }
+
+    func send(_ event: CloudJSON) -> Bool {
+        guard let data = try? JSONEncoder().encode(event), data.count <= 1_000_000,
+              case .enqueued = outgoing.yield(data) else { return false }
+        return true
+    }
+
+    func close() {
+        outgoing.finish()
+        reader?.cancel()
+        writer?.cancel()
+        socket.cancel(with: .normalClosure, reason: nil)
+        session.invalidateAndCancel()
+    }
+}
+
+/// Compiled only by the disposable simulator test. No production origin or existing login.
 struct TutorRehearsalView: View {
     let account: KnowledgeAccountStore
     @State private var target: Target?
@@ -15,7 +75,21 @@ struct TutorRehearsalView: View {
 
     // Exercise the same explicit retry action as the notebook button.
     // Wait for the first failure and the runner's command before executing.
-    static func retryIfRequested(_ model: TutorSessionController) async {
+    static func handleControls(_ model: TutorSessionController) async {
+        if TutorRehearsalEvents.interactive {
+            // End via the actual Finish action when the participant stops or
+            // the experiment reaches its turn budget. Never add fake speech.
+            let finish = FileManager.default.temporaryDirectory.appendingPathComponent("finish")
+            while !Task.isCancelled, !model.lesson.finished {
+                if model.canRequestFinish, FileManager.default.fileExists(atPath: finish.path) {
+                    try? FileManager.default.removeItem(at: finish)
+                    model.requestFinish()
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            return
+        }
         guard ProcessInfo.processInfo.environment["REHEARSAL_RETRY"] == "1" else { return }
         let trigger = FileManager.default.temporaryDirectory.appendingPathComponent("retry")
         let deadline = ContinuousClock.now.advanced(by: .seconds(45))
@@ -43,7 +117,7 @@ struct TutorRehearsalView: View {
         .task {
             do {
                 let env = ProcessInfo.processInfo.environment
-                guard KnowledgeAccountClient.isLocal, KnowledgeAccountClient().origin == "http://127.0.0.1:8088",
+                guard KnowledgeAccountClient.isLocal, let port = KnowledgeAccountClient.rehearsalPort, port >= 1024,
                       let password = env["REHEARSAL_PASSWORD"],
                       let subjectID = UUID(uuidString: env["REHEARSAL_SUBJECT"] ?? ""),
                       let sessionID = UUID(uuidString: env["REHEARSAL_SESSION"] ?? "") else {

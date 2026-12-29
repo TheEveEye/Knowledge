@@ -2002,6 +2002,12 @@ extension TutorSessionController {
         guard entry.workspace != nil || question != nil else { return false }
         let version = receipt.value("version").int
         if entry.workspace == .illustrate, !entry.delegated, receipt["acceptedDisplay"]?.flag == false, question == nil {
+            // The follow-up can extend the very caption that requested a
+            // drawing. A settled request is intentionally no longer eligible.
+            // Keep its outcome instead of showing an unrelated retry banner.
+            if entry.phrase.role == "tutor", lastVisualCue?.phrase == entry.phrase.id {
+                return false
+            }
             diagnostics.record("discarded", "Notebook request was not authorized by the current turn.", stream: entry.phrase.streamID)
             if entry.stamp == voice.stamp && visualRequest == nil && canIllustrate {
                 visualIssue = "The request was unclear. Ask again or choose Draw current setup."
@@ -2122,7 +2128,13 @@ extension TutorSessionController {
             // Bound the earlier provider wait separately, with no paid retry.
             if !included {
                 illustrationTimeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+                    // A human or Codex can be authoring the local file response.
+                    let budget = TutorRehearsalEvents.interactive ? 180 : 30
+                    #else
+                    let budget = 30
+                    #endif
+                    do { try await Task.sleep(for: .seconds(budget)) } catch { return }
                     self?.failIllustration(entry, reason: "Requested visual did not arrive.")
                 }
             }

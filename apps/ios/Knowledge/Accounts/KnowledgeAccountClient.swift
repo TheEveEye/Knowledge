@@ -10,7 +10,13 @@ final class KnowledgeAccountClient {
     #else
     static let isLocal = false
     #endif
+    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+    // Each disposable simulator connects to its own loopback listener.
+    static let rehearsalPort = UInt16(ProcessInfo.processInfo.environment["REHEARSAL_PORT"] ?? "")
+    let origin = "http://127.0.0.1:\(KnowledgeAccountClient.rehearsalPort ?? 0)"
+    #else
     let origin = KnowledgeAccountClient.isLocal ? "http://127.0.0.1:8088" : "https://knowledge.kiwiapps.dev"
+    #endif
     private let session: URLSession
 
     init() {

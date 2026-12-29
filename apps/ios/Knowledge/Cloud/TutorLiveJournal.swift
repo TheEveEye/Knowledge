@@ -265,9 +265,12 @@ final class TutorLiveJournal {
         // A spoken promise to show the thing just requested is not a
         // second generation. A fresh student request can always retry.
         if student {
-            if entry.workspace == .illustrate || entry.workspace == .restore {
+            let requested = entry.workspace == .illustrate || entry.workspace == .restore
+            if !typed, requested || studentRequest?.id == phrase.id {
+                voice.trackVisualRequest(phrase, requested: requested)
+            }
+            if requested {
                 studentRequest = (phrase.streamID, entry.boardID, entry.promptVersion, phrase.id)
-                if !typed { voice.trackVisualRequest(phrase) }
             } else if studentRequest?.id != phrase.id, !TutorSpeechRouting.visualTail(phrase.text) {
                 studentRequest = nil
             }

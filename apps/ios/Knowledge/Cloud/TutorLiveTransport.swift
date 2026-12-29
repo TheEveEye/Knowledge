@@ -31,6 +31,9 @@ import UIKit
         backgroundObserver = NotificationCenter.default.addObserver(for: UIApplication.DidEnterBackgroundMessage.self) { [weak self] _ in
             self?.cancel()
         }
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        if TutorRehearsalEvents.offer != nil { return }
+        #endif
         // A first permission request belongs to the actual call screen.
         guard AVAudioApplication.shared.recordPermission == .granted else { return }
         gatherIfNeeded()
@@ -153,6 +156,9 @@ import UIKit
     private var phase = Phase.idle
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
+    #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+    private var rehearsal: TutorRehearsalEvents?
+    #endif
     private var audio: RTCRtpTransceiver?
     private var board: RTCRtpTransceiver?
     private var video: TutorLiveVideo?
@@ -248,6 +254,17 @@ import UIKit
             }
             do {
                 #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+                if let offer = TutorRehearsalEvents.offer {
+                    pending.close()
+                    preparation = nil
+                    setupStep = "local transcript handshake"
+                    guard try await connect(offer) == offer else { throw URLError(.badServerResponse) }
+                    try Task.checkCancellation()
+                    guard phase == .connecting else { return }
+                    rehearsal = try TutorRehearsalEvents(receive: { [weak self] data in self?.received(data) },
+                        failed: { [weak self] in self?.closed("Local transcript connection lost") })
+                    return
+                }
                 pending.gatherIfNeeded()
                 #else
                 observeAudioInterruptions()
@@ -585,6 +602,9 @@ import UIKit
     func submitFrame(_ image: CGImage) { video?.submit(image) }
 
     @discardableResult func send(_ event: CloudJSON) -> Bool {
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        if let rehearsal { return phase == .active && rehearsal.send(event) }
+        #endif
         guard phase == .active, let channel, channel.readyState == .open,
               channel.bufferedAmount < 1_000_000, let data = try? JSONEncoder().encode(event) else { return false }
         return channel.sendData(RTCDataBuffer(data: data, isBinary: false))
@@ -744,6 +764,16 @@ import UIKit
                 fail("GPT-Live-1.2 is unavailable. Try again.", cause: "Unexpected Live model")
                 return
             }
+            #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+            if rehearsal != nil {
+                keepAwake(true)
+                deadline?.cancel()
+                deadline = nil
+                lastEventAt = .now
+                receive(type, event)
+                return
+            }
+            #endif
             setupStep = "audio device startup"
             if audioRunning { deadline?.cancel(); deadline = nil }
             keepAwake(true)
@@ -887,6 +917,10 @@ import UIKit
         guard phase != .closed else { return }
         phase = .closed
         releaseMedia()
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        rehearsal?.close()
+        rehearsal = nil
+        #endif
         channel?.delegate = nil
         channel?.close()
         channel = nil
