@@ -84,6 +84,20 @@ function references(json, ids) {
 
 const pageRead = "knowledge_document_reading";
 
+// Only the validator feedback may differ from an already served image request.
+function originalPageHash(request) {
+  const { content } = request.input[0];
+  if (!Array.isArray(content) || content.length !== 2 ||
+      content[0].type !== "input_text" || content[1].type !== "input_image") return;
+  const input = JSON.parse(content[0].text);
+  if (!Array.isArray(input?.validationIssues) || !input.validationIssues.length ||
+      !input.validationIssues.every(issue => typeof issue === "string" && issue.trim()) ||
+      JSON.stringify(input) !== content[0].text) return;
+  const original = structuredClone(request);
+  original.input[0].content[0].text = JSON.stringify({ ...input, validationIssues: [] });
+  return fingerprint(original);
+}
+
 function replayTurns(root, source, pin, pagesOnly = false) {
   const { digest: expected, recording, imports } = read(join(root, "result.json"));
   assert.ok(expected === pin && fingerprint(recording) === pin, "Import recording digest mismatch");
@@ -105,6 +119,7 @@ function replayTurns(root, source, pin, pagesOnly = false) {
   const original = new Map(), current = new Map();
   return {
     identifiers: recording.identifiers,
+    hasExact(hash) { return unused.some(turn => turn.requestHash === hash); },
     bind(index, sourceID) {
       const old = imports[index].sourceID;
       assert.ok(old && sourceID && !original.has(sourceID) && !current.has(old));
@@ -132,10 +147,13 @@ function replayTurns(root, source, pin, pagesOnly = false) {
   };
 }
 
-export function exchange(output, source, { replay, pin, pagesFrom, pagesPin }) {
+export function exchange(output, source, { replay, pin, pagesFrom, pagesPin, retryRejectedPages }) {
+  assert.ok(retryRejectedPages === undefined || (retryRejectedPages === true && pagesFrom && !replay),
+    "Page repairs require pinned pages");
   assert.ok(!(replay && pagesFrom) && !!pagesFrom === !!pagesPin, "Choose one pinned source of responses");
   const history = replay && replayTurns(replay, source, pin);
   const pages = pagesFrom && replayTurns(pagesFrom, source, pagesPin, true);
+  const servedPages = new Set();
   const turns = [];
   let failure;
   return {
@@ -154,8 +172,16 @@ export function exchange(output, source, { replay, pin, pagesFrom, pagesPin }) {
         mkdirSync(dir, { mode: 0o700 });
         const request = unpack(dir, options.body, source.manual === true);
         const turn = { requestHash: fingerprint(request), name: request.text.format.name };
-        const prior = history || (turn.name === pageRead && pages);
-        if (pages && prior) turn.pageRecording = pagesPin;
+        let prior = history || (turn.name === pageRead && pages);
+        if (pages && prior) {
+          const original = retryRejectedPages && originalPageHash(request);
+          // A recorded retry also consumes the one retry for this page.
+          const eligible = original && servedPages.delete(original);
+          if (eligible && !pages.hasExact(turn.requestHash)) {
+            turn.pageRepairOf = original;
+            prior = undefined;
+          } else turn.pageRecording = pagesPin;
+        }
         turns.push(turn);
         const started = Date.now(), expires = started + 240_000;
         write(join(dir, "request.json"), { request, expires: prior ? 0 : expires });
@@ -173,6 +199,7 @@ export function exchange(output, source, { replay, pin, pagesFrom, pagesPin }) {
           verifyPages(dir, request);
           const answer = read(path), delta = JSON.stringify(answer);
           turn.replyHash = fingerprint(answer);
+          if (retryRejectedPages && turn.pageRecording) servedPages.add(turn.requestHash);
           if (turn.name === "knowledge_extraction") turn.offset = issuedIDs();
           const completed = { type: "response.completed", response: { status: "completed", output: [
             { type: "message", content: [{ type: "output_text", text: delta }] },

@@ -58,3 +58,11 @@ test("every extracted passage and material part stays within its selected PDF pa
     assert.throws(() => check(passages, [part, { ...part, ...change }]), /source|passage/);
   assert.throws(() => check(passages, []), /Empty/);
 });
+
+test("repairing rejected pages requires a pinned page recording and excludes full replay", () => {
+  const valid = options => importManifest.safeParse({ ...manifest, retryRejectedPages: true, ...options }).success;
+  const pin = "a".repeat(64), pages = { pagesFrom: "/prior", pagesPin: pin };
+  assert.ok(valid(pages));
+  for (const options of [{}, { pagesFrom: "/prior" }, { replay: "/prior", pin },
+    { ...pages, replay: "/prior", pin }, { ...pages, retryRejectedPages: "true" }]) assert.ok(!valid(options));
+});

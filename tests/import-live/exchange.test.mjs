@@ -158,3 +158,62 @@ test("parallel extraction binds the original IDs even when the second request ar
   save();
   assert.throws(replay, /Missing extraction order/);
 });
+
+test("only an already served pinned image can receive one new local repair", async t => {
+  function page(validationIssues = [], change = {}) {
+    const options = post("a", "", "knowledge_document_reading");
+    const request = JSON.parse(options.body);
+    request.input[0].content = [
+      { type: "input_text", text: JSON.stringify({ page: 1, total: 2, validationIssues, ...change }) },
+      { type: "input_image", image_url: "data:image/jpeg;base64,/9j/2Q==" },
+    ];
+    return { ...options, body: JSON.stringify(request) };
+  }
+  const retry = () => page(["Missing line"]);
+  const prior = directory(t), initial = exchange(prior, {}, {});
+  const first = initial.handle(endpoint, page());
+  reply(join(prior, "1"), { lines: [] });
+  await first;
+  const result = initial.finish();
+  writeFileSync(join(prior, "result.json"), JSON.stringify(result));
+  const pins = { pagesFrom: prior, pagesPin: result.digest };
+  const options = { ...pins, retryRejectedPages: true };
+  const fresh = () => exchange(directory(t), {}, options);
+  await assert.rejects(fresh().handle(endpoint, retry()), /No matching/);
+  const strict = exchange(directory(t), {}, pins);
+  await strict.handle(endpoint, page());
+  await assert.rejects(strict.handle(endpoint, retry()), /No matching/);
+  for (const [before, after] of [["/9j/2Q==", "/9j/2A=="], ["Read this", "Read that"],
+    ['"object"', '"array"'], ["Missing line", ""]]) {
+    const run = fresh(), changed = retry();
+    await run.handle(endpoint, page());
+    changed.body = changed.body.replace(before, after);
+    await assert.rejects(run.handle(endpoint, changed), /No matching/);
+  }
+  const changed = fresh();
+  await changed.handle(endpoint, page());
+  await assert.rejects(changed.handle(endpoint, page(["Missing line"], { page: 2 })), /No matching/);
+
+  const root = directory(t), revision = exchange(root, {}, options);
+  await revision.handle(endpoint, page());
+  const waiting = revision.handle(endpoint, retry());
+  reply(join(root, "2"), { lines: ["Pear"] });
+  await waiting;
+  const next = revision.finish(), [pinned, repair] = next.recording.turns;
+  assert.equal(pinned.pageRecording, result.digest);
+  assert.equal(repair.pageRepairOf, pinned.requestHash);
+  assert.equal(repair.pageRecording, undefined);
+  writeFileSync(join(root, "result.json"), JSON.stringify(next));
+  await assert.rejects(revision.handle(endpoint, page(["Again"])), /No matching/);
+
+  const replay = { replay: root, pin: next.digest };
+  for (const settings of [replay, { pagesFrom: root, pagesPin: next.digest, retryRejectedPages: true }]) {
+    const run = exchange(directory(t), {}, settings);
+    await run.handle(endpoint, page());
+    assert.match(await (await run.handle(endpoint, retry())).text(), /Pear/);
+    assert.equal(run.finish().responsePosts, 2);
+  }
+  const exact = exchange(directory(t), {}, replay);
+  await exact.handle(endpoint, page());
+  await assert.rejects(exact.handle(endpoint, page(["Different issue"])), /No matching/);
+});

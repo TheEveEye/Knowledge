@@ -26,8 +26,10 @@ export const importManifest = z.strictObject({
   objectives: z.boolean().optional(), materialsOnly: z.boolean().optional(),
   replay: path.optional(), pin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   pagesFrom: path.optional(), pagesPin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  retryRejectedPages: z.literal(true).optional(),
 }).refine(value => !!value.replay === !!value.pin && !!value.pagesFrom === !!value.pagesPin &&
   !(value.replay && value.pagesFrom) && !(value.objectives && value.materialsOnly))
+  .refine(value => !value.retryRejectedPages || !!value.pagesFrom, "Page repairs require pinned pages")
   .refine(value => value.files.every(file => !file.readingPages ||
     (file.kind === "pdf" && !value.materialsOnly && !value.objectives)), "readingPages requires a PDF study guide");
 
@@ -101,13 +103,15 @@ export async function importCourse({ app, db, manifest, output, email = "rehears
   assert.equal(process.env.SOURCE_DIRECTORY, process.env.DB_HOST + "/sources");
   assert.equal(process.env.CHATGPT_SELF_HOSTED_ENABLED, "true");
   assert.ok(!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === "local-only");
-  const { subject, files, objectives = false, materialsOnly = false, replay, pin, pagesFrom, pagesPin } = importManifest.parse(manifest);
+  const { subject, files, objectives = false, materialsOnly = false, replay, pin, pagesFrom, pagesPin,
+    retryRejectedPages } = importManifest.parse(manifest);
   fresh(output, replay ?? pagesFrom);
   const sources = files.map(file => {
     const { metadata, sha256 } = prepare(file);
     return { ...metadata, sha256 };
   });
-  const recording = exchange(output, { subject, sources, objectives, materialsOnly }, { replay, pin, pagesFrom, pagesPin });
+  const recording = exchange(output, { subject, sources, objectives, materialsOnly },
+    { replay, pin, pagesFrom, pagesPin, retryRejectedPages });
   const before = networkAudit();
   const controller = new AbortController();
   const started = Date.now(), imports = [], identifiers = [];

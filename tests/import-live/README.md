@@ -52,6 +52,8 @@ Replay repeats upload, worker validation, review and persistence. It consumes on
 
 To isolate a change after transcription, replace `replay` and `pin` with `pagesFrom` and `pagesPin`. The inputs, settings and document-reading requests must still match. Only these page responses are reused. Start fresh participants for every **Awaiting processor** line, using its number even if earlier numbers were skipped. The new recording identifies the pinned pages and can itself be replayed.
 
+When testing a stricter page validator, you can add `"retryRejectedPages": true` alongside `pagesFrom` and `pagesPin`. An exact recorded retry takes priority. Otherwise the worker can request one fresh local processor answer for a pinned page it already used. Only a nonempty `validationIssues` list may change. The image, page numbers, instructions and schema must still match. In `recording.turns`, `pageRecording` identifies pinned answers by recording digest and `pageRepairOf` identifies fresh repairs by the original request hash. Unused pins still fail the run. To replay the resulting recording, remove all three options and use its own `replay` and `pin` pair.
+
 Run the manifest, recording and page checks after the root build with the offline guard. These tests require no database or processor.
 
 ```sh
