@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 struct MaterialDetail: View {
@@ -6,6 +7,9 @@ struct MaterialDetail: View {
     var conceptID: UUID?
     var intent = "study"
     var segmentID: String?
+    // The lesson panel opens only Tutor-visible parts, without creating
+    // another session, offering edits or exposing a second Tutor launch.
+    var referenceOnly = false
     @Environment(CloudLibraryStore.self) private var library
     @State private var presentation = CloudJSON.null
     @State private var failure: String?
@@ -73,7 +77,9 @@ struct MaterialDetail: View {
                 } else { ProgressView("Opening…") }
             } else {
                 List {
-                    if intent == "study" { launches }
+                    if intent == "study", items.count == 1, let item = items.first {
+                        ReadingTutorLink(item: item)
+                    }
                     if delivered.count == 2 && regular {
                         Section {
                             HStack(alignment: .top, spacing: 20) {
@@ -94,8 +100,9 @@ struct MaterialDetail: View {
                             }
                         }
                     }
+                    if intent == "study" { launches }
                     if intent == "practice" { attempt }
-                    if intent == "tutor" { conversation }
+                    if intent == "tutor", !referenceOnly { conversation }
                     if intent != "tutor", delivered.count == 1 { help }
                     if let failure { InlineErrorMessage(message: failure) }
                     if intent == "study", items.count == 1, let first = items.first { connections(first) }
@@ -104,7 +111,7 @@ struct MaterialDetail: View {
                 .modifier(ImportReadingWidth())
             }
         }
-        .navigationTitle(items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
+        .navigationTitle(referenceOnly ? "Reading" : items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
         .navigationSubtitle(scopeName)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: retry) {
@@ -112,7 +119,7 @@ struct MaterialDetail: View {
             failure = nil
             do {
                 let value: CloudJSON
-                if intent == "study" {
+                if intent == "study" || referenceOnly {
                     value = try await library.client.json(path + "/open", method: "POST", body: scope)
                 } else {
                     value = try await library.mutate(path + "/sessions", fields: ["scope": scope])
@@ -182,7 +189,7 @@ struct MaterialDetail: View {
     @ViewBuilder private var launches: some View {
         Section {
             if items.allSatisfy({ $0.value("canDiscuss").flag }) {
-                Button("Ask Tutor", systemImage: StudyTool.tutor.icon) { selectedPart = nil; sessionIntent = "tutor" }
+                Button("Ask a question", systemImage: "text.bubble") { selectedPart = nil; sessionIntent = "tutor" }
                 if items.count == 1, let parts = delivered.first?.value("parts").array.filter({ !$0.value("context").flag && $0.text("visibility") == "open" && !$0.value("label").flag }),
                    parts.count > 1 {
                     Menu("Ask about a passage", systemImage: "text.quote") {
@@ -193,7 +200,7 @@ struct MaterialDetail: View {
                 }
             }
             if items.count == 1, let first = items.first {
-                if first.value("task") != .null { Button("Practice", systemImage: StudyTool.practice.icon) { sessionIntent = "practice" } }
+                if first.value("task") != .null { Button("Practice", systemImage: StudyTool.practice.icon) { selectedPart = nil; sessionIntent = "practice" } }
                 if available.count > 1 { Button("Compare", systemImage: "rectangle.split.2x1") { comparing = true } }
             }
         }
@@ -308,7 +315,6 @@ private struct MaterialReading: View {
     let entry: CloudJSON
     let intent: String
     let focus: String?
-    @Environment(CloudLibraryStore.self) private var library
 
     var body: some View {
         let item = entry.value("item")
@@ -319,6 +325,9 @@ private struct MaterialReading: View {
             if item.text("role") != "table" { Text(item.text("title")).font(.headline) }
         }
         if let issue = item.value("issue").string { Text(issue).foregroundStyle(.secondary) }
+        if intent != "practice" {
+            MaterialOriginals(parts: parts, browsePassages: intent == "study")
+        }
         if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
         ForEach(parts.filter { !$0.value("label").flag || $0.text("segmentID") == focus }, id: \.self) { p in
             let labels = parts.filter {
@@ -328,7 +337,13 @@ private struct MaterialReading: View {
             if let author = p.value("contextAuthor").string, !p.text("text").hasPrefix(author) {
                 Text(author).font(.headline)
             }
-            if !p.text("correction").isEmpty { Text("Corrected reading").font(.caption).foregroundStyle(.secondary) }
+            let reading = p.value("reading")
+            if !p.text("correction").isEmpty {
+                Label("Corrected reading", systemImage: "pencil").font(.caption).foregroundStyle(.secondary)
+            }
+            if let concern = p["concern"]?.string ?? reading["uncertainty"]?.string, !concern.isEmpty {
+                Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
+            }
             if p.text("visibility") != "open" {
                 Text(p.text("visibility") == "answer" ? "Answer" : p.text("visibility") == "private" ? "Learner work" : "Hint").font(.headline)
             }
@@ -352,30 +367,102 @@ private struct MaterialReading: View {
                     Text(literal).textSelection(.enabled)
                 }
             }
-            if intent == "study", let id = UUID(uuidString: p.text("sourceID")),
-               let source = library.sources.first(where: { $0.cloudID == p.text("sourceID") }) {
-                if let page = p["page"], page.int > 0, ["figure", "original"].contains(p.text("role")) {
-                    CloudSourceRegion(sourceID: id, page: page.int, isPhoto: source.text("kind") == "images", segment: SourceSegment(p))
-                }
-            }
             if !labels.isEmpty {
-                LabeledContent("Labels", value: labels.map { $0.value("correction").string ?? $0.text("text") }.joined(separator: " · "))
-            }
-        }
-        if intent == "study" {
-            DisclosureGroup("Source passages") {
-                ForEach(parts.filter { $0.value("addition") == .null }, id: \.self) { p in
-                    let source = library.sources.first { $0.cloudID == p.text("sourceID") }
-                    NavigationLink {
-                        CloudSourcePassagesView(sourceID: p.text("sourceID"), focus: p.text("segmentID"), quote: p.text("text"))
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(source?.text("title") ?? "Source").font(.subheadline)
-                            Text(p.text("text")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
-                        }
+                ForEach(labels, id: \.self) { label in
+                    let correction = label["correction"]?.string
+                    LabeledContent(correction == nil ? "Label" : "Corrected label", value: correction ?? label.text("text"))
+                    if let issue = label["concern"]?.string ?? label.value("reading")["uncertainty"]?.string, !issue.isEmpty {
+                        Label(issue, systemImage: "exclamationmark.triangle").font(.callout)
                     }
                 }
             }
+            if intent != "practice", let diagram = reading["diagram"]?.string, !diagram.isEmpty {
+                DisclosureGroup("AI interpretation · May contain answers") {
+                    Text("Check the figure against the original for labels and measurements.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text(diagram).textSelection(.enabled)
+                }
+            }
         }
+    }
+}
+
+private struct MaterialOriginals: View {
+    let parts: [CloudJSON]
+    let browsePassages: Bool
+    @Environment(CloudLibraryStore.self) private var library
+    var body: some View {
+        let passages = parts.filter { $0.value("addition") == .null }
+        let grouped = Dictionary(grouping: passages) { $0.text("sourceID") }
+        ForEach(library.sources.filter { grouped[$0.cloudID] != nil }, id: \.cloudID) { source in
+            MaterialOriginal(source: source, local: grouped[source.cloudID] ?? [], browsePassages: browsePassages)
+        }
+    }
+}
+
+private struct MaterialOriginal: View {
+    let source: CloudJSON
+    let local: [CloudJSON]
+    let browsePassages: Bool
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var original: SourcePreviewFile?
+    @State private var request: Int?
+    @State private var failure: String?
+
+    var body: some View {
+        let pages = Set(local.map { $0.value("page").int }.filter { $0 > 0 }).sorted()
+        DisclosureGroup {
+            Text("Originals may include answers or personal notes.")
+                .font(.footnote).foregroundStyle(.secondary)
+            let photos = source.text("kind") == "images"
+            ForEach(pages, id: \.self) { page in
+                if let id = UUID(uuidString: source.cloudID),
+                   let part = local.first(where: { $0.value("page").int == page && !$0.value("reading").value("region").array.isEmpty }) {
+                    CloudSourceRegion(sourceID: id, page: page, isPhoto: photos, segment: SourceSegment(part))
+                }
+                if photos { open(page: page) }
+            }
+            if !photos { open(page: nil) }
+            if browsePassages {
+                ForEach(local, id: \.self) { part in
+                    NavigationLink {
+                        CloudSourcePassagesView(sourceID: source.cloudID, focus: part.text("segmentID"), quote: part.text("text"))
+                    } label: {
+                        Text(part.text("text")).lineLimit(2).font(.subheadline)
+                    }
+                }
+            }
+        } label: {
+            VStack(alignment: .leading) {
+                Label(source.text("title"), systemImage: "doc.text")
+                if !pages.isEmpty {
+                    Text((pages.count == 1 ? "Page " : "Pages ") + pages.map { String($0) }.joined(separator: ", "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task(id: request) {
+            guard let request else { return }
+            defer { if self.request == request { self.request = nil } }
+            do {
+                let file = try await library.downloadSource(source.cloudID, page: request == 0 ? nil : request)
+                try Task.checkCancellation()
+                original = file
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+        .errorAlert("Open original", message: $failure)
+        .quickLookPreview(Binding(get: { original?.url }, set: { if $0 == nil { original = nil } }))
+    }
+
+    private func open(page: Int?) -> some View {
+        let target = page ?? 0
+        return Button { request = target } label: {
+            ActionProgressLabel(title: page.map { "Open photo \($0)" } ?? "Open original file",
+                                systemImage: page == nil ? "doc" : "photo", isBusy: request == target)
+        }
+        .buttonStyle(.borderless)
+        .disabled(request != nil)
     }
 }

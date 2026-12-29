@@ -6,103 +6,6 @@ struct MaterialReviewSelection: Identifiable {
     var id: String { item.cloudID }
 }
 
-struct MaterialReviewSection: View {
-    let items: [CloudJSON]
-    let query: String
-    let select: (CloudJSON) -> Void
-
-    @State private var expanded = Set<String>()
-
-    private struct Group: Identifiable {
-        let id: String
-        let title: String
-        var rows: [CloudJSON]
-    }
-
-    private func groups(_ matches: [CloudJSON]) -> [Group] {
-        var result: [Group] = []
-        for m in matches {
-            let page = m.value("parts").array.first?.value("page").int ?? 0
-            let name = m.text("collection")
-            let title = page > 0 ? "Page \(page)" : name.isEmpty ? "Notes" : name
-            if let last = result.indices.last, result[last].title == title, result[last].rows.count < 24 {
-                result[last].rows.append(m)
-            } else {
-                result.append(Group(id: m.cloudID, title: title, rows: [m]))
-            }
-        }
-        return result
-    }
-
-    static func matches(_ m: CloudJSON, query: String) -> Bool {
-        query.trimmed.isEmpty || [m.text("title"), m.text("author"), m.text("collection")].contains { $0.localizedStandardContains(query) } ||
-            m.value("parts").array.contains { $0.text("text").localizedStandardContains(query) || $0.text("correction").localizedStandardContains(query) }
-    }
-
-    var body: some View {
-        let matches = items.filter { Self.matches($0, query: query) }
-        let included = matches.filter { $0.value("selected").flag }
-        let issues = included.filter { $0.value("issue").string != nil }
-        let clear = included.filter { $0.value("issue").string == nil }
-        let excluded = matches.filter { !$0.value("selected").flag }
-        if !matches.isEmpty {
-            Section("Materials · \(included.count) of \(matches.count) included") {
-                if !issues.isEmpty {
-                    DisclosureGroup("Check against the original (\(issues.count))") {
-                        if issues.count > 8 && query.trimmed.isEmpty {
-                            ForEach(groups(issues)) { group in
-                                DisclosureGroup("\(group.title) (\(group.rows.count))") { rows(group.rows) }
-                            }
-                        } else { rows(issues) }
-                    }
-                }
-                let sections = groups(clear)
-                ForEach(sections) { group in
-                    if matches.count <= 5 || group.rows.count == 1 || !query.trimmed.isEmpty {
-                        rows(group.rows)
-                    } else {
-                        DisclosureGroup(isExpanded: Binding(get: { expanded.contains(group.id) }, set: {
-                            if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) }
-                        })) {
-                            rows(group.rows)
-                        } label: {
-                            VStack(alignment: .leading) {
-                                LabeledContent(group.title, value: "\(group.rows.count)")
-                                Text(group.rows.prefix(2).map { $0.text("title") }.joined(separator: " · "))
-                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                    }
-                }
-                if !excluded.isEmpty {
-                    DisclosureGroup("Excluded (\(excluded.count))") {
-                        if excluded.count > 8 && query.trimmed.isEmpty {
-                            ForEach(groups(excluded)) { group in
-                                DisclosureGroup("\(group.title) (\(group.rows.count))") { rows(group.rows) }
-                            }
-                        } else { rows(excluded) }
-                    }
-                }
-            }
-        }
-    }
-
-    private func rows(_ entries: [CloudJSON]) -> some View {
-        ForEach(entries, id: \.cloudID) { m in
-            Button { select(m) } label: {
-                HStack {
-                    MaterialLabel(item: m)
-                    Spacer()
-                    Image(systemName: m.value("selected").flag ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(m.value("selected").flag ? Color.accentColor : Color.secondary)
-                        .accessibilityLabel(m.value("selected").flag ? "Included" : "Excluded")
-                }
-                .contentShape(.rect)
-            }.buttonStyle(.plain)
-        }
-    }
-}
-
 struct MaterialEditor: View {
     let item: CloudJSON
     let parts: [CloudJSON]
@@ -118,6 +21,9 @@ struct MaterialEditor: View {
     @State private var included: Bool
     @State private var links: [CloudJSON]
     @State private var confirmed = false
+    @State private var revealed = Set<String>()
+    @State private var revealTitle = false
+    @State private var editingReadings = Set<String>()
     @State private var join = ""
     @State private var split = ""
     @State private var corrections: [String: String] = [:]
@@ -143,6 +49,9 @@ struct MaterialEditor: View {
         _role = State(initialValue: item.text("role"))
         _included = State(initialValue: item.value("selected").flag)
         _links = State(initialValue: item.value("links").array)
+        if ReviewReading.missingContext(item) || item.value("links").array.contains(where: ReviewReading.contextLink) {
+            _relation = State(initialValue: "uses")
+        }
     }
 
     private var topics: [TopicRecord] {
@@ -175,7 +84,7 @@ struct MaterialEditor: View {
                 }
             }
             if !options.isEmpty {
-                DisclosureGroup("Use as diagram labels (\(options.count))") {
+                DisclosureGroup("Show annotations and choose labels (\(options.count))") {
                     ForEach(options, id: \.self) { label in
                         let id = label.text("segmentID")
                         let shown = parts.contains(label) && label.value("label").flag
@@ -193,13 +102,14 @@ struct MaterialEditor: View {
         let concepts = library.conceptIndex.concepts.filter { candidate($0.id.uuidString.lowercased(), $0.title) }
         let claims = library.entries.filter { !$0.isRetired && $0.kind == "fact" && candidate($0.id.uuidString.lowercased(), $0.title) }
         let newClaims = proposed.filter { $0.text("kind") == "fact" && candidate($0.cloudID, $0.value("fields").text("statement")) }
-        let chosenTopics = topics.filter { candidate($0.id.uuidString.lowercased(), $0.name, near: topics.count <= 5) }
+        let availableTopics = topics
+        let chosenTopics = availableTopics.filter { candidate($0.id.uuidString.lowercased(), $0.name, near: availableTopics.count <= 5) }
         let known = Set(candidates.map(\.cloudID))
+        let showAll = needsContext
         let others = (candidates + library.subjectMaterials.filter { !known.contains($0.cloudID) && $0.value("editable").flag })
             .filter { $0.cloudID != item.cloudID && ($0.value("selected").flag || $0.value("editable").flag) &&
-                $0.text("role") != "notice" && candidate($0.cloudID, $0.text("title"),
-                near: !item.text("collection").isEmpty && $0.text("collection") == item.text("collection") &&
-                    abs($0.value("order").int - item.value("order").int) < 4) }
+                $0.text("role") != "notice" && candidate($0.cloudID, ReviewReading.title($0),
+                    near: known.contains($0.cloudID) && (showAll || abs($0.value("order").int - item.value("order").int) < 5)) }
         let objectives = skills.filter { candidate($0.cloudID, $0.text("title")) }
         return List {
             if !chosenTopics.isEmpty {
@@ -241,7 +151,11 @@ struct MaterialEditor: View {
                         Text("Compares").tag("compares")
                         Text("Possible match").tag("possibleMatch")
                     }
-                    ForEach(others, id: \.cloudID) { m in linkToggle(m.text("title"), relation, m.cloudID) }
+                    ForEach(others, id: \.cloudID) { m in
+                        linkToggle(ReviewReading.title(m), relation, m.cloudID)
+                            .disabled(["uses", "continues"].contains(relation) && ReviewReading.protectedTitle(m) &&
+                                      !links.contains { $0.text("targetID") == m.cloudID && $0.text("relation") == relation })
+                    }
                 }
             }
         }
@@ -257,69 +171,182 @@ struct MaterialEditor: View {
         }
     }
 
+    private var contextItems: [CloudJSON] {
+        let ids = Set(links.filter(ReviewReading.contextLink).map { $0.text("targetID") })
+        guard !ids.isEmpty else { return [] }
+        return candidates.filter { ids.contains($0.cloudID) }
+    }
+
+    private var excludedContext: [CloudJSON] {
+        contextItems.filter { !$0.value("selected").flag }
+    }
+
+    private var needsContext: Bool {
+        ReviewReading.missingContext(item) || !excludedContext.isEmpty
+    }
+
+    @ViewBuilder private var details: some View {
+        TextField("Title", text: $title, axis: .vertical).accessibilityLabel("Title")
+        TextField("Author", text: $author).accessibilityLabel("Author")
+        Picker("Kind", selection: $role) {
+            let roles = ReviewReading.protectedRoles.contains(item.text("role")) ? ReviewReading.protectedRoles :
+                ["reading","account","reference","table","figure","example","question","assignment",
+                 "context","commentary","original","notice"] + ReviewReading.protectedRoles
+            ForEach(roles, id: \.self) { Text(materialKind($0)).tag($0) }
+        }
+        if role != item.text("role") && ReviewReading.protectedRoles.contains(role) {
+            Text("This change hides the reading. You won’t be able to turn it back into an open prompt.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var linksRow: some View {
+        NavigationLink { connections } label: {
+            Label(needsContext ? "Choose supporting material" : "Edit links", systemImage: "link")
+        }
+    }
+
+    @ViewBuilder private var contextPreview: some View {
+        let included = contextItems.filter { $0.value("selected").flag }
+        if !included.isEmpty {
+            Section("Supporting material") {
+                ForEach(included, id: \.cloudID) { other in
+                    let name = ReviewReading.title(other)
+                    let parts = other.value("parts").array
+                    let page = ReviewReading.pageLabel(parts)
+                    VStack(alignment: .leading) {
+                        Text([page, name].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline.weight(.medium))
+                        if !ReviewReading.protectedTitle(other) {
+                            let excerpt = ReviewReading.excerpt(parts, title: name)
+                            if !excerpt.isEmpty { Text(excerpt).font(.subheadline).lineLimit(4) }
+                        }
+                    }
+                }
+                if !needsContext { linksRow }
+            }
+        }
+    }
+
+    @ViewBuilder private var checks: some View {
+        let issue = ReviewReading.concern(item)
+        if needsContext {
+            Section("Missing context") {
+                if let other = excludedContext.first {
+                    Text("“\(ReviewReading.title(other))” is excluded. Go back and include it, or remove the link and choose another source.")
+                    ForEach(excludedContext, id: \.cloudID) { target in
+                        Button("Remove link to \(ReviewReading.title(target))") {
+                            links.removeAll { ReviewReading.contextLink($0) && $0.text("targetID") == target.cloudID }
+                        }
+                    }
+                } else {
+                    Text("Tutor needs the missing context. Link the table, diagram or passage this item uses.")
+                }
+                linksRow
+            }
+        }
+        if let issue, !ReviewReading.missingContext(item) {
+            Section {
+                Label(issue, systemImage: issue == ReviewReading.answerWarning ? "eye.slash" : "exclamationmark.triangle")
+                if issue != ReviewReading.answerWarning {
+                    Toggle("Checked against the original", isOn: $confirmed)
+                }
+            } footer: {
+                if issue == ReviewReading.answerWarning {
+                    Text("You can still save this item. Opening the full page may reveal the answer.")
+                } else {
+                    Text("Check the text below and correct any mistakes. Mark it checked to clear the warning when you save.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func reading(_ part: CloudJSON) -> some View {
+        let segment = part.text("segmentID")
+        let detail = part.value("reading")
+        if let concern = part.value("concern").string ?? detail.value("uncertainty").string,
+           concern != ReviewReading.concern(item) {
+            Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
+        }
+        let transcription = ReviewReading.transcription(part)
+        if !transcription.trimmed.isEmpty {
+            Text(transcription).textSelection(.enabled)
+        }
+        if let diagram = detail.value("diagram").string, !diagram.isEmpty {
+            VStack(alignment: .leading) {
+                Label("AI description of the diagram", systemImage: "sparkles").font(.subheadline.weight(.medium))
+                Text(diagram).textSelection(.enabled)
+                Text("Check shapes, labels and measurements on the original page.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if let sourceID = UUID(uuidString: part.text("sourceID")),
+           let source = library.sources.first(where: { $0.cloudID == part.text("sourceID") }),
+           let page = part["page"], page.int > 0, !detail.value("region").array.isEmpty {
+            CloudSourceRegion(sourceID: sourceID, page: page.int, isPhoto: source.text("kind") == "images",
+                              segment: SourceSegment(part), controlsFirst: true)
+        }
+        NavigationLink {
+            CloudSourcePassagesView(sourceID: part.text("sourceID"), focus: segment, quote: transcription)
+        } label: { Label("View in full source", systemImage: "doc.text") }
+        .accessibilityHint("The full source may contain answers.")
+        diagramLabels(for: part)
+        if editingReadings.contains(segment) || !part.text("correction").isEmpty {
+            VStack(alignment: .leading) {
+                Text("Your correction").font(.subheadline.weight(.medium))
+                TextField("Corrected reading", text: Binding(
+                    get: { corrections[segment] ?? part.value("correction").string ?? transcription },
+                    set: { corrections[segment] = $0 }
+                ), axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Corrected reading")
+                Text("The original stays unchanged. Clear this field to use the original reading.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        } else {
+            Button("Correct reading", systemImage: "pencil") { editingReadings.insert(segment) }
+        }
+    }
+
+    private func readingSection(_ part: CloudJSON) -> some View {
+        let segment = part.text("segmentID")
+        let hidden = ReviewReading.hidden(part) || (item.text("issue") == ReviewReading.answerWarning &&
+                                                    !parts.contains(where: { $0.text("concern") == ReviewReading.answerWarning }))
+        return Section(partTitle(part)) {
+            if hidden {
+                let name = switch part.text("visibility") {
+                case "hint": "hint"
+                case "answer": "answer"
+                case "private": "personal notes"
+                default: "marked text"
+                }
+                Button {
+                    if revealed.contains(segment) { revealed.remove(segment) }
+                    else { revealed.insert(segment) }
+                } label: {
+                    Label(revealed.contains(segment) ? "Hide \(name)" : "Show \(name)",
+                          systemImage: revealed.contains(segment) ? "eye.slash" : "eye")
+                }
+            }
+            if !hidden || revealed.contains(segment) { reading(part) }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    if editor != nil && item.value("priorVersion") == .null { Toggle("Include", isOn: $included) }
-                    TextField("Title", text: $title, axis: .vertical).accessibilityLabel("Title")
-                    TextField("Author", text: $author).accessibilityLabel("Author")
-                    Picker("Kind", selection: $role) {
-                        ForEach(["reading","account","reference","table","figure","example","question","assignment",
-                                 "context","commentary","original","notice","hint","solution","rubric","work"], id: \.self) {
-                            Text(materialKind($0)).tag($0)
-                        }
-                    }
+                    if editor != nil && item.value("priorVersion") == .null { Toggle("Include in import", isOn: $included) }
+                    if ReviewReading.protectedTitle(item) {
+                        DisclosureGroup("Show hidden title and details", isExpanded: $revealTitle) { details }
+                    } else { details }
                 }
-                if let issue = item.value("issue").string {
-                    Section {
-                        Text(issue)
-                        Toggle("Checked against original", isOn: $confirmed)
-                    }
-                }
-                ForEach(parts.filter { !$0.value("label").flag && $0.text("visibility") != "private" }, id: \.self) { part in
-                    let segment = part.text("segmentID")
-                    Section(partTitle(part)) {
-                        if let concern = part.value("concern").string, concern != item.text("issue") {
-                            Label(concern, systemImage: "exclamationmark.triangle").font(.callout)
-                        }
-                        Text(part.text("text")).textSelection(.enabled)
-                        if let sourceID = UUID(uuidString: part.text("sourceID")),
-                           let source = library.sources.first(where: { $0.cloudID == part.text("sourceID") }),
-                           let page = part["page"], page.int > 0, !part.value("reading").value("region").array.isEmpty {
-                            CloudSourceRegion(sourceID: sourceID, page: page.int, isPhoto: source.text("kind") == "images",
-                                              segment: SourceSegment(part), controlsFirst: true)
-                        }
-                        NavigationLink {
-                            CloudSourcePassagesView(sourceID: part.text("sourceID"), focus: segment, quote: part.text("text"))
-                        } label: { Label("View original", systemImage: "doc.text") }
-                        diagramLabels(for: part)
-                        TextField("Corrected reading", text: Binding(get: { corrections[segment] ?? part.text("correction") },
-                                                                    set: { corrections[segment] = $0 }), axis: .vertical)
-                    }
-                }
-                let notes = parts.filter { $0.value("label").flag || $0.text("visibility") == "private" }
-                if !notes.isEmpty {
-                    Section {
-                        DisclosureGroup("Edit labels and annotations (\(notes.count))") {
-                            ForEach(notes, id: \.self) { note in
-                                let segment = note.text("segmentID")
-                                NavigationLink {
-                                    CloudSourcePassagesView(sourceID: note.text("sourceID"), focus: segment, quote: note.text("text"))
-                                } label: { Text(note.text("text")) }
-                                TextField("Corrected reading", text: Binding(get: { corrections[segment] ?? note.text("correction") },
-                                                                           set: { corrections[segment] = $0 }), axis: .vertical)
-                            }
-                        }
-                    }
-                }
+                checks
+                contextPreview
+                ForEach(parts, id: \.self) { part in readingSection(part) }
                 if editor != nil && item.value("priorVersion") == .null { boundaries }
-                Section {
-                    NavigationLink { connections } label: {
-                        LabeledContent("Links", value: "\(links.count)")
-                    }
-                }
+                if !needsContext && contextItems.isEmpty { Section { linksRow } }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(editor == nil ? "Edit material" : "Review material")
             .task(id: role) {
                 guard ["question", "assignment"].contains(role), let subject = library.loadedSubjectID,
@@ -346,20 +373,20 @@ struct MaterialEditor: View {
 
     private func partTitle(_ part: CloudJSON) -> String {
         let page = part.value("page").int
-        let kind = materialKind(part.text("role"))
+        let kind = part.value("label").flag ? "Diagram label" : materialKind(part.text("role"))
         return page > 0 ? "\(kind) · Page \(page)" : kind
     }
 
     @ViewBuilder private var boundaries: some View {
         let hasAnswer = parts.contains { $0.text("visibility") == "answer" || $0.text("visibility") == "hint" }
-        let boundaries = parts.dropFirst().filter { $0.text("visibility") == "open" && !$0.value("label").flag }
+        let boundaries = parts.dropFirst().filter { !ReviewReading.hidden($0) && !$0.value("label").flag }
         let following = candidates.lazy.filter {
             $0.value("priorVersion") == .null && $0.value("selected").flag &&
                 $0.value("order").int > item.value("order").int &&
                 !$0.value("parts").array.contains { $0.text("visibility") == "answer" || $0.text("visibility") == "hint" } &&
                 $0.value("parts").array.first?.text("visibility") == "open" && $0.text("author") == author
         }.prefix(5)
-        if !hasAnswer && (!boundaries.isEmpty || !following.isEmpty) {
+        if !hasAnswer && !ReviewReading.protectedTitle(item) && !ReviewReading.protectedRoles.contains(role) && (!boundaries.isEmpty || !following.isEmpty) {
             Section {
                 if !boundaries.isEmpty && join.isEmpty {
                     Picker("Split before", selection: $split) {
@@ -370,7 +397,7 @@ struct MaterialEditor: View {
                 if !following.isEmpty && split.isEmpty {
                     Picker("Join continuation", selection: $join) {
                         Text("None").tag("")
-                        ForEach(Array(following), id: \.cloudID) { Text($0.text("title")).tag($0.cloudID) }
+                        ForEach(Array(following), id: \.cloudID) { Text(ReviewReading.title($0)).tag($0.cloudID) }
                     }
                 }
             }
@@ -395,6 +422,18 @@ struct MaterialEditor: View {
 
     private func save() {
         guard let subject = library.loadedSubjectID else { return }
+        if title != item.text("title") && title.trimmed.utf16.count > 240 {
+            error = "Shorten the title to 240 characters or fewer."
+            return
+        }
+        if author != item.text("author") && author.trimmed.utf16.count > 180 {
+            error = "Shorten the author’s name to 180 characters or fewer."
+            return
+        }
+        if corrections.values.contains(where: { $0.trimmed.utf16.count > 8_000 }) {
+            error = "Shorten each corrected reading to 8,000 characters or fewer."
+            return
+        }
         var values: [String: CloudJSON] = ["id": item.value("id")]
         if title != item.text("title") { values["title"] = .string(title) }
         if author != item.text("author") { values["author"] = .string(author) }

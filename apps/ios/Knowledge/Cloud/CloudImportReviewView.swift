@@ -30,8 +30,9 @@ struct CloudImportReviewView: View {
     }
     private var acknowledging: Bool { editor?.acknowledging == true }
     private var materials: [CloudJSON] { draft.value("draft").value("materials").array }
+    private var isGuide: Bool { draft.value("draft").value("guide").flag }
     private var hasSelection: Bool {
-        editor?.draft.includedCounts.isEmpty == false || materials.contains { $0.value("selected").flag }
+        (!isGuide && editor?.draft.includedCounts.isEmpty == false) || materials.contains { $0.value("selected").flag }
     }
     private var hasPendingSave: Bool {
         CloudImportDecision.hasPendingSave(library, importID: importID)
@@ -100,7 +101,8 @@ struct CloudImportReviewView: View {
                             }
                         }
                     }
-                    if !materials.isEmpty && draft.value("draft").value("entries").array.isEmpty {
+                    if isGuide || (!materials.isEmpty && draft.value("draft").value("entries").array.isEmpty) {
+                        if reviewQuery.trimmed.isEmpty { sourceOverview }
                         if !reviewQuery.trimmed.isEmpty && !materials.contains(where: { MaterialReviewSection.matches($0, query: reviewQuery) }) {
                             ContentUnavailableView.search(text: reviewQuery)
                         }
@@ -222,6 +224,38 @@ struct CloudImportReviewView: View {
             selection: $selection
         ))
     }
+
+    private var sourceOverview: some View {
+        Section {
+            VStack(alignment: .leading) {
+                Text(sourceTitle).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                if let subject = library.activeSubject {
+                    Label(subject.name, systemImage: "book.closed").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if materials.isEmpty {
+                    Text("No material was found. Check the original or try importing a clearer copy.")
+                } else if !hasSelection {
+                    Text("Open an item and turn on Include to save this import.")
+                } else if isGuide {
+                    Text("Save to study these notes with Tutor. Tap any item to check the reading or leave it out.")
+                        .font(.subheadline)
+                }
+            }
+            if draft.value("sourceID").string != nil {
+                Button {
+                    selection.panel = .source
+                } label: {
+                    Label("View source", systemImage: "doc.text")
+                }
+                .accessibilityHint("Opens the full source, which may contain answers")
+            }
+        } footer: {
+            if materials.contains(where: { $0.value("parts").array.contains(where: ReviewReading.hidden) }) {
+                Text("Hints, answers and personal notes stay hidden in this preview. The full source may show them.")
+            }
+        }
+    }
+
     private func discard() {
         guard !acknowledging else { return }
         library.discardDraft(importID, version: draft.value("version")) {
@@ -374,6 +408,9 @@ struct ImportReviewPanels: ViewModifier {
                 }
                 .preference(key: ImportChatJobKey.self, value: chatSubjectID == nil ? nil : UUID(uuidString: importID))
                 .sheet(item: $selection.evidence) { EvidenceView(presentation: $0).cloudConnectionGate() }
+                .sheet(isPresented: Binding(get: { selection.showingSource }, set: {
+                    if !$0 && selection.showingSource { selection.panel = nil }
+                })) { inspector.cloudConnectionGate() }
         }
     }
 

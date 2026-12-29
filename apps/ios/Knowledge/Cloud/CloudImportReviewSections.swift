@@ -33,9 +33,9 @@ struct ImportReviewSource {
             for part in item.value("parts").array {
                 let key = part.text("segmentID")
                 let page = part.value("page").int
-                let title = part.text("visibility") == "open" ? String(item.text("title").prefix(80)) : materialKind(part.text("role"))
+                let title = ReviewReading.hidden(part) ? materialKind(part.text("role")) : String(ReviewReading.title(item).prefix(80))
                 passageTitles[key] = page > 0 ? "Page \(page) · \(title)" : title
-                if !item.value("selected").flag || part.text("visibility") == "private" { excludedPassages.insert(key) }
+                if !item.value("selected").flag || ReviewReading.hidden(part) { excludedPassages.insert(key) }
             }
         }
         existingWarnings = saved.value("existingFactReviews").array

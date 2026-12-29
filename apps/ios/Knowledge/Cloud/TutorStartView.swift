@@ -1,5 +1,47 @@
 import SwiftUI
 
+struct ReadingTutorLink: View {
+    let item: CloudJSON
+    var showTitle = false
+    var showPreview = false
+    @Environment(CloudLibraryStore.self) private var library
+
+    @State private var selection: Selection?
+
+    private struct Selection: Identifiable {
+        let subjectID: UUID
+        let reading: TutorReading
+        var id: UUID { reading.id }
+    }
+
+    var body: some View {
+        if let reading = TutorReading(item), let subjectID = library.loadedSubjectID {
+            Button {
+                selection = Selection(subjectID: subjectID, reading: reading)
+            } label: {
+                if showTitle {
+                    MaterialLabel(item: item, showPreview: showPreview)
+                } else {
+                    Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
+                }
+            }
+            // A reading can open from the source inspector. Give the
+            // notebook the whole window and keep the source underneath.
+            .fullScreenCover(item: $selection) { selected in
+                NavigationStack {
+                    TutorStartView(subjectID: selected.subjectID, reading: selected.reading)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close Tutor", systemImage: "xmark") { selection = nil }
+                            }
+                        }
+                }
+                .cloudConnectionGate()
+            }
+        }
+    }
+}
+
 struct TutorStartView: View {
     let subjectID: UUID
     private var followUp: (id: UUID, goal: String, sources: Set<UUID>, next: String?)?
@@ -22,6 +64,11 @@ struct TutorStartView: View {
     init(subjectID: UUID, topicID: UUID? = nil, conceptID: UUID? = nil, objectiveID: String? = nil) {
         self.subjectID = subjectID
         self.draft = TutorStartDraft(focus: .init(topicID: topicID, conceptID: conceptID), objectiveID: objectiveID)
+    }
+
+    init(subjectID: UUID, reading: TutorReading) {
+        self.subjectID = subjectID
+        self.draft = TutorStartDraft(focus: .init(), objectiveID: nil, reading: reading)
     }
 
     init(subjectID: UUID, gap: TutorStartCatalog.Gap, sourceIDs: [UUID]) {
@@ -55,7 +102,7 @@ struct TutorStartView: View {
         return draft.mode == .topic && draft.objectiveID == followUp.goal && draft.sourceIDs == followUp.sources
     }
 
-    private var guidedTopic: Bool { draft.mode == .topic && !followsPrevious }
+    private var guidedTopic: Bool { draft.reading == nil && draft.mode == .topic && !followsPrevious }
     private var startDraft: TutorStartDraft {
         guidedTopic ? draft.guided(in: library.conceptIndex.hierarchy) : draft
     }
@@ -73,6 +120,7 @@ struct TutorStartView: View {
     }
 
     private var recentSessions: [TutorStartCatalog.Session] {
+        if let reading = draft.reading { return catalog?.sessions.filter { $0.reading == reading } ?? [] }
         if draft.mode == .topic, let currentChoices { return currentChoices.sessions }
         return catalog?.sessions ?? []
     }
@@ -80,6 +128,7 @@ struct TutorStartView: View {
     private var filtering: Bool { draft.mode == .topic && (searching || !search.isEmpty) }
     private var voiceAvailable: Bool { library.apiEnabled && !draft.restricted }
     private var launchFocus: String {
+        if let reading = draft.reading { return reading.item(in: library.subjectMaterials)?.text("title") ?? "Saved reading" }
         if draft.mode == .problem { return "Your problem" }
         if let startingConcept, let focusTitle { return "\(focusTitle), starting with \(startingConcept)" }
         return focusTitle ?? "Whole subject"
@@ -101,7 +150,9 @@ struct TutorStartView: View {
     var body: some View {
         let key = request
         VStack(spacing: 0) {
-            if draft.mode == .topic {
+            if let reading = draft.reading {
+                readingSetup(reading)
+            } else if draft.mode == .topic {
                 topics
             } else {
                 GeometryReader { area in
@@ -126,7 +177,7 @@ struct TutorStartView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: filtering)
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            if !searching { launchBar }
+            if draft.reading == nil && !searching { launchBar }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .disabled(launch.action != nil || !available)
@@ -134,7 +185,7 @@ struct TutorStartView: View {
         .navigationSubtitle(draft.mode == .topic ? focusTitle ?? library.activeSubject?.name ?? "" : library.activeSubject?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !recentSessions.isEmpty {
+            if draft.reading == nil && !recentSessions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
                         history(recentSessions)
@@ -144,11 +195,13 @@ struct TutorStartView: View {
                     .disabled(launch.action != nil || !available)
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Session options", systemImage: "slider.horizontal.3") { sheet = .options }
-                    .disabled(launch.action != nil || !available)
+            if draft.reading == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Session options", systemImage: "slider.horizontal.3") { sheet = .options }
+                        .disabled(launch.action != nil || !available)
+                }
             }
-            if notebookLaunch {
+            if draft.reading == nil && notebookLaunch {
                 if draft.mode == .topic, !library.conceptIndex.hierarchy.roots.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button { submit(.randomVoice) } label: {
@@ -173,7 +226,8 @@ struct TutorStartView: View {
         .sheet(item: $sheet) { page in sheetContent(page) }
         .navigationDestination(item: $launch.destination) { target in
             TutorSessionView(subjectID: subjectID, sessionID: target.sessionID, startVoice: target.startVoice,
-                             opening: launch.opening, voicePreparation: target.startVoice ? launch.voicePreparation : nil)
+                             opening: launch.opening, voicePreparation: target.startVoice ? launch.voicePreparation : nil,
+                             expectedReading: draft.reading)
         }
         .task(id: key) {
             if available && !initializedTeaching {
@@ -201,7 +255,7 @@ struct TutorStartView: View {
     private func history(_ sessions: [TutorStartCatalog.Session]) -> some View {
         List(sessions) { session in
             NavigationLink {
-                TutorSessionView(subjectID: subjectID, sessionID: session.id, startVoice: false)
+                TutorSessionView(subjectID: subjectID, sessionID: session.id, startVoice: false, expectedReading: session.reading)
             } label: {
                 Label {
                     VStack(alignment: .leading) {
@@ -215,6 +269,74 @@ struct TutorStartView: View {
         }
         .navigationTitle("Recent sessions")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private func readingSetup(_ reading: TutorReading) -> some View {
+        if let item = reading.item(in: library.subjectMaterials) {
+            List {
+                Section {
+                    MaterialLabel(item: item, showPreview: true)
+                } footer: {
+                    Text("This lesson is ungraded and won’t change your Recall schedule.")
+                }
+                if let error = launch.catalogError {
+                    Section { catalogFailure(error) }
+                } else if let catalog {
+                    if let latest = recentSessions.first(where: { !$0.finished }) {
+                        Section {
+                            Button("Resume lesson", systemImage: "play.circle") {
+                                launch.destination = .init(sessionID: latest.id, startVoice: false)
+                            }
+                        } footer: {
+                            Text(voiceAvailable ? "Opens in text. You can turn on voice in the lesson." : "Opens in text.")
+                        }
+                    }
+                    Section {
+                        let selection = library.selection(for: "chat").forTutor
+                        if TutorStartController.configured(selection, in: library) {
+                            if voiceAvailable {
+                                primaryStart(.voice)
+                            }
+                            Button { submit(.text) } label: {
+                                ActionProgressLabel(title: "Start with text", systemImage: "keyboard",
+                                                    isBusy: launch.action == .text, busyTitle: "Starting…")
+                            }
+                            if let error = launch.actionError { InlineErrorMessage(message: error.message) }
+                            LabeledContent("Teaching", value: library.aiSelectionSummary(selection.json))
+                        } else {
+                            Button("Choose an AI connection for Tutor", systemImage: "slider.horizontal.3") {
+                                sheet = .account
+                            }
+                        }
+                    } header: {
+                        Text("New lesson")
+                    } footer: {
+                        if voiceAvailable {
+                            Text("Voice uses the server API allowance.")
+                            if launch.audioReview {
+                                Text(catalog.temporaryAudioReview == true
+                                     ? "Both voices go to OpenAI for review. Audio is held in memory until review ends."
+                                     : "Both voices go to OpenAI for review.")
+                            }
+                        }
+                    }
+                    Section {
+                        Button("Session options", systemImage: "slider.horizontal.3") { sheet = .options }
+                        if !recentSessions.isEmpty {
+                            NavigationLink { history(recentSessions) } label: {
+                                Label("Lessons on this reading", systemImage: "clock.arrow.circlepath")
+                            }
+                        }
+                    }
+                } else {
+                    ProgressView("Opening reading…")
+                }
+            }
+            .modifier(ImportReadingWidth())
+        } else {
+            ContentUnavailableView("Reading changed", systemImage: "doc.badge.clock",
+                                   description: Text("Reopen the item to see its current version."))
+        }
     }
 
     private var topics: some View {
@@ -240,6 +362,12 @@ struct TutorStartView: View {
                 .listSectionMargins(.all, 0)
                 if let catalogError = launch.catalogError, sheet == nil {
                     catalogFailure(catalogError)
+                }
+                if !filtering, !draft.restricted, draft.focus == .init(),
+                   library.subjectMaterials.contains(where: { $0.value("lesson").flag }) {
+                    NavigationLink { MaterialBrowser(intent: "lesson") } label: {
+                        Label("Learn from a source", systemImage: "books.vertical")
+                    }
                 }
                 TutorStartFocusRows(index: library.conceptIndex, focus: startDraft.focus, search: search,
                                     recommendationTap: recommendationTap, scrollToConcept: {
@@ -477,7 +605,7 @@ struct TutorStartView: View {
         case .options:
             TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics, audioReview: $launch.audioReview,
                               temporaryAudioReview: catalog?.temporaryAudioReview == true) {
-                if draft.mode == .topic, let catalog, !catalog.objectives.isEmpty { launchGoal(catalog) }
+                if draft.reading == nil, draft.mode == .topic, let catalog, !catalog.objectives.isEmpty { launchGoal(catalog) }
             } preparation: {
                 if let error = launch.catalogError {
                     Section("Lesson setup") { catalogFailure(error) }

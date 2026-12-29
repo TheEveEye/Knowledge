@@ -510,17 +510,30 @@ struct CloudSubjectView: View {
         let items = library.subjectMaterials
         let matchingSources = sources.filter { query.isEmpty || $0.text("title").localizedStandardContains(query) }
         if query.isEmpty && (!concepts.isEmpty || !items.isEmpty) {
+            let suggestion = items.suggestedReading
+            if let suggestion {
+                let name = sources.first { $0.cloudID == suggestion.guideSource }?.text("title") ?? ""
+                SuggestedReading(item: suggestion, sourceName: name)
+            }
+            if !items.isEmpty {
+                Section {
+                    NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
+                    if concepts.isEmpty && items.contains(where: { $0.value("task") != .null }) {
+                        NavigationLink { MaterialBrowser(intent: "practice") } label: {
+                            Label("Practice", systemImage: StudyTool.practice.icon)
+                        }
+                    }
+                    if concepts.isEmpty && suggestion == nil && items.contains(where: { $0.value("canDiscuss").flag }) {
+                        NavigationLink { MaterialBrowser(intent: "tutor") } label: {
+                            Label("Ask Tutor", systemImage: StudyTool.tutor.icon)
+                        }
+                    }
+                }
+            }
             if !concepts.isEmpty {
                 CloudDailyStudyView(subjectID: subjectID) { push($0) }
-            } else {
-                MaterialStudyLinks(items: items)
-            }
-            if !items.isEmpty || !usesInspector {
-                Section("Materials") {
-                    if !items.isEmpty {
-                        NavigationLink { MaterialBrowser() } label: { Label("Browse materials", systemImage: "books.vertical") }
-                    }
-                    if !concepts.isEmpty && !usesInspector {
+                if !usesInspector {
+                    Section {
                         NavigationLink(value: Destination.map(nil)) { CloudConceptMapLabel() }
                     }
                 }

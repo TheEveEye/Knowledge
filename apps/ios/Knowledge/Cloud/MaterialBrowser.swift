@@ -1,12 +1,5 @@
 import SwiftUI
 
-private extension Array where Element == CloudJSON {
-    var groupedMaterials: [CloudJSON] {
-        let visible = Set(map(\.cloudID))
-        return filter { !($0.value("collectionIDs").array.contains { visible.contains($0.string ?? "") }) }
-    }
-}
-
 func materialKind(_ value: String) -> String {
     switch value {
     case "account": "Source account"
@@ -40,19 +33,55 @@ extension CloudJSON {
 
 struct MaterialLabel: View {
     let item: CloudJSON
+    var showPreview = false
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(CloudLibraryStore.self) private var library
+
+    private var context: String {
+        let links = item.value("links").array.filter {
+            ["uses", "continues", "compares", "related"].contains($0.text("relation"))
+        }
+        let ids = Set(links.map { $0.text("targetID") })
+        guard !ids.isEmpty else { return "" }
+        let targets = library.subjectMaterials.filter { ids.contains($0.cloudID) && $0.value("canDiscuss").flag }
+        let names = links.compactMap { link -> String? in
+            guard let target = targets.first(where: { $0.cloudID == link.text("targetID") }) else { return nil }
+            let relation = link.text("relation")
+            if relation == "uses" || relation == "continues" { return "With " + target.text("title") }
+            guard TutorReading(target) != nil else { return nil }
+            if link.text("origin") == "inferred" && !Set(target.materialSources).isSubset(of: item.materialSources) { return nil }
+            return (relation == "compares" ? "Compare with " : "Related to ") + target.text("title")
+        }
+        return names.prefix(2).joined(separator: " · ")
+    }
+
     var body: some View {
         Label {
             VStack(alignment: .leading) {
-                Text(item.text("title")).foregroundStyle(.primary).lineLimit(3)
+                let title = item.text("title")
+                Text(title)
+                    .font(showPreview ? .headline : .body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(size.isAccessibilitySize || showPreview ? nil : 3)
+                let preview = item.text("preview")
+                if showPreview && !preview.isEmpty && !preview.hasPrefix(title) && !title.hasPrefix(preview) {
+                    Text(preview).font(.callout).lineLimit(size.isAccessibilitySize ? nil : 3)
+                }
                 Text([materialKind(item.text("role")), item.text("title").hasPrefix(item.text("author") + ":") ? "" : item.text("author"),
-                      item.text("origin") == "generated" ? "Knowledge" : item.text("collection")]
+                      item.text("origin") == "generated" ? "Knowledge" : item.text("collection"), item.materialLocation]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
+                if showPreview {
+                    let names = context
+                    if !names.isEmpty {
+                        Text(names).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 2)
+                    }
+                }
                 if let issue = item.value("issue").string {
                     Text(issue).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-        } icon: { Image(systemName: item.materialIcon) }
+        } icon: { Image(systemName: showPreview ? StudyTool.tutor.icon : item.materialIcon) }
     }
 }
 
@@ -64,9 +93,13 @@ struct MaterialRows: View {
 
     var body: some View {
         ForEach(items.groupedMaterials, id: \.cloudID) { item in
-            NavigationLink {
-                MaterialDetail(items: [item], topicID: topicID, conceptID: conceptID, intent: intent)
-            } label: { MaterialLabel(item: item) }
+            if intent == "lesson" {
+                ReadingTutorLink(item: item, showTitle: true)
+            } else {
+                NavigationLink {
+                    MaterialDetail(items: [item], topicID: topicID, conceptID: conceptID, intent: intent)
+                } label: { MaterialLabel(item: item) }
+            }
         }
     }
 }
@@ -88,7 +121,9 @@ struct LinkedMaterials: View {
                 if collapsed {
                     NavigationLink {
                         MaterialBrowser(initialSource: sourceID ?? "")
-                    } label: { Label("From this source (\(items.groupedMaterials.count))", systemImage: "books.vertical") }
+                    } label: { Label("Study guide (\(items.groupedMaterials.count))", systemImage: "books.vertical") }
+                } else if conceptID == nil {
+                    MaterialGuideRows(items: items)
                 } else {
                     MaterialRows(items: items, conceptID: conceptID)
                 }
@@ -101,11 +136,18 @@ private struct MaterialQuery: Equatable {
     let subject: UUID?
     let revision: UUID?
     let query: String
+
+    var page: Int? {
+        let words = query.lowercased().split(separator: " ")
+        guard words.count == 2, (words[0] == "page" || words[0] == "p."), let number = Int(words[1]), number > 0 else { return nil }
+        return number
+    }
 }
 
 struct MaterialSearchResults: View {
     var query: String
     var showEmpty = true
+    var browsing = false
     var filter: (CloudJSON) -> Bool = { _ in true }
     var intent = "study"
     var topicID: UUID?
@@ -115,21 +157,29 @@ struct MaterialSearchResults: View {
 
     var body: some View {
         let request = MaterialQuery(subject: library.loadedSubjectID, revision: library.displayedRevisionID, query: query)
-        let rows = library.subjectMaterials.filter { filter($0) && (query.isEmpty || found?.0 == request && found?.1.contains($0.cloudID) == true) }
+        let page = request.page
+        let rows = library.subjectMaterials.filter { item in
+            guard filter(item) else { return false }
+            if let page { return item.materialPages.contains(page) }
+            return query.isEmpty || found?.0 == request && found?.1.contains(item.cloudID) == true
+        }
         Group {
             if !rows.isEmpty {
-                Section("Materials") { MaterialRows(items: rows, topicID: topicID, intent: intent) }
+                MaterialGuideResults(items: rows, intent: intent, topicID: topicID, browsing: browsing)
             } else if let failure {
                 InlineErrorMessage(message: failure)
-            } else if !query.isEmpty && found?.0 != request && !library.subjectMaterials.isEmpty {
+            } else if page == nil && !query.isEmpty && found?.0 != request && !library.subjectMaterials.isEmpty {
                 ProgressView("Searching materials…")
-            } else if showEmpty && (query.isEmpty || found?.0 == request || library.subjectMaterials.isEmpty) {
+            } else if showEmpty && query.isEmpty {
+                ContentUnavailableView("No matching materials", systemImage: "books.vertical",
+                                       description: Text("Try a different filter or source."))
+            } else if showEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
         .task(id: request) {
             failure = nil
-            guard !query.isEmpty, let id = request.subject, !library.subjectMaterials.isEmpty else { return }
+            guard page == nil, !query.isEmpty, found?.0 != request, let id = request.subject, !library.subjectMaterials.isEmpty else { return }
             do {
                 try await Task.sleep(for: .milliseconds(200))
                 var components = URLComponents()
@@ -169,15 +219,28 @@ struct MaterialBrowser: View {
         (source.isEmpty || item.materialSources.contains(source)) &&
         (topic.isEmpty || (topic == "none" ? item.materialTopics.isEmpty : item.materialTopics.contains(topic))) &&
         (topicIDs.isEmpty || !topicIDs.isDisjoint(with: item.materialTopics)) &&
+        (intent != "lesson" || item.value("lesson").flag) &&
         (intent != "practice" || item.value("task") != .null) && (intent != "tutor" || item.value("canDiscuss").flag)
+    }
+
+    private var unfiltered: Bool {
+        (intent == "study" || intent == "lesson") && query.trimmed.isEmpty && kind.isEmpty && topic.isEmpty &&
+        topicID == nil && topicIDs.isEmpty && origin.isEmpty
     }
 
     var body: some View {
         List {
-            MaterialSearchResults(query: query.trimmed, filter: includes, intent: intent, topicID: topicID)
+            if unfiltered && intent == "study" && !source.isEmpty,
+               let original = library.sources.first(where: { $0.cloudID == source && !$0.value("archived").flag }) {
+                SourceStudyGuide(sourceID: source, items: library.subjectMaterials.filter(includes), sourceName: original.text("title"))
+            } else {
+                MaterialSearchResults(query: query.trimmed, browsing: unfiltered && source.isEmpty,
+                                      filter: includes, intent: intent, topicID: topicID)
+            }
         }
-        .navigationTitle(intent == "study" ? "Browse materials" : intent.capitalized)
-        .searchable(text: $query, prompt: "Search materials")
+        .modifier(ImportReadingWidth())
+        .navigationTitle(intent == "study" ? "Browse materials" : intent == "lesson" ? "Learn with Tutor" : intent.capitalized)
+        .searchable(text: $query, prompt: "Search text or “Page 3”")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Filter", systemImage: "line.3.horizontal.decrease") {
@@ -185,7 +248,7 @@ struct MaterialBrowser: View {
                         Text("All kinds").tag("")
                         ForEach(Set(library.subjectMaterials.map { $0.text("role") }).sorted(), id: \.self) { Text(materialKind($0)).tag($0) }
                     }
-                    if topicID == nil {
+                    if topicID == nil && !library.conceptIndex.hierarchy.topics.isEmpty {
                         Picker("Topic", selection: $topic) {
                             Text("All topics").tag("")
                             Text("Unassigned").tag("none")
@@ -215,13 +278,14 @@ struct MaterialStudyLinks: View {
     var topicIDs: Set<String> = []
 
     var body: some View {
+        let lessons = items.contains { $0.value("lesson").flag }
         let discuss = items.contains { $0.value("canDiscuss").flag }
         let practice = items.contains { $0.value("task") != .null }
         if discuss || practice {
             Section("Study") {
                 if discuss {
-                    NavigationLink { MaterialBrowser(intent: "tutor", topicID: topicID, topicIDs: topicIDs) } label: {
-                        Label("Tutor", systemImage: StudyTool.tutor.icon)
+                    NavigationLink { MaterialBrowser(intent: lessons ? "lesson" : "tutor", topicID: topicID, topicIDs: topicIDs) } label: {
+                        Label(lessons ? "Learn with Tutor" : "Ask Tutor", systemImage: StudyTool.tutor.icon)
                     }
                 }
                 if practice {

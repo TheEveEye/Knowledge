@@ -42,6 +42,7 @@ struct ImportedMaterial {
 struct CloudSavedImport: View {
     let title: String
     let draft: CloudJSON
+    @State private var search = ""
     @Environment(CloudLibraryStore.self) private var library
 
     var body: some View {
@@ -49,23 +50,26 @@ struct CloudSavedImport: View {
            let subject = library.activeSubject, subject.id == UUID(uuidString: draft.text("subjectID")),
            library.loadedSubjectID == subject.id {
             let material = ImportedMaterial(sourceID: sourceID, subjectID: subject.id, library: library)
+            let id = sourceID.uuidString.lowercased()
+            let items = library.subjectMaterials.filter { $0.materialSources.contains(id) }
             List {
-                Section {
-                    VStack(alignment: .leading) {
-                        Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                        Label("Saved in \(subject.name)", systemImage: "checkmark.circle")
-                            .foregroundStyle(Color(.label))
+                if search.trimmed.isEmpty {
+                    Section {
+                        VStack(alignment: .leading) {
+                            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                            Label("Saved in \(subject.name)", systemImage: "checkmark.circle")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
-                    NavigationLink {
-                        CloudSourcePassagesView(sourceID: sourceID.uuidString.lowercased())
-                    } label: {
-                        Label("Read source", systemImage: "doc.text")
-                    }
+                    SourceStudyGuide(sourceID: id, items: items)
+                    ImportedMaterialSections(material: material)
+                } else {
+                    MaterialSearchResults(query: search.trimmed, filter: { $0.materialSources.contains(id) })
                 }
-                LinkedMaterials(sourceID: sourceID.uuidString.lowercased())
-                ImportedMaterialSections(material: material)
             }
             .modifier(ImportReadingWidth())
+            .searchable(text: $search, placement: .toolbar, prompt: "Search text or “Page 3”")
+            .searchToolbarBehavior(.minimize)
         } else {
             ContentUnavailableView("Import saved", systemImage: "checkmark.circle")
         }

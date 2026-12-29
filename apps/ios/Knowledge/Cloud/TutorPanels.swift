@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum TutorPanel: String, Identifiable {
+    case reading = "Reading"
     case conversation = "Conversation"
     case progress = "Goal and progress"
     case preferences = "Session settings"
@@ -12,6 +13,7 @@ enum TutorPanel: String, Identifiable {
 struct TutorPanelView: View {
     let panel: TutorPanel
     let model: TutorSessionController
+    @Environment(CloudLibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var scope: String
     @State private var practice: String
@@ -79,7 +81,14 @@ struct TutorPanelView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if panel == .conversation {
+        if panel == .reading {
+            if let item = model.lesson.settings.reading?.item(in: library.subjectMaterials) {
+                MaterialDetail(items: [item], intent: "tutor", referenceOnly: true)
+            } else {
+                ContentUnavailableView("Reading changed", systemImage: "doc.badge.clock",
+                                       description: Text("The version used in this lesson is no longer available."))
+            }
+        } else if panel == .conversation {
             TutorConversation(model: model)
         } else if panel == .progress {
             List {
@@ -101,7 +110,11 @@ struct TutorPanelView: View {
                         }
                         .disabled(model.action == .preferences)
                     }
-                    LabeledContent("Sources", value: model.lesson.restricted ? "Selected notes only" : "Supplement as needed")
+                    if model.lesson.settings.reading != nil {
+                        LabeledContent("Reading", value: model.lesson.objective.title)
+                    } else {
+                        LabeledContent("Sources", value: model.lesson.restricted ? "Selected notes only" : "Supplement as needed")
+                    }
                 }
                 Section {
                     NavigationLink("Developer settings") {
@@ -147,7 +160,7 @@ struct TutorConversation: View {
                         Button(message.isLive ? "Correct answer" : "Correct transcript", systemImage: "pencil") { correction = message }
                             .buttonStyle(.borderless)
                     }
-                    if !message.citations.isEmpty {
+                    if model.lesson.settings.reading == nil, !message.citations.isEmpty {
                         Button {
                             if message.version == model.lesson.current?.version { model.revealSupport() }
                             evidence = EvidencePresentation(references: message.citations)
@@ -183,7 +196,9 @@ struct TutorConversation: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { message in
-            if message.isLive {
+            if model.lesson.settings.reading != nil {
+                Text("Edit what Tutor heard, then send it again.")
+            } else if message.isLive {
                 Text("Tutor will reopen this answer as a draft and withdraw any assessment based on it.")
             } else {
                 Text("Tutor will withdraw the reply and any progress it recorded. You can edit what it heard before sending again.")

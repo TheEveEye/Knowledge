@@ -19,6 +19,7 @@ struct TutorSessionView: View {
     var opening: TutorSession?
     var voicePreparation: TutorLivePreparation?
     var reviewingEarlierGoal = false
+    var expectedReading: TutorReading?
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.scenePhase) private var phase
     @State private var controller: TutorSessionController?
@@ -45,6 +46,7 @@ struct TutorSessionView: View {
     private var available: Bool { unavailableReason == nil }
 
     private func topicTitle(_ lesson: TutorSession) -> String? {
+        if lesson.settings.reading != nil { return lesson.objective.title }
         if let topic = lesson.guidedTopic?.title, !topic.isEmpty { return topic }
         if lesson.settings.mode == "problem" { return "Your problem" }
         return library.conceptIndex.byID[lesson.objective.conceptID]?.concept.title
@@ -109,6 +111,9 @@ struct TutorSessionView: View {
                 }
                 guard available, !Task.isCancelled else { return }
                 guard !reviewingEarlierGoal || lesson.finished else { throw KnowledgeAccountError.invalidResponse }
+                if let expectedReading, lesson.settings.reading != expectedReading {
+                    throw KnowledgeAccountError.invalidResponse
+                }
                 let value = TutorSessionController(library: library, lesson: lesson)
                 controller = value
                 let beginCall = !reviewingEarlierGoal && startVoice && mayStartVoice && phase == .active
@@ -670,6 +675,12 @@ private struct TutorLessonView: View {
     }
 
     @ToolbarContentBuilder private var lessonToolbar: some ToolbarContent {
+        if lesson.settings.reading != nil {
+            ToolbarItem(placement: .primaryAction) {
+                Button("View reading", systemImage: "book") { panel = .reading }
+                    .disabled(model.action == .finish)
+            }
+        }
         if model.editable && voice.active && usingKeyboard {
             ToolbarItem(placement: .primaryAction) { TutorMicrophoneButton(voice: voice) }
         }
@@ -685,11 +696,11 @@ private struct TutorLessonView: View {
                 if !lesson.finished {
                     Button("Conversation", systemImage: "text.bubble") { panel = .conversation }
                 }
-                if library.supportsPractice, !inCall, !lesson.outdated, lesson.awaitingProblem != true {
+                if lesson.settings.reading == nil, library.supportsPractice, !inCall, !lesson.outdated, lesson.awaitingProblem != true {
                     Button("Create practice example", systemImage: StudyTool.practice.icon) { practiceOptions = true }
                         .disabled(model.action != nil || model.retryingAssessments)
                 }
-                if lesson.finished && !lesson.outdated && lesson.awaitingProblem != true {
+                if lesson.settings.reading == nil && lesson.finished && !lesson.outdated && lesson.awaitingProblem != true {
                     NavigationLink {
                         CloudConceptMapView(subjectID: lesson.subjectID, initialConceptID: lesson.objective.conceptID,
                                             returnSessionID: lesson.id)
@@ -697,10 +708,10 @@ private struct TutorLessonView: View {
                         Label("View on concept map", systemImage: "point.3.connected.trianglepath.dotted")
                     }
                 }
-                if !lesson.finished && lesson.awaitingProblem != true {
+                if lesson.settings.reading == nil && !lesson.finished && lesson.awaitingProblem != true {
                     Button("Goal and progress", systemImage: "checklist") { panel = .progress }
                 }
-                if let message = lesson.current, !message.citations.isEmpty {
+                if lesson.settings.reading == nil, let message = lesson.current, !message.citations.isEmpty {
                     Button(lesson.restricted ? "View selected notes" : "View notes", systemImage: "text.quote") {
                         model.revealSupport()
                         source = EvidencePresentation(references: message.citations)
@@ -1144,12 +1155,21 @@ private struct TutorLessonView: View {
     }
 
     @ViewBuilder private var review: some View {
-        TutorProgressContent(model: model, reviewingEarlierGoal: reviewingEarlierGoal,
-                             voiceReview: TutorSessionRecap(
-                                summary: lesson.audioReview, recap: lesson.voiceRecap, history: lesson.history,
-                                referenceOnly: reviewingEarlierGoal || lesson.outdated, suspended: showingPanel,
-                                fetch: { try await TutorAudioReview.fetch($0, path: model.audioReviewPath, client: library.client) },
-                                removed: model.removedAudioReview, open: { panel = .audioReview }))
+        let recap = TutorSessionRecap(
+            summary: lesson.audioReview, recap: lesson.voiceRecap, history: lesson.history,
+            referenceOnly: reviewingEarlierGoal || lesson.outdated, suspended: showingPanel,
+            fetch: { try await TutorAudioReview.fetch($0, path: model.audioReviewPath, client: library.client) },
+            removed: model.removedAudioReview, open: { panel = .audioReview })
+        if lesson.settings.reading != nil {
+            Section {
+                Button("View reading", systemImage: "book") { panel = .reading }
+            } footer: {
+                Text("This lesson was ungraded. Your Recall schedule hasn’t changed.")
+            }
+            recap
+        } else {
+            TutorProgressContent(model: model, reviewingEarlierGoal: reviewingEarlierGoal, voiceReview: recap)
+        }
         Section {
             Button {
                 if UIDevice.current.userInterfaceIdiom == .pad && (regularWindow || showsReviewConversation) {
@@ -1180,7 +1200,7 @@ private struct TutorLessonView: View {
     }
 
     @ViewBuilder private var recommendation: some View {
-        if let gap = lesson.gaps.first(where: { $0.criterionID != lesson.settings.gapCriterionID }),
+        if lesson.settings.reading == nil, let gap = lesson.gaps.first(where: { $0.criterionID != lesson.settings.gapCriterionID }),
            gap.criterionID != dismissedGap, lesson.detour == nil {
             Section("Suggested practice") {
                 VStack(alignment: .leading) {

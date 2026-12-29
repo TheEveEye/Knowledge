@@ -10,6 +10,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
         }
         let question: String
         let sourceIDs: [UUID]
+        let reading: TutorReading?
         let gapCriterionID: String?
         let feedback: String
         let practice: String

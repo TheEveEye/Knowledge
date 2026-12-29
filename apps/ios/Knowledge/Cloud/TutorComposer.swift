@@ -251,6 +251,7 @@ struct TutorComposer: View {
         if typeSize.isAccessibilitySize { return "Message" }
         if voice.media.source != nil { return "Ask about the image" }
         if model.lesson.awaitingProblem == true { return "Describe your problem" }
+        if model.lesson.settings.reading != nil { return "Answer or ask a question" }
         if model.lesson.board.drawing?.track != nil && model.changed { return "What did you notice?" }
         if !model.changed && !model.work.strokes.isEmpty { return "Describe your sketch" }
         return "Message Tutor"

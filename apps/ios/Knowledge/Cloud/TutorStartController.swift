@@ -26,6 +26,7 @@ final class TutorStartController {
 
         var path: String { "/api/v1/subjects/\(subjectID.uuidString.lowercased())" }
         var wholeSubject: Self {
+            if filter.reading != nil { return self }
             var key = self
             key.filter = .init(focus: .init(), objectiveID: nil, sourceIDs: filter.sourceIDs)
             return key
@@ -138,6 +139,7 @@ final class TutorStartController {
             try library.checkObjectiveRevision(result.revisionID, expected: revision)
             loaded = (key, result)
             catalogError = nil
+            if key.filter.reading != nil { return }
             let whole = key.wholeSubject
             if key != whole && choices?.key == whole { return }
             // Failure to fetch optional recommendations leaves the verified
@@ -182,6 +184,9 @@ final class TutorStartController {
         guard action == nil, let revision = key.revisionID, let current = catalog(for: key),
               catalogError == nil, Self.configured(selection, in: library),
               start.sourceIDs.count <= TutorStartDraft.sourceLimit else { return }
+        if let reading = start.reading {
+            guard kind == .voice || kind == .text, continuing == nil, reading.item(in: library.subjectMaterials) != nil else { return }
+        }
         actionError = nil
         conflictingJob = nil
         action = kind
@@ -236,7 +241,7 @@ final class TutorStartController {
                         }
                     }
                     if let continuing { fields["continueFrom"] = .string(continuing.uuidString.lowercased()) }
-                    else if start.mode == .topic { fields["guidedTopic"] = .bool(true) }
+                    else if start.mode == .topic && start.reading == nil { fields["guidedTopic"] = .bool(true) }
                 }
                 let needsTeaching = kind != .prepare && (start.mode == .gaps || continuing != nil)
                 let preparation = kind.startsVoice ? TutorLiveTransport.prepare(startedAt: tappedAt) : nil

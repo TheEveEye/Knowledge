@@ -82,6 +82,28 @@ nonisolated extension TutorTeachingSettings {
     }
 }
 
+/// The reference is the whole scope of a saved-reading lesson. Never
+/// substitute the newest version or a topic when a selection goes stale.
+nonisolated struct TutorReading: Decodable, Equatable, Sendable {
+    let id: UUID
+    let version: String
+
+    init?(_ item: CloudJSON) {
+        guard item.value("lesson").flag, let id = UUID(uuidString: item.cloudID),
+              let version = item["version"]?.string, !version.isEmpty else { return nil }
+        self.id = id
+        self.version = version
+    }
+
+    var json: CloudJSON {
+        .object(["id": .string(id.uuidString.lowercased()), "version": .string(version)])
+    }
+
+    func item(in materials: [CloudJSON]) -> CloudJSON? {
+        materials.first { TutorReading($0) == self }
+    }
+}
+
 nonisolated struct TutorStartCatalog: Decodable, Sendable {
     struct Session: Decodable, Identifiable, Sendable {
         let id: UUID
@@ -91,6 +113,7 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
         let restricted: Bool
         let voiceVersion: TutorVoiceVersion?
         let hasAudioReview: Bool?
+        let reading: TutorReading?
 
         var detail: String {
             var parts = [finished ? "Recap" : "Resume"]
@@ -199,20 +222,24 @@ struct TutorStartDraft: Equatable {
         let focus: Focus
         let objectiveID: String?
         let sourceIDs: Set<UUID>
+        var reading: TutorReading?
 
         var fields: [String: CloudJSON] {
-            [
+            var fields: [String: CloudJSON] = [
                 "topicID": focus.topicID.map { .string($0.uuidString.lowercased()) } ?? .null,
                 "conceptID": focus.conceptID.map { .string($0.uuidString.lowercased()) } ?? .null,
                 "objectiveID": objectiveID.map(CloudJSON.string) ?? .null,
                 "sourceIDs": .array(sourceIDs.map { $0.uuidString.lowercased() }.sorted().map(CloudJSON.string))
             ]
+            if let reading { fields["reading"] = reading.json }
+            return fields
         }
     }
 
     static let sourceLimit = 12
     var focus: Focus
     var objectiveID: String?
+    var reading: TutorReading?
     var mode: Mode = .topic
     var gapID: TutorStartCatalog.Gap.ID?
     var sourceIDs: Set<UUID> = []
@@ -236,6 +263,7 @@ struct TutorStartDraft: Equatable {
     var filter: Filter {
         // A student entering Problem brings the task into the session. A
         // previously selected topic must not constrain the opening exchange.
+        if let reading { return .init(focus: .init(), objectiveID: nil, sourceIDs: [], reading: reading) }
         if mode == .problem { return .init(focus: .init(), objectiveID: nil, sourceIDs: sourceIDs) }
         return .init(focus: focus, objectiveID: mode == .gaps ? gapID?.objectiveID : objectiveID, sourceIDs: sourceIDs)
     }
@@ -253,19 +281,22 @@ struct TutorStartDraft: Equatable {
     }
 
     func canStart(_ catalog: TutorStartCatalog) -> Bool {
+        if reading != nil {
+            return mode == .topic && focus == .init() && objectiveID == nil && gapID == nil && !restricted
+        }
         if mode == .gaps { return gap(in: catalog) != nil }
         guard let id = filter.objectiveID else { return !catalog.objectives.isEmpty }
         return catalog.objectives.contains { $0.id == id }
     }
 
     func sessionFields(catalog: TutorStartCatalog, selection: CloudSelection) -> [String: CloudJSON]? {
+        guard canStart(catalog) else { return nil }
         var fields = filter.fields
         if mode == .gaps {
             guard let gap = gap(in: catalog) else { return nil }
             fields["objectiveID"] = .string(gap.objectiveID)
             fields["gapCriterionID"] = .string(gap.criterionID)
         } else {
-            guard canStart(catalog) else { return nil }
             fields["gapCriterionID"] = .null
         }
         fields["question"] = .string("")

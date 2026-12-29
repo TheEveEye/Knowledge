@@ -16,18 +16,20 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
             Form {
                 Section {
                     goals()
-                    NavigationLink {
-                        TutorStartSources(
-                            sources: library.sources.filter { $0.text("status") == "ready" && !$0.value("archived").flag },
-                            selection: draft.sourceIDs
-                        ) { ids in
-                            if draft.sourceIDs != ids {
-                                draft.sourceIDs = ids
-                                draft.gapID = nil
+                    if draft.reading == nil {
+                        NavigationLink {
+                            TutorStartSources(
+                                sources: library.sources.filter { $0.text("status") == "ready" && !$0.value("archived").flag },
+                                selection: draft.sourceIDs
+                            ) { ids in
+                                if draft.sourceIDs != ids {
+                                    draft.sourceIDs = ids
+                                    draft.gapID = nil
+                                }
                             }
+                        } label: {
+                            LabeledContent("Sources", value: draft.restricted ? "\(draft.sourceIDs.count) selected · Text only" : "Supplement as needed")
                         }
-                    } label: {
-                        LabeledContent("Sources", value: draft.restricted ? "\(draft.sourceIDs.count) selected · Text only" : "Supplement as needed")
                     }
                     NavigationLink {
                         Form {
