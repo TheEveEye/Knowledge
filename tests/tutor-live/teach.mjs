@@ -19,6 +19,7 @@ import { courses } from "./courses.mjs";
 import { courseInput } from "./course-input.mjs";
 import { participantInput } from "./participant.mjs";
 import { reviewLesson } from "./review.mjs";
+import { readVisit, speechVersion, visitTurns } from "./visit.mjs";
 import { learnerRecord } from "./learner-record.mjs";
 
 export const learnerBudget = Number(process.env.REHEARSAL_TURNS ?? 8);
@@ -104,9 +105,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
   const scoped = data => !lab && course.resource.transfer ? safeInput(data,course,visit) : participantInput(data,course,transcript);
   const ask = (role, data, options) => exchange.ask(role,scoped(data),options);
   routeModels(live, (input, options) => ask(planner, input, options), attempts, faults);
-  const row = async () => (await pool.query(
-    "select state, version, finished from knowledge.tutor_sessions where user_id=$1 and subject_id=$2 and id=$3",
-    [fixture.userId, fixture.subjectId, fixture.sessionId])).rows[0];
+  const row = () => readVisit(pool,fixture);
   const check = () => {
     if (faults[0] || live.error) throw faults[0] ?? live.error;
     assertOffline();
@@ -211,8 +210,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       if (heard) {
         await wait("actual journal entry", async () => {
           const saved = await row();
-          return saved.finished || saved.version > before.version && saved.state.history.some(m =>
-            m.role === who && m.live?.endMs === entry.endMs);
+          return speechVersion(saved,who,entry.endMs) > before.version;
         }, 20_000);
       }
       const saved = await row();
@@ -241,7 +239,10 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
       entry.http = requests.slice(beforeRequests);
       if (rejected.length > beforeRejects) entry.rejections = rejected.slice(beforeRejects);
       const committed = await row();
-      entry.version = committed.version;
+      // A caption can trigger an immediate handoff. Its receipt belongs
+      // to the spoken row, not to the start of the new exercise.
+      entry.version = heard ? speechVersion(committed,who,entry.endMs) : committed.version;
+      if (heard) assert.ok(entry.version > before.version,"Spoken turn lost its journal receipt");
       if (lab) {
         const display = committed.state.voiceDisplay;
         entry.paper = {version:display?.page?.version ?? display?.promptVersion ?? committed.state.current.prompt.version,
@@ -266,9 +267,8 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
     check();
     const final = await row();
     assert.equal(live.events.filter(e => e.type === "session.close").length, 1);
-    const { rows } = await pool.query("select version, action, payload from knowledge.tutor_turns where session_id=$1 order by version",
-      [fixture.sessionId]);
-    const journal = final.state.history.filter(m => m.live).map(m => ({
+    const rows = await visitTurns(pool,fixture,final.steps);
+    const journal = final.history.filter(m => m.live).map(m => ({
       role: m.role, text: m.text, version: m.version, uncertain: m.live.uncertain,
       requested: m.live.requestedVisual, outcome: m.live.visualOutcome,
     }));
@@ -279,7 +279,7 @@ export async function visitLesson({ app, device, port, pool, requests, rejected 
         revision:scene?.revision, labels:scene?.labels.map(l => l.lines.join(" ")) };
     });
     assert.ok(journal.some(m => m.role === "student"), "Missing learner evidence");
-    assert.ok(saved.some(r => r.action === "finish"));
+    assert.ok(final.finished && saved.at(-1).action === "finish");
     return { ...progress, finished: final.finished, finalVersion: final.version, stopReason, journal, saved,
       context: channelEvents(live), http: requests.slice(firstRequest), shutdown: true };
   } catch (error) {

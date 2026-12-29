@@ -12,12 +12,16 @@ const learner = {
   profile: z.strictObject({ goal:text, knowledge:text, behaviour:text }),
   criteria:z.array(text).min(1).max(12),
 };
+const reading = z.strictObject({
+  source:z.int().min(1).max(32).default(1),title:text.optional(),position:z.int().positive().optional(),
+}).refine(value=>!!value.title !== !!value.position,"Select a reading by title or position");
 const imported = z.strictObject({
   ...learner,
   lesson:z.strictObject({ title:text.max(100) }),
   import:z.strictObject({
     arm:scenarioName, manifest:z.string().regex(/^[a-zA-Z0-9_-]{1,100}\.json$/u), concept:text.optional(),
-  }),
+    reading:reading.optional(),
+  }).refine(value=>!value.concept || !value.reading,"Select a concept or a reading"),
   resource:z.strictObject({ transfer:exercise }),
 });
 const authored = z.strictObject({

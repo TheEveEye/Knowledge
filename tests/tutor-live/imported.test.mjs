@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { courseInput, replayOpening } from "./course-input.mjs";
-import { readManifest } from "./imported.mjs";
+import { readManifest, startImportedSession } from "./imported.mjs";
 import { readOptions } from "./options.mjs";
 import { participantInput } from "./participant.mjs";
 import { evidencePacket } from "./quality.mjs";
@@ -101,4 +101,35 @@ test("match imports by ordered originals, intent and learner controls regardless
     change(other);
     assert.deepEqual(strategyPairs([a,other]),[]);
   }
+});
+
+test("reading selection follows source-filtered visible rows and sends only the stored edition",async ()=>{
+  const materials = [
+    {id:"wrong",sourceIDs:["other","one"],lesson:true},
+    {id:"hidden",sourceIDs:["one"],lesson:true,collectionIDs:["second"]},
+    {id:"unavailable",sourceIDs:["one"],lesson:false},
+    {id:"first",sourceIDs:["one"],lesson:true,collectionIDs:["wrong","unavailable"],title:"Duplicate",version:"edition"},
+    {id:"second",sourceIDs:["one"],lesson:true,title:"Duplicate",version:"edition-2"},
+    {id:"third",sourceIDs:["one"],lesson:true,title:"Exact",version:"edition-3"},
+  ];
+  const fixture = {subjectId:"subject",imports:[{sourceID:"other"},{sourceID:"one"}],api:async(path,payload)=>{
+    if (path === "/subjects/subject/snapshot") return {materials};
+    assert.equal(path,"/subjects/subject/tutor/sessions");
+    for (const key of ["conceptID","topicID","objectiveID","gapCriterionID"]) assert.equal(payload[key],null);
+    assert.deepEqual(payload.sourceIDs,[]);
+    assert.equal(payload.question,"");
+    assert.equal(payload.mode,"topic");
+    assert.ok(!payload.guidedTopic && !payload.continueFrom);
+    return payload.reading;
+  }};
+  const select = reading=>scenario.parse({...course,import:{arm:"a",manifest:"a.json",reading}});
+  const execute = reading=>startImportedSession(null,fixture,"ignored",select({source:2,...reading}).import);
+  assert.deepEqual(await execute({position:1}),{id:"first",version:"edition"});
+  assert.deepEqual(await execute({title:"Exact"}),{id:"third",version:"edition-3"});
+  assert.equal(select({position:1}).import.reading.source,1);
+  await assert.rejects(execute({title:"Duplicate"}),/exactly one/);
+  await assert.rejects(execute({position:4}),/exactly one/);
+  await assert.rejects(execute({position:1,source:3}),/uploaded source/);
+  for (const bad of [{},{position:0},{title:"x",position:1},{id:"first",version:"edition"}]) assert.throws(()=>select(bad));
+  assert.throws(()=>scenario.parse({...course,import:{...course.import,reading:{position:1}}}));
 });

@@ -27,8 +27,31 @@ export function readManifest(directory, name) {
   return manifest;
 }
 
-async function startImportedSession(db, fixture, title, concept) {
+// Match Learn with Tutor: filter eligible rows, group by primary
+// source, then hide members with a parent in that group (MaterialGuide).
+export function chooseReading(materials,sourceID,selector) {
+  const source = materials.filter(item=>item.lesson === true && item.sourceIDs[0] === sourceID);
+  const groups = new Set(source.map(item=>item.id));
+  const visible = source.filter(item=>!item.collectionIDs?.some(id=>groups.has(id)));
+  const matches = visible.filter((item,index)=>selector.title ? item.title === selector.title : index+1 === selector.position);
+  assert.equal(matches.length,1,"Choose exactly one visible reading eligible for a lesson");
+  const [{id,version}] = matches;
+  return {id,version};
+}
+
+export async function startImportedSession(db, fixture, title, {concept,reading}) {
   const { userId,subjectId,selection,api } = fixture;
+  const base = "/subjects/"+subjectId;
+  const settings = { topicID:null,conceptID:null,objectiveID:null,sourceIDs:[],selection,operationID:randomUUID(),
+    mode:"topic",question:"",gapCriterionID:null,voiceVersion:"0.2.3",practice:"adaptive",
+    feedback:"supportive",scope:"required",curveControls:true,activityControls:true,
+    workspaceControls:true,diagnostics:true };
+  if (reading) {
+    const source = fixture.imports[reading.source-1];
+    assert.ok(source,"No such uploaded source");
+    const {materials} = await api(base+"/snapshot");
+    return api(base+"/tutor/sessions",{...settings,reading:chooseReading(materials,source.sourceID,reading)});
+  }
   let conceptID = null;
   if (concept) {
     const matches = await db.select({id:entities.id}).from(entities).where(and(
@@ -38,16 +61,11 @@ async function startImportedSession(db, fixture, title, concept) {
     conceptID = matches[0].id;
   }
   const scope = { topicID:null,conceptID,sourceIDs:[],objectiveID:null };
-  const path = "/subjects/" + subjectId + "/tutor/";
-  const catalog = await api(path+"catalog",{ ...scope,query:title });
+  const catalog = await api(base+"/tutor/catalog",{ ...scope,query:title });
   const [goal] = catalog.objectives;
   assert.ok(goal,"No eligible objective after approval. Check import preparation.");
-  return api(path+"sessions",{
-    ...scope,conceptID:conceptID ?? goal.conceptID,objectiveID:goal.id,selection,operationID:randomUUID(),
-    mode:"topic",question:"",gapCriterionID:null,voiceVersion:"0.2.3",practice:"adaptive",
-    feedback:"supportive",scope:"required",curveControls:true,activityControls:true,
-    workspaceControls:true,diagnostics:true,guidedTopic:true,
-  });
+  return api(base+"/tutor/sessions",{...settings,conceptID:conceptID ?? goal.conceptID,
+    objectiveID:goal.id,guidedTopic:true});
 }
 
 export async function makeImportedFixture(app,db,course,{email,remoteAddress,validate=false}={}) {
@@ -61,7 +79,7 @@ export async function makeImportedFixture(app,db,course,{email,remoteAddress,val
   assert.equal(digest,manifest.pin,"Imported material changed");
   assert.equal(networkAudit().responsePosts-before.responsePosts,responsePosts);
   const originals = fixture.imports.map(source=>source.sha256);
-  const {sessionID:sessionId} = await startImportedSession(db,fixture,course.lesson.title,course.import.concept);
+  const {sessionID:sessionId} = await startImportedSession(db,fixture,course.lesson.title,course.import);
   const [{state}] = await db.select({state:tutorSessions.state}).from(tutorSessions).where(and(
     eq(tutorSessions.userId,userId),eq(tutorSessions.subjectId,subjectId),eq(tutorSessions.id,sessionId)));
   const task = state.current.prompt.text;

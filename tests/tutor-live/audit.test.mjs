@@ -342,3 +342,46 @@ test("a failed launch closes every role even before the first packet",async t=>{
     assert.deepEqual(await next(root,role,0),{closed:true});
   }
 });
+
+test("guided Live handoff follows the persisted successor and audits both sides of the boundary",async t=>{
+  const {readVisit,speechVersion,visitTurns} = await import("./visit.mjs");
+  const {root,spec,lesson,result} = example(t);
+  const fixture = {userId:"owner",subjectId:"subject",sessionId:"origin"};
+  const first = {id:"origin",version:4,finished:true,successor:"second",
+    state:{history:[{...lesson.journal[0],live:{endMs:100}}]}};
+  const second = {id:"second",version:1,finished:false,state:{liveRoot:"origin",history:[]}};
+  const sessions = [second,first];
+  const receipts = ["start","live","live","finish","start","live","finish"].map((action,i)=>({
+    action,session_id:i<4?"origin":"second",version:i<4?i+1:i-3,payload:i===3?{nextSessionID:"second"}:{},
+  }));
+  const pool = {async query(sql,params){
+    assert.deepEqual(params.slice(0,2),[fixture.userId,fixture.subjectId]);
+    return {rows:Array.isArray(params[2])?receipts:sessions};
+  }};
+  const read = ()=>readVisit(pool,fixture);
+  const active = await read();
+  assert.equal(active.finished,false);
+  assert.equal(active.version,5);
+  assert.equal(speechVersion(active,"tutor",100),3);
+  assert.equal(speechVersion(active,"student",100),undefined);
+  second.finished = true;
+  second.version = 3;
+  second.state.history.push({...lesson.journal[1],version:2,live:{endMs:200}});
+  const final = await read();
+  assert.equal(final.finished,true);
+  lesson.finalVersion = final.version;
+  lesson.turns[2].version = speechVersion(final,"student",200);
+  assert.equal(lesson.turns[2].version,6);
+  lesson.journal = final.history;
+  lesson.saved = await visitTurns(pool,fixture,final.steps);
+  auditSession(root,spec,lesson,result);
+  receipts[3].payload.nextSessionID = "unrelated";
+  await assert.rejects(visitTurns(pool,fixture,final.steps),/Changed handoff/);
+  first.successor = "missing";
+  await assert.rejects(read(),/Broken Live handoff/);
+  first.successor = first.id;
+  await assert.rejects(read(),/Broken Live handoff/);
+  first.successor = second.id;
+  second.state.liveRoot = "another";
+  await assert.rejects(read(),/Broken Live handoff/);
+});

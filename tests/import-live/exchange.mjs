@@ -46,7 +46,7 @@ export function reply(directory, answer) {
 // Replace only inline image data with a path and hash. Never persist headers,
 // a token, unrelated role inputs or any ambient session state.
 const workerFormats = new Set([
-  "document_reading", "extraction", "reconciliation", "commit_reconciliation", "direction_review",
+  "document_reading", "study_guide", "extraction", "reconciliation", "commit_reconciliation", "direction_review",
   "topic_outline", "topic_assignments", "naming_suggestions", "source_review", "subject_updates",
   "objectives_plan", "objectives_verify",
 ].map(kind => "knowledge_" + kind));
@@ -85,6 +85,11 @@ function replayTurns(root, source, pin) {
   const { digest: expected, recording, imports } = read(join(root, "result.json"));
   assert.ok(expected === pin && fingerprint(recording) === pin, "Import recording digest mismatch");
   assert.ok(fingerprint(recording.source) === fingerprint(source), "Import source or settings changed");
+  const extraction = recording.turns.filter(turn => turn.name === "knowledge_extraction");
+  if (extraction.length > 1) {
+    assert.ok(extraction.every(turn => Number.isSafeInteger(turn.offset) && turn.offset >= 0),
+      "Missing extraction order in recording. Record a fresh import before replay.");
+  }
   const unused = recording.turns.map(({ requestHash, replyHash, offset }, index) => {
     const dir = join(root, String(index + 1));
     const { request } = read(join(dir, "request.json"));

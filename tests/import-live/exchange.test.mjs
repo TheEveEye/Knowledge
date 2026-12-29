@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { exchange, pending, reply } from "./exchange.mjs";
+import { digest, exchange, pending, reply } from "./exchange.mjs";
 import { collectIDs, randomUUID as entityID } from "./identifiers.mjs";
 
 const endpoint = "https://api.openai.com/v1/responses";
@@ -82,4 +82,38 @@ test("the image presented to a role is pinned to the inline bytes", async t => {
   assert.throws(() => reply(dir, {}), /image changed/);
   writeFileSync(join(dir, "reply.json"), "{}");
   await assert.rejects(waiting, /image changed/);
+});
+
+test("parallel extraction binds the original IDs even when the second request arrives first", async t => {
+  const root = directory(t), source = { subject: "Fruit" }, sourceID = randomUUID();
+  const live = exchange(root, source, {});
+  const ids = await collectIDs(undefined, async () => {
+    const first = live.handle(endpoint, post(sourceID, "Pear"));
+    const second = live.handle(endpoint, post(sourceID, "Apple"));
+    reply(join(root, "1"), { name: "Pear" });
+    await first;
+    entityID();
+    reply(join(root, "2"), { name: "Apple" });
+    await second;
+    entityID();
+  });
+  const result = live.finish([ids]);
+  assert.deepEqual(result.recording.turns.map(turn => turn.offset), [0, 1]);
+  const save = () => writeFileSync(join(root, "result.json"), JSON.stringify(result));
+  save();
+  const replay = () => exchange(directory(t), source, { replay: root, pin: result.digest });
+  const history = replay();
+  await collectIDs(history.identifiers[0], async () => {
+    const next = fruit => history.handle(endpoint, post(sourceID, fruit)).then(() => entityID());
+    const [apple, pear] = await Promise.all([next("Apple"), next("Pear")]);
+    assert.deepEqual([pear, apple], ids);
+  });
+  assert.equal(history.finish([ids]).responsePosts, 2);
+
+  // The requests can still have matching hashes while missing the order
+  // needed for subsequent reconciliation. Refuse ambiguous recordings.
+  delete result.recording.turns[1].offset;
+  result.digest = digest(JSON.stringify(result.recording));
+  save();
+  assert.throws(replay, /Missing extraction order/);
 });
