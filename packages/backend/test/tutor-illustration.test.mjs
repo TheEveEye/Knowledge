@@ -215,3 +215,20 @@ test("a newer notebook request or closed page retires an in-flight caption", asy
     await assert.rejects(c.draw(input), changed);
   }
 });
+
+test("the first canvas repair addresses both crowded labels and unsupported example quantities", async () => {
+  const draft = plan(...Array.from({ length: 5 }, (_, i) =>
+    put("row" + i, "text", [300, 180], "Length of ribbon 9")));
+  draft.help = "example";
+  draft.description = "Ribbons cut to 7 cm.";
+  const fixed = plan(put("strip", "box", [100, 120, 400, 180], "9 cm"));
+  const c = call("A ribbon measures 9 cm. How can you divide it?", draft, fixed);
+  c.say("Maybe 17 cm?");
+  const { sheet } = await c.draw(c.request("Can you draw this on the notebook?"));
+  assert.deepEqual(c.calls[0].payload.quantities, ["9cm"]);
+  assert.equal(c.calls.length, 2);
+  const [issue] = c.calls[1].payload.validationIssues;
+  assert.match(issue, /Space out the labels/);
+  assert.match(issue, /7cm, 9\b/);
+  assert.deepEqual(sheet.board.sketch.scene.labels[0].lines, ["9 cm"]);
+});

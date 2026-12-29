@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AIService, CredentialVault } from "./ai.js";
 import { DomainError, hash } from "./core.js";
-import { canvasInstructions, canvasPlan, fromSketch, teachingDrawing } from "./tutor-canvas.js";
+import { canvasInstructions, canvasPlan, canvasPlanner, fromSketch } from "./tutor-canvas.js";
 import { mutationSchema, structured, uuid } from "./structured.js";
 import { availableEdits, boardEditSchema, boardInstructions, boardWorkSchema, describeWork, editBoard, openingBoard,
   boardOutput, generatedBoardSchema, initialWork, pointerOptions, requestedSurface, tutorPointerSchema, validateGeneratedBoard, validatePointer, validateWork,
@@ -585,8 +585,9 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
       throw new DomainError("TUTOR_VISUAL_CHANGED", "The source figure changed.", 409);
     }
     const recent = history.slice(-4);
+    const planner = canvasPlanner(exercise, message.text, lesson.objective, document, sourceHash);
     const schema = canvasPlan.transform(plan => {
-      const result = teachingDrawing(plan, exercise, message.text, lesson.objective, document, sourceHash);
+      const result = planner.draw(plan);
       if (originalFigure && !result.board.sketch.scene.shapes.some(s => s.kind === "reference")) {
         throw new DomainError("INVALID_TUTOR_BOARD", "Use the supplied original figure or clarify if it is unrelated.");
       }
@@ -602,7 +603,7 @@ export async function designIllustration(ai: AIService, row: Binding, lesson: Tu
       return sheet;
     });
     const sheet = await structured(ai, row.userId, lesson.selection, "tutor_visual", canvasInstructions,
-      { exercise, speaker: message.role, request: message.text, conversation: recent,
+      { exercise, speaker: message.role, request: message.text, conversation: recent, quantities: planner.quantities,
         action: input.delegated ? "Tutor delegated this notebook action. Use the current explanation and task." : "Requested display",
         ...(background && { originalBoard: background }), ...(document && { parent: document.objects }),
         ...(figures.length && { referenceFigures: figures }),
