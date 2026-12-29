@@ -139,7 +139,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
       if (pin) throw stale();
       continue;
     }
-    matches.push({ item: delivered, criterionIDs, segmentID: focus.segmentID,
+    matches.push({ item: delivered, criterionIDs, segmentID: focus.segmentID, exclusions: catalog.exclusions(item.id),
       score: (criterionIDs.some(id => criteria?.includes(id)) ? 100 : 0) + criterionIDs.length * 5 +
         (delivered.parts.some(p => p.role === "figure" || p.role === "example") ? 3 : 0) + (item.issue ? 0 : 1) });
   }

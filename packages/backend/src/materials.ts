@@ -44,7 +44,8 @@ async function present(tx: Transaction, owner: string, subject: string, id: stri
   const state = row.state as unknown as State;
   const catalog = await materialCatalog(tx, owner, subject);
   const items = catalog.deliver(state.scope, state.opened);
-  return { id, version: row.version, revisionID: row.revisionId, state, items };
+  return { id, version: row.version, revisionID: row.revisionId, state, items,
+    exclusions: items.length === 1 ? catalog.exclusions(items[0]!.item.id) : [] };
 }
 
 export class MaterialService {
@@ -155,14 +156,14 @@ export class MaterialService {
   }
   session(owner: string, subject: string, id: string) {
     return this.db.transaction(async tx => {
-      const session = await present(tx, owner, subject, id);
+      const { exclusions: _exclusions, ...session } = await present(tx, owner, subject, id);
       return { ...session, items: clientItems(session.state.scope,session.items) };
     }, readOnly);
   }
   async turn(owner: string, subjectID: string, id: string, input: z.infer<typeof action>, signal: AbortSignal) {
     const request = { subjectID, sessionID: id, ...input };
     await learningCommand(this.db, "materials", owner, subjectID, input.operationID, request, signal, async active => {
-      const { state, version, items } = await this.db.transaction(tx => present(tx,owner,subjectID,id),readOnly);
+      const { state, version, items, exclusions } = await this.db.transaction(tx => present(tx,owner,subjectID,id),readOnly);
       expected(version, input.expectedVersion);
       const { scope } = state;
       if (input.action === "include") {
@@ -185,7 +186,7 @@ export class MaterialService {
           "Attend to the selected segment. Ask which interpretation is meant if ambiguous. Cite source and segment. " +
           "Label added explanations. Never supply a hidden key, grade, or invent an objective. " +
           "A visual is a selected region, possibly with masked labels. If absent, use only its reading and say when the original would be needed.";
-        const visual = items.length === 1 ? await materialVisual(this.db, owner, subjectID, items[0]!, scope.items[0]?.segmentID, active) : undefined;
+        const visual = items.length === 1 ? await materialVisual(this.db, owner, subjectID, items[0]!, scope.items[0]?.segmentID, active, exclusions) : undefined;
         if (items.length === 1) {
           active.throwIfAborted();
           const current = await this.db.transaction(tx => present(tx,owner,subjectID,id),readOnly);

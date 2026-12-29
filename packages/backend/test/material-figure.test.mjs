@@ -43,7 +43,7 @@ async function setup(change = {}) {
   const request = await body();
   const controller = new AbortController();
   const load = (render, input = request, signal = controller.signal) => service.figure("owner","subject",input,signal,render);
-  return { entry, entries, owners, originals, page, body, request, load, controller, active: () => active };
+  return { db, entry, entries, owners, originals, page, body, request, load, controller, active: () => active };
 }
 
 test("a figure preview returns only a rotated bounded JPEG and a partial flag", async t => {
@@ -194,6 +194,38 @@ test("the original page still vetoes uncertain sketches and figures nested under
     scope.page.push({id:"heading",text:"Title",reading:{role:"heading",parentID:"p",region:[100,10,140,20]}},
       {id:"p",text:"CANARY",reading:{role,parentID:null,region:[100,25,140,40]}});
     assert.deepEqual(await scope.load(),none);
+  }
+  assert.equal(file.mock.callCount(),0);
+});
+
+test("a disclosed mark, private step or question blocks every visual path before source access", async t => {
+  const { materialCatalog } = await import("../dist/material-catalog.js");
+  const { lessonVisual, materialVisual } = await import("../dist/material-visual.js");
+  const file = t.mock.method(FileStore.prototype,"bytes",async () => Buffer.alloc(0));
+  for (const change of [
+    ({ entry }) => { entry.role = "question"; },
+    ({ entry }) => { entry.role = "assignment"; },
+    ({ entry, page }) => { page[0].reading.diagram = entry.parts[0].reading.diagram = "Point B is circled in red."; },
+    ({ entry, page }) => { page[0].reading.diagram = entry.parts[0].reading.diagram = "Svaret B är inringat."; },
+    ({ entry, page }) => { entry.role = "figure"; page[0].reading.diagram = entry.parts[0].reading.diagram = "Correct answer B."; },
+    ({ page }) => { page.push({ id:"h", text:"Points", reading:{ role:"heading", region:[100,10,140,20], marks:"Learner circled B" } }); },
+    ({ page }) => { page[1].reading.uncertainty = "May overlap the drawing."; },
+    ({ entry }) => { entry.parts[1].concern = "Location uncertain."; },
+    ({ entry }) => { Object.assign(entry.parts[1],{ visibility:"private",role:"work" }); },
+    ({ entry }) => { entry.parts.push({ ...entry.parts[1],segmentID:"r",visibility:"private",role:"work" }); },
+  ]) {
+    const f = await setup();
+    const reading = { method:"vision",turn:90,role:"step",parentID:null,region:[100,510,400,575] };
+    f.entry.parts.push({ segmentID:"s",sourceID,text:"B",role:"solution",page:1,visibility:"answer",reading });
+    f.page.push({ id:"s",text:"B",reading:structuredClone(reading) });
+    change(f);
+    const catalog = await materialCatalog(f.db,"owner","subject",true);
+    const request = await f.body();
+    const [item] = catalog.deliver({ items:[{id,version:request.version}], sourceIDs:[sourceID], intent:"tutor" });
+    const exclusions = catalog.exclusions(id), signal = f.controller.signal;
+    assert.deepEqual(await f.load(undefined,request),none);
+    assert.equal(await lessonVisual(f.db,"owner","subject",item,"f",signal,undefined,exclusions),undefined);
+    assert.equal(await materialVisual(f.db,"owner","subject",item,"f",signal,exclusions),undefined);
   }
   assert.equal(file.mock.callCount(),0);
 });

@@ -238,11 +238,12 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   function references(id: string, citations: ReadonlyMap<string, unknown>) {
     return out.get(id)?.parts.some(p => !p.context && citations.has(key(p.sourceID,p.segmentID)));
   }
-  // Only for the image selector. Carry locations, never the text or a
-  // description of the hidden work, across the delivery boundary.
+  // Only for the image selector. Retain the reviewed protection level
+  // even when a transcription calls a learner response a worked step.
   function exclusions(id: string) {
     return out.get(id)?.parts.filter(p => p.visibility !== "open").map(p => ({
       sourceID: p.sourceID, segmentID: p.segmentID, page: p.page, region: p.reading?.region,
+      visibility: p.visibility, uncertain: !!(p.concern || p.reading?.uncertainty || p.reading?.marks),
     })) ?? [];
   }
   return { summaries, deliver, search, sourceMap, references, mayQuote, exclusions };

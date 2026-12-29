@@ -8,13 +8,21 @@ import { inseparable, isPrompt, visibility } from "./material-reading.js";
 import { passages, sources } from "./schema.js";
 
 type Box = [number, number, number, number];
-export type Exclusion = Pick<MaterialPart, "sourceID" | "segmentID" | "page"> & { region: number[] | undefined };
+export type Exclusion = Pick<MaterialPart, "sourceID" | "segmentID" | "page" | "visibility"> &
+  { region: number[] | undefined; uncertain: boolean };
 function rectangle(r?: number[]): r is Box {
   return r?.length === 4 && r.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && r[0]! < r[2]! && r[1]! < r[3]!;
 }
 const entirePage = ([left,top,right,bottom]: Box) => left === 0 && top === 0 && right === 1000 && bottom === 1000;
+// A circled choice can be inside an otherwise perfectly located figure.
+// Descriptions can veto pixels, never authorize them. Also check the
+// original marks, which aren't present in the filtered Tutor delivery.
+const marked = /\b(?:answers?|correct|solutions?|responses?|key|hint|student|work|learner|attempt|filled|circled|selected|checked|crossed out|marked (?:choice|option)|facit|svar(?:et)?|inringat|antwort|respuesta|réponse)\b/iu;
+function markedVisual(reading?: MaterialPart["reading"] | null) {
+  return !!(reading && (marked.test(reading.diagram ?? "") || marked.test(reading.marks ?? "")));
+}
 function safe(p: MaterialPart) {
-  return p.visibility === "open" && visibility(p.role) === "open" && !p.addition && !p.correction && !p.reading?.marks &&
+  return p.visibility === "open" && visibility(p.role) === "open" && !p.addition && !p.correction && !p.reading?.marks && !markedVisual(p.reading) &&
     !["response","deleted","solution","annotation","blank"].includes(p.reading?.role ?? "") &&
     !isPrompt(p.role) && !inseparable(p);
 }
@@ -33,8 +41,8 @@ function inset([l,t,r,b]: Box, [x,y,right,bottom]: Box): Box | undefined {
 // reading. Crop inward and mask outward. Unlocated or overlapping private
 // content must never turn a region request into permission for a page.
 export async function materialVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
-  segmentID: string | undefined, signal: AbortSignal) {
-  const result = await checkedRender(() => selectVisual(db,owner,subject,item,segmentID,"material"),signal,render);
+  segmentID: string | undefined, signal: AbortSignal, exclusions?: Exclusion[]) {
+  const result = await checkedRender(() => selectVisual(db,owner,subject,item,segmentID,"material",exclusions),signal,render);
   return result && "jpeg" in result ? result : undefined;
 }
 
@@ -80,13 +88,14 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
 
 async function selectVisual(db: Database | Transaction, owner: string, subject: string, item: MaterialDelivery,
   segmentID: string | undefined, intent: "material" | "lesson" | "preview", exclusions: Exclusion[] = []) {
-  if (item.item.task || isPrompt(item.item.role) || item.parts.some(inseparable)) return;
+  if (item.item.task || isPrompt(item.item.role) || item.parts.some(p =>
+      inseparable(p) || isPrompt(p.role) || p.reading?.role === "question") ||
+      exclusions.some(e => e.visibility !== "answer" || e.uncertain)) return;
   // A worked example can have a separate solution below its drawing.
   // A protected sibling never authorizes a full page, a description,
   // a prompt, or any of the example's other visible equations as pixels.
-  const guarded = item.help.length > 0;
-  if (guarded && (item.item.role !== "example" || !exclusions.length || intent === "material" ||
-      item.parts.some(p => isPrompt(p.role) || p.reading?.role === "question"))) return;
+  const guarded = item.help.length > 0 || exclusions.length > 0;
+  if (guarded && (item.item.role !== "example" || !exclusions.length || intent === "material")) return;
   const candidates = item.parts.filter(p => p.page && safe(p) &&
     (p.role === "figure" || p.role === "original" || p.reading?.method === "vision"));
   const focus = item.parts.find(q => q.segmentID === segmentID && !q.context);
@@ -105,7 +114,8 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   const rows = await db.select({ id: passages.id, text: passages.text, reading: passages.reading }).from(passages)
     .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
   const byID = new Map(rows.map(row => [row.id, row]));
-  if (!byID.has(p.segmentID)) return;
+  if (!byID.has(p.segmentID) || rows.some(row => markedVisual(row.reading) ||
+      row.reading?.role === "response" || row.reading?.role === "deleted")) return;
   // A drawing nested in an answer space or response is protected even
   // if the reader put its pixels outside the parent's reported box.
   if (p.reading?.method === "vision") {
@@ -127,7 +137,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
       if (excluded.sourceID !== sourceID || !excluded.page) return;
       if (excluded.page !== page) continue;
       const row = byID.get(excluded.segmentID);
-      if (!row || available.has(row.id) || !rectangle(excluded.region) ||
+      if (!row || row.reading?.uncertainty || row.reading?.marks || available.has(row.id) || !rectangle(excluded.region) ||
           excluded.region.join() !== row.reading?.region?.join()) return;
       protectedIDs.add(row.id);
     }
@@ -196,8 +206,7 @@ async function renderVisual(selected: Selection,
   function fallback() {
     const diagram = p.reading?.diagram?.trim();
     if (!complete || p.role !== "figure" || !diagram || diagram.length > 800 || issue ||
-        p.reading?.uncertainty || p.concern || inseparable({ ...p, text: diagram }) ||
-        /\b(?:answer|correct|solution|response|key|hint|student|work|marked answer|facit|svar)\b/iu.test(diagram)) return;
+        p.reading?.uncertainty || p.concern || inseparable({ ...p, text: diagram })) return;
     return { segmentID: p.segmentID, sourceID, page, machineInterpretation: diagram };
   }
   if (!selected.pixels) return fallback();
