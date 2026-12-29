@@ -3,7 +3,7 @@ import type { LearningObjective, MaterialDelivery, MaterialPart } from "@knowled
 import type { AIService } from "./ai.js";
 import { DomainError, hash } from "./core.js";
 import type { LessonInput, readingResolver, resolveReading, SourcePin } from "./lesson-sources.js";
-import { isPrompt } from "./material-reading.js";
+import { inseparable, isFigureLocator, isPrompt } from "./material-reading.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
 import type { TutorLesson, TutorTurn } from "./tutor-lesson.js";
@@ -24,22 +24,65 @@ function ungraded(goal: LearningObjective, text: string, newBoard: boolean): Tut
   };
 }
 
+// These purposes can travel in a private Live instruction. Course words,
+// including the learner's corrections, belong only in the public task.
+const purpose = {
+  question: "Work through the original question using its givens and support each conclusion with evidence.",
+  example: "Explain the setup of the selected example and predict how a changed condition would affect the method.",
+  data: "Use a visible feature to support a prediction and check its limits.",
+  accounts: "Compare the accounts and explain which evidence supports or limits each claim.",
+  application: "Apply the focal idea in a new situation and justify the decision with a specific detail.",
+  passage: "Explain a claim in your own words and test it against a different case.",
+  check: "Verify the uncertain wording against the original before reasoning from it.",
+} as const;
+
+export function readingOpening(goal: LearningObjective) {
+  return goal.teachingIntent === purpose.application ? "application" :
+    goal.teachingIntent === purpose.question ? "question" :
+    goal.teachingIntent === purpose.example ? "example" : "source";
+}
+
+const certain = (p: MaterialPart) => p.visibility === "open" && !p.context && !p.correction && !p.concern &&
+  !p.addition && !p.reading?.uncertainty && !inseparable(p);
+const worked = (p: MaterialPart) => p.role === "example" || p.reading?.role === "step";
+const asked = (p: MaterialPart) => !p.context && !worked(p) && (isPrompt(p.role) || p.reading?.role === "question" ||
+  !p.label && p.reading?.role !== "heading" && /[?？؟]\s*$/u.test(p.text));
+
+function topic(parts: MaterialPart[]) {
+  return parts.find(p => p.focus && p.focus.length <= 100 && p.focus.trim() &&
+    p.text.includes(p.focus) && certain(p) && !asked(p) && !p.label && !isFigureLocator(p.text, p.reading))?.focus;
+}
+
+function section({ delivery, items, companions }: Reading) {
+  const { item, parts } = delivery;
+  const focus = parts.find(p => p.segmentID === items[0]?.segmentID && !p.context);
+  if (!focus) throw new DomainError("TUTOR_STALE", "Reopen this section from the subject.", 409);
+  const name = topic(parts);
+  const comparison = item.role === "account" && companions.find(c =>
+    c.relation === "compares" && c.delivery.item.role === "account")?.delivery;
+  const kind: keyof typeof purpose = item.role === "example" ? "example" :
+    isPrompt(item.role) || parts.some(asked) ? "question" :
+    focus.concern ? "check" : worked(focus) ? "example" :
+    focus.role === "figure" || focus.role === "table" ? "data" :
+    comparison ? "accounts" :
+    name && !item.issue && !focus.correction && ["reading", "reference"].includes(item.role) ? "application" : "passage";
+  return { focus, name, comparison, kind };
+}
+
 // A saved reading is a session focus. The wire format requires one UUID
 // even without a curriculum, so conceptID holds the item ID on this variant.
 // No concept membership, marking criteria or independent work is implied.
-export function readingGoal({ delivery: { item, parts }, items, companions }: Reading): LearningObjective {
+export function readingGoal(resolved: Reading): LearningObjective {
+  const { delivery: { item }, items } = resolved;
   const reading = { id: item.id, version: item.version };
-  const focus = parts.find(p => p.segmentID === items[0]?.segmentID && !p.context);
-  const label = focus?.concern ? "Reading to check" : focus?.correction ? "Corrected reading" : item.title;
-  const title = focus?.page == null ? label : label + " · p. " + focus.page;
+  const { focus, name, kind } = section(resolved);
+  const label = focus.concern ? "Reading to check" : focus.correction ? "Corrected reading" :
+    kind === "question" ? "Source task" : name ?? item.title;
+  const title = focus.page == null ? label : label + " · p. " + focus.page;
   return {
     id: hash(["reading", item.id]), version: hash(items), reading, title,
-    dimension: isPrompt(item.role) ? "application" : "explanation",
-    teachingIntent: isPrompt(item.role) ? "Choose a way to approach the question and justify each step."
-      : item.role === "example" ? "Explain why a step works and decide whether it transfers to a changed case."
-      : item.role === "figure" || item.role === "table" ? "Use a visible feature to support a prediction and check its limits."
-      : companions.some(c => c.relation === "compares") ? "Compare the claims and explain what evidence distinguishes them."
-      : "Explain a claim in your own words and test it against a different case.",
+    dimension: kind === "question" || kind === "application" ? "application" : "explanation",
+    teachingIntent: purpose[kind],
     demonstrationForms: [], conceptID: item.id, conceptIDs: [], materialIDs: [item.id],
     prerequisiteConceptIDs: [], criteria: [],
   };
@@ -59,23 +102,58 @@ export async function checkedReadingPin(resolve: ReturnType<typeof readingResolv
   return { ...pin, revisionID };
 }
 
-function openingText({ item, parts }: MaterialDelivery, focus: MaterialPart, comparison?: MaterialDelivery) {
+function originalTask({ parts, item }: MaterialDelivery, page: string) {
+  // A linked reading can contain a complete worked example, or several
+  // pages of necessary evidence. Keep it available separately. Never let
+  // it replace the actual task or turn an independent question into a hint.
+  const lines = parts.filter(p => !p.label && !isFigureLocator(p.text, p.reading) && !worked(p) &&
+    (!p.context || p.reading?.role === "given"));
+  const text = (list: MaterialPart[]) => list.map(p => (p.correction ? "Your correction — " : "") + p.text.trim()).join("\n");
+  const task = text(lines);
+  // Long evidence can be supplied separately. Keep ordinary stems,
+  // choices and subparts with the task even without explicit question tags.
+  const body = lines.filter(p => asked(p) || !p.context && (p.reading?.role === "instruction" ||
+    p.role === "reading" && p.reading?.role !== "heading"));
+  const questions = text(lines.filter(asked));
+  const complete = [task, questions && text(body), questions].find(t => t && t.length <= 360);
+  if (item.issue || parts.some(p => p.concern && !worked(p))) {
+    const verify = "Check the wording and supporting details against the original" + page + " before answering.";
+    return complete && complete.length + verify.length < 360 ? verify + "\n" + complete : verify;
+  }
+  if (complete) return complete;
+  return "Use the full question" + page + " in your reading. Which detail sets the first constraint on your answer?";
+}
+
+function exampleTask(parts: MaterialPart[], page: string, name?: string) {
+  const local = parts.filter(p => !p.context && !p.label);
+  const setup = local.find(p => certain(p) && p.text.length <= 140 && p.reading?.role === "given");
+  // Only identify an intermediate relation. A lone or final equation,
+  // a solved value and a step from a linked example stay off the board.
+  const steps = local.filter(p => ["step", "equation"].includes(p.reading?.role ?? "") ||
+    p.role === "example" && p.text.includes("="));
+  const expression = (t: string) => /\p{L}/u.test(t) && /.[+−\-×·]./u.test(t);
+  const relation = steps.slice(0, -1).find(p => {
+    if (!certain(p) || p.text.length > 130 || !/^[^=\n]+=[^=\n]+$/u.test(p.text) ||
+        /\b(?:answer|result|hence|finally|therefore)\b/iu.test(p.text)) return false;
+    const [left = "", right = ""] = p.text.split("=").map(t => t.trim());
+    return expression(left) || left === "0" && expression(right);
+  });
+  const which = name ? "the example about “" + name + "”" : "the worked example";
+  if (relation) return "In " + which + page + ", what does each term in “" + relation.text + "” represent?";
+  if (setup) return "“" + setup.text + "”\nWhich part of this setup determines the first step, and why?";
+  return "In " + which + page + ", what would you do first, and which detail justifies that step?";
+}
+
+function openingText(resolved: Reading) {
+  const { delivery: { parts } } = resolved;
+  const { name, kind, focus, comparison } = section(resolved);
   const page = focus.page == null ? "" : " on page " + focus.page;
   const text = focus.text.trim();
+  if (kind === "question") return originalTask(resolved.delivery, page);
   if (focus.concern) return "The wording" + page + " may be unclear. Which detail should we check against the original first?";
-  if (item.role === "example" || focus.role === "example" || focus.reading?.role === "step") {
-    return "In the worked example" + page + ", what makes the first step valid?";
-  }
-  if (isPrompt(focus.role) || focus.reading?.role === "question") {
-    // Plain-text stems, choices and subparts often lack a structural
-    // role. Preserve their order and never clip a condition to fit.
-    if (item.issue || parts.some(p => p.concern || p.role === "example" || p.reading?.role === "step")) {
-      return "Which details in the original question" + page + " should we verify before choosing a method?";
-    }
-    const task = parts.map(p => (p.correction ? "Your correction — " : "") + p.text.trim()).join("\n");
-    if (task.length <= 360 && text) return task;
-    return "Which of the givens in the question" + page + " would you use first, and why?";
-  }
+  if (kind === "example") return exampleTask(parts, page, name);
+  if (kind === "application") return "Think of a new situation where “" + name +
+    "” might apply. Which detail would convince you it fits?";
   if (focus.role === "figure" || focus.role === "table") {
     const labels = focus.role === "table" && focus.reading?.role === "table" ? focus.reading.cells :
       parts.filter(p => p.label && !p.context && !p.concern && p.reading?.parentID === focus.segmentID).map(p => p.text);
@@ -83,16 +161,19 @@ function openingText({ item, parts }: MaterialDelivery, focus: MaterialPart, com
     if (names && names.length >= 2) return "How would you use “" + names[0] + "” and “" + names[1] + "” to explain the " + focus.role + page + "?";
     return "Which two features of the " + focus.role + page + " would you compare first, and what would that tell you?";
   }
+  if (comparison) {
+    const other = comparison.parts.find(p => certain(p) && !p.label && !worked(p) &&
+      (p.role === "account" || p.role === "reading") && p.reading?.role !== "heading");
+    if (other && certain(focus) && other.text.length + text.length <= 255) {
+      return "“" + text + "”\n“" + other.text + "”\nWhich claim can both accounts support, and where does the evidence stop?";
+    }
+    return "Which claim can you support with one detail from each account? Keep the limits of each source in view.";
+  }
   if (text && text.length <= 235) {
     if (focus.correction) return "Your correction reads “" + text + "”\nHow does that change your interpretation?";
     if (/[?？؟]$/u.test(text)) return text;
     if (focus.reading?.role === "equation") return "“" + text + "”\nWhich quantity could you change to test this relationship?";
-    const other = comparison?.parts.find(p => !p.context && !p.label && !p.concern && !p.correction &&
-      (p.role === "account" || p.role === "reading") && p.reading?.role !== "step" && p.reading?.role !== "heading");
-    if (other && comparison?.item.role !== "example" && other.text.length + text.length <= 255) {
-      return "“" + text + "”\n“" + other.text + "”\nWhere do these two accounts agree or differ?";
-    }
-    return "“" + text + "”\nWhat’s an example of this in your own words?";
+    return "“" + text + "”\nWhat’s an example of this, and which detail makes it fit?";
   }
   // A long section may begin with a heading or a whole sentence we can
   // point back to. Never present a clipped claim as the complete reading.
@@ -106,15 +187,17 @@ function openingText({ item, parts }: MaterialDelivery, focus: MaterialPart, com
   return "Which detail in the passage" + page + " best supports its main idea, and why?";
 }
 
-export function startReading({ delivery, items, companions }: Reading, goal: LearningObjective) {
-  const focus = delivery.parts.find(p => p.segmentID === items[0]?.segmentID && !p.context);
-  if (!focus) throw new DomainError("TUTOR_STALE", "Reopen this section from the subject.", 409);
+export function startReading(resolved: Reading, goal: LearningObjective) {
   try {
-    return ungraded(goal, openingText(delivery, focus, companions.find(c => c.relation === "compares")?.delivery), true);
+    return ungraded(goal, openingText(resolved), true);
   } catch (error) {
     // An approved source can still contain unsupported board markup.
     if (!(error instanceof DomainError) || error.code !== "INVALID_TUTOR_BOARD") throw error;
-    return ungraded(goal, "Which detail in the section would you use first, and why?", true);
+    const kind = readingOpening(goal);
+    const fallback = kind === "question" ? "Use the full original task in your reading, including its supporting details." :
+      kind === "application" ? "In a new situation, which detail would decide whether the idea applies?" :
+      "Which detail in the section would you use first, and why?";
+    return ungraded(goal, fallback, true);
   }
 }
 
@@ -136,7 +219,9 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
     "Use the specific evidence and preserve conditions and uncertainty. Distinguish the source from your own examples. Set supplemental for added material.",
     "Never quote machine interpretations or learner corrections as original wording. Check uncertain details with the learner. Avoid inferring missing material from excerpts.",
     "Keep explanations short. For a hint offer one clue. For an explanation teach the missing idea. Never solve an independent question for them.",
-    "Discuss a visible worked step when asked, without reciting the result. Invite a prediction before the next step.",
+    "Use the chosen task first. Keep its exact constraints and requested evidence. Supply missing source passages when available. Ask for clarification if they are absent.",
+    "Keep worked comparisons separate until after their attempt. Discuss a requested step without reciting the result. Invite a prediction before the next step.",
+    "For an application, use their situation or offer one explicitly hypothetical case. Ask which detail matters and what alternative it rules out.",
     "Ask one concrete question at a time. If stuck, use a simpler contrast. Keep supplied numbers, units and symbols intact.",
     "Stay with the current section. Never promise a display or another goal. Use plain text. For voice keep it speakable.",
     next ? "They requested a new task. Give one fresh, self-contained question in at most 360 characters, with all givens." : "",

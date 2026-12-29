@@ -32,7 +32,7 @@ import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading, type SourcePin } from "./lesson-sources.js";
-import { checkedReadingPin, discussReading, readingGoal, startReading } from "./source-lesson.js";
+import { checkedReadingPin, discussReading, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
 import { voiceDisplay } from "./tutor-live-question.js";
 import { notebookPage } from "./tutor-notebook.js";
@@ -1529,7 +1529,7 @@ export class TutorService {
     const voiceVersion = settings.voiceVersion ?? "baseline";
     const connection = await this.ai.createTutorVoiceSession(userID, sdp, {
       opening, resuming, natural, voiceVersion, guided: Boolean(lesson.guide), brief, shortOpening: deferPlan,
-      ...(settings.reading && { readingLesson: true }),
+      ...(settings.reading && { readingLesson: true, readingOpening: readingOpening(lesson.objective) }),
       ...(course?.evidence && { courseSources: course.evidence }),
       ...(course?.image && { courseFigure: "data:image/jpeg;base64," + course.image.toString("base64") }),
       ...(opening && lesson.introducePrerequisite && { introducePrerequisite: true }),

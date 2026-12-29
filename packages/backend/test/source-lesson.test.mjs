@@ -43,7 +43,8 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
     selected: true, structure: 2, collection: null, author: null, parts: [part,
       { ...part, role: "solution", segmentID: "a", visibility: "answer", text: "CANARY" },
       { ...part, role: "work", segmentID: "w", visibility: "private", text: "CANARY" }] };
-  edit(fields);
+  const linked = [];
+  edit(fields, linked);
   const turns = [], voices = [], requests = [], sessions = [];
   const head = { id: subject, revisionId: "revision", archived: false, catalogs: 0 };
   const db = {
@@ -58,7 +59,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
           const ready = head.archived ? [] : [{ id: sourceID, kind: "text" }];
           return Object.assign(ready, { orderBy() { head.catalogs++; return ready; } });
         }
-        if (table === entities) return [{ record: { id, kind: "material", isRetired: false, fields } }];
+        if (table === entities) return [fields, ...linked].map(item => ({ record: { id: item.id, kind: "material", isRetired: false, fields: item } }));
         const rows = table === subjects ? [head]
           : table === tutorSessions ? [...sessions] : table === tutorRecordings ? [] : assert.fail("unexpected table");
         return Object.assign(rows, { for: () => rows, orderBy: () => ({ limit: () =>
@@ -317,5 +318,87 @@ test("approved text and corrections stay in untrusted content on typed and Live 
     assert.equal(JSON.stringify(privileged).includes(marker), false);
     assert.ok(JSON.stringify(voice.input.filter(m => m.role === "user")).includes(marker));
     assert.ok(JSON.stringify(f.requests[0].input.courseSources).includes(marker));
+  }
+});
+
+test("long evidence and a worked comparison never displace the independent task on either channel", async () => {
+  const task = "Which claim is better supported?";
+  const evidence = "Justify your choice with one detail from each document.";
+  const f = await fixture("assignment", task, fields => {
+    const line = fields.parts[0];
+    fields.parts.push({ ...line, segmentID: "detail", role: "reading", text: evidence });
+    fields.parts.unshift({ ...line, segmentID: "doc1", role: "account", text: "The report described a shortage. ".repeat(14) },
+      { ...line, segmentID: "doc2", role: "account", text: "The diary mentions a surplus." },
+      { ...line, segmentID: "ex", role: "example", text: "Another case resolves to 8021." });
+  });
+  await f.open();
+  assert.equal((await f.view()).board.instructions, task + "\n" + evidence);
+  await f.voice(true, "focused");
+  const live = f.voices[0];
+  assert.ok(live.input.at(-2).content[0].text.includes(task));
+  assert.doesNotMatch(live.input.at(-2).content[0].text, /8021/u);
+  assert.match(live.input.at(-1).content[0].text, /original task.*exactly.*requested evidence/u);
+  assert.match(live.input[0].content[0].text, /shortage.*surplus/u);
+  assert.equal(f.requests.length, 0);
+});
+
+test("a verbatim concept invites a hypothetical application without privileged source text or a new board", async () => {
+  const term = "evaporative cooling";
+  const f = await fixture("reading", "One way to reduce the temperature is evaporative cooling.", fields => {
+    fields.parts[0].focus = term;
+  });
+  await f.open();
+  const view = await f.view();
+  assert.match(view.board.instructions, /new situation.*evaporative cooling/u);
+  await f.voice(true, "focused");
+  const live = f.voices[0];
+  assert.match(live.input.at(-1).content[0].text, /hypothetical.*board’s decision/u);
+  assert.ok(live.input.at(-2).content[0].text.includes(view.board.instructions));
+  assert.doesNotMatch(JSON.stringify([view.livePlan, live.instructions, live.input.at(-1)]), /evaporative cooling/u);
+  assert.equal(f.requests.length, 0);
+  await f.turn("hint");
+  assert.match(f.requests[0].input.purpose, /new situation/u);
+  assert.equal(f.requests[0].input.currentPrompt, view.board.instructions);
+});
+
+test("focus is ignored on corrections, uncertain claims and missing spans", async () => {
+  for (const change of [{ correction: "Fog forms at night." }, { concern: "verify" }, { text: "Water freezes." }]) {
+    const f = await fixture("reading", "Fog cools the surface.", fields => {
+      Object.assign(fields.parts[0], { focus: "Fog" }, change);
+    });
+    await f.open();
+    assert.doesNotMatch((await f.view()).board.instructions, /new situation/u);
+  }
+});
+
+test("a worked opening can identify an intermediate relation but never quotes a final or solitary equation", async () => {
+  for (const final of [true, false]) {
+    const f = await fixture("example", "P + Q = R", fields => {
+      fields.parts.unshift({ ...fields.parts[0], segmentID: "method", text: "Using vector addition", focus: "vector addition" });
+      fields.parts[1].reading = { role: "step", method: "text", parentID: null };
+      if (!final) fields.parts.push({ ...fields.parts[1], segmentID: "end", text: "P = 3822" });
+    });
+    await f.open();
+    const board = (await f.view()).board.instructions;
+    assert.match(board, /vector addition/u);
+    assert.equal(board.includes("P + Q = R"), !final);
+    assert.doesNotMatch(board, /3822/u);
+    await f.voice(true, "local");
+    assert.match(f.voices[0].input.at(-1).content[0].text, /selected example/u);
+  }
+});
+
+test("only two account sources linked for comparison introduce an account comparison", async () => {
+  for (const [role, relation] of [["reading", "compares"], ["account", "related"], ["account", "compares"]]) {
+    const f = await fixture(role, "The field was dry.", (fields, linked) => {
+      const id = randomUUID();
+      linked.push({ ...fields, id, order: 1, parts: [{ ...fields.parts[0], segmentID: "second", text: "The well was empty." }] });
+      fields.links = [{ relation, origin: "learner", targetID: id }];
+    });
+    await f.open();
+    const board = (await f.view()).board.instructions;
+    await f.voice(true, "local");
+    assert.match(f.voices[0].input[0].content[0].text, /well was empty/u);
+    assert.equal(board.includes("both accounts"), role === "account" && relation === "compares");
   }
 });
