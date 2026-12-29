@@ -85,7 +85,7 @@ struct MaterialDetail: View {
                             HStack(alignment: .top, spacing: 20) {
                                 ForEach(delivered, id: \.self) { entry in
                                     VStack(alignment: .leading) {
-                                        MaterialReading(entry: entry, intent: intent, focus: focus(entry), original: $original)
+                                        MaterialReading(entry: entry, item: readingItem(entry), intent: intent, focus: focus(entry), original: $original)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }.buttonStyle(.borderless)
@@ -93,9 +93,9 @@ struct MaterialDetail: View {
                     } else {
                         ForEach(delivered, id: \.self) { entry in
                             Section {
-                                MaterialReading(entry: entry, intent: intent, focus: focus(entry), original: $original)
+                                MaterialReading(entry: entry, item: readingItem(entry), intent: intent, focus: focus(entry), original: $original)
                             } header: {
-                                let item = entry.value("item")
+                                let item = readingItem(entry)
                                 Text([materialKind(item.text("role")), item.text("collection")].filter { !$0.isEmpty }.joined(separator: " · ")).textCase(nil)
                             }
                         }
@@ -167,6 +167,16 @@ struct MaterialDetail: View {
     @Environment(\.horizontalSizeClass) private var width
     @State private var selectedPart: String?
     private var regular: Bool { width == .regular }
+    // Tutor receives a stripped title. The learner can still recognize
+    // the exact edition they opened in their own subject.
+    private func readingItem(_ entry: CloudJSON) -> CloudJSON {
+        let projected = entry.value("item")
+        guard intent == "tutor" else { return projected }
+        return available.first {
+            $0.cloudID == projected.cloudID && $0.text("version") == projected.text("version")
+        } ?? projected
+    }
+
     private func focus(_ entry: CloudJSON) -> String? {
         entry.value("item").cloudID == items.first?.cloudID ? segmentID : nil
     }
@@ -195,7 +205,7 @@ struct MaterialDetail: View {
                    parts.count > 1 {
                     Menu("Ask about a passage", systemImage: "text.quote") {
                         ForEach(parts, id: \.self) { p in
-                            Button(String((p.value("correction").string ?? p.text("text")).prefix(100))) { selectedPart = p.text("segmentID"); sessionIntent = "tutor" }
+                            Button(p.text("text") == "[figure]" ? "Diagram on page \(p.value("page").int)" : String((p.value("correction").string ?? p.text("text")).prefix(100))) { selectedPart = p.text("segmentID"); sessionIntent = "tutor" }
                         }
                     }
                 }
@@ -308,28 +318,28 @@ struct MaterialDetail: View {
 
 private struct MaterialReading: View {
     let entry: CloudJSON
+    let item: CloudJSON
     let intent: String
     let focus: String?
     @Binding var original: SourcePreviewRequest?
 
     var body: some View {
-        let item = entry.value("item")
         let parts = entry.value("parts").array
         let byline = item.text("author")
         if !byline.isEmpty { Text(byline).font(.headline) }
         if let first = parts.first(where: { !$0.value("context").flag }), !first.text("text").hasPrefix(item.text("title")) {
             if item.text("role") != "table" { Text(item.text("title")).font(.headline) }
         }
-        if let issue = item.value("issue").string { Text(issue).foregroundStyle(.secondary) }
+        if let issue = entry.value("item").value("issue").string,
+           !parts.contains(where: { ($0["concern"]?.string ?? $0.value("reading")["uncertainty"]?.string) == issue }) {
+            Label(issue, systemImage: "exclamationmark.triangle").font(.callout)
+        }
         if intent != "practice" {
             MaterialOriginals(parts: parts, browsePassages: intent == "study", request: $original)
         }
         if item.text("origin") == "generated" { Label("Knowledge", systemImage: "sparkles") }
-        ForEach(parts.filter { !$0.value("label").flag || $0.text("segmentID") == focus }, id: \.self) { p in
-            let labels = parts.filter {
-                $0.value("label").flag && $0.text("sourceID") == p.text("sourceID") &&
-                    $0.value("reading").text("parentID") == p.text("segmentID") && $0.text("segmentID") != focus
-            }
+        ForEach(ReadingLine.group(parts, focus: focus)) { line in
+            let p = line.part
             if let author = p.value("contextAuthor").string, !p.text("text").hasPrefix(author) {
                 Text(author).font(.headline)
             }
@@ -346,7 +356,12 @@ private struct MaterialReading: View {
             if !p.value("context").flag && p.text("segmentID") == focus {
                 Label("Selected passage", systemImage: "text.quote").font(.subheadline)
             }
-            let cells = p.value("reading").value("cells").array
+            let figure = reading.text("role") == "figure" && intent != "practice"
+            if figure {
+                MaterialDiagram(item: item, part: p, labels: line.labels)
+                    .id([item.cloudID, item.text("version"), line.id])
+            }
+            let cells = reading.value("cells").array
             if !cells.isEmpty && p.text("correction").isEmpty {
                 HStack(alignment: .firstTextBaseline) {
                     ForEach(cells.indices, id: \.self) { i in
@@ -357,19 +372,16 @@ private struct MaterialReading: View {
                 .textSelection(.enabled)
             } else {
                 let literal = p.value("correction").string ?? p.text("text")
-                if !byline.isEmpty && !p.value("context").flag && literal.hasPrefix(byline + ": ") {
+                if figure && literal == "[figure]" {
+                    EmptyView()
+                } else if p.value("label").flag {
+                    LabeledContent(p.text("correction").isEmpty ? "Label" : "Corrected label", value: literal)
+                } else if !byline.isEmpty && !p.value("context").flag && literal.hasPrefix(byline + ": ") {
                     Text(String(literal.dropFirst(byline.count + 2))).textSelection(.enabled)
                 } else {
-                    Text(literal).textSelection(.enabled)
-                }
-            }
-            if !labels.isEmpty {
-                ForEach(labels, id: \.self) { label in
-                    let correction = label["correction"]?.string
-                    LabeledContent(correction == nil ? "Label" : "Corrected label", value: correction ?? label.text("text"))
-                    if let issue = label["concern"]?.string ?? label.value("reading")["uncertainty"]?.string, !issue.isEmpty {
-                        Label(issue, systemImage: "exclamationmark.triangle").font(.callout)
-                    }
+                    Text(literal)
+                        .fontWeight(reading.text("role") == "heading" ? .semibold : .regular)
+                        .textSelection(.enabled)
                 }
             }
             if intent != "practice", let diagram = reading["diagram"]?.string, !diagram.isEmpty {
@@ -421,7 +433,7 @@ private struct MaterialOriginal: View {
                     NavigationLink {
                         CloudSourcePassagesView(sourceID: source.cloudID, focus: part.text("segmentID"), quote: part.text("text"))
                     } label: {
-                        Text(part.text("text")).lineLimit(2).font(.subheadline)
+                        Text(part.text("text") == "[figure]" ? "Diagram on page \(part.value("page").int)" : part.text("text")).lineLimit(2).font(.subheadline)
                     }
                 }
             }

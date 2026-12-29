@@ -1,0 +1,122 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A drawing and the labels printed on it occupy one row. Retain the
+/// source order of longer captions, corrections and marked passages.
+struct ReadingLine: Identifiable {
+    let part: CloudJSON
+    var labels: [String] = []
+    var id: String { Self.key(part) }
+
+    private static func key(_ part: CloudJSON) -> String {
+        part.text("sourceID") + "/" + part.text("segmentID")
+    }
+
+    static func group(_ parts: [CloudJSON], focus: String?) -> [ReadingLine] {
+        var lines: [ReadingLine] = []
+        var figures: [String: Int] = [:]
+        for part in parts {
+            let reading = part.value("reading")
+            let parent = part.text("sourceID") + "/" + reading.text("parentID")
+            let text = part.text("text").trimmed
+            let printed = reading.text("role") == "body" && text.count <= 18 &&
+                text.split(whereSeparator: \.isWhitespace).count <= 3
+            if (part.value("label").flag || printed), let index = figures[parent],
+               part.text("visibility") == "open", part.text("segmentID") != focus,
+               part.text("correction").isEmpty, part.text("concern").isEmpty, reading.text("uncertainty").isEmpty,
+               !text.isEmpty, text != "[figure]" {
+                lines[index].labels.append(text)
+            } else {
+                if reading.text("role") == "figure", part.text("visibility") == "open" {
+                    figures[key(part)] = lines.count
+                }
+                lines.append(ReadingLine(part: part))
+            }
+        }
+        return lines
+    }
+}
+
+/// Show only a server-approved region. Opening the complete original is
+/// a separate, explicit action because a page may contain solutions.
+struct MaterialDiagram: View {
+    let item: CloudJSON
+    let part: CloudJSON
+    let labels: [String]
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var state: Display = .loading
+    @State private var attempt = 0
+
+    private enum Display {
+        case loading
+        case image(CGImage, partial: Bool)
+        case unavailable
+        case failed
+    }
+
+    private var name: String {
+        let page = part.value("page").int
+        return page > 0 ? "Diagram on page \(page)" : "Diagram"
+    }
+
+    private var canRequest: Bool {
+        !part.value("context").flag && part.text("visibility") == "open" &&
+            part.text("role") == "figure" && part.text("correction").isEmpty &&
+            item.value("editable").flag && !["assignment", "question"].contains(item.text("role"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch state {
+            case .loading:
+                ProgressView("Opening diagram…")
+            case .image(let image, let partial):
+                Image(image, scale: 1, label: Text(name))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 300)
+                if partial {
+                    Label("Partial diagram. Check the edges and labels in the original.", systemImage: "viewfinder")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            case .unavailable:
+                Label(name, systemImage: "photo")
+                Text("Open the original to see the drawing. It may include answers.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            case .failed:
+                Text("Couldn’t load the diagram.")
+                Button("Try again", systemImage: "arrow.clockwise") { attempt += 1 }
+                    .buttonStyle(.borderless)
+            }
+            if !labels.isEmpty {
+                Text(labels.joined(separator: "  ·  "))
+                    .accessibilityLabel("Diagram labels, " + labels.joined(separator: ", "))
+                    .textSelection(.enabled)
+            }
+        }
+        .task(id: attempt) {
+            guard canRequest, let subject = library.loadedSubjectID else { state = .unavailable; return }
+            state = .loading
+            let path = "/api/v1/subjects/" + subject.uuidString.lowercased() + "/materials/figure"
+            let request = ["id": item.value("id"), "version": item.value("version"),
+                           "sourceID": part.value("sourceID"), "segmentID": part.value("segmentID")]
+            do {
+                let value = try await library.client.json(path, method: "POST", body: .object(request), timeout: 18)
+                try Task.checkCancellation()
+                let image = await Self.decode(value.text("jpeg"))
+                try Task.checkCancellation()
+                guard library.loadedSubjectID == subject else { state = .unavailable; return }
+                if let image { state = .image(image, partial: value.value("partial").flag) }
+                else { state = .unavailable }
+            } catch {
+                if !Task.isCancelled { state = .failed }
+            }
+        }
+    }
+
+    @concurrent nonisolated private static func decode(_ jpeg: String) async -> CGImage? {
+        guard !jpeg.isEmpty, jpeg.utf8.count <= 2_796_204, let data = Data(base64Encoded: jpeg),
+              data.count <= 2 * 1024 * 1024, !Task.isCancelled else { return nil }
+        return photoThumbnail(data, allowing: [.jpeg], maxPixelSize: 1280)
+    }
+}

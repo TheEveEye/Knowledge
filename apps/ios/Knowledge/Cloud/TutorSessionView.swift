@@ -22,6 +22,7 @@ struct TutorSessionView: View {
     var expectedReading: TutorReading?
     @Environment(CloudLibraryStore.self) private var library
     @Environment(\.scenePhase) private var phase
+    @Environment(\.horizontalSizeClass) private var width
     @State private var controller: TutorSessionController?
     @State private var error: String?
     @State private var retry = 0
@@ -58,6 +59,7 @@ struct TutorSessionView: View {
     private var title: String {
         guard let lesson = controller?.lesson else { return "Tutor" }
         if lesson.finished { return reviewingEarlierGoal ? "Goal review" : "Session review" }
+        if width == .compact && lesson.settings.reading != nil { return "Tutor" }
         return topicTitle(lesson) ?? "Tutor"
     }
 
