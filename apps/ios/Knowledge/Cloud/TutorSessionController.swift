@@ -39,9 +39,17 @@ final class TutorSessionController {
                 voiceReference = nil
                 resetIllustrations()
             } else if TutorIllustration.Page(oldValue) != TutorIllustration.Page(lesson) ||
-                        oldValue.notebookPage?.figure != lesson.notebookPage?.figure {
+                        (oldValue.notebookPage?.figure != lesson.notebookPage?.figure &&
+                         illustration == nil && voiceReference == nil && !exerciseHidden) {
                 // A spoken variation is a new presentation, even though
                 // the prepared board and the transport both stayed put.
+                // Refreshing the automatic figure behind an explicitly
+                // selected sheet on the same page must not replace it.
+                if confirmedSurface != nil, voice.active,
+                   illustration != nil || voiceReference != nil || oldValue.notebookPage?.figure != nil {
+                    voice.sendGuidance("Silent. The previous drawing no longer belongs to the current page. Wait for a new display confirmation before referring to a drawing.",
+                                       label: "Retired the previous drawing.")
+                }
                 transferNotebook(from: oldValue, to: lesson)
                 voiceReference = nil
                 if interacting && (usesNotebook || phoneDiagram) {
@@ -1940,6 +1948,7 @@ extension TutorSessionController {
 
     private func respectsVisualRequest(_ entry: TutorLiveJournal.Entry) -> Bool {
         currentVisualTurn(entry) && canIllustrate && lesson.pendingTransitionID == nil &&
+            (entry.workspace != .illustrate || !lesson.exerciseRetired) &&
             (lesson.liveRepair == nil || lesson.liveRepair?.reason == "visual")
     }
 
@@ -2065,7 +2074,8 @@ extension TutorSessionController {
         diagnostics.record("cue", entry.delegated ? "Tutor delegated a notebook action." : "Accepted notebook action.",
                            stream: entry.phrase.streamID)
         preparingIllustration = false
-        voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil)
+        voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil,
+                                    pageDelegation: entry.pageDelegation)
         if usesNotebook, let drawing = notebookFigure?.sketch {
             let page = notebook.page(for: notebookKey)
             if intent == .clear {
@@ -2449,13 +2459,13 @@ private extension TutorSessionController {
         let illustration: TutorIllustration.Sample?
         let helped: Bool
         let displayedFigure: Bool?
-        let pageVersion: Int?
+        let sourcePage: TutorIllustration.Page
     }
 
     func answerContext(for phrase: TutorLiveTranscript.Phrase) -> AnswerContext {
         let shareInk = phrase.role == "student" && !interacting && voice.sharingSurface == surfaceID &&
             voice.boardTransmitting && canShareSurface
-        let displayed = visible && !covered && sceneActive && heldPaper == nil &&
+        let displayed = !lesson.exerciseRetired && visible && !covered && sceneActive && heldPaper == nil &&
             confirmedSurface == surfaceID && visibleSurface == surfaceID
         let visible = displayed ? illustration?.sample(sharingInk: shareInk) : nil
         let page = displayed && usesNotebook && visibleNotebook == surfaceID ? lesson.notebookPage?.version : nil
@@ -2466,13 +2476,13 @@ private extension TutorSessionController {
             (visible == nil && illustratedPrompt != nil && illustratedPrompt == lesson.current?.version)
         return AnswerContext(work: work, illustration: visible, helped: helped,
                              displayedFigure: page != nil && (visible != nil || automatic) ? automatic : nil,
-                             pageVersion: page)
+                             sourcePage: TutorIllustration.Page(lesson))
     }
 
     func capture(_ phrase: TutorLiveTranscript.Phrase, typed: Bool = false, checked: AnswerContext? = nil, explicitDrawing: Bool = false) {
         guard voice.natural, phrase.streamID == voice.streamID else { return }
         let context = checked ?? answerContext(for: phrase)
-        let matches = context.pageVersion == nil || context.pageVersion == lesson.notebookPage?.version
+        let matches = !lesson.exerciseRetired && context.sourcePage == TutorIllustration.Page(lesson)
         journal.enqueue(phrase, typed: typed, lesson: lesson, voice: voice, work: context.work,
                         helped: context.helped, interacting: interacting, illustration: matches ? context.illustration : nil,
                         displayedFigure: matches ? context.displayedFigure : nil, explicitDrawing: explicitDrawing)
@@ -2517,7 +2527,7 @@ private extension TutorSessionController {
     }
 
     func persistJournal() async {
-        while !needsReload, expiredConversation == nil, let entry = journal.nextEntry() {
+        while !needsReload, expiredConversation == nil, let entry = journal.nextEntry(for: lesson) {
             let id = lesson.id, before = lesson.version
             guard entry.sessionID == id, library.activeSubjectID == lesson.subjectID, !lesson.finished else {
                 conversationError = "The lesson changed before the last words could be saved."
@@ -2541,18 +2551,28 @@ private extension TutorSessionController {
                     throw CloudFailure(code: "VERSION_CONFLICT", message: "The active exercise changed. Reload this session.")
                 }
                 let previousNeed = lesson.liveFocus
+                let requestedFollowUp = lesson.exerciseRetired && entry.phrase.role == "student" &&
+                    entry.workspace == .illustrate && !entry.phrase.uncertain &&
+                    entry.sourcePage == TutorIllustration.Page(lesson) && receipt["acceptedDisplay"]?.flag == true
+                var delivered = entry
+                // Only the turn that opened a fresh page can draw on it,
+                // including a learner's accepted request after an invitation.
+                if entry.phrase.role == "tutor" || requestedFollowUp,
+                   result.history.last?.phraseID == entry.phrase.id,
+                   result.history.last?.phraseRevision == entry.phrase.revision,
+                   result.notebookPage?.version == result.version {
+                    delivered.detachDrawing()
+                    delivered.sourcePage = TutorIllustration.Page(result)
+                    // Installing the page cancels old display work. Preserve
+                    // only an unstarted offer for this exact journal write.
+                    if delegatedWrite == entry.operationID || requestedFollowUp {
+                        delivered.pageDelegation = voice.offeredIllustration(stamp: entry.stamp)
+                    }
+                }
                 lesson = result
                 diagnostics.installed(result)
                 conversationError = nil
                 journal.acknowledge(entry, version: result.version)
-                var delivered = entry
-                // Only the very utterance that created a new question may
-                // target its fresh page. Never rebase learner commands.
-                if entry.phrase.role == "tutor", result.history.last?.phraseID == entry.phrase.id,
-                   result.history.last?.phraseRevision == entry.phrase.revision,
-                   result.notebookPage?.version == result.version {
-                    delivered.sourcePage = TutorIllustration.Page(result)
-                }
                 if delegatedWrite == entry.operationID {
                     delegatedWrite = nil
                     if delivered.workspace == nil {

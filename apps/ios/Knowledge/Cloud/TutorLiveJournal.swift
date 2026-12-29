@@ -53,6 +53,7 @@ final class TutorLiveJournal {
         var displayedFigure: Bool?
         var workspace: TutorSpeechRouting.WorkspaceAction?
         var delegated = false
+        var pageDelegation: String?
         // A short overlap at the very end of an explicit display request
         // stays uncertain for all academic, consent and control purposes.
         var displayOnly: Bool {
@@ -69,6 +70,13 @@ final class TutorLiveJournal {
         var topicOverview = false
         var handoff = false
         var visualReceipts: [VisualReceipt]?
+
+        mutating func detachDrawing() {
+            if sharedBoardID == illustration?.boardID { sharedBoardID = nil }
+            illustration = nil
+            displayedFigure = nil
+            advanceLine = false
+        }
 
         func send(version: Int, client: CloudClient) async throws -> CloudJSON {
             var event: [String: CloudJSON] = [
@@ -176,9 +184,15 @@ final class TutorLiveJournal {
 
     // Freeze receipts before the first attempt so a retry has the exact
     // same body, even if a visual becomes visible while the write is in flight.
-    func nextEntry() -> Entry? {
+    func nextEntry(for lesson: TutorSession) -> Entry? {
         guard let entry = entries.first, !entry.visual, !entry.handoff,
               entry.visualReceipts == nil else { return entries.first }
+        // A reply can queue before the preceding question's page arrives.
+        // Drop the retired attachment before freezing the first attempt.
+        // Keep sourcePage so the old command cannot target the new paper.
+        if lesson.exerciseRetired || entry.sourcePage != TutorIllustration.Page(lesson) {
+            entries[0].detachDrawing()
+        }
         entries[0].visualReceipts = visualReceipts.filter { $0.matches(entry) }
         visualReceipts.removeAll { $0.matches(entry) }
         return entries[0]

@@ -74,7 +74,8 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
   const opening = await line("tutor", topic.prompt);
   const speechLine = await line("tutor", "Thanks. We can stop here.");
   const question = await line("student", topic.request);
-  const response = await line("tutor", expectShown ? topic.followUp : topic.fallback);
+  // Successive Tutor deltas form one caption, as in the interactive lesson.
+  const response = await line("tutor", expectShown ? (topic.delegation ? " " : "") + topic.followUp : topic.fallback);
   const answer = await line("student", topic.answer);
   const finish = await line("student", test.finish ?? "You can finish the lesson now.");
   const attempts = [], faults = [];
@@ -82,7 +83,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
   mkdirSync(folder, { recursive: true });
   const screen = folder + "/" + scenario + ".png";
   for (const suffix of [".failure.json", ".json", ".png"]) rmSync(folder + "/" + scenario + suffix, { force: true });
-  const capture = () => simctl(device, ["io", "screenshot", screen]);
+  const capture = (path = screen) => simctl(device, ["io", "screenshot", path]);
   const state = async () => (await pool.query("select state,finished,version from knowledge.tutor_sessions where id=$1",
     [fixture.sessionId])).rows[0];
   setLocalResponder(async (url, opts) => {
@@ -119,7 +120,24 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
     await play(live, directory, opening);
     await until("recorded question", async () => (await state()).version >= 2);
     let fragments = [];
+    if (topic.invitation) {
+      await play(live, directory, await line("student", topic.firstAnswer));
+      await until("answer before invitation", async () => (await state()).state.history.at(-1)?.text === topic.firstAnswer);
+      await play(live, directory, await line("tutor", topic.invitation));
+      await until("invitation to ask questions", async () => (await state()).state.history.at(-1)?.text === topic.invitation);
+      assert.equal((await state()).state.voiceDisplay?.retired, true, "Invitation must retire the original exercise");
+    }
     if (delegated) {
+      if (topic.delegation) {
+        await play(live, directory, question);
+        await until("learner before delegation", async () => (await state()).state.history.at(-1)?.text === question.words);
+        if (topic.invitation) {
+          const lesson = (await state()).state;
+          assert.ok(!lesson.history.at(-1).live?.requestedVisual, "An ordinary question must not request a drawing");
+          assert.equal(lesson.voiceDisplay?.retired, true, "Only the new Tutor setup should reopen the display");
+        }
+        await play(live, directory, await line("tutor", topic.delegation));
+      }
       live.emit({ type: "session.delegation.created", offset_ms: live.sent * 10,
         delegation: { id: "display-fixture", target: "client" } });
     } else {
@@ -155,21 +173,42 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
     if ((statuses.includes(400) && attempts.length > 1) || scenario === "repair") assert.ok(attempts.at(-1).validationIssues.length);
     await capture();
     const pixels = await (test.checkPaper ?? checkPaper)(screen, expectShown);
+    const later = {};
+    async function checkPage(stage, visible) {
+      const path = folder + "/" + scenario + "-" + stage + ".png";
+      await capture(path);
+      later[stage] = await test.checkPaper(path, visible);
+    }
     if (test.checkDisplay) await test.checkDisplay(live);
     await play(live, directory, response);
     const outcomes = async () => (await state()).state.history.filter(m => m.live?.visualOutcome).map(m => m.live.visualOutcome);
     await until("saved follow-up", async () => (await state()).state.history.some(m => m.role === "tutor" && m.text.includes(response.words)));
+    if (topic.delegation || topic.invitation) await checkPage("followup", true);
     if (test.checkFollowUp) await test.checkFollowUp({ capture, state, trace });
     // A spoken request can also be followed by a delegation. A bare
     // proactive delegation need not have a requestedVisual turn.
     assert.equal((await outcomes()).length, expectedSaved.length);
     await play(live, directory, answer);
     await until("saved learner answer", async () => (await state()).state.history.some(m => m.role === "student" && m.text.includes(answer.words)));
-    const { rows: [turn] } = await pool.query("select payload from knowledge.tutor_turns where session_id=$1 and action='live' order by version desc limit 1", [fixture.sessionId]);
+    const lastTurn = async () => (await pool.query(
+      "select payload from knowledge.tutor_turns where session_id=$1 and action='live' order by version desc limit 1",
+      [fixture.sessionId])).rows[0];
+    const turn = await lastTurn();
     assert.ok(turn.payload.speech, "Missing saved learner response");
     assert.equal(Boolean(turn.payload.speech.illustration), shown, "Answer context must match the notebook");
     if (shown) assert.equal(turn.payload.speech.illustration.board.sketch.scene.shapes.length, test.expectedShapes ?? 5);
     if (test.checkAnswer) await test.checkAnswer(turn.payload.speech);
+    if (topic.changedPrompt) {
+      await play(live, directory, await line("tutor", topic.changedPrompt));
+      await until("changed exercise", async () => (await state()).state.history.at(-1)?.text === topic.changedPrompt);
+      await play(live, directory, await line("student", topic.changedAnswer));
+      await until("answer to changed exercise", async () => (await state()).state.history.at(-1)?.text === topic.changedAnswer);
+      const { speech } = (await lastTurn()).payload;
+      assert.ok(speech, "Missing response to changed exercise");
+      await checkPage("changed", false);
+      later.changedAnswerIncludesDiagram = Boolean(speech.illustration);
+      assert.equal(later.changedAnswerIncludesDiagram, false, "The previous exercise's drawing followed the new answer");
+    }
     await play(live, directory, speechLine);
     await play(live, directory, finish);
     await until("lesson finish", async () => (await state()).finished);
@@ -192,11 +231,12 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
     const report = { scenario, topic: topic.title, model: "scripted", voiceHandshakes: 1, drawingAttempts: attempts.length,
       illustrationResponses: requests, repairReason: attempts.at(-1)?.validationIssues?.[0], saved,
       shown, pixels, answerIncludesDiagram: Boolean(turn.payload.speech.illustration),
+      ...((topic.delegation || topic.invitation) && { later }),
       transport: audio ? "webrtc" : "transcript", firstAudioConfirmed, receivedFramesWithSignal: live.incoming ?? 0,
       finalVersion: (await state()).version, finished: true, shutdownReceived: true };
     return report;
   } catch (error) {
-    try { await capture(); } catch {}
+    try { await capture(topic.delegation ? folder + "/" + scenario + "-failure.png" : screen); } catch {}
     const row = await state();
     const messages = live.events.map(e => e.content ?? e.instructions).filter(Boolean);
     const diagnostics = (await trace().catch(() => [])).slice(-20).map(e => [e.kind, e.text]);

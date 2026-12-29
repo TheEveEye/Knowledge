@@ -2284,9 +2284,15 @@ final class TutorVoice {
         display = nil
     }
 
-    func preparingIllustration(stamp expected: UUID, prepared: Bool) {
+    func offeredIllustration(stamp expected: UUID) -> String? {
+        guard let display, case .offered = display.phase, display.stamp == expected,
+              expected == stamp, display.board == sharedBoard?.id else { return nil }
+        return display.delegation
+    }
+
+    func preparingIllustration(stamp expected: UUID, prepared: Bool, pageDelegation: String?) {
         guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
-        let id = display?.stamp == expected && display?.board == board ? display?.delegation : nil
+        let id = display?.stamp == expected && display?.board == board ? display?.delegation : pageDelegation
         displayDeadline?.cancel()
         display = Display(stamp: expected, board: board, delegation: id, phase: .preparing)
         if prepared { return }

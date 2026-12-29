@@ -167,6 +167,7 @@ struct TutorNotebookConversation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsCompactBar { compactBar }
+            if !showingMessages, let issue = drawingIssue { drawingRecovery(issue) }
             if showingMessages { messages }
             if let question {
                 if showingMessages { Divider() }
@@ -202,7 +203,8 @@ struct TutorNotebookConversation: View {
                 Text(expanded ? "Conversation" : preview)
                     .foregroundStyle(Color.primary)
                     .font(.callout)
-                    .lineLimit(expanded ? 1 : 2)
+                    .lineLimit(expanded ? 1 : drawingIssue == nil ? 2 : 4)
+                    .truncationMode(drawingIssue == nil ? .tail : .head)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
@@ -218,10 +220,35 @@ struct TutorNotebookConversation: View {
     }
 
     private var preview: String {
+        // A failed drawing can be followed by a verbal explanation in the
+        // same turn. Keep the latest words visible above the retry action.
+        if drawingIssue != nil { return liveCaption ?? status?.title ?? "Conversation" }
         if let notice { return notice }
         if let status { return status.title }
         if let spoken = liveCaption { return spoken }
         return "Conversation"
+    }
+
+    private var drawingIssue: String? {
+        guard voice.visualQuestion == nil, !voice.connecting, model.action != .finish else { return nil }
+        return model.visualIssue
+    }
+
+    private func drawingRecovery(_ issue: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { recoveryControls(issue) }
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { recoveryControls(issue) }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private func recoveryControls(_ issue: String) -> some View {
+        Text(issue).font(.callout).foregroundStyle(.secondary)
+        if model.canDrawSetup {
+            Button("Draw current setup", systemImage: "pencil.and.outline") { model.drawSetup() }
+                .buttonStyle(.bordered)
+        }
     }
 
     private var messages: some View {
@@ -234,12 +261,8 @@ struct TutorNotebookConversation: View {
                         .controlSize(.small)
                 }
                 if let notice, !voice.connecting, model.action != .finish {
-                    if model.visualIssue != nil, voice.visualQuestion == nil {
-                        Text(notice).font(.callout).foregroundStyle(.secondary)
-                        if model.canDrawSetup {
-                            Button("Draw current setup", systemImage: "pencil.and.outline") { model.drawSetup() }
-                        }
-                    } else { line(notice, student: false) }
+                    if let issue = drawingIssue { drawingRecovery(issue) }
+                    else { line(notice, student: false) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
