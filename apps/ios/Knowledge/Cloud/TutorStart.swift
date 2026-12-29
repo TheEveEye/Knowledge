@@ -82,7 +82,7 @@ nonisolated extension TutorTeachingSettings {
     }
 }
 
-/// The reference is the whole scope of a saved-reading lesson. Never
+/// This pins one reading in a saved-reading lesson. Never
 /// substitute the newest version or a topic when a selection goes stale.
 nonisolated struct TutorReading: Decodable, Equatable, Sendable {
     let id: UUID

@@ -884,7 +884,7 @@ final class TutorSessionController {
         }
         // Neither a prepared commit nor Finish needs model progress.
         // A stalled Finish may already have succeeded on the server.
-        let compact = action == .save && fields["sharedGraph"] == nil
+        let compact = action == .save && fields["sharedGraph"] == nil && fields["addReading"] == nil
         let stream = action != .save && action != .finish && request == nil
         let uncertainEnd = CloudFailure(code: "MUTATION_UNCERTAIN", message: "Couldn’t confirm the end of the lesson. Reload the session to check.")
         let receipt: CloudJSON
@@ -940,10 +940,23 @@ final class TutorSessionController {
         case conclusion = "Confirmed Tutor conclusion"
     }
 
+    var canAddReading: Bool {
+        canAct && visible && !tooLong && !voice.active && !readingChanged && lesson.settings.reading != nil &&
+        lesson.wrapped != true && !isClosing
+    }
+
+    func addReading(_ choice: TutorReading) {
+        guard canAddReading, choice.item(in: library.subjectMaterials) != nil else { return }
+        let reviewed: CloudJSON = .object(["id": .string(choice.id.uuidString.lowercased()),
+                                            "version": .string(choice.version), "reviewed": .bool(true)])
+        submit(.save, extra: ["addReading": reviewed])
+    }
+
     func submit(_ kind: TutorAction, request: TutorVoice.Request? = nil, extra: [String: CloudJSON] = [:],
                 correction: String? = nil, skip: Bool = false, finishOrigin: FinishOrigin = .button) {
         let reviewing = kind == .challenge || kind == .later
-        guard canAct || (reviewing && canCorrect), !tooLong, kind != .save, visible else {
+        guard canAct || (reviewing && canCorrect), !tooLong, visible,
+              kind != .save || (extra["addReading"] != nil && canAddReading) else {
             if let request { voice.discard(request) }
             return
         }
@@ -1033,6 +1046,7 @@ final class TutorSessionController {
             await journalTask?.value
             if !journal.entries.isEmpty { await persistJournal() }
             guard journal.entries.isEmpty, conversationError == nil else { return }
+            if kind == .save, voice.connecting || voice.active || lesson.wrapped == true { return }
             guard (editable || (reviewing && lesson.finished && !needsReload)), !Task.isCancelled else {
                 if let request { voice.discard(request) }
                 return

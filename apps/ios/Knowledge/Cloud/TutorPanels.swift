@@ -71,7 +71,8 @@ struct TutorPanelView: View {
                         }
                     }
             }
-            .interactiveDismissDisabled(panel == .preferences && model.action == .preferences)
+            .interactiveDismissDisabled((panel == .preferences && model.action == .preferences) ||
+                                        (panel == .reading && model.action == .save))
         }
     }
 

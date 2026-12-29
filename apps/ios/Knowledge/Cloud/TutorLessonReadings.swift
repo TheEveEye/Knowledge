@@ -7,6 +7,7 @@ struct TutorSectionReading: Identifiable {
 
     var heading: String {
         let title = switch entry.text("relation") {
+        case "added": "Added to this lesson"
         case "compares": "For comparison"
         case "related": "Related reading"
         default: "Your selection"
@@ -43,6 +44,12 @@ struct TutorLessonReadings: View {
     @State private var failure: String?
     @State private var retry = 0
     @State private var original: SourcePreviewRequest?
+    @State private var choosing = false
+
+    private var choices: [String: String] {
+        let refs = response?.value("choices").array ?? []
+        return Dictionary(refs.map { ($0.cloudID, $0.text("version")) }, uniquingKeysWith: { first, _ in first })
+    }
 
     private var readings: [TutorSectionReading]? {
         guard let response, !model.readingChanged else { return nil }
@@ -53,7 +60,20 @@ struct TutorLessonReadings: View {
         Group {
             if let readings {
                 List {
-                    ForEach(readings) { reading in
+                    if !choices.isEmpty, model.lesson.editable {
+                        Section {
+                            Button("Add from this file", systemImage: "plus") { choosing = true }
+                                .disabled(!model.canAddReading)
+                        } footer: {
+                            if model.voice.active || model.voice.connecting {
+                                Text("End voice first to add another reading. You can resume voice in this lesson.")
+                            } else {
+                                Text("You can add one more passage without changing the question.")
+                            }
+                        }
+                    }
+                    ForEach(readings.filter { $0.entry.text("relation") == "added" } +
+                            readings.filter { $0.entry.text("relation") != "added" }) { reading in
                         Section {
                             MaterialReading(entry: reading.entry, item: reading.item, intent: "tutor",
                                             focus: nil, original: $original)
@@ -79,13 +99,21 @@ struct TutorLessonReadings: View {
             }
         }
         .navigationSubtitle(subtitle)
+        .navigationDestination(isPresented: $choosing) {
+            AdditionalReadings(model: model, choices: choices)
+        }
         .modifier(SourcePreview(request: $original, enabled: readings != nil))
-        .task(id: retry) {
-            guard response == nil else { return }
+        .onChange(of: model.lesson.objective.version) { _, _ in
+            choosing = false
+            response = nil
+        }
+        .task(id: model.lesson.objective.version + "-" + String(retry)) {
+            let version = model.lesson.objective.version
             failure = nil
             do {
-                let result = try await library.client.json(model.lesson.readingsPath)
+                let result = try await library.client.json(model.lesson.readingsPath + "?choices=1")
                 try Task.checkCancellation()
+                guard model.lesson.objective.version == version else { return }
                 response = result
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
@@ -101,5 +129,117 @@ struct TutorLessonReadings: View {
             return "Tutor uses this reading only"
         }
         return "Tutor uses these \(readings.count) readings"
+    }
+}
+
+private struct AdditionalReadings: View {
+    let model: TutorSessionController
+    let choices: [String: String]
+    @State private var query = ""
+    @State private var selected: CloudJSON?
+    @Environment(CloudLibraryStore.self) private var library
+
+    var body: some View {
+        List {
+            MaterialMatches(query: query.trimmed, showEmpty: true, filter: {
+                choices[$0.cloudID] == $0.text("version")
+            }) { rows, searching in
+                let focus = model.lesson.settings.reading?.item(in: library.subjectMaterials)?.value("order").int ?? 0
+                let ordered = searching ? rows : rows.sorted {
+                    abs($0.value("order").int - focus) < abs($1.value("order").int - focus)
+                }
+                Section(searching ? "Results" : "Closest to your reading") {
+                    ForEach(ordered, id: \.cloudID) { item in
+                        Button { selected = item } label: {
+                            VStack(alignment: .leading) {
+                                MaterialLabel(item: item, showPreview: searching)
+                                if item.value("partialMatch").flag {
+                                    Text("Some words match").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .tint(Color(uiColor: .label))
+                    }
+                }
+            }
+        }
+        .modifier(ImportReadingWidth())
+        .navigationTitle("Add a reading")
+        .navigationSubtitle("Only passages that fit this lesson")
+        .searchable(text: $query, prompt: "Search text or “Page 3”")
+        .navigationDestination(item: $selected) { item in
+            ReviewAdditionalReading(model: model, item: item)
+        }
+    }
+}
+
+private struct ReviewAdditionalReading: View {
+    let model: TutorSessionController
+    let item: CloudJSON
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var preview: CloudJSON?
+    @State private var original: SourcePreviewRequest?
+    @State private var failure: String?
+    @State private var confirm = false
+    private var adding: Bool { model.action == .save }
+
+    private var choice: TutorReading? {
+        guard let reading = TutorReading(item), !model.readingChanged,
+              library.loadedSubjectID == model.lesson.subjectID,
+              reading.item(in: library.subjectMaterials) != nil else { return nil }
+        return reading
+    }
+
+    var body: some View {
+        List {
+            if let preview, let choice {
+                Section {
+                    MaterialReading(entry: preview, item: item, intent: "tutor", focus: nil, original: $original)
+                } header: {
+                    Text("Check this passage")
+                } footer: {
+                    Text("Tutor will use this passage for the rest of the lesson, including when you resume voice.")
+                }
+                Section {
+                    if let error = model.error { InlineErrorMessage(message: error) }
+                    Button { confirm = true } label: {
+                        ActionProgressLabel(title: "Add to lesson", systemImage: "plus", isBusy: adding)
+                    }
+                    .disabled(!model.canAddReading)
+                    .confirmationDialog("Does this reading stand on its own, without answers or private work?",
+                                        isPresented: $confirm, titleVisibility: .visible) {
+                        Button("Yes, add it") { model.addReading(choice) }
+                    }
+                }
+            } else if let failure {
+                InlineErrorMessage(message: failure)
+            } else if choice == nil {
+                InlineErrorMessage(message: "This reading changed. Choose it again from the file.")
+            } else {
+                ProgressView("Opening reading…")
+            }
+        }
+        .modifier(ImportReadingWidth())
+        .navigationTitle("Review reading")
+        .navigationBarBackButtonHidden(adding)
+        .modifier(SourcePreview(request: $original, enabled: choice != nil))
+        .task(id: item.cloudID) {
+            guard preview == nil, choice != nil else { return }
+            do {
+                let result = try await library.client.json(model.lesson.readingsPath + "?preview=" + item.cloudID)
+                try Task.checkCancellation()
+                let entry = result.value("preview")
+                let ref = entry.value("item")
+                guard model.lesson.readings(result, in: library) != nil, entry.text("relation") == "added",
+                      ref.cloudID == item.cloudID, ref.text("version") == item.text("version"),
+                      !entry.value("excerpt").flag, !entry.value("parts").array.isEmpty else {
+                    failure = "This reading changed. Choose it again from the file."
+                    return
+                }
+                preview = entry
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
     }
 }

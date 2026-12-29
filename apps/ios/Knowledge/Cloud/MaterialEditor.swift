@@ -442,7 +442,9 @@ struct MaterialEditor: View {
 
     @ViewBuilder private var boundaries: some View {
         let hasAnswer = parts.contains { $0.text("visibility") == "answer" || $0.text("visibility") == "hint" }
-        let boundaries = parts.dropFirst().filter { !ReviewReading.hidden($0) && !$0.value("label").flag }
+        let boundaries = parts.dropFirst().filter {
+            !ReviewReading.hidden($0) && !$0.value("label").flag && $0.value("reading").text("role") != "row"
+        }
         let following = candidates.lazy.filter {
             $0.value("priorVersion") == .null && $0.value("selected").flag &&
                 $0.value("order").int > item.value("order").int &&

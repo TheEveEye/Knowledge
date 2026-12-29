@@ -129,8 +129,6 @@ struct MaterialSearchResults: View {
     var intent = "study"
     var topicID: UUID?
     @Environment(CloudLibraryStore.self) private var library
-    @State private var found: (MaterialQuery, [CloudJSON])?
-    @State private var failure: String?
 
     private func ranked(_ items: [CloudJSON]) -> some View {
         let names = Dictionary(library.sources.map { ($0.cloudID, $0.readingName) }, uniquingKeysWith: { first, _ in first })
@@ -151,16 +149,35 @@ struct MaterialSearchResults: View {
     }
 
     var body: some View {
+        MaterialMatches(query: query, showEmpty: showEmpty, filter: filter) { rows, searching in
+            if searching {
+                ranked(rows)
+            } else {
+                MaterialGuideResults(items: rows, intent: intent, topicID: topicID, browsing: browsing)
+            }
+        }
+    }
+}
+
+/// Search the approved library, then apply the active surface's exact scope.
+struct MaterialMatches<Content: View>: View {
+    let query: String
+    let showEmpty: Bool
+    let filter: (CloudJSON) -> Bool
+    @ViewBuilder let results: ([CloudJSON], Bool) -> Content
+    @Environment(CloudLibraryStore.self) private var library
+    @State private var found: (MaterialQuery, [CloudJSON])?
+    @State private var failure: String?
+
+    var body: some View {
         let request = MaterialQuery(subject: library.loadedSubjectID, revision: library.displayedRevisionID, query: query)
         let page = request.page
         let searching = page == nil && !query.isEmpty
         let ordered = searching ? (found?.0 == request ? found?.1 ?? [] : []) : library.subjectMaterials
         let rows = ordered.filter { item in filter(item) && (page.map { item.materialPages.contains($0) } ?? true) }
         Group {
-            if searching && !rows.isEmpty {
-                ranked(rows)
-            } else if !rows.isEmpty {
-                MaterialGuideResults(items: rows, intent: intent, topicID: topicID, browsing: browsing)
+            if !rows.isEmpty {
+                results(rows, searching)
             } else if let failure {
                 InlineErrorMessage(message: failure)
             } else if searching && found?.0 != request && !library.subjectMaterials.isEmpty {
