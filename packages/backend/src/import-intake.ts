@@ -6,7 +6,7 @@ import { imports, jobs, type subjects } from "./schema.js";
 import { readingPagesSchema } from "./reading-pages.js";
 import { tutorSelection } from "./tutor-model.js";
 
-type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection; materialsOnly?: true; readingPages?: ReadingPages };
+type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection; readingPages?: ReadingPages };
 
 export function sameImportSelection(a: AISelection, b: AISelection) {
   return a.funding === b.funding && a.connectionID?.toLowerCase() === b.connectionID?.toLowerCase()
@@ -14,16 +14,12 @@ export function sameImportSelection(a: AISelection, b: AISelection) {
 }
 
 /** Detailed curriculum preparation is opt-in. The ordinary import builds a source guide. */
-export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null, materialsOnly = false,
+export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null,
   readingPages?: ReadingPages): ImportSettings {
   if (readingPages !== undefined) {
-    if (materialsOnly || objectiveSelection || !readingPagesSchema.safeParse(readingPages).success)
+    if (objectiveSelection || !readingPagesSchema.safeParse(readingPages).success)
       throw new DomainError("INVALID_PAGES", "Choose a range of PDF pages for a study guide without learning objectives.");
     return { selection, readingPages };
-  }
-  if (materialsOnly) {
-    if (objectiveSelection) throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Choose analysis to prepare objectives.");
-    return { selection, materialsOnly: true };
   }
   if (!objectiveSelection) return { selection };
   if (!sameImportSelection(selection, objectiveSelection) && !sameImportSelection(tutorSelection(selection), objectiveSelection)) {
@@ -45,7 +41,7 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
                                     settings: ImportSettings, segments?: SourcePassage[], rereadOf?: string) {
   const { userId, id: subjectId, revisionId } = subject;
   const { selection, objectiveSelection } = settings;
-  const guide = !objectiveSelection && !settings.materialsOnly;
+  const guide = !objectiveSelection;
   const initial = segments ? initialExtraction(segments, {}, guide) : { checkpoint: {}, progress: { stage: "preparingSource", completed: 0 } };
   const draft = requireValue((await tx.insert(imports).values({ userId, subjectId, sourceId: sourceID,
     baseRevisionId: revisionId, selection, aiConnectionId: selection.connectionID,
@@ -57,7 +53,6 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   if (settings.readingPages) input.readingPages = settings.readingPages;
   if (!segments) input.sourceID = sourceID;
   if (rereadOf) input.rereadOf = rereadOf;
-  if (settings.materialsOnly) input.materialsOnly = true;
   const job = requireValue((await tx.insert(jobs).values({ userId, subjectId, importId: draft.id, kind: "import", input, ...initial,
     selection, aiConnectionId: selection.connectionID }).returning({ id: jobs.id }))[0]);
   await invalidate(tx, userId, "imports", subjectId, draft.version);

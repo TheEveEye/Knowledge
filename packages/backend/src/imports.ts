@@ -337,9 +337,9 @@ export class ImportService {
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
   }
   async create(userId: string, subjectID: string, sourceID: string, selection: AISelection, operationID: string,
-    objectiveSelection?: AISelection, materialsOnly = false, rereadOriginal = false, readingPages?: ReadingPages) {
+    objectiveSelection?: AISelection, rereadOriginal = false, readingPages?: ReadingPages) {
     if (readingPages && !rereadOriginal) throw new DomainError("INVALID_PAGES", "Choose a new reading to change pages.");
-    const settings = importSettings(selection, objectiveSelection, materialsOnly, readingPages);
+    const settings = importSettings(selection, objectiveSelection, readingPages);
     const input = { action: "createImport", subjectID, sourceID, ...settings, ...(rereadOriginal && { rereadOriginal }) };
     const receipt = await completedOperation(this.db, userId, operationID, input);
     if (receipt) return receipt;
@@ -354,8 +354,8 @@ export class ImportService {
         throw new DomainError("DRAFT_EXISTS", "This source already has a draft. Open that draft to continue.", 409);
       if (source.archived || source.status !== "ready") throw new DomainError("SOURCE_NOT_READY", source.error ?? "Source preparation has not completed.", 409);
       if (rereadOriginal) {
-        if (materialsOnly || !["images","pdf"].includes(source.kind))
-          throw new DomainError("INVALID_SOURCE", "Select an import model to read the original pages.");
+        if (!["images","pdf"].includes(source.kind))
+          throw new DomainError("INVALID_SOURCE", "Only PDFs and photos can be read again from the original pages.");
         if (readingPages && (source.kind !== "pdf" || source.readingPages && source.readingPages.total !== readingPages.total))
           throw new DomainError("INVALID_PAGES", "The page selection does not match this PDF.");
         const [copyInReview] = await tx.select({ id:imports.id }).from(imports)
@@ -374,7 +374,7 @@ export class ImportService {
         return { sourceID: id, ...await enqueueImport(tx, subject, id, settings, undefined, sourceID) };
       }
       const segments = await sourcePassages(tx, userId, subjectID, sourceID);
-      const reused = source.readingPages ? importSettings(selection, objectiveSelection, materialsOnly, source.readingPages) : settings;
+      const reused = source.readingPages ? importSettings(selection, objectiveSelection, source.readingPages) : settings;
       return enqueueImport(tx, subject, sourceID, reused, segments);
     });
   }
@@ -604,11 +604,9 @@ export class ImportService {
     const allPassages = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
     if (scope && allPassages.some(p => p.page === null || p.page < scope.first || p.page > scope.last))
       throw new DomainError("INVALID_CHECKPOINT", "A saved passage is outside the chosen pages. Choose the pages to study again.", 409);
-    const notice = job.input.materialsOnly ? undefined : unreadPages(allPassages);
-    const guide = job.input.guide === true;
-    if (job.input.materialsOnly === true || guide) {
-      const materials = guide ? await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal, scope)
-        : interpretMaterial(row.sourceId, allPassages);
+    const notice = unreadPages(allPassages);
+    if (job.input.guide === true) {
+      const materials = await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal, scope);
       signal.throwIfAborted();
       await this.queue.complete(job, async tx => {
         const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]);
@@ -623,7 +621,7 @@ export class ImportService {
             contentKind: part ? "material" : "structural", reason: part?.concern ?? (part ? "Reviewed as material" : "Source structure"),
             role: p.reading?.role ?? "body" };
         });
-        const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: notice ? [notice] : [] };
+        const draft: DraftState = { guide: true, materials: items, coverage, entries: [], updates: [], reviewNotes: notice ? [notice] : [] };
         if (scope) {
           const range = scope.first === scope.last ? "page " + scope.first : "pages " + scope.first + "–" + scope.last;
           draft.reviewNotes.push("This guide covers " + range + " of " + scope.total + ". The full PDF is saved.");

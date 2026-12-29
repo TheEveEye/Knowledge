@@ -221,14 +221,14 @@ async function readPages(bytes: Buffer, photos: PhotoPage[] | null, pageCount: n
   return pages.flat();
 }
 
-export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | null, signal?: AbortSignal, ctx?: Recognition, originals = false) {
+export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | null, signal?: AbortSignal, ctx?: Recognition) {
   if (ctx) {
     signal = signal && signal !== ctx.signal ? AbortSignal.any([signal, ctx.signal]) : ctx.signal;
     ctx = { ...ctx, signal };
   }
   signal?.throwIfAborted();
   if (photos && ctx?.readingPages) throw new DomainError("INVALID_PAGES", "Only PDFs have a page selection.");
-  if (photos) return originals ? photos.map((_, i) => original(i + 1)) : readPages(bytes, photos, photos.length, signal, ctx);
+  if (photos) return readPages(bytes, photos, photos.length, signal, ctx);
 
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false,
@@ -245,10 +245,6 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
           return await layout(page, ancestors, section, !!ctx);
         } finally { page.cleanup(); }
       } catch (error) {
-        if (originals && error instanceof DomainError && error.code === "NEEDS_OCR") {
-          ancestors.length = 0;
-          return [original(n)];
-        }
         if (error instanceof DomainError) throw error;
         throw new DomainError("UNREADABLE_PDF", "Could not read the layout of page " + n + ".");
       }

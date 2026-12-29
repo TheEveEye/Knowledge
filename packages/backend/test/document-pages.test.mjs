@@ -241,8 +241,11 @@ test("mixed PDF keeps layout ancestry local across a restored visual page", asyn
   const counts = [...f.progress, ...retry.progress].map(p => p.completed);
   assert.deepEqual(counts, counts.toSorted((a, b) => a - b));
   assert.equal(counts.at(-1), 4);
-  const local = await reconstructDocument(...files, undefined, undefined, true);
-  assert.deepEqual(local.map(p => p.id), ["p1-s1", "original-2", "p3-s1", "original-4"]);
+});
+
+test("scanned pages and photos require an explicit recognition context", async () => {
+  await assert.rejects(reconstructDocument(mixedPDF(), null), { code: "NEEDS_OCR" });
+  await assert.rejects(reconstructDocument(...photos(1)), { code: "NEEDS_OCR" });
 });
 
 test("the selected PDF interval alone supplies text, images, progress and citations, including on resume", async () => {

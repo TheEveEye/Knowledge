@@ -23,15 +23,15 @@ export const importManifest = z.strictObject({
   subject: z.string().min(1).max(160),
   files: z.array(z.strictObject({ title: z.string().min(1).max(240), path,
     kind: z.enum(["markdown", "text", "images", "pdf"]), readingPages: range.optional() })).min(1).max(32),
-  objectives: z.boolean().optional(), materialsOnly: z.boolean().optional(),
+  objectives: z.boolean().optional(),
   replay: path.optional(), pin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   pagesFrom: path.optional(), pagesPin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   retryRejectedPages: z.literal(true).optional(),
 }).refine(value => !!value.replay === !!value.pin && !!value.pagesFrom === !!value.pagesPin &&
-  !(value.replay && value.pagesFrom) && !(value.objectives && value.materialsOnly))
+  !(value.replay && value.pagesFrom))
   .refine(value => !value.retryRejectedPages || !!value.pagesFrom, "Page repairs require pinned pages")
   .refine(value => value.files.every(file => !file.readingPages ||
-    (file.kind === "pdf" && !value.materialsOnly && !value.objectives)), "readingPages requires a PDF study guide");
+    (file.kind === "pdf" && !value.objectives)), "readingPages requires a PDF study guide");
 
 export function prepare({ title, kind, path, readingPages }) {
   const stat = lstatSync(path);
@@ -103,14 +103,15 @@ export async function importCourse({ app, db, manifest, output, afterSave, email
   assert.equal(process.env.SOURCE_DIRECTORY, process.env.DB_HOST + "/sources");
   assert.equal(process.env.CHATGPT_SELF_HOSTED_ENABLED, "true");
   assert.ok(!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === "local-only");
-  const { subject, files, objectives = false, materialsOnly = false, replay, pin, pagesFrom, pagesPin,
+  const { subject, files, objectives = false, replay, pin, pagesFrom, pagesPin,
     retryRejectedPages } = importManifest.parse(manifest);
   fresh(output, replay ?? pagesFrom);
   const sources = files.map(file => {
     const { metadata, sha256 } = prepare(file);
     return { ...metadata, sha256 };
   });
-  const recording = exchange(output, { subject, sources, objectives, materialsOnly },
+  // Keep the source fingerprint stable for pinned guide and objective recordings.
+  const recording = exchange(output, { subject, sources, objectives, materialsOnly: false },
     { replay, pin, pagesFrom, pagesPin, retryRejectedPages });
   const before = networkAudit();
   const controller = new AbortController();
@@ -146,7 +147,7 @@ export async function importCourse({ app, db, manifest, output, afterSave, email
     for (const [i, file] of files.entries()) {
       const { bytes, metadata, sha256 } = prepare(file);
       assert.equal(sha256, sources[i].sha256, "Source changed during import");
-      const upload = { ...metadata, operationID: randomUUID(), selection, materialsOnly,
+      const upload = { ...metadata, operationID: randomUUID(), selection,
         objectiveSelection: objectives ? selection : null };
       let receipt;
       identifiers.push(await collectIDs(recording.identifiers?.[i], async () => {

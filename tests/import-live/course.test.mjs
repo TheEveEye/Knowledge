@@ -20,8 +20,12 @@ test("only PDF study guides accept a proper inclusive physical page range", () =
   assert.ok(importManifest.safeParse({ ...manifest, files: [text, file] }).success);
   for (const kind of ["images", "text", "markdown"])
     assert.ok(!importManifest.safeParse({ ...manifest, files: [{ ...file, kind }] }).success);
-  for (const options of [{ objectives: true }, { materialsOnly: true }])
-    assert.ok(!importManifest.safeParse({ ...manifest, ...options }).success);
+  assert.ok(!importManifest.safeParse({ ...manifest, objectives: true }).success);
+});
+
+test("retired storage manifests cannot silently opt into a guide", () => {
+  for (const materialsOnly of [true, false, null])
+    assert.ok(!importManifest.safeParse({ ...manifest, files: [{ ...file, readingPages: undefined }], materialsOnly }).success);
 });
 
 test("replay and pinned page reuse bind the range as well as the original file", t => {

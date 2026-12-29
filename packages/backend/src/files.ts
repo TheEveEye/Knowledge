@@ -127,10 +127,10 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
 export class SourceService {
   constructor(readonly db: Database, readonly files: FileStore) {}
   async upload(userId: string, subjectID: string, operationID: string, title: string, kind: Source["kind"], bytes: Buffer,
-               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; materialsOnly?: boolean | undefined;
+               intent?: { selection: AISelection; objectiveSelection?: AISelection | null;
                  readingPages?: ReadingPages | undefined; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
     await ownedSubject(this.db, userId, subjectID);
-    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.materialsOnly, intent.readingPages);
+    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.readingPages);
     if (kind !== "pdf" && settings?.readingPages) throw new DomainError("INVALID_PAGES", "Only PDFs have a page selection.");
     if (kind !== "images" && intent?.photos) throw new DomainError("INVALID_SOURCE", "Only photo imports have an image list.");
     const photos = kind === "images" ? photoManifest(bytes, intent?.photos ?? []) : null;
@@ -205,10 +205,8 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
 
     const readingPages = readingScope(source, job.input);
     const bytes = await files.bytes(source);
-    const extracted = job.input.materialsOnly && (source.kind === "pdf" || source.kind === "images")
-      ? await reconstructDocument(bytes, source.photos, signal, undefined, true)
-      : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined :
-        { job, ai, signal, queue, ...(readingPages && { readingPages }) }, source.photos);
+    const extracted = await extractPassages(bytes, source.kind, signal,
+      { job, ai, signal, queue, ...(readingPages && { readingPages }) }, source.photos);
     signal.throwIfAborted();
     const { readings: _readings, ...remaining } = job.checkpoint;
     return { extracted, ...initialExtraction(extracted, remaining, job.input.guide === true) };

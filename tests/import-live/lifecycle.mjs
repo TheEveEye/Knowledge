@@ -169,6 +169,50 @@ function completed(id) {
   });
 }
 
+async function sourceOnly({ api, request, base, selection, upload }) {
+  const before = calls.length;
+  const binary = { "content-type": "application/octet-stream" };
+  const query = new URLSearchParams({ ...op(), title: "Original", kind: "text" });
+  const { sourceID } = await api(base + "/sources?" + query, sheet, binary);
+  const source = "/sources/" + sourceID;
+  await until(async () => (await api(source)).status === "ready");
+  assert.deepEqual(await api(source + "/download"), sheet);
+  assert.deepEqual((await api(source + "/passages")).items.map(p => p.text), sheet.toString().split("\n"));
+  const imports = base + "/imports";
+  const jobs = () => db.select().from(t.jobs);
+  const count = (await jobs()).length;
+  for (const materialsOnly of [true, false]) {
+    const options = { ...op(), selection, materialsOnly };
+    await request("POST", imports, { ...options, sourceID }, 400, "INVALID_REQUEST");
+    await request("POST", imports + "/upload", sheet, 400, "INVALID_REQUEST", {
+      ...binary, "x-knowledge-import": Buffer.from(JSON.stringify({ ...options, title: "Original", kind: "text" })).toString("base64"),
+    });
+  }
+  assert.equal((await jobs()).length, count);
+
+  // Simulate retired jobs awaiting file preparation and reusing existing passages.
+  controller.abort();
+  await worker;
+  const fresh = await upload("Stale", sheet);
+  const reused = await api(imports, { ...op(), sourceID, selection });
+  for (const { jobID } of [fresh, reused]) {
+    const { guide, ...input } = (await job(jobID)).input;
+    assert.equal(guide, true);
+    await db.update(t.jobs).set({ input: { ...input, materialsOnly: true } }).where(eq(t.jobs.id, jobID));
+  }
+  start();
+  for (const { jobID } of [fresh, reused]) {
+    const row = await until(async () => {
+      const current = await job(jobID);
+      return !["queued", "running"].includes(current.status) && current;
+    });
+    assert.equal(row.status, "failed");
+    assert.match(row.error, /import mode is unavailable/i);
+  }
+  assert.deepEqual((await api("/sources/" + fresh.sourceID + "/passages")).items, []);
+  assert.equal(calls.length, before);
+}
+
 async function selectedPages({ api, request, other, selection, base, materials, save }) {
   const pdf = harborPDF(), imports = base + "/imports";
   const readingPages = { first: 2, last: 3, total: 4 };
@@ -180,7 +224,7 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   const initial = calls.length, jobsBefore = (await db.select().from(t.jobs)).length;
   for (const invalid of [{ first: 0 }, { first: 2.5 }, { first: 4 }, { last: 5 }, { first: 1, last: 4 }, { total: undefined }])
     await submit({ readingPages: { ...readingPages, ...invalid } }, 400, "INVALID_REQUEST");
-  for (const invalid of [{ kind: "text" }, { kind: "markdown" }, { kind: "images" }, { materialsOnly: true }, { objectiveSelection: selection }])
+  for (const invalid of [{ kind: "text" }, { kind: "markdown" }, { kind: "images" }, { objectiveSelection: selection }])
     await submit(invalid, 400, "INVALID_PAGES");
   assert.equal((await db.select().from(t.jobs)).length, jobsBefore);
 
@@ -295,8 +339,7 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   const [item] = first.draft.materials, segmentID = item.parts[1].segmentID;
   const correction = "Waves at Birch reached the east pier.";
   await request("PATCH", materials, { ...change(saved.version), edit: { id: item.id, corrections: [{ segmentID, text: correction }] } });
-  for (const invalid of [{ materialsOnly: true }, { objectiveSelection: selection }])
-    await request("POST", imports, { ...op(), ...reuse, ...invalid }, 400, "INVALID_PAGES");
+  await request("POST", imports, { ...op(), ...reuse, objectiveSelection: selection }, 400, "INVALID_PAGES");
   await request("POST", imports, { ...op(), ...reuse, readingPages }, 400, "INVALID_REQUEST");
   const repeat = { ...op(), ...reuse };
   const again = await api(imports, repeat);
@@ -752,6 +795,7 @@ try {
   assert.deepEqual(calls.slice(4), ["ask", "ask", "sheet"]);
   await selectedPages({ api, request, other, selection, base, materials, save });
   await updatedReading({ api, request, other, base, materials, upload, save, head, launch, history });
+  await sourceOnly({ api, request, base, selection, upload });
   const ledger = await db.select().from(t.aiRequests);
   assert.equal(ledger.filter(row => row.status !== "withheld").length, calls.length);
   assert.equal(ledger.filter(row => row.status === "withheld").length, 1);

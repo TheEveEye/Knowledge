@@ -15,7 +15,7 @@ JSON
 bash tests/import-live/local.sh "$lab/import.json" "$lab/record"
 ```
 
-Files use absolute paths and kinds `text`, `markdown`, `pdf` or `images` (one JPEG or PNG per upload). Omit `objectives` to try the default study guide. Use `"materialsOnly":true` in place of `"objectives":true` for the deterministic storage check. Both settings default to false.
+Files use absolute paths and kinds `text`, `markdown`, `pdf` or `images` (one JPEG or PNG per upload). Omit `objectives` to try the default study guide. Run `bash tests/import-live/smoke.sh` to record and replay a single scripted guide response, then verify the saved text under fresh source IDs.
 
 For a study guide covering part of a PDF, keep the full original and add `readingPages` to that file in the manifest.
 
@@ -23,7 +23,7 @@ For a study guide covering part of a PDF, keep the full original and add `readin
 {"subject":"Fruit","files":[{"title":"Orchards","kind":"pdf","path":"/private/fruit.pdf","readingPages":{"first":2,"last":3,"total":12}}]}
 ```
 
-Count physical pages from one, including covers. Both endpoints are inclusive and `total` must match the full PDF. Omit the range for a whole file. A range requires both `objectives` and `materialsOnly` to be false or absent. Replay and `pagesFrom` require the same range. The harness checks extracted passages, draft and saved material against the selected pages and verifies the full download by digest. Tutor comparisons match both the original file and its selected range.
+Count physical pages from one, including covers. Both endpoints are inclusive and `total` must match the full PDF. Omit the range for a whole file. A range requires `objectives` to be false or absent. Replay and `pagesFrom` require the same range. The harness checks extracted passages, draft and saved material against the selected pages and verifies the full download by digest. Tutor comparisons match both the original file and its selected range.
 
 For each **Awaiting processor N** line send a fresh independent Codex agent with no inherited conversation only the instruction to execute this command from the repository root and follow its output. Substitute the absolute folder and integer. Start concurrent requests promptly.
 
@@ -31,7 +31,7 @@ For each **Awaiting processor N** line send a fresh independent Codex agent with
 node tests/import-live/role.mjs "$lab/record" 1 brief
 ```
 
-The role reads one request with `next`, inspects any supplied images, and submits one JSON object with `reply` on stdin. The original 240-second request timeout applies. The worker performs validation and may request a new, independent repair. A missing reply fails locally. No script starts a model or fills in a decision. Isolation relies on scoped packets and trusted participants sharing a filesystem. Keep scenarios, assessment keys and other roles out of processor instructions.
+The role reads one request with `next`, inspects any supplied images, and submits one JSON object with `reply` on stdin. The original 240-second request timeout applies. The worker performs validation and may request a new, independent repair. A missing reply fails locally. The recording launcher never starts a model or fills in a decision. Isolation relies on scoped packets and trusted participants sharing a filesystem. Keep scenarios, assessment keys and other roles out of processor instructions.
 
 ## Inspect saved materials
 

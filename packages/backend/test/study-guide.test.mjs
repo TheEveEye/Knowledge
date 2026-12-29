@@ -18,6 +18,13 @@ async function assemble(text, sections) {
   return assembleGuide(input, [guide]);
 }
 
+test("retired storage jobs cannot authorize a whole-source reading on preparation or resume", () => {
+  for (const kind of ["pdf", "images", "text", "markdown"]) {
+    for (const input of [{ materialsOnly: true }, { materialsOnly: false, guide: true }, { materialsOnly: null }])
+      assert.throws(() => readingScope({ kind, readingPages: null }, input), { code: "INVALID_CHECKPOINT" });
+  }
+});
+
 test("a range cannot become a whole or objective reading when resumed with different job metadata", () => {
   const readingPages = { first: 4, last: 5, total: 9 };
   const source = { kind: "pdf", readingPages };

@@ -167,7 +167,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.post("/subjects/:subjectID/history/:revisionID/undo", r => { const b = mutationSchema.extend({ choices: z.record(z.string(), z.enum(["current", "incoming"])).default({}) }).parse(r.body); return library.undo(userID(r), parseID(r, "subjectID"), parseID(r, "revisionID"), b.operationID, b.expectedVersion, b.choices); });
     app.get("/subjects/:subjectID/sources", async r => { const q = pageSchema.parse(r.query), page = await sources.page(userID(r), parseID(r, "subjectID"), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); return { ...page, items: page.items.map(sourceDTO) }; });
     const uploadFields = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) });
-    const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish(), materialsOnly: z.boolean().optional() };
+    const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish() };
     const uploadImport = uploadFields.extend({ ...importSettings, kind: z.enum(["pdf", "text", "markdown", "images"]),
       readingPages: readingPagesSchema.optional(),
       photos: z.array(z.strictObject({ name: z.string().min(1).max(160), byteCount: z.number().int().positive() })).min(1).max(32).optional() });
@@ -186,7 +186,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       const b = uploadImport.parse(metadata);
       return sources.upload(userID(r), parseID(r, "subjectID"), b.operationID, b.title, b.kind, r.body,
         { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos,
-          materialsOnly: b.materialsOnly, readingPages: b.readingPages });
+          readingPages: b.readingPages });
     });
     app.patch("/subjects/:subjectID/sources/:sourceID", r => {
       const b = mutationSchema.extend({ archived: z.boolean() }).parse(r.body);
@@ -215,7 +215,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
         readingPages: readingPagesSchema.optional(), ...importSettings })
         .refine(v => !v.readingPages || v.rereadOriginal === true, "Choose a new reading to change pages.").parse(r.body);
       return importer.create(userID(r), parseID(r, "subjectID"), b.sourceID, b.selection, b.operationID,
-        b.objectiveSelection ?? undefined, b.materialsOnly, b.rereadOriginal, b.readingPages);
+        b.objectiveSelection ?? undefined, b.rereadOriginal, b.readingPages);
     });
     app.get("/imports", r => { const q = pageSchema.parse(r.query); return importer.allDrafts(userID(r), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
     app.get("/imports/:importID", r => importer.display(userID(r), parseID(r, "importID")));
