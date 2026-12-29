@@ -1,6 +1,6 @@
 # Knowledge
 
-Knowledge turns study notes into source-grounded concepts, facts, connections and learning objectives. Tutor helps a student reason through a problem on a shared board. [Practice](docs/Independent-Practice.md) gives them a new problem to solve independently. Recall schedules retrieval practice.
+Knowledge turns study notes into a [guide to the original material](docs/Import-Architecture.md). A student can open a reading or question and work through it with Tutor on a shared board. Optional learning objectives support assessed lessons and [independent practice](docs/Independent-Practice.md). Recall schedules retrieval practice.
 
 This repository contains the Knowledge applications and shared documentation. It includes the iOS app, account-owned cloud backend, and processing worker. Web and Android clients are future work.
 
