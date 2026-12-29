@@ -248,6 +248,7 @@ struct MaterialBrowser: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search text or “Page 3”")
+        .modifier(ReadingTutorHost())
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Filter", systemImage: "line.3.horizontal.decrease") {

@@ -70,6 +70,7 @@ struct CloudSavedImport: View {
             .modifier(ImportReadingWidth())
             .searchable(text: $search, placement: .toolbar, prompt: "Search text or “Page 3”")
             .searchToolbarBehavior(.minimize)
+            .modifier(ReadingTutorHost())
         } else {
             ContentUnavailableView("Import saved", systemImage: "checkmark.circle")
         }

@@ -117,6 +117,7 @@ struct MaterialDetail: View {
         }
         .navigationTitle(referenceOnly ? "Reading" : items.count > 1 && intent == "study" ? "Compare" : intent.capitalized)
         .navigationSubtitle(scopeName)
+        .modifier(ReadingTutorHost())
         .modifier(SourcePreview(request: $original, enabled: active))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: retry) {

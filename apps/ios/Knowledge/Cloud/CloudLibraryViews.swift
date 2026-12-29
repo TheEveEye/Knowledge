@@ -156,6 +156,7 @@ struct CloudLibraryView: View {
             } catch { }
         }
         .modifier(ImportChatHost())
+        .modifier(ReadingTutorHost())
         .sheet(isPresented: $account) { KnowledgeAccountView() }
         .sheet(isPresented: $newSubject) { NewSubjectView().cloudConnectionGate() }
         .errorAlert("Knowledge", message: $library.message)

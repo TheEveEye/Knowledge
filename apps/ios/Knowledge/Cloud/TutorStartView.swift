@@ -1,24 +1,49 @@
 import SwiftUI
 
+private struct ReadingLaunch: Identifiable {
+    let subjectID: UUID
+    let reading: TutorReading
+    var id: UUID { reading.id }
+}
+
+private extension EnvironmentValues {
+    @Entry var readingLaunch: Binding<ReadingLaunch?>?
+}
+
+/// A list row in a searchable inspector can be recreated when the
+/// lesson presents a sheet. The containing screen owns the lesson.
+struct ReadingTutorHost: ViewModifier {
+    @State private var selection: ReadingLaunch?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.readingLaunch, $selection)
+            .fullScreenCover(item: $selection) { selected in
+                NavigationStack {
+                    TutorStartView(subjectID: selected.subjectID, reading: selected.reading)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close Tutor", systemImage: "xmark") { selection = nil }
+                            }
+                        }
+                }
+                .cloudConnectionGate()
+            }
+    }
+}
+
 struct ReadingTutorLink: View {
     let item: CloudJSON
     var showTitle = false
     var suggested = false
     var sourceName: String?
     @Environment(CloudLibraryStore.self) private var library
-
-    @State private var selection: Selection?
-
-    private struct Selection: Identifiable {
-        let subjectID: UUID
-        let reading: TutorReading
-        var id: UUID { reading.id }
-    }
+    @Environment(\.readingLaunch) private var launch
 
     var body: some View {
-        if let reading = TutorReading(item), let subjectID = library.loadedSubjectID {
+        if let reading = TutorReading(item), let subjectID = library.loadedSubjectID, let launch {
             Button {
-                selection = Selection(subjectID: subjectID, reading: reading)
+                launch.wrappedValue = ReadingLaunch(subjectID: subjectID, reading: reading)
             } label: {
                 if suggested {
                     Label {
@@ -42,19 +67,6 @@ struct ReadingTutorLink: View {
                     Label("Learn with Tutor", systemImage: StudyTool.tutor.icon)
                         .foregroundStyle(Color(uiColor: .label))
                 }
-            }
-            // A reading can open from the source inspector. Give the
-            // notebook the whole window and keep the source underneath.
-            .fullScreenCover(item: $selection) { selected in
-                NavigationStack {
-                    TutorStartView(subjectID: selected.subjectID, reading: selected.reading)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Close Tutor", systemImage: "xmark") { selection = nil }
-                            }
-                        }
-                }
-                .cloudConnectionGate()
             }
         }
     }
