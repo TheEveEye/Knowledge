@@ -80,8 +80,10 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
 // delivery internally for visual masking and exact revision checks.
 function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice) {
   const { matches, items, sourceIDs } = readingMatches(index,choice);
-  return { delivery: publicReading(matches[0]!.item), items, sourceIDs,
-    companions: matches.slice(1).map(m => ({ relation: m.relation!, delivery: publicReading(m.item) })) };
+  const { selectedRows } = packReadings(matches,true);
+  return { delivery: projectedReading(selectedRows[0]!,"opening"), items, sourceIDs,
+    companions: selectedRows.slice(1).map(row => ({ relation: row.match.relation!,
+      segmentID: row.match.segmentID, delivery: projectedReading(row,"opening") })) };
 }
 
 // Never share this lazy index across transactions, owners or subjects.
@@ -185,23 +187,33 @@ function packReadings(matches: Match[], direct: boolean) {
   return { selectedRows, remaining };
 }
 
-// The student's copy uses MaterialPart for the existing reader, including
-// source navigation. Return only the lines and text in the teaching packet.
+// The opening and the book see the same passage boundaries as the teacher.
+// An incomplete line is useful in the book but cannot be quoted as a claim.
+function projectedReading({ reading, row, figure }: ReturnType<typeof packReadings>["selectedRows"][number],
+  use: "opening" | "book") {
+  const byID = new Map(reading.parts.map(p => [key(p.sourceID,p.segmentID),p]));
+  const parts: (MaterialPart & { excerpt?: true; textOnly?: true })[] = [];
+  for (const part of row.parts) {
+    const original = byID.get(key(part.sourceID,part.segmentID))!;
+    const { reading: details, focus, ...rest } = original;
+    const clipped = original.text !== part.text;
+    const projected: MaterialPart = { ...rest, text: part.text };
+    if (details) {
+      const { cells: _cells, ...structure } = details;
+      projected.reading = part.cells ? { ...structure, cells:part.cells } : structure;
+    }
+    if (original.correction) projected.correction = part.text;
+    if (use === "opening" && !clipped && focus) projected.focus = focus;
+    parts.push({ ...projected, ...(clipped && { excerpt:true }),
+      ...(details?.role === "figure" && part !== figure && { textOnly:true }) });
+  }
+  return { ...reading, parts, relation: row.relation, excerpt: row.excerpt };
+}
+
 export async function lessonReadings(tx: Transaction, owner: string, subject: string, goal: LearningObjective, pin: SourcePin) {
   if (!goal.reading || goal.version !== hash(pin.items)) throw stale();
   const { matches } = await resolveLessonSources(tx,owner,subject,goal,[],pin);
-  return packReadings(matches,true).selectedRows.map(({ reading, row }) => {
-    const byID = new Map(reading.parts.map(p => [key(p.sourceID,p.segmentID),p]));
-    const parts = row.parts.map(part => {
-      const original = byID.get(key(part.sourceID,part.segmentID))!;
-      const { reading: details, focus: _focus, ...rest } = original;
-      const clipped = original.text !== part.text;
-      return { ...rest, text: part.text, ...(clipped && { excerpt: true }),
-        ...(original.correction && { correction: part.text }),
-        ...(details && { reading: { ...details, cells: part.cells } }) };
-    });
-    return { ...reading, parts, relation: row.relation, excerpt: row.excerpt };
-  });
+  return packReadings(matches,true).selectedRows.map(row => projectedReading(row,"book"));
 }
 
 export async function lessonSources(db: Database, owner: string, subject: string, goal: LearningObjective, sourceIDs: string[],

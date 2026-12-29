@@ -69,7 +69,7 @@ function section({ delivery, items, companions }: Reading) {
   if (!focus) throw new DomainError("TUTOR_STALE", "Reopen this section from the subject.", 409);
   const name = topic(parts);
   const comparison = item.role === "account" && companions.find(c =>
-    c.relation === "compares" && c.delivery.item.role === "account")?.delivery;
+    c.relation === "compares" && c.delivery.item.role === "account");
   const kind: ReadingKind = item.role === "example" ? "example" :
     isPrompt(item.role) || asked(focus) || !name && parts.some(asked) ? "question" :
     focus.concern ? "check" : worked(focus) ? "example" :
@@ -181,11 +181,13 @@ function exampleTask(parts: MaterialPart[], page: string, name?: string) {
 }
 
 function openingText(resolved: Reading) {
-  const { delivery: { parts } } = resolved;
+  const parts = resolved.delivery.parts.filter(p => !p.excerpt);
   const { name, kind, focus, comparison } = section(resolved);
   const page = focus.page == null ? "" : " on page " + focus.page;
   const text = focus.text.trim();
-  if (kind === "question") return originalTask(resolved.delivery, page);
+  if (focus.excerpt) return "Which detail in this excerpt" + page +
+    " would you want to check in the original before drawing a conclusion?";
+  if (kind === "question") return originalTask({ ...resolved.delivery, parts }, page);
   if (focus.concern) return "The wording" + page + " may be unclear. Which detail should we check against the original first?";
   if (focus.correctionFrom) {
     const change = focus.reading?.cells?.length ? focus.reading.cells.join(" · ") : text;
@@ -212,9 +214,10 @@ function openingText(resolved: Reading) {
     return "Which two features of the " + focus.role + page + " would you compare first, and what would that tell you?";
   }
   if (comparison) {
-    const other = comparison.parts.find(p => certain(p) && !p.label && !worked(p) &&
-      (p.role === "account" || p.role === "reading") && p.reading?.role !== "heading");
-    if (other && certain(focus) && other.text.length + text.length <= 255) {
+    const claim = (p: typeof focus, account: MaterialDelivery) => certain(p) && !p.excerpt && !p.label && !worked(p) &&
+      (p.role === "account" || p.role === "reading") && p.reading?.role !== "heading" && p.text.trim() !== account.item.author;
+    const other = comparison.delivery.parts.find(p => p.segmentID === comparison.segmentID && !p.context);
+    if (other && claim(other,comparison.delivery) && claim(focus,resolved.delivery) && other.text.length + text.length <= 255) {
       return "“" + text + "”\n“" + other.text + "”\nWhich claim can both accounts support, and where does the evidence stop?";
     }
     return "Which claim can you support with one detail from each account? Keep the limits of each source in view.";

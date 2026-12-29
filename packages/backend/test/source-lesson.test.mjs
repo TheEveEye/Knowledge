@@ -240,6 +240,41 @@ test("the lesson book and both Tutor channels share the ordered, edition-checked
   await assert.rejects(f.readings(),{code:"TUTOR_STALE"});
 });
 
+test("a comparison quotes the other account's selected claim only when present and complete", async () => {
+  for (const [prefix, statement] of [[0,"Forest cover shrank."],[42,"Forest cover shrank."],[0,"More data. ".repeat(1_200)]]) {
+    const f = await fixture("account","The wood was smaller.",(m,linked) => {
+      const id = randomUUID(), author = "Observer's field book";
+      const b = { ...m.parts[0], segmentID:"heading", text:author };
+      linked.push({ ...m, id, order:1, author, parts:[b,
+        ...Array.from({ length:prefix }, (_,index) => ({ ...b, segmentID:"p"+index, text:"An earlier observation. ".repeat(7) })),
+        { ...b, segmentID:"claim", text:statement, focus:statement.split(" ")[0] }] });
+      m.links = [{ relation:"compares", targetID:id, origin:"learner" }];
+    });
+    await f.open();
+    const board = (await f.view()).board.instructions;
+    const [,other] = (await f.readings()).items;
+    assert.doesNotMatch(board,/field book|earlier observation|More data/);
+    if (statement.length < 50) assert.match(board,/Forest cover shrank/);
+    else assert.match(board,/each account/);
+    if (prefix) assert.ok(!other.parts.some(p => p.segmentID === "heading"));
+    if (statement.length > 10_000) assert.equal(other.parts.find(p => p.segmentID === "claim").excerpt,true);
+  }
+});
+
+test("the lesson book distinguishes a comparison diagram from the one Tutor can receive", async () => {
+  const f = await fixture("figure","[figure]",(m,linked) => {
+    const id = randomUUID();
+    const drawing = m.parts[0];
+    drawing.reading = { method:"vision", role:"figure", parentID:null };
+    linked.push({ ...m, id, order:1, parts:[{ ...drawing, segmentID:"second" }] });
+    m.links = [{ relation:"compares",targetID:id,origin:"learner" }];
+  });
+  await f.open();
+  const [selected,compared] = (await f.readings()).items;
+  assert.equal(selected.parts[0].textOnly,undefined);
+  assert.equal(compared.parts[0].textOnly,true);
+});
+
 test("replaced source and altered pin block start, resume and further provider calls", async () => {
   const f = await fixture();
   await f.open();
