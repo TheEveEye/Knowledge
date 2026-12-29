@@ -1,7 +1,8 @@
 import { materialRoles, materialRelations, type MaterialDraft, type MaterialPart, type MaterialRole, type LibraryEntity,
   type MaterialLink, type SourcePassage } from "@knowledge/contracts";
 import { z } from "zod";
-import { DomainError, hash, jsonArray, jsonObject, normalizeName, requireValue, stringValue } from "./core.js";
+import { DomainError, hash, jsonArray, jsonObject, requireValue, stringValue } from "./core.js";
+import { proposeNeighbors } from "./material-neighbors.js";
 import { isColumnDivider } from "./document-tables.js";
 import { diagramLabel, instructionTask, structure, unitRole } from "./material-structure.js";
 
@@ -355,12 +356,8 @@ export function restrictedEvidence(items: MaterialDraft[] | undefined) {
 }
 
 export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
-  const witnesses = new Map<string, LibraryEntity[]>(), matches = new Map<string, LibraryEntity[]>();
+  const witnesses = new Map<string, LibraryEntity[]>();
   for (const r of records) if (!r.isRetired) {
-    if (r.kind === "material") {
-      const k = normalizeName(stringValue(r.fields.title));
-      matches.set(k, [...(matches.get(k) ?? []), r]);
-    }
     if (!["concept","fact"].includes(r.kind)) continue;
     for (const e of jsonArray(r.fields.evidence).map(jsonObject)) {
       const k = e.sourceID + "/" + e.segmentID;
@@ -377,8 +374,8 @@ export function proposeLinks(items: MaterialDraft[], records: LibraryEntity[]) {
           link(item, "supports", r.id, "inferred");
       }
     }
-    for (const m of (matches.get(normalizeName(item.title)) ?? []).slice(0, 8)) link(item, "possibleMatch", m.id, "inferred");
   }
+  proposeNeighbors(items, records, inseparable);
 }
 
 const uuid = z.uuid().transform(x => x.toLowerCase());
