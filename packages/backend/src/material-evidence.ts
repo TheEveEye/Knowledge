@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { MaterialDraft, MaterialPart, MaterialRole, SourceReading } from "@knowledge/contracts";
+import { jsonArray, jsonObject, stringValue } from "./core.js";
+import type { EntityChange, Evidence, LibraryEntity, MaterialDraft, MaterialPart, MaterialRole, SourceReading } from "@knowledge/contracts";
 import type { Transaction } from "./database.js";
 import { legacyCollections } from "./material-collections.js";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
@@ -17,6 +18,40 @@ export function canCitePart(part: MaterialPart, item: MaterialDraft) {
     eligibleRole(item.role) && eligibleRole(part.role) && part.visibility === "open" &&
     !part.addition && !part.label && !part.context && !part.correction && !part.concern &&
     !(part.role === "context" && /[?？]\s*$/u.test(part.text)) && safeOriginal(part);
+}
+
+export const evidenceKey = (sourceID: string, segmentID: string) => sourceID + "/" + segmentID;
+
+export function withdrawnEvidence(changes: EntityChange[]) {
+  const withdrawn = new Set<string>();
+  for (const { before: prior, after: next } of changes) {
+    if (prior?.kind !== "material" || prior.isRetired) continue;
+    const old = prior.fields as unknown as MaterialDraft;
+    const current = next && !next.isRetired ? next.fields as unknown as MaterialDraft : undefined;
+    const remaining = new Map(current?.parts.filter(p => canCitePart(p, current)).map(p => [evidenceKey(p.sourceID, p.segmentID), p.text]));
+    for (const part of old.parts) {
+      const key = evidenceKey(part.sourceID, part.segmentID);
+      if (canCitePart(part, old) && remaining.get(key) !== part.text) withdrawn.add(key);
+    }
+  }
+  return withdrawn;
+}
+
+export function claimEvidence({ fields }: LibraryEntity): Evidence[] {
+  return [...jsonArray(fields.evidence), ...jsonArray(jsonObject(fields.inferenceReview ?? {}).evidence)]
+    .map(jsonObject).map(e => ({ sourceID: stringValue(e.sourceID), segmentID: stringValue(e.segmentID), quote: stringValue(e.quote) }));
+}
+
+// A claim can depend on a withdrawn line through its definition, the
+// opposite endpoint, or a supporting fact. Never send the derived prose
+// after removing just the offending quote.
+export function restrictedClaims(records: LibraryEntity[], permitted: (ref: Evidence) => boolean) {
+  const relevant = records.filter(r => !r.isRetired && ["concept", "fact", "connection"].includes(r.kind));
+  const held = new Set(relevant.filter(r => !claimEvidence(r).every(permitted)).map(r => r.id));
+  for (const r of relevant) if (r.kind === "fact" && held.has(stringValue(r.fields.conceptID))) held.add(r.id);
+  for (const r of relevant) if (r.kind === "connection" && [r.fields.fromConceptID, r.fields.toConceptID,
+    ...jsonArray(r.fields.supportingFactIDs)].some(id => held.has(stringValue(id)))) held.add(r.id);
+  return held;
 }
 
 type Original = { segmentID: string; text: string; reading?: SourceReading | null | undefined };
@@ -37,7 +72,7 @@ export function materialEvidence(reviewed: Iterable<string>, editions: Edition[]
     if (retired) continue;
     for (const part of item.parts) {
       if (part.sourceID !== sourceID) continue;
-      const key = sourceID + "/" + part.segmentID;
+      const key = evidenceKey(sourceID, part.segmentID);
       // Conflicting live decisions must never reopen a withheld segment.
       const permitted = !protectedSegments.has(key) && canCitePart(part, item) &&
         (!approved.has(key) || approved.get(key) === part.text);
@@ -45,7 +80,7 @@ export function materialEvidence(reviewed: Iterable<string>, editions: Edition[]
     }
   }
   return (sourceID: string, segmentID: string, text: string, reading?: SourceReading | null) =>
-    (!decisions.has(sourceID) || approved.get(sourceID + "/" + segmentID) === text) &&
+    (!decisions.has(sourceID) || approved.get(evidenceKey(sourceID, segmentID)) === text) &&
     safeOriginal({ segmentID, text, reading });
 }
 

@@ -59,7 +59,7 @@ export class MaterialService {
         throw new DomainError("DRAFT_EXISTS", "Finish the open import before archiving this source.", 409);
       const records = await snapshot(tx, owner, subjectID);
       await tx.update(sources).set({ archived }).where(owned);
-      return writeRevision(tx, owner, subject, operationID, records, records, "manual", archived ? "Archived source" : "Restored source");
+      return writeRevision(tx, owner, subject, operationID, records, records, "manual", archived ? "Archived source" : "Restored source", null, undefined, archived ? sourceID : undefined);
     });
   }
   async search(owner: string, subject: string, query: string) {

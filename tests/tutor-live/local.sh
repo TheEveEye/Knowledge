@@ -35,6 +35,8 @@ if [[ ${1:-} == --review-test ]]; then
   isolated knowledge_api tests/tutor-live/review.test.mjs
 elif [[ ${1:-} == --resources-test ]]; then
   isolated knowledge_api tests/tutor-live/resources.test.mjs
+elif [[ ${1:-} == --saved-reading-test ]]; then
+  isolated knowledge_api packages/backend/test/saved-reading.test.mjs
 elif [[ ${1:-} == --import-lifecycle ]]; then
   isolated knowledge_api tests/import-live/lifecycle.mjs
 elif [[ ${1:-} == --import-course ]]; then

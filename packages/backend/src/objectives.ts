@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import type { AISelection, EntityChange, JSONObject, LibraryEntity, MaterialDraft, SubjectObjectives } from "@knowledge/contracts";
+import type { AISelection, EntityChange, JSONObject, LibraryEntity, SubjectObjectives } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import type { Database, Transaction } from "./database.js";
 import { canonical, DomainError, invalidate, jsonArray, jsonObject, mutation, ownedSubject, requireValue, stringValue } from "./core.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { aiConnections, entities, jobs, objectiveGroups } from "./schema.js";
 import { activityTargets, refreshActivities } from "./objectives-activity-worker.js";
-import { canCitePart } from "./material-evidence.js";
-import { objectivePolicy, sourceKey, visibleObjectives, type ObjectivePart } from "./objectives-design.js";
+import { claimEvidence, evidenceKey } from "./material-evidence.js";
+import { objectivePolicy, visibleObjectives, type ObjectivePart } from "./objectives-design.js";
 import { objectiveTopicConcepts, prepareObjectives } from "./objectives-worker.js";
 import { selectionSchema, uuid } from "./structured.js";
 import { tutorSelection } from "./tutor-model.js";
@@ -58,26 +58,14 @@ async function stampGroups(tx: Transaction, userId: string, subjectId: string, i
 /** Called under the same subject lock as edits, imports and undo. Only mark
  * dependencies here. Source loading and all model work happen after commit. */
 export async function invalidateObjectives(tx: Transaction, userId: string, subjectID: string, revisionID: string,
-  before: LibraryEntity[], after: LibraryEntity[], changes: EntityChange[]) {
+  before: LibraryEntity[], after: LibraryEntity[], changes: EntityChange[], withdrawn: ReadonlySet<string>) {
   const changed = new Set<string>(), touched = new Set<string>();
   // A correction or withdrawal can leave a claim's own JSON unchanged.
   // Restamp the dependencies in this transaction so even a running worker
   // cannot finish an earlier proof. Renaming a reading has no such effect.
-  const withdrawn = new Set<string>();
-  for (const { before: prior, after: next } of changes) {
-    if (prior?.kind !== "material" || prior.isRetired) continue;
-    const old = prior.fields as unknown as MaterialDraft;
-    const current = next && !next.isRetired ? next.fields as unknown as MaterialDraft : undefined;
-    const remaining = new Set(current?.parts.filter(p => canCitePart(p, current)).map(p => sourceKey(p.sourceID, p.segmentID)));
-    for (const part of old.parts) {
-      const key = sourceKey(part.sourceID, part.segmentID);
-      if (canCitePart(part, old) && !remaining.has(key)) withdrawn.add(key);
-    }
-  }
   if (withdrawn.size) for (const r of before) {
     if (r.isRetired || !["concept", "fact", "connection"].includes(r.kind)) continue;
-    const refs = [...jsonArray(r.fields.evidence), ...jsonArray(jsonObject(r.fields.inferenceReview ?? {}).evidence)];
-    if (refs.map(jsonObject).some(ref => withdrawn.has(sourceKey(stringValue(ref.sourceID), stringValue(ref.segmentID))))) {
+    if (claimEvidence(r).some(ref => withdrawn.has(evidenceKey(ref.sourceID, ref.segmentID)))) {
       changed.add(r.id);
       touched.add(r.id);
     }

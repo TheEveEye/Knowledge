@@ -6,6 +6,7 @@ import { DomainError, canonical, expected, hash, invalidate, jsonArray, jsonObje
 import { entities, entityLinks, entityVersions, fileCleanup, imports, jobs, learningEvents, operations, passages, pendingDecisions, recallMaterials, recallSessions, recallTargets, revisions, sources, subjects } from "./schema.js";
 import { z } from "zod";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
+import { evidenceKey, restrictedClaims, withdrawnEvidence } from "./material-evidence.js";
 import { invalidateObjectives } from "./objectives.js";
 
 const subjectDTO = (row: typeof subjects.$inferSelect): Subject => ({ id: row.id, name: row.name, version: row.version, revisionID: row.revisionId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
@@ -116,7 +117,7 @@ export async function validateGraph(tx: Transaction, userId: string, subjectId: 
   if (new Set(siblings).size !== siblings.length) throw new DomainError("INVALID_TOPIC", "Sibling topics must have distinct names.");
 }
 export async function writeRevision(tx: Transaction, userId: string, subject: typeof subjects.$inferSelect, operationID: string,
-  before: LibraryEntity[], after: LibraryEntity[], origin: string, title: string, undoesRevisionID: string | null = null, evidenceIndex?: GraphEvidence) {
+  before: LibraryEntity[], after: LibraryEntity[], origin: string, title: string, undoesRevisionID: string | null = null, evidenceIndex?: GraphEvidence, archivedSource?: string) {
   await validateGraph(tx, userId, subject.id, after, evidenceIndex);
   const old = new Map(before.map(r => [r.id, r])), next = new Map(after.map(r => [r.id, r]));
   const changes: EntityChange[] = [...new Set([...old.keys(), ...next.keys()])].sort().flatMap(id => {
@@ -155,11 +156,25 @@ export async function writeRevision(tx: Transaction, userId: string, subject: ty
   const changedConcepts = new Set(changes.filter(c => (c.after ?? c.before)?.kind === "concept" && ["name", "aliases", "explanation", "reviewNote"].some(field => canonical(c.before?.fields[field] ?? null) !== canonical(c.after?.fields[field] ?? null))).map(c => (c.after ?? c.before)!.id));
   const changedMaterial = new Set(changes.filter(c => ["fact", "connection"].includes((c.after ?? c.before)!.kind)).map(c => (c.after ?? c.before)!.id));
   for (const record of after) if (["fact", "connection"].includes(record.kind) && [record.fields.conceptID, record.fields.fromConceptID, record.fields.toConceptID].some(id => typeof id === "string" && changedConcepts.has(id))) changedMaterial.add(record.id);
+  const withdrawn = withdrawnEvidence(changes);
+  if (withdrawn.size || archivedSource) {
+    for (const id of restrictedClaims(after, ref => ref.sourceID !== archivedSource &&
+      !withdrawn.has(evidenceKey(ref.sourceID, ref.segmentID)))) changedMaterial.add(id);
+    // Connection context and merged duplicate evidence live in the bank,
+    // even when the corresponding claim never cited that passage itself.
+    const keys = JSON.stringify(Object.fromEntries([...withdrawn].map(key => [key, true])));
+    const affected = await tx.select({ id: recallMaterials.entityId }).from(recallMaterials)
+      .where(and(eq(recallMaterials.userId, userId), eq(recallMaterials.subjectId, subject.id),
+        sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${recallMaterials.snapshot}->'evidence') e
+          WHERE e->>'sourceID' = ${archivedSource ?? null}
+          OR ${keys}::jsonb ? ((e->>'sourceID') || '/' || (e->>'segmentID')))`));
+    for (const { id } of affected) changedMaterial.add(id);
+  }
   await tx.update(recallMaterials).set({ revisionId: revisionID }).where(and(eq(recallMaterials.userId, userId), eq(recallMaterials.subjectId, subject.id)));
   if (changedMaterial.size) await tx.update(recallMaterials).set({ status: "stale" }).where(and(eq(recallMaterials.userId, userId), eq(recallMaterials.subjectId, subject.id), inArray(recallMaterials.entityId, [...changedMaterial])));
   const retired = after.filter(r => r.isRetired && ["fact", "connection"].includes(r.kind)).map(r => r.id);
   if (retired.length) await tx.update(recallTargets).set({ retired: true, version: sql`${recallTargets.version}+1` }).where(and(eq(recallTargets.userId, userId), eq(recallTargets.subjectId, subject.id), inArray(recallTargets.materialId, retired)));
-  await invalidateObjectives(tx, userId, subject.id, revisionID, before, after, changes);
+  await invalidateObjectives(tx, userId, subject.id, revisionID, before, after, changes, withdrawn);
   await invalidate(tx, userId, "library", subject.id, version);
   return { revisionID, version };
 }

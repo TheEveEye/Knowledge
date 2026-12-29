@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { materialEvidence } from "../dist/material-evidence.js";
+import { evidenceKey, materialEvidence, restrictedClaims, withdrawnEvidence } from "../dist/material-evidence.js";
 import { objectiveInputs, sourceKey } from "../dist/objectives-design.js";
 
 const sourceID = "file";
@@ -62,4 +62,25 @@ test("one revoked witness invalidates the mixed proof without suppressing a supp
   assert.deepEqual(Object.keys(pending.parts[0].units), ["clean"]);
   assert.ok(!JSON.stringify(pending.parts[0].data).includes("canary"));
   assert.deepEqual(inputs(restricted, history).accepted.flatMap(p => p.objectives.map(g => g.id)), ["clean"]);
+});
+
+test("withdrawals affect supporting facts, endpoint definitions and inference checks independently of order", () => {
+  const before = { kind: "material", fields: edition([original, adjacent]).item };
+  const change = fields => withdrawnEvidence([{ before, after: { ...before, fields: { ...before.fields, ...fields } } }]);
+  assert.deepEqual([...change({ title: "New title" })], []);
+  assert.equal(change({ role: "solution" }).size, 2);
+  assert.equal(withdrawnEvidence([{ before, after: { ...before, isRetired: true } }]).size, 2);
+  const withdrawn = change({ parts: [original, { ...adjacent, correction: "Silver" }] });
+  assert.deepEqual([...withdrawn], [evidenceKey(sourceID, adjacent.segmentID)]);
+  const evidence = [{ sourceID, segmentID: adjacent.segmentID, quote: adjacent.text }];
+  const records = [
+    { kind: "connection", id: "via-fact", fields: { supportingFactIDs: ["fact"] } },
+    { kind: "connection", id: "via-concept", fields: { toConceptID: "concept" } },
+    { kind: "connection", id: "via-proof", fields: { inferenceReview: { evidence } } },
+    { kind: "fact", id: "fact", fields: { conceptID: "concept" } },
+    { kind: "concept", id: "concept", fields: { evidence } },
+    { kind: "fact", id: "unrelated", fields: { evidence: [{ ...evidence[0], sourceID: "other" }] } },
+  ];
+  const held = restrictedClaims(records, ref => !withdrawn.has(evidenceKey(ref.sourceID, ref.segmentID)));
+  assert.deepEqual(held, new Set(["fact", "concept", "via-fact", "via-concept", "via-proof"]));
 });

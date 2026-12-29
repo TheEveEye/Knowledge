@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { createEmptyCard, fsrs, Rating, type CardInput, type Grade } from "ts-fsrs";
 import { z } from "zod";
 import type { AISelection, JSONObject, JSONValue, LibraryEntity, Page, RecallDashboard, RecallMaterialDisplay, RecallProficiency, RecallSession, RecallSessionPresentation, RecallSessionSummary } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
 import { AIService } from "./ai.js";
 import { DomainError, canonical, completedOperation, expected, hash, heartbeatOperation, invalidate, jsonArray, jsonObject, mutation, ownedSubject, releaseOperation, requireValue, reserveOperation, stringValue } from "./core.js";
+import { claimEvidence, evidenceKey, loadMaterialEvidence, restrictedClaims } from "./material-evidence.js";
+import { readingRestrictions, readingText } from "./import-context.js";
 import { snapshot } from "./library.js";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
 import { aiConnections, entities, jobs, learningEvents, operations, practiceSessions, recallMaterials, recallSessions, recallTargets,
-  passages, subjects, tutorSessions } from "./schema.js";
+  passages, sources, subjects, tutorSessions } from "./schema.js";
 import type { DailyStudy } from "@knowledge/contracts";
 import { asJSON, selectionSchema, structured } from "./structured.js";
 import { designBankSchema, extraDecisionSchema, initialJudgmentSchema, judgmentSchema, keyed, learningPlanSchema, questionSchema, verificationSchema, voiceJudgmentSchema, type Question } from "./recall-contracts.js";
@@ -71,6 +73,33 @@ function reviewRating(episode: JSONObject, first: JSONObject | undefined, last: 
   if (first.outcome === "partial" && last?.outcome === "correct" && turns.slice(1).every(t => t.kind === "clarification" && !["choice", "slider", "ordering", "matching"].includes(stringValue(t.inputKind)))) return Rating.Hard;
   return Rating.Again;
 }
+// Resolve both the claim and any optional nearby context against one
+// edition. Keep the original ordering so a withheld line stays a boundary.
+async function recallReadings(tx: Transaction, owner: Pick<ClaimedJob, "userId" | "subjectId">) {
+  const { userId, subjectId } = owner;
+  const subject = await ownedSubject(tx, userId, subjectId), records = await snapshot(tx, userId, subjectId);
+  const claims = records.filter(r => !r.isRetired && ["concept", "fact", "connection"].includes(r.kind));
+  const ids = [...new Set(claims.flatMap(claimEvidence).map(ref => ref.sourceID))];
+  const rows = ids.length ? await tx.select({ sourceId: passages.sourceId, id: passages.id, text: passages.text,
+    section: passages.section, page: passages.page, reading: passages.reading }).from(passages)
+    .innerJoin(sources, and(eq(sources.userId, passages.userId), eq(sources.subjectId, passages.subjectId), eq(sources.id, passages.sourceId)))
+    .where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectId), inArray(passages.sourceId, ids),
+      eq(sources.status, "ready"), eq(sources.archived, false))).orderBy(asc(passages.ordinal)) : [];
+  const bySource = Map.groupBy(rows, r => r.sourceId);
+  const permits = await loadMaterialEvidence(tx, owner, [...bySource.keys()]);
+  const readable = new Map<string, string>();
+  for (const [sourceID, parts] of bySource) {
+    const { held } = readingRestrictions(parts.map(({ reading, ...p }) => ({ ...p, ...(reading && { reading }) })));
+    for (const p of parts) if (!held.has(p.id) && permits(sourceID, p.id, p.text, p.reading))
+      readable.set(evidenceKey(sourceID, p.id), readingText(p.text));
+  }
+  const restricted = restrictedClaims(claims, ref => {
+    const quote = readingText(ref.quote);
+    return !!quote && !!readable.get(evidenceKey(ref.sourceID, ref.segmentID))?.includes(quote);
+  });
+  return { subject, records: records.filter(r => !restricted.has(r.id)), bySource, readable };
+}
+
 export class RecallService {
   constructor(readonly db: Database, readonly ai: AIService, readonly queue: JobQueue) {}
   private readonly extraChecks = new Map<string, Promise<void>>();
@@ -126,7 +155,9 @@ export class RecallService {
     if (/\btheor(?:y|ies)\s+(?:[A-D]|[1-9][0-9]?|[IVX]{1,4})\b/i.test(q.prompt)) throw new DomainError("INVALID_QUESTION", "Use meaningful identifiers rather than outline labels.");
   }
   async generate(job: ClaimedJob, signal: AbortSignal) {
-    const subject = await ownedSubject(this.db, job.userId, job.subjectId), selection = requireValue(job.selection), records = await snapshot(this.db, job.userId, job.subjectId), units = this.units(records);
+    const { subject, records, bySource, readable } = await this.db.transaction(tx => recallReadings(tx, job),
+      { isolationLevel: "repeatable read", accessMode: "read only" });
+    const selection = requireValue(job.selection), units = this.units(records);
     const checkpoint = structuredClone(job.checkpoint), done: JSONObject = {};
     // A cooperative yield continues this preparation pass. Do not retry
     // terminal source issues or exhausted repairs each time a save arrives.
@@ -142,7 +173,7 @@ export class RecallService {
     const processed: JSONObject = resuming ? jsonObject(checkpoint.materials ?? {}) : {};
     const open = await this.db.select().from(recallSessions).where(and(eq(recallSessions.userId, job.userId), eq(recallSessions.subjectId, job.subjectId), eq(recallSessions.finished, false)));
     const reserved = new Set(open.flatMap(s => jsonArray(s.state.queue).slice(Number(s.state.index ?? 0))));
-    const prepared = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId)));
+    const prepared = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId), ne(recallMaterials.status, "stale")));
     const history = await this.db.select().from(recallTargets).where(and(eq(recallTargets.userId, job.userId), eq(recallTargets.subjectId, job.subjectId)));
     const exactGroups = new Map<string, Unit[]>(), equivalents = new Map<string, Unit>();
     for (const u of units) {
@@ -161,18 +192,17 @@ export class RecallService {
         && (["ready", "context"].includes(saved.status) || saved.status !== "pending" && processed[unit.key] === unit.signature)) done[unit.key] = unit.signature;
       if (saved?.signature === unit.signature) unit.snapshot.learningPlan = saved.snapshot.learningPlan ?? null;
     }
-    const sourcePassages = units.some(u => u.entity.kind === "connection") ? await this.db.select().from(passages).where(and(eq(passages.userId, job.userId), eq(passages.subjectId, job.subjectId))).orderBy(asc(passages.ordinal)) : [];
     for (const u of units.filter(u => u.entity.kind === "connection")) {
       const evidence = jsonArray(u.snapshot.evidence), anchors = [...evidence];
       let extraBytes = 0;
       for (const raw of anchors) {
-        const anchor = jsonObject(raw), source = sourcePassages.filter(p => p.sourceId === anchor.sourceID), index = source.findIndex(p => p.id === anchor.segmentID);
+        const anchor = jsonObject(raw), source = bySource.get(stringValue(anchor.sourceID)) ?? [], index = source.findIndex(p => p.id === anchor.segmentID);
         if (index < 0) continue;
         for (const direction of [-1, 1]) {
           let characters = 0;
           for (let i = index + direction; i >= 0 && i < source.length && characters < 1000; i += direction) {
             const p = source[i]!;
-            if (p.reading?.uncertainty || p.reading && ["blank", "response", "deleted", "solution", "question", "instruction"].includes(p.reading.role)) continue;
+            if (!readable.has(evidenceKey(p.sourceId, p.id)) || p.reading?.role === "instruction") break;
             const reference = { sourceID: p.sourceId, segmentID: p.id, quote: p.text };
             characters += p.text.length;
             const size = Buffer.byteLength(JSON.stringify(reference)); if (extraBytes + size > 6000) break;
@@ -237,7 +267,7 @@ export class RecallService {
       // Save eligibility before spending requests on drafts; do not mark uncovered practice as failed yet.
       await this.install(job, subject.revisionId, focus, plans, [], issues, true);
       const practice = eligible.filter(u => jsonObject(plans[u.key]).disposition === "practice"), blocked = new Set<string>();
-      const currentBanks = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId)));
+      const currentBanks = await this.db.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId), ne(recallMaterials.status, "stale")));
       const accepted: Question[] = [...new Map(currentBanks.filter(m => !history.some(t => t.id === m.id && t.excluded) && bundle.some(u => u.key === m.id && u.signature === m.signature) && job.input.regenerateMaterialID !== m.id).flatMap(m => jsonArray(m.bank.questions).map(q => jsonObject(q) as unknown as Question)).filter(q => q.verified && q.designVersion === designVersion && q.criteria.every(c => bundle.some(u => u.key === c.unitKey && c.evidenceIDs.every(id => jsonArray(u.snapshot.evidence).some(e => evidenceID(u.key,e) === id))))).map(q => [q.id, q])).values()];
       let rejected: Question[] = [];
       const diagnostics: JSONObject[] = [];
@@ -379,7 +409,7 @@ export class RecallService {
       for (const unit of units) {
         if (reserved.has(unit.materialID)) continue;
         const existing = (await tx.select().from(recallMaterials).where(and(eq(recallMaterials.userId, job.userId), eq(recallMaterials.subjectId, job.subjectId), eq(recallMaterials.id, unit.materialID))))[0];
-        const saved = existing?.signature === unit.signature && job.input.regenerateMaterialID !== unit.materialID ? jsonArray(existing.bank.questions).map(q => jsonObject(q) as unknown as Question).filter(q => q.designVersion === designVersion && q.criteria.every(c => c.unitKey !== unit.key || c.evidenceIDs.every(id => jsonArray(unit.snapshot.evidence).some(e => evidenceID(c.unitKey, e) === id)))) : [];
+        const saved = existing?.signature === unit.signature && existing.status !== "stale" && job.input.regenerateMaterialID !== unit.materialID ? jsonArray(existing.bank.questions).map(q => jsonObject(q) as unknown as Question).filter(q => q.designVersion === designVersion && q.criteria.every(c => c.unitKey !== unit.key || c.evidenceIDs.every(id => jsonArray(unit.snapshot.evidence).some(e => evidenceID(c.unitKey, e) === id)))) : [];
         const combined = [...new Map([...saved, ...questions.filter(q => q.criteria.some(c => c.unitKey === unit.key))].map(q => [q.id, q])).values()];
         const plan = plans[unit.key] ?? unit.snapshot.learningPlan ?? { disposition: "practice" };
         const disposition = stringValue(jsonObject(plan).disposition), sourceIssue = !!unit.snapshot.reviewNote || jsonArray(unit.snapshot.evidence).length === 0;
