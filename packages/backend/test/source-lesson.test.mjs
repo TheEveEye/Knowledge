@@ -180,6 +180,32 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   assert.equal((await f.view()).nextPractice, null);
 });
 
+test("the original task keeps its distant required premise on typed, Live and reconnect requests", async () => {
+  const rate = "Use a tax rate of 10%.";
+  const q = "What is the tax on $300?";
+  const f = await fixture("question",q,(task,linked) => {
+    const id = randomUUID();
+    const parts = [rate, ...Array(9).fill("Background ".repeat(128))].map((text,index) =>
+      ({ ...task.parts[0], segmentID:"c"+index, role:"reading", text }));
+    linked.push({ ...task,id,role:"reading",parts,links:[] });
+    task.links = [{ relation:"uses", targetID:id, origin:"inferred", segmentIDs:["c0"] }];
+  });
+  await f.open();
+  await f.voice(true,"local");
+  await f.turn("answer","I need the rate.");
+  await f.voice(false,"focused");
+  const text = f.requests[0].input.courseSources;
+  assert.ok(text.readings[0].excerpt);
+  assert.equal(text.readings[0].parts[0].text,rate);
+  assert.equal(text.readings[0].parts.at(-1).text,q);
+  assert.equal(f.voices.length,2);
+  for (const voice of f.voices) {
+    const current = JSON.parse(voice.input[0].content[0].text);
+    assert.deepEqual(current.courseSources,text);
+  }
+  assert.doesNotMatch(JSON.stringify([f.voices,f.requests]),/CANARY/);
+});
+
 test("replaced source and altered pin block start, resume and further provider calls", async () => {
   const f = await fixture();
   await f.open();

@@ -78,6 +78,8 @@ export interface MaterialDraft {
 export interface MaterialSummary {
   /** A missing premise can be replaced or rejected. A broken existing link must be repaired. */
   contextStatus?: "missing" | "unavailable";
+  /** Reason this complete reading is available only in Study. */
+  lessonNotice?: string;
   /** Source updates are learner choices. Inverse links are for navigation only. */
   canSupportCorrection?: true;
   canReceiveCorrection?: true;

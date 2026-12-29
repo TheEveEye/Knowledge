@@ -10,10 +10,6 @@ const content = (p: MaterialPart) => p.reading?.role !== "blank" && !!(p.correct
 // delivery. Withheld siblings never become a reason to open help.
 export function canStartReading(item: MaterialSummary, parts: MaterialPart[]) {
   if (!item.canDiscuss || !eligible(item.role) || !item.editable) return false;
-  // Keep the entire note and its qualifications together. The final
-  // serialized lesson enforces its own byte budget as well.
-  if (item.hasCorrectionSource && Buffer.byteLength(JSON.stringify(parts.filter(p => p.visibility === "open"))) > 8200)
-    return false;
   let focus = false;
   const figures = new Set(parts.filter(p => p.visibility === "open" && p.reading?.role === "figure")
     .map(p => p.sourceID + "/" + p.segmentID));

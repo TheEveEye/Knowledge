@@ -151,6 +151,41 @@ test("only explicit comparisons cross documents and all editions are pinned", as
   await assert.rejects(load(pin),{ code: "TUTOR_STALE" });
 });
 
+test("required premises and their headers outrank optional companions and nearby paragraphs", async () => {
+  const task = reading("task", [part("q","What is the tax on $300?",{ role:"question" }),
+    part("answer","CANARY",{ role:"solution",visibility:"answer" })],
+    {links:[{ ...link("uses","facts","inferred"),segmentIDs:["rate","row"] },link("related","x"),link("related","y")]});
+  const filler = Array.from({length:10},(_,i) => part("extra"+i,"Background ".repeat(130)));
+  const header = part("h","Area | Item",{ role:"table",reading:{ method:"text",role:"table",parentID:null,cells:["Area","Item"] } });
+  const row = part("row","East | Books",{ role:"table",reading:{ method:"text",role:"row",parentID:"h",cells:["East","Books"] } });
+  const facts = reading("facts",[part("rate","Use a tax rate of 10%."),header,row,...filler]);
+  const data = [task,facts,reading("x",[part("x","Further reading.")]),reading("y",[part("y","Another note.")])];
+  for (const large of [false,true]) {
+    if (large) facts.parts[0].text = "Special terms. ".repeat(421) + "Use a tax rate of 10%.";
+    const { load } = await setup(data);
+    const { evidence, pin } = await load();
+    assert.ok(Buffer.byteLength(JSON.stringify(evidence)) <= 10500);
+    const [main] = evidence.readings;
+    assert.ok(main.excerpt);
+    assert.deepEqual(main.parts.slice(0,3).map(p => p.segmentID),["rate","h","row"]);
+    assert.equal(main.parts[0].text,facts.parts[0].text);
+    assert.deepEqual(main.parts[1].cells,header.reading.cells);
+    assert.equal(main.parts.at(-1).text,task.parts[0].text);
+    assert.doesNotMatch(JSON.stringify(evidence),/CANARY/);
+    assert.deepEqual((await load(pin)).evidence,evidence);
+  }
+});
+
+test("an oversized required passage stays in Study without a misleading direct lesson", async () => {
+  const task = reading("task",[part("q","Which item fits?",{role:"question"})],
+    {links:[{ ...link("uses","a"),segmentIDs:["condition"] }]});
+  const a = reading("a",[part("condition","条件".repeat(2200))]);
+  const { item } = await setup([task,a]);
+  assert.equal(item.canDiscuss,true);
+  assert.ok(!item.lesson);
+  assert.match(item.lessonNotice,/too long|shorter/);
+});
+
 test("an excerpt keeps the selected late row, headings and empty columns in order within its byte limit", async () => {
   const rows = Array.from({ length: 240 }, (_,i) => part("row"+i,"α".repeat(90)+" | | "+i,{ role: "table",
     reading: { method: "text", role: "row", parentID: "header", cells: ["α".repeat(90),"",String(i)] } }));

@@ -8,8 +8,9 @@ import { containsTask, eligibleGivens, independent, inseparable, interpretMateri
   materialID, previewText, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
-import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
+import { canCitePart, evidenceKey as key, hasReadingStructure, reviewedSources } from "./material-evidence.js";
 import { canStartReading, readingReference } from "./lesson-reading.js";
+import { fitsReading, readingLimit } from "./lesson-excerpt.js";
 import { previewCandidates } from "./material-visual.js";
 import { searchMaterials } from "./material-search.js";
 import { canAmend, canSupportCorrection, correctionSource, validUpdate } from "./material-corrections.js";
@@ -24,7 +25,6 @@ const active = (r: LibraryEntity) => !r.isRetired;
 // safe again only when the learner restores the original reading.
 const obsoleteKey = (parts: MaterialPart[]) => parts.some(p => p.visibility === "open" && p.correction) &&
   parts.some(p => p.visibility === "hint" || p.visibility === "answer");
-const key = (source: string, segment: string) => source + "/" + segment;
 
 async function skills(tx: Transaction, owner: string, subject: string, available: Set<string>) {
   const groups = await objectiveCatalog(tx, owner, subject, "list");
@@ -90,8 +90,10 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   const support = (ref: CorrectionSource) => correctionSource(live,ref);
   const updated = new Map<string, Set<string>>();
   const consulted = new Map<string, Set<string>>();
+  const required = new Map<string, Set<string>>();
   for (const m of live.values()) {
     const context: MaterialDraft[] = [], seen = new Set<string>(), pending = new Set<string>();
+    const premises = new Set<string>();
     const excerpts = new Map<MaterialDraft, Set<string>>();
     let missing = false, unchecked = false, staleUpdate = false;
     function collect(node: MaterialDraft) {
@@ -135,6 +137,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
           const ids = excerpts.get(next) ?? new Set<string>();
           for (const id of link.segmentIDs!) ids.add(id);
           excerpts.set(next,ids);
+          for (const id of link.segmentIDs!) premises.add(key(next.parts[0]!.sourceID,id));
           continue;
         }
         // Removing and recreating a link cannot widen the approved lines
@@ -143,6 +146,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
           missing = true;
           continue;
         }
+        for (const id of link.segmentIDs ?? []) premises.add(key(next.parts[0]!.sourceID,id));
         if (seen.has(next.id)) continue;
         collect(next);
         seen.add(next.id);
@@ -150,7 +154,14 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       }
       pending.delete(node.id);
     }
+    // Keep the whole exercise together. An instruction or a second
+    // clause on a later line can change what counts as an answer.
+    if (isPrompt(m.role)) for (const p of m.parts) {
+      if (p.visibility === "open" && p.reading?.role !== "blank" && (p.correction ?? p.text).trim())
+        premises.add(key(p.sourceID,p.segmentID));
+    }
     collect(m);
+    if (premises.size) required.set(m.id,premises);
     consulted.set(m.id,seen);
     for (const [owner, ids] of excerpts) {
       if (seen.has(owner.id)) {
@@ -209,9 +220,11 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       }
     }
     if (canStartReading(item, parts)) {
-      item.lesson = true;
-      const reference = readingReference(item, parts, context);
-      if (reference) item.reference = reference;
+      if (fitsReading({ item,parts,help:[] },premises)) {
+        item.lesson = true;
+        const reference = readingReference(item, parts, context);
+        if (reference) item.reference = reference;
+      } else item.lessonNotice = readingLimit;
     }
     out.set(id, { item, parts });
   }
@@ -342,5 +355,6 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     return listed.map(item => item.reference?.kind === "figure" && !eligible.has(item.id)
       ? { ...item, reference: { kind: "original", parts: [] } } : item);
   }
-  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions, correctionSource:support };
+  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions,
+    requiredLines: (id:string) => required.get(id), correctionSource:support };
 }

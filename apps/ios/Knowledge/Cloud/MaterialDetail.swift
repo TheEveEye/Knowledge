@@ -83,6 +83,9 @@ struct MaterialDetail: View {
                 List {
                     if intent == "study", items.count == 1, let item = items.first {
                         ReadingTutorLink(item: item)
+                        if let notice = item.value("lessonNotice").string {
+                            Label(notice, systemImage: "book").font(.callout)
+                        }
                         if item.value("links").array.contains(where: ReviewReading.proposedSetup) {
                             Button("Review shared information", systemImage: "doc.text.magnifyingglass") { editing = .details }
                         }
