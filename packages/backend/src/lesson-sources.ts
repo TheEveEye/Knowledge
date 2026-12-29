@@ -5,7 +5,7 @@ import type { Database, Transaction } from "./database.js";
 import { publicReading, readingFocus } from "./lesson-reading.js";
 import { materialCatalog } from "./material-catalog.js";
 import { inseparable, isPrompt } from "./material-reading.js";
-import { lessonVisual } from "./material-visual.js";
+import { type Exclusion, lessonVisual } from "./material-visual.js";
 import { asJSON } from "./structured.js";
 
 // Store only the references on the lesson. Re-resolve the exact edition
@@ -29,7 +29,8 @@ export async function quotationAccess(db: Database, owner: string, subject: stri
   return { mayQuote:(ref: Evidence) => (!permitted.size || permitted.has(ref.sourceID)) && check(ref) };
 }
 
-type Match = { item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related" };
+type Match = { item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related";
+  exclusions?: Exclusion[] };
 
 async function readingIndex(tx: Transaction, owner: string, subject: string) {
   const catalog = await materialCatalog(tx,owner,subject,true);
@@ -45,7 +46,7 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
     const delivery = catalog.deliver({ items: [{ id: item.id, version: item.version }],
       sourceIDs: item.sourceIDs, intent: "tutor" })[0]!;
     const focus = readingFocus(delivery.parts, choice.segmentID);
-    if (focus) return { item: delivery, segmentID: focus.segmentID, criterionIDs: [] };
+    if (focus) return { item: delivery, segmentID: focus.segmentID, criterionIDs: [], exclusions: catalog.exclusions(item.id) };
   };
   const main = select(choice);
   if (!main) throw stale();
@@ -171,7 +172,7 @@ export async function lessonSources(db: Database, owner: string, subject: string
     }
     const figure = target && row.parts.find(p => p.sourceID === target.sourceID && p.segmentID === target.segmentID);
     if (figure) {
-      const visual = await lessonVisual(db,owner,subject,match.item,figure.segmentID,signal);
+      const visual = await lessonVisual(db,owner,subject,match.item,figure.segmentID,signal,undefined,match.exclusions);
       if (visual && visual.sourceID === figure.sourceID && visual.segmentID === figure.segmentID) {
         if ("jpeg" in visual) {
           image = visual.jpeg;

@@ -301,3 +301,31 @@ test("edge trims and label masks stay inside the selected sketch at every page r
     page.pop();
   }
 });
+
+test("Tutor may receive an isolated worked drawing, never its hidden siblings or an unbounded substitute", async t => {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const { lessonVisual, materialVisual } = await import("../dist/material-visual.js");
+  const drawing = sketch("drawing",[100,100,500,400]);
+  const answer = part("result","CANARY",{ role:"solution", visibility:"answer",
+    reading:{ method:"vision", role:"step", parentID:null, region:[150,550,450,630] } });
+  const page = [drawing,answer].map(passage);
+  const { db, originals, scope, start, load } = await setup([reading("notes",[drawing,answer],{role:"example"})],undefined,page);
+  originals[0].kind = "pdf";
+  const canvas = createCanvas(1000,1000), bytes = await canvas.encode("jpeg",98);
+  t.mock.method(FileStore.prototype,"bytes",async () => bytes);
+  const catalog = await materialCatalog(db,"owner","subject",true);
+  const [delivery] = catalog.deliver(scope);
+  const exclusions = catalog.exclusions("notes");
+  assert.doesNotMatch(JSON.stringify([delivery.parts, exclusions, await start()]), /CANARY/);
+  const signal = new AbortController().signal;
+  const crop = (except, item = delivery) => lessonVisual(db,"owner","subject",item,"drawing",signal,async x => x,except);
+  assert.match((await crop(exclusions)).jpeg.toString("base64"),/^\/9j\//u);
+  assert.equal(await crop([]),undefined);
+  assert.equal(await crop(exclusions,{...delivery,item:{...delivery.item,role:"question"}}),undefined);
+  assert.equal(await materialVisual(db,"owner","subject",delivery,"drawing",signal),undefined);
+  assert.doesNotMatch(JSON.stringify((await load()).evidence),/CANARY|machineInterpretation/);
+  page[1].reading.region = [200,240,350,380];
+  assert.equal(await crop(exclusions),undefined);
+  page.pop();
+  assert.equal(await crop(exclusions),undefined);
+});

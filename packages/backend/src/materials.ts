@@ -122,7 +122,7 @@ export class MaterialService {
       const focus = delivery?.parts.find(p => !p.context && p.segmentID === segmentID);
       if (!delivery || !focus || focus.sourceID !== sourceID || focus.role !== "figure" || focus.label ||
           focus.reading?.role !== "figure" || focus.visibility !== "open") return;
-      return figurePreview(tx,owner,subject,delivery,sourceID,segmentID);
+      return figurePreview(tx,owner,subject,delivery,sourceID,segmentID,catalog.exclusions(id));
     },readOnly);
     try {
       if (signal.aborted) return unavailable;

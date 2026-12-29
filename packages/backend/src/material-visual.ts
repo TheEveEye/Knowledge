@@ -8,9 +8,11 @@ import { inseparable, isPrompt, visibility } from "./material-reading.js";
 import { passages, sources } from "./schema.js";
 
 type Box = [number, number, number, number];
+export type Exclusion = Pick<MaterialPart, "sourceID" | "segmentID" | "page"> & { region: number[] | undefined };
 function rectangle(r?: number[]): r is Box {
   return r?.length === 4 && r.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && r[0]! < r[2]! && r[1]! < r[3]!;
 }
+const entirePage = ([left,top,right,bottom]: Box) => left === 0 && top === 0 && right === 1000 && bottom === 1000;
 function safe(p: MaterialPart) {
   return p.visibility === "open" && visibility(p.role) === "open" && !p.addition && !p.correction && !p.reading?.marks &&
     !["response","deleted","solution","annotation","blank"].includes(p.reading?.role ?? "") &&
@@ -38,8 +40,8 @@ export async function materialVisual(db: Database, owner: string, subject: strin
 }
 
 export async function lessonVisual(db: Database, owner: string, subject: string, item: MaterialDelivery,
-  segmentID: string | undefined, signal: AbortSignal, renderPage = render) {
-  const selected = await selectVisual(db,owner,subject,item,segmentID,"lesson");
+  segmentID: string | undefined, signal: AbortSignal, renderPage = render, exclusions?: Exclusion[]) {
+  const selected = await selectVisual(db,owner,subject,item,segmentID,"lesson",exclusions);
   return selected && renderVisual(selected,signal,renderPage);
 }
 
@@ -47,11 +49,11 @@ export async function lessonVisual(db: Database, owner: string, subject: string,
 // releases the transaction before reading bytes, then checks a fresh
 // snapshot against the same source and every passage on the page.
 export async function figurePreview(tx: Transaction, owner: string, subject: string, item: MaterialDelivery,
-  sourceID: string, segmentID: string) {
-  const selected = await selectVisual(tx,owner,subject,item,segmentID,"preview");
+  sourceID: string, segmentID: string, exclusions?: Exclusion[]) {
+  const selected = await selectVisual(tx,owner,subject,item,segmentID,"preview",exclusions);
   if (!selected || selected.sourceID !== sourceID || selected.p.segmentID !== segmentID) return;
   const { source, rows, region } = selected;
-  if (!rectangle(region) || (region[0] === 0 && region[1] === 0 && region[2] === 1000 && region[3] === 1000)) return;
+  if (!rectangle(region) || entirePage(region)) return;
   const proof = hash([source.storageKey, source.digest, source.photos, source.kind,
     rows.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]);
   return { proof, async crop(signal: AbortSignal, renderPage = render) {
@@ -62,8 +64,14 @@ export async function figurePreview(tx: Transaction, owner: string, subject: str
 }
 
 async function selectVisual(db: Database | Transaction, owner: string, subject: string, item: MaterialDelivery,
-  segmentID: string | undefined, intent: "material" | "lesson" | "preview") {
-  if (item.help.length || item.item.task || isPrompt(item.item.role) || item.parts.some(inseparable)) return;
+  segmentID: string | undefined, intent: "material" | "lesson" | "preview", exclusions: Exclusion[] = []) {
+  if (item.item.task || isPrompt(item.item.role) || item.parts.some(inseparable)) return;
+  // A worked example can have a separate solution below its drawing.
+  // A protected sibling never authorizes a full page, a description,
+  // a prompt, or any of the example's other visible equations as pixels.
+  const guarded = item.help.length > 0;
+  if (guarded && (item.item.role !== "example" || !exclusions.length || intent === "material" ||
+      item.parts.some(p => isPrompt(p.role) || p.reading?.role === "question"))) return;
   const candidates = item.parts.filter(p => p.page && safe(p) &&
     (p.role === "figure" || p.role === "original" || p.reading?.method === "vision"));
   const focus = item.parts.find(q => q.segmentID === segmentID && !q.context);
@@ -75,13 +83,25 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
   // For a standalone preview, a neighboring passage in the same item
   // has no pixel permission. Only include the sketch and its own labels.
   const available = new Map(item.parts.filter(q => q.sourceID === sourceID && q.page === page && safe(q) &&
-    (intent !== "preview" || q === p || (!q.context && q.reading?.parentID === p.segmentID &&
+    (intent !== "preview" && !guarded || q === p || (!q.context && q.reading?.parentID === p.segmentID &&
       q.reading.role === "body"))).map(q => [q.segmentID,q]));
   const rows = await db.select({ id: passages.id, text: passages.text, reading: passages.reading }).from(passages)
     .where(and(eq(passages.userId,owner),eq(passages.subjectId,subject),eq(passages.sourceId,sourceID),eq(passages.page,page)));
   if (!rows.some(row => row.id === p.segmentID)) return;
   const denied: Box[] = [];
   const region = p.reading?.region;
+  const protectedIDs = new Set<string>();
+  if (guarded) {
+    if (!rectangle(region) || entirePage(region)) return;
+    for (const excluded of exclusions) {
+      if (excluded.sourceID !== sourceID || !excluded.page) return;
+      if (excluded.page !== page) continue;
+      const row = rows.find(row => row.id === excluded.segmentID);
+      if (!row || available.has(row.id) || !rectangle(excluded.region) ||
+          excluded.region.join() !== row.reading?.region?.join()) return;
+      protectedIDs.add(row.id);
+    }
+  }
   let box = region, neighbor: string | undefined;
   const turn = intent === "material" ? 0 : p.reading?.turn ?? 0;
   if (intent !== "material") {
@@ -90,7 +110,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
     if (item.parts.some(q => q.sourceID === sourceID && q.page === page && !present.has(q.segmentID))) return;
     for (const row of rows) {
       if (row.reading?.turn != null && row.reading.turn !== turn) return;
-      if (available.has(row.id) || row.reading?.role !== "figure" || !rectangle(row.reading.region)) continue;
+      if (available.has(row.id) || protectedIDs.has(row.id) || row.reading?.role !== "figure" || !rectangle(row.reading.region)) continue;
       const cut = inset(region,row.reading.region);
       if (cut) {
         if (box !== region) return;
@@ -99,7 +119,7 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
       }
     }
   }
-  let complete = true;
+  let complete = !guarded;
   for (const row of rows) {
     const part = row.reading?.marks ? undefined : available.get(row.id);
     const { links: _links, ...original } = row.reading ?? {};
@@ -110,7 +130,8 @@ async function selectVisual(db: Database | Transaction, owner: string, subject: 
     const [x,y,r,b] = row.reading.region;
     // Only the neighboring drawing and its caption lines may benefit
     // from the cut. Check all other exclusions against the full outline.
-    const adjacent = neighbor && (row.id === neighbor || row.reading.parentID === neighbor && row.reading.role === "body");
+    const adjacent = neighbor && !protectedIDs.has(row.id) &&
+      (row.id === neighbor || row.reading.parentID === neighbor && row.reading.role === "body");
     const bounds = !adjacent && rectangle(region) ? region : box;
     if (x >= bounds[2] + 8 || r <= bounds[0] - 8 || y >= bounds[3] + 8 || b <= bounds[1] - 8) continue;
     // A known label in the selected diagram may have locational markup.

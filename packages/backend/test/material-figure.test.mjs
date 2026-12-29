@@ -151,3 +151,36 @@ test("rapid scrolling bounds concurrent renders, drops queued cancellations and 
   assert.equal(peak,2);
   assert.equal(count,10);
 });
+
+test("a separate solution can accompany a worked sketch only with verified, disjoint locations", async t => {
+  const { entry, page, body, load } = await setup();
+  const answer = { ...drawing, segmentID:"s", role:"solution", visibility:"answer", text:"CANARY",
+    reading:{ role:"solution", method:"vision", turn:90, region:[140,510,490,580], parentID:null } };
+  entry.parts.push(answer);
+  const bytes = await createCanvas(500,500).encode("jpeg",90);
+  const access = t.mock.method(FileStore.prototype,"bytes",async () => bytes);
+  const get = async () => load(async bytes => bytes, await body());
+  assert.deepEqual(await get(),none);
+  const row = { id:"s", text:answer.text, reading:structuredClone(answer.reading) };
+  page.push(row);
+  delete row.reading.region;
+  assert.deepEqual(await get(),none);
+  row.reading.region = [140,600,490,620];
+  assert.deepEqual(await get(),none);
+  answer.reading.region = row.reading.region = [150,200,300,300];
+  assert.deepEqual(await get(),none);
+  answer.reading.region = row.reading.region = [110,405,490,480];
+  assert.deepEqual(await get(),none);
+  answer.reading.region = row.reading.region = [140,510,490,580];
+  for (const role of ["reading","question","assignment"]) {
+    entry.role = role;
+    assert.deepEqual(await get(), none);
+  }
+  assert.equal(access.mock.callCount(),0);
+  entry.role = "example";
+  assert.match((await get()).jpeg,/^\/9j\//u);
+  const invalid = async () => { throw new DomainError("UNREADABLE_PAGE","Unreadable"); };
+  assert.deepEqual(await load(invalid, await body()),none);
+  entry.parts[0].reading.region = page[0].reading.region = [0,0,1000,1000];
+  assert.deepEqual(await get(),none);
+});
