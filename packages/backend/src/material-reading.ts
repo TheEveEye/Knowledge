@@ -30,9 +30,8 @@ export function inseparable(p: MaterialPart) {
   return [p.text, p.correction, p.reading?.marks, ...p.reading?.cells ?? []]
     .some(text => !!text && (inlineKey.test(text) || key.test(clean(text))));
 }
-// A later task can explicitly refer to the setup inside an earlier one.
-// In plain text accept only an introductory paragraph between a numbered
-// label and a separate task. An arbitrary open line can itself be the ask.
+// This only proposes a line for review. Even a plausible paragraph
+// between a heading and a question might be someone's unmarked answer.
 export function sharedGiven(owner: MaterialDraft, segmentID: string) {
   const p = owner.parts.find(p => p.segmentID === segmentID), r = p?.reading;
   if (!p || !r || !owner.selected || !isPrompt(owner.role) || owner.issue || owner.missingContext ||
@@ -45,9 +44,18 @@ export function sharedGiven(owner: MaterialDraft, segmentID: string) {
   if (r.role === "given") return p;
   if (r.role === "body" && p === owner.parts[1] && first.visibility === "open" &&
       !first.correction && !first.concern && !first.reading?.uncertainty &&
+      !/[?？؟]/u.test(first.text) && !task.test(clean(first.text)) && !instructionTask(clean(first.text)) &&
       (first.reading?.role === "heading" || /^\s*\d+[.)]\s+[^?？؟.!]{1,80}$/u.test(first.text)) &&
-      owner.parts.slice(2).some(q => q.visibility === "open" && !q.label && q.reading?.role !== "blank")) return p;
+      owner.parts.slice(2).some(q => q.visibility === "open" && !q.label && !q.correction && !q.concern &&
+        ["body","instruction","question"].includes(q.reading?.role ?? ""))) return p;
 }
+export function eligibleGivens(link: MaterialLink, item: MaterialDraft, owner: MaterialDraft) {
+  return link.onlySegments && link.relation === "uses" && isPrompt(item.role) && owner.order < item.order &&
+    owner.parts[0]?.sourceID === item.parts[0]?.sourceID && !!link.segmentIDs?.length &&
+    link.segmentIDs.every(id => sharedGiven(owner,id));
+}
+export const containsTask = (m: Pick<MaterialDraft, "role" | "parts">) => isPrompt(m.role) ||
+  m.parts.some(p => p.visibility === "open" && isPrompt(p.role) && p.reading?.role !== "heading");
 export function visibility(role: MaterialRole): MaterialPart["visibility"] {
   if (role === "hint") return "hint";
   if (role === "solution" || role === "rubric") return "answer";
@@ -471,6 +479,7 @@ const goalKey = z.string().regex(/^[a-f0-9]{64}$/u);
 export const materialEdit = z.strictObject({
   id: uuid, title: z.string().trim().min(1).max(240).optional(), author: z.string().trim().max(180).optional(),
   role: z.enum(materialRoles).optional(), selected: z.boolean().optional(), confirm: z.boolean().optional(),
+  approveGivens: z.literal(true).optional(),
   links: z.array(z.union([
     z.strictObject({ relation: z.enum(materialRelations).exclude(["assesses"]), targetID: uuid }),
     z.strictObject({ relation: z.literal("assesses"), targetID: goalKey, targetVersion: goalKey }),
@@ -528,6 +537,14 @@ export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   }
   if (edit.links) item.links = mergedLinks(edit.links.map(l => item.links.find(x => x.relation === l.relation &&
     x.targetID === l.targetID && (l.relation !== "assesses" || x.targetVersion === l.targetVersion)) ?? { ...l, origin: "learner" }));
+  if (edit.approveGivens) {
+    const pending = item.links.filter(l => l.onlySegments && l.origin === "inferred");
+    if (!pending.length || edit.splitAt || edit.join || pending.some(l => {
+      const owner = items.find(m => m.id === l.targetID);
+      return !owner || !eligibleGivens(l,item,owner);
+    })) throw new DomainError("INVALID_EDIT", "Review the shared information again before using it.");
+    for (const link of pending) link.origin = "learner";
+  }
   if (!isPrompt(item.role)) item.links = item.links.filter(l => l.relation !== "assesses");
   for (const change of edit.corrections ?? []) {
     const p = requireValue(item.parts.find(p => p.segmentID === change.segmentID));

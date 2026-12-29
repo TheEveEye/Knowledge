@@ -3,7 +3,8 @@ import type { LearningObjective, LibraryEntity, MaterialDelivery, MaterialDraft,
   MaterialScope, MaterialSummary } from "@knowledge/contracts";
 import { DomainError, hash, stringValue } from "./core.js";
 import type { Transaction } from "./database.js";
-import { independent, inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
+import { containsTask, eligibleGivens, independent, inseparable, interpretMaterial, isPrompt,
+  materialID, previewText, visibility } from "./material-reading.js";
 import { objectiveCatalog } from "./objectives.js";
 import { visibleObjectives } from "./objectives-design.js";
 import { canCitePart, hasReadingStructure, reviewedSources } from "./material-evidence.js";
@@ -83,7 +84,7 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
   for (const m of live.values()) {
     const context: MaterialDraft[] = [], seen = new Set<string>(), pending = new Set<string>();
     const excerpts = new Map<MaterialDraft, Set<string>>();
-    let missing = false;
+    let missing = false, unchecked = false;
     function collect(node: MaterialDraft) {
       if (node.missingContext || node.issue === "Required context was excluded.") missing = true;
       pending.add(node.id);
@@ -99,20 +100,20 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
           continue;
         }
         if (link.onlySegments) {
-          if (link.relation !== "uses" || link.origin !== "inferred" || !isPrompt(node.role) ||
-              next.order >= node.order || !link.segmentIDs?.length ||
-              link.segmentIDs.some(id => !sharedGiven(next,id))) {
+          const eligible = eligibleGivens(link,node,next);
+          if (!eligible || link.origin !== "learner") {
+            if (node === m && link.origin === "inferred" && eligible) unchecked = true;
             missing = true;
             continue;
           }
           const ids = excerpts.get(next) ?? new Set<string>();
-          for (const id of link.segmentIDs) ids.add(id);
+          for (const id of link.segmentIDs!) ids.add(id);
           excerpts.set(next,ids);
           continue;
         }
-        // A heading or reclassification must not turn a guide's former
-        // reference into automatic permission for a whole other exercise.
-        if (link.origin === "inferred" && link.segmentIDs && isPrompt(next.role)) {
+        // Removing and recreating a link cannot widen the approved lines
+        // to an entire exercise, even if its section is titled as prose.
+        if (containsTask(next)) {
           missing = true;
           continue;
         }
@@ -143,7 +144,8 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const objectives = distinct([...targets, ...m.parts.filter(p => p.visibility === "open")
       .flatMap(p => [...(witnesses.get(key(p.sourceID, p.segmentID)) ?? [])])]).map(goalRef);
     const marked = parts.some(p => p.visibility === "open" && inseparable(p));
-    const issue = missing ? "Required context is unavailable." : marked ? "The answer may be visible in the original." :
+    const issue = unchecked ? "Review the shared information before using this task." :
+      missing ? "Required context is unavailable." : marked ? "The answer may be visible in the original." :
       m.issue ?? context.find(c => c.issue)?.issue ?? null;
     const id = m.id, version = hash([m,context]);
     const task = !issue && independent(m, parts) ? { id, version: hash([id, parts, m.role]) } : null;

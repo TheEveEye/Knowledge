@@ -3,7 +3,7 @@ import type { MaterialDraft, MaterialLink, MaterialPart, ReadingPages, SourcePas
 import { cautionTypes, materialWarnings, solutionWarning } from "./material-warnings.js";
 import { DomainError } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
-import { inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
+import { containsTask, inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
 
 // The model chooses boundaries, purposes and relationships. It cannot
 // replace a transcription or invent a quotation, correction or answer.
@@ -266,7 +266,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
       const target = byLine.get(n);
       if (target === item) continue;
       const segmentID = lines[n - 1]!.part.segmentID;
-      if (!target?.selected || isPrompt(target.role) &&
+      if (!target?.selected || containsTask(target) &&
           (!isPrompt(item.role) || target.order >= item.order || !sharedGiven(target,segmentID))) {
         item.issue ??= "Check the required context.";
         continue;

@@ -82,7 +82,9 @@ export class MaterialService {
       const original = sourceID && (await tx.select({ id: sources.id }).from(sources).where(and(eq(sources.userId, owner),
         eq(sources.subjectId, subjectID), eq(sources.id, sourceID), eq(sources.status, "ready"), eq(sources.archived, false))))[0];
       if (!original) throw new DomainError("MATERIAL_UNAVAILABLE", "Restore the original before editing this item.", 409);
-      const item = reviseMaterial([record.fields as unknown as MaterialDraft], edit);
+      const readings = edit.approveGivens ? after.filter(r => !r.isRetired && r.kind === "material" &&
+        r.fields.sourceID === sourceID) : [record];
+      const item = reviseMaterial(readings.map(r => r.fields as unknown as MaterialDraft), edit);
       if (edit.links) await validateSkills(tx, owner, subjectID, [item]);
       if (item.links.some(l => l.targetID === item.id)) throw new DomainError("INVALID_REFERENCE", "Choose another item.");
       record.protectedFields = item.protectedFields;

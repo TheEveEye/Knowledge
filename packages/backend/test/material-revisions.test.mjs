@@ -49,6 +49,15 @@ test("shared givens travel one hop without admitting another exercise, answer or
   reviseMaterial(items, materialEdit.parse({ id: second.id, links: [{ relation: "uses", targetID: first.id }] }));
   assert.deepEqual(second.links, [{ relation: "uses", targetID: first.id, segmentIDs: [given.segmentID],
     origin: "inferred", onlySegments: true }]);
+  for (const task of [second, third]) {
+    reviseMaterial(items, { id: task.id, confirm: true });
+    const pending = await catalog(items), row = pending.summaries.find(m => m.id === task.id);
+    assert.match(row.issue, /shared information/);
+    assert.ok(!row.lesson && !row.canDiscuss && !row.task);
+    const [delivery] = pending.deliver({ items: [row], sourceIDs: ["src"], intent: "study" });
+    assert.ok(!delivery.parts.some(p => p.context));
+    reviseMaterial(items, materialEdit.parse({ id: task.id, approveGivens: true }));
+  }
   const cat = await catalog(items);
   assert.ok(!cat.mayQuote(given));
   for (const [task, before] of [[second, first], [third, second]]) {
@@ -70,6 +79,7 @@ test("shared givens travel one hop without admitting another exercise, answer or
 
 test("do not widen a shared line after a changed role, edit, exclusion, reordering or failed check", async () => {
   const initial = await exercises();
+  reviseMaterial(initial, { id: initial[1].id, approveGivens: true });
   for (const change of [
     (a,p) => { p.visibility = "private"; }, (a,p) => { p.correction = "Some other reading."; },
     (a,p) => { p.reading.method = "vision"; }, (a,p) => { p.concern = "uncertain"; },
@@ -77,6 +87,7 @@ test("do not widen a shared line after a changed role, edit, exclusion, reorderi
     (a,p) => { p.reading.role = "instruction"; }, (a,p) => { p.reading.parentID = "elsewhere"; },
     (a,p) => { p.text = "Which one? Discuss."; }, (a,p) => { p.text = "Answer: something."; },
     a => { a.role = "solution"; }, a => { a.selected = false; }, a => { a.order = 99; },
+    a => { a.parts[2].correction = "I got 4."; }, a => { a.parts[0].text = "1. Solve 2x = 8"; },
     (a,p,b) => { b.links[0].segmentIDs = []; }, (a,p,b) => { delete b.links[0].onlySegments; },
   ]) {
     const items = structuredClone(initial), [a,b] = items;
@@ -90,6 +101,20 @@ test("do not widen a shared line after a changed role, edit, exclusion, reorderi
     const [, item] = await exercises([line]);
     assert.equal(item.issue, "Check the required context.");
     assert.deepEqual(item.links, []);
+  }
+});
+
+test("replacing or removing a proposed excerpt does not authorize another whole task as context", async () => {
+  for (const relation of ["uses","continues"]) for (const role of ["question","reading"]) {
+    const items = await exercises(), [first, second] = items;
+    first.role = role;
+    reviseMaterial(items, { id: second.id, links: [] });
+    reviseMaterial(items, { id: second.id, links: [{ targetID:first.id, relation }] });
+    assert.throws(() => reviseMaterial(items, { id:second.id, approveGivens:true }), { code:"INVALID_EDIT" });
+    const cat = await catalog(items), row = cat.summaries.find(m => m.id === second.id);
+    assert.ok(!row.task && !row.canDiscuss && !row.lesson);
+    assert.equal(row.issue, "Required context is unavailable.");
+    assert.ok(!cat.deliver({items:[row], sourceIDs:["src"], intent:"study"})[0].parts.some(p => p.context));
   }
 });
 

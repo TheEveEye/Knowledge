@@ -4,7 +4,7 @@ import { readingText } from "./import-context.js";
 import type { Database, Transaction } from "./database.js";
 import { focalFigure, publicReading, readingFocus } from "./lesson-reading.js";
 import { materialCatalog } from "./material-catalog.js";
-import { inseparable, isPrompt } from "./material-reading.js";
+import { containsTask, inseparable, isPrompt } from "./material-reading.js";
 import { type Exclusion, lessonVisual } from "./material-visual.js";
 import { asJSON } from "./structured.js";
 
@@ -62,6 +62,9 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
       if (!target || link.origin === "inferred" && target.sourceIDs.some(id => id !== item.sourceIDs[0])) continue;
       const other = select(target);
       if (!other || other.item.parts.every(p => p.context || seen.has(key(p.sourceID,p.segmentID)))) continue;
+      // Suggested exercises remain available for navigation. They are
+      // not extra evidence for the selected exercise.
+      if (link.origin === "inferred" && containsTask({ role:target.role, parts:other.item.parts })) continue;
       for (const p of other.item.parts) seen.add(key(p.sourceID,p.segmentID));
       matches.push({ ...other, relation });
     }

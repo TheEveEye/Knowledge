@@ -121,6 +121,15 @@ test("a reviewed prompt gets only open givens, active corrections and qualified 
   await assert.rejects(load(result.pin),{ code: "TUTOR_STALE" });
 });
 
+test("suggesting a comparison with another exercise cannot add that exercise to Tutor", async () => {
+  const task = reading("prompt",[part("s","What is the distance?",{role:"question"})],
+    {links:[link("compares","other","inferred")]});
+  const other = reading("other",[part("g","The distance is CANARY."),part("q","What is its area?",{role:"question"})]);
+  const {start, load} = await setup([task,other]);
+  assert.equal((await start()).items.length,1);
+  assert.doesNotMatch(JSON.stringify((await load()).evidence),/CANARY/);
+});
+
 test("only explicit comparisons cross documents and all editions are pinned", async () => {
   const main = reading("focus",[part("s","Account A")],{ links: [link("related","x","inferred"),
     link("compares","other"),link("related","third"),link("possibleMatch","x")] });
