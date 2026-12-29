@@ -159,7 +159,7 @@ test("ungraded start, local Live plan, typed check, new task and reconnect share
   await f.open();
   const view = await f.view();
   assert.deepEqual(view.settings.reading, f.input.reading);
-  assert.deepEqual(view.objective.reading, { ...f.input.reading, kind: "question" });
+  assert.deepEqual(view.objective.reading, { ...f.input.reading, kind: "question", count:1, files:1, pages:[5] });
   assert.deepEqual(view.objective.conceptIDs, []);
   assert.deepEqual(view.objective.criteria, []);
   assert.equal(view.board.instructions, f.part.text);
@@ -214,6 +214,7 @@ test("the original task keeps its distant required premise on typed, Live and re
   assert.ok(text.readings[0].excerpt);
   const [book] = (await f.readings()).items;
   assert.equal(book.excerpt,true);
+  assert.equal((await f.view()).objective.reading.excerpt,true);
   assert.deepEqual(book.parts.map(p => p.text),text.readings[0].parts.map(p => p.text));
   assert.equal(text.readings[0].parts[0].text,rate);
   assert.equal(text.readings[0].parts.at(-1).text,q);
@@ -242,6 +243,8 @@ test("the lesson book and both Tutor channels share the ordered, edition-checked
   const panel = await f.readings();
   const lesson = await f.view();
   assert.equal(panel.readingVersion,lesson.objective.version);
+  assert.equal(lesson.objective.reading.count,2);
+  assert.deepEqual(lesson.objective.reading.pages,[5]);
   assert.deepEqual(lesson.readingItems,panel.items.map(({ item: { id,version } }) => ({ id,version })));
   assert.equal(panel.version,1);
   assert.deepEqual(panel.items.map(r => [r.item.id,r.relation]),[[f.item.id,undefined],[companion,"compares"]]);
@@ -268,6 +271,7 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
     const first = section("first","The day was overcast.");
     linked.push(first);
     note = section("note","A clock was running five minutes fast.");
+    note.parts[0].page = 9;
     linked.push(note);
     const other = section("other","CANARY");
     linked.push(other);
@@ -303,6 +307,9 @@ test("one reviewed addition stays in the same lesson, with the original task, dr
   assert.deepEqual(after.board,before.board);
   assert.equal(after.draft,"My comparison");
   assert.notEqual(after.objective.version,before.objective.version);
+  assert.deepEqual(before.objective.reading.pages,[5]);
+  assert.equal(after.objective.reading.count,3);
+  assert.deepEqual(after.objective.reading.pages,[5,9]);
   assert.equal(book.readingVersion,after.objective.version);
   assert.deepEqual(book.items,[...original,show.preview]);
   assert.deepEqual(book.choices,[]);
@@ -462,6 +469,21 @@ test("a comparison quotes the other account's selected claim only when present a
     if (prefix) assert.ok(!other.parts.some(p => p.segmentID === "heading"));
     if (statement.length > 10_000) assert.equal(other.parts.find(p => p.segmentID === "claim").excerpt,true);
   }
+});
+
+test("the visible reading count and pages exclude over-budget companions retained for revocation", async () => {
+  const f = await fixture("reading","The southern ferry leaves at noon. ".repeat(195),(m,linked) => {
+    const id = randomUUID();
+    linked.push({ ...m, id, order:1, role:"assignment", parts:[{ ...m.parts[0], segmentID:"other", role:"assignment",
+      page:7, text:"Use the crossing times provided with the tide table. ".repeat(80) }] });
+    m.links = [{relation:"related",origin:"learner",targetID:id}];
+  });
+  await f.open();
+  const lesson = await f.view(), book = await f.readings();
+  assert.equal(lesson.readingItems.length,2);
+  assert.equal(book.items.length,1);
+  assert.equal(lesson.objective.reading.count,book.items.length);
+  assert.deepEqual(lesson.objective.reading.pages,[5]);
 });
 
 test("the lesson book distinguishes a comparison diagram from the one Tutor can receive", async () => {
@@ -723,6 +745,8 @@ test("a verbatim concept invites a hypothetical application without privileged s
   const { reading: _reading, ...curriculum } = view.objective;
   assert.equal(readingOpening(curriculum), "source");
   assert.match(view.board.instructions, /new situation.*evaporative cooling/u);
+  assert.doesNotMatch(view.board.instructions, /think of|invent|make up/iu);
+  assert.equal(view.objective.reading.showPassage,true);
   await f.voice(true, "focused");
   const live = f.voices[0];
   assert.match(live.input.at(-1).content[0].text, /hypothetical.*board’s decision/u);
@@ -732,6 +756,26 @@ test("a verbatim concept invites a hypothetical application without privileged s
   await f.turn("hint");
   assert.match(f.requests[0].input.purpose, /new situation/u);
   assert.equal(f.requests[0].input.currentPrompt, view.board.instructions);
+});
+
+test("a short formula reference includes all its conditions or stays in the book", async () => {
+  for (const change of [{},{ concern:"Check this sign" },{ correction:"x > 0" },{ text:"A".repeat(900) }]) {
+    const f = await fixture("reference","Rule for logs",(m) => {
+      m.parts[0].focus = "Rule for logs";
+      m.parts[0].reading = { method:"text",role:"heading" };
+      for (const [segmentID,text,role] of [["eq","log(ab) = log(a) + log(b)","equation"],["condition","For a, b > 0.","body"]]) {
+        m.parts.push({sourceID,segmentID,role:"reference",text,page:5,visibility:"open",reading:{method:"text",role},
+          ...(segmentID === "condition" && change)});
+      }
+    });
+    await f.open();
+    const view = await f.view();
+    assert.equal(!!view.objective.reading.showPassage,!Object.keys(change).length);
+    if (!Object.keys(change).length) {
+      assert.match(view.board.instructions,/When could you use.*Rule for logs.*check/u);
+      assert.deepEqual((await f.readings()).items[0].parts.map(p=>p.segmentID),["s","eq","condition"]);
+    }
+  }
 });
 
 test("a case is offered on the opening only and requested through the selected teaching account", async () => {

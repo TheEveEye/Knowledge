@@ -223,12 +223,17 @@ export interface ObjectiveActivity {
   /** Subsequent cases stay private until Tutor introduces a fresh board. */
   cases?: { prompt: string; criterionIndex: number; points: { x: number; y: number }[]; graph: GraphExercise }[] | undefined;
 }
-/** A curriculum capability. No grade, memory or learner state is implied by its existence. */
 export type ReadingKind = "question" | "example" | "data" | "accounts" | "application" | "passage" | "check";
+/** A curriculum capability. No grade, memory or learner state is implied by its existence. */
 export interface LearningObjective {
   /** A direct reading is an ungraded focus. Its UUID identifies the reading, not a curriculum concept. */
   reading?: Pick<MaterialChoice, "id" | "version"> & {
     kind: ReadingKind;
+    /** Scope of the actual lesson excerpt. Pages are local to a single file. */
+    count: number; files: number; pages: number[];
+    excerpt?: true;
+    /** The complete, short primary passage can appear beside the first question. */
+    showPassage?: true;
     /** One complete reading explicitly reviewed and added during this discussion. */
     additional?: Pick<MaterialChoice, "id" | "version">;
   };

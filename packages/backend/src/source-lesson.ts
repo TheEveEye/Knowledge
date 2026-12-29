@@ -80,13 +80,31 @@ function section({ delivery, items, companions }: Reading) {
   return { focus, name, comparison, kind };
 }
 
+// Never turn the first matching sentence of a longer argument into a
+// standalone claim. Tables, figures and corrections have their own views.
+function showPassage({ item, parts, excerpt }: Reading["delivery"]) {
+  return !excerpt && !item.issue && parts.length <= 10 && parts.reduce((n,p) => n + p.text.length,0) <= 740 &&
+    parts.some(p => p.reading?.role !== "heading") &&
+    parts.every(p => certain(p) && !p.excerpt && !p.label && !asked(p) &&
+      ["reading","reference"].includes(p.role) && ["heading","body","given","equation"].includes(p.reading?.role ?? "body"));
+}
+
 // A saved reading is a session focus. The wire format requires one UUID
 // even without a curriculum, so conceptID holds the item ID on this variant.
 // No concept membership, marking criteria or independent work is implied.
 export function readingGoal(resolved: Reading): LearningObjective {
   const { delivery: { item }, items } = resolved;
   const { focus, name, kind } = section(resolved);
-  const reading = { id: item.id, version: item.version, kind,
+  // Pins can include a companion that didn't fit. Describe only what
+  // Tutor can see, using the very same projection as the book.
+  const rows = [resolved.delivery, ...resolved.companions.map(c => c.delivery)];
+  const parts = rows.flatMap(r => r.parts);
+  const files = new Set(parts.map(p => p.sourceID)).size;
+  const pages = files === 1 ? [...new Set(parts.flatMap(p => p.page == null ? [] : [p.page]))].sort((a,b) => a-b) : [];
+  const reading: NonNullable<LearningObjective["reading"]> = { id: item.id, version: item.version, kind,
+    count:rows.length, files, pages,
+    ...(rows.some(r => r.excerpt) && { excerpt:true }),
+    ...(kind === "application" && showPassage(resolved.delivery) && { showPassage:true }),
     ...(resolved.additional && { additional:resolved.additional }) };
   const label = focus.concern ? "Reading to check" : focus.correction ? "Corrected reading" :
     kind === "question" ? "Source task" : name ?? item.title;
@@ -196,8 +214,11 @@ function openingText(resolved: Reading) {
     return updated + "Which detail in the linked update supports your change, and what difference does it make?";
   }
   if (kind === "example") return exampleTask(parts, page, name);
-  if (kind === "application") return "Think of a new situation where “" + name +
-    "” might apply. Which detail would convince you it fits?";
+  if (kind === "application") {
+    if (parts.some(p => certain(p) && p.reading?.role === "equation"))
+      return "When could you use “" + name + "”? What would you need to check first?";
+    return "In a new situation involving “" + name + "”, what would you look for, and what would it tell you?";
+  }
   if (focus.role === "figure" || focus.role === "table") {
     const labels = focus.role === "table" && focus.reading?.role === "table" ? focus.reading.cells :
       parts.filter(p => p.label && !p.context && !p.concern && p.reading?.parentID === focus.segmentID).map(p => p.text);
