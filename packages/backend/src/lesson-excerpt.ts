@@ -24,7 +24,7 @@ export function fitsReading(delivery: MaterialDelivery, required?: ReadonlySet<s
 }
 
 export type ReadingSelection = {
-  item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related";
+  item: MaterialDelivery; criterionIDs: string[]; segmentID: string; relation?: "compares" | "related" | "added";
   required?: ReadonlySet<string> | undefined;
 };
 

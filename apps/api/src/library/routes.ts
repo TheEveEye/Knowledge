@@ -410,7 +410,9 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.get("/tutor/sessions/:sessionID/readings", (r, reply) => {
       reply.header("Cache-Control", "private, no-store");
-      return tutor.readings(userID(r), parseID(r, "sessionID"));
+      const options = z.strictObject({ choices: z.literal("1").optional(), preview:uuid.optional() })
+        .refine(q => !(q.preview && q.choices)).parse(r.query);
+      return tutor.readings(userID(r), parseID(r, "sessionID"), options);
     });
     app.get("/tutor/sessions/:sessionID/examples/:version", (r, reply) => {
       reply.header("Cache-Control", "no-store");
@@ -451,7 +453,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.post("/tutor/sessions/:sessionID/turns", { bodyLimit: 1_500_000 }, (r, reply) => {
       const input = tutorTurnSchema.parse(r.body), id = parseID(r, "sessionID");
       return studyCommand(r, reply, signal => tutor.turn(userID(r), id, input, signal),
-        !input.preview && (input.action !== "save" || !!input.sharedGraph) ? tutor : null);
+        !input.preview && (input.action !== "save" || !!input.sharedGraph || !!input.addReading) ? tutor : null);
     });
     app.post("/tutor/sessions/:sessionID/live-events", { bodyLimit: 1_500_000 }, (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), event = tutorLiveEventSchema.parse(r.body);

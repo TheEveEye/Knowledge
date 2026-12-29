@@ -31,7 +31,7 @@ import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } f
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
-import { lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
+import { additionUnavailable, lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources, resolveReading } from "./lesson-sources.js";
 import { recentReadingFields, visibleReadingTitle } from "./recent-readings.js";
 import { checkedReadingPin, discussReading, offerReadingCase, readingGoal, readingOpening, startReading } from "./source-lesson.js";
 import { tracesLesson, uses022Teaching, usesLiveTeacher, voiceProtocol } from "./tutor-version.js";
@@ -150,15 +150,15 @@ export class TutorService {
       "This Tutor session is unavailable.");
   }
 
-  async readings(userID: string, id: string) {
+  async readings(userID: string, id: string, options: {choices?: "1" | undefined; preview?: string | undefined} = {}) {
     return this.db.transaction(async tx => {
       const row = await this.session(userID,id,tx);
       const { objective, settings, sourcePin } = storedLesson(row);
       if (!settings.reading || !sourcePin || settings.sourceIDs.length || settings.topicID || settings.conceptID ||
           settings.reading.id !== objective.reading?.id || settings.reading.version !== objective.reading.version) throw stale();
       await ownedSubject(tx,userID,row.subjectId);
-      const items = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin);
-      return { version: row.version, readingVersion: objective.version, items };
+      const book = await lessonReadings(tx,userID,row.subjectId,objective,sourcePin,row.finished ? {} : options);
+      return { version: row.version, readingVersion: objective.version, ...book };
     },readOnly);
   }
 
@@ -1385,6 +1385,20 @@ export class TutorService {
           throw new DomainError("TUTOR_OBSERVATION", "This observation isn't active.", 409);
         }
         if (reply || settings.reading) await checkObjective(tx, userID, subjectID, next);
+        if (turn.addReading) {
+          if (!settings.reading || !next.sourcePin || !objective.reading || objective.reading.additional ||
+              objective.reading.kind === "question" || current.wrapped) throw additionUnavailable();
+          const { id, version } = turn.addReading;
+          const resolve = readingResolver(tx,userID,subjectID);
+          const updated = await resolve(settings.reading,{ id,version }).catch(error => {
+            if (error instanceof DomainError && error.code === "TUTOR_STALE") throw additionUnavailable();
+            throw error;
+          });
+          // A picked reading can extend, never silently replace the prior scope.
+          if (hash(updated.items.slice(0,-1)) !== objective.version) throw stale();
+          next.objective = readingGoal(updated);
+          next.sourcePin = { ...next.sourcePin, proof:hash(next.objective), items:updated.items };
+        }
         if (action === "save" && turn.sharedGraph) await captureSharedGraph(tx, this.ai.vault, this.diagnostics, locked, next, turn);
         active.throwIfAborted();
         const values = { state: jsonObject(next), finished: row.finished || action === "finish", version, updatedAt: new Date(),

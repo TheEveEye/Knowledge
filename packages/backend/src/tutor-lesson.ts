@@ -59,6 +59,7 @@ export const tutorTurnSchema = mutationSchema.extend({
   boardID: uuid, work: boardWorkSchema, message: text(6000).transform(s => s.trim()).default(""),
   draft: text(6000).default(""), liveAssistance: z.boolean().default(false),
   sharedGraph: z.strictObject({ streamID: uuid, receiptToken: z.string().min(20).max(2048) }).optional(),
+  addReading: reading.unwrap().extend({ reviewed:z.literal(true) }).optional(),
   challenge: z.strictObject({ version: z.number().int().positive(), criterionID: key, targetSessionID: uuid.optional(),
     part: z.literal(true).optional() }).refine(c => !(c.part && c.targetSessionID)).optional(),
   preferences: style.optional(),
@@ -67,6 +68,7 @@ export const tutorTurnSchema = mutationSchema.extend({
   undoCorrection: z.literal(true).optional(),
   preview: z.literal(true).optional(), proposal: z.string().min(20).max(200_000).optional(),
 }).refine(t => !t.sharedGraph || t.action === "save" && !t.message && !t.draft)
+  .refine(t => !t.addReading || t.action === "save" && !t.message && !t.sharedGraph && !t.challenge && !t.preferences)
   .refine(t => t.action !== "showStep" || !t.message && !t.draft && !t.preferences && !t.challenge)
   .refine(t => !t.preview && !t.proposal || t.action === "voice" && !(t.preview && t.proposal))
   .refine(t => !t.interruptedVoice || t.action === "restore")

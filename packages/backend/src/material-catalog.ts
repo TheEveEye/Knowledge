@@ -340,6 +340,17 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       visibility: p.visibility, uncertain: !!(p.concern || p.reading?.uncertainty || p.reading?.marks),
     })) ?? [];
   }
+  // An import that established guided section boundaries can support a
+  // second, learner-reviewed reading. Test the original entry here, before
+  // Tutor delivery removes private siblings, handwriting and marks.
+  function canConsult(id: string) {
+    const m = live.get(id), entry = out.get(id);
+    if (!m || m.structure !== 3 || !entry?.item.lesson || entry.item.task || entry.item.issue ||
+        entry.item.hasCorrectionSource || m.missingContext || m.startsMidSection ||
+        m.parts.length !== entry.parts.length || m.links.some(l => ["uses","requires","continues"].includes(l.relation))) return false;
+    return m.parts.every(p => canCitePart(p,m) && !p.reading?.marks && !p.labelOption && !p.correctionFrom &&
+      ["body","heading","given","table","row"].includes(p.reading?.role ?? "body"));
+  }
   // Only the student list needs a whole-subject preview check. Resolving
   // one reading for Tutor never scans other readings' page metadata.
   async function studySummaries(query = ""): Promise<MaterialSummary[]> {
@@ -355,6 +366,6 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     return listed.map(item => item.reference?.kind === "figure" && !eligible.has(item.id)
       ? { ...item, reference: { kind: "original", parts: [] } } : item);
   }
-  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions,
+  return { summaries, deliver, search, studySummaries, sourceMap, references, mayQuote, exclusions, canConsult,
     requiredLines: (id:string) => required.get(id), correctionSource:support };
 }

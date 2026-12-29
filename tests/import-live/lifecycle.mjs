@@ -34,6 +34,7 @@ const sheet = Buffer.from([prompt, "Answer: " + key].join("\n"));
 const log = Buffer.from(Array.from({ length: 155 }, (_, i) =>
   "Tide log " + i + " records a wind shift by the western pier.").join("\n"));
 const timetable = "The crossing to Cedar takes thirty minutes.";
+const boarding = "Boarding closes ten minutes before departure.";
 const bulletin = "The crossing to Cedar now takes forty minutes.";
 const limit = "The new time applies only to winter sailings.";
 const replacement = { funding: "api", connectionID: null, model: "fixture-retry", reasoning: "automatic" };
@@ -69,7 +70,8 @@ setLocalResponder(async (url, options) => {
       } else if (text === timetable) {
         calls.push("timetable");
         delta = JSON.stringify({ sections: [section(n, "Cedar crossing", "reading"),
-          { ...section(n + 1, "Calculate arrival time", "question"), needs: [n] }] });
+          { ...section(n + 1, "Calculate arrival time", "question"), needs: [n] },
+          section(n + 2, "Boarding", "reading")] });
       } else if (text === bulletin) {
         calls.push("bulletin");
         delta = JSON.stringify({ sections: [section(n, "Winter service", "reading")] });
@@ -370,11 +372,11 @@ async function selectedPages({ api, request, other, selection, base, materials, 
 
 async function updatedReading({ api, request, other, base, materials, upload, save, head, launch, history }) {
   const start = calls.length;
-  const bytes = Buffer.from([timetable, "1. When does the winter ferry leaving at noon arrive?"].join("\n"));
+  const bytes = Buffer.from([timetable, "1. When does the winter ferry leaving at noon arrive?", boarding].join("\n"));
   const file = await upload("Ferry timetable", bytes);
   await completed(file.jobID);
   const draft = "/imports/" + file.importID;
-  const { version, draft: { materials: [reading, task] } } = await api(draft);
+  const { version, draft: { materials: [reading, task, extra] } } = await api(draft);
   const note = await upload("Winter bulletin", Buffer.from([bulletin, limit].join("\n")));
   await completed(note.jobID);
   await save("/imports/" + note.importID);
@@ -396,6 +398,50 @@ async function updatedReading({ api, request, other, base, materials, upload, sa
   const openOriginal = await open(original.get(reading.id));
   assert.ok(original.get(task.id).task);
   assert.ok(original.get(witness.id).canSupportCorrection);
+
+  // Only a reviewed passage in this file can extend the original task.
+  const main = original.get(reading.id), choice = pin(original.get(extra.id));
+  const begin = { ...launch, ...op(), reading: pin(main) };
+  const { subject } = await api("/subjects", { ...op(), name: "Other routes" });
+  await request("POST", "/subjects/" + subject.id + "/tutor/sessions", { ...begin, ...op() }, 409, "TUTOR_STALE");
+  const { sessionID } = await api(base + "/tutor/sessions", begin);
+  const session = "/tutor/sessions/" + sessionID, book = session + "/readings", turns = session + "/turns";
+  const before = await api(session), menu = await api(book + "?choices=1");
+  assert.deepEqual(menu.choices, [choice]);
+  const previewPath = book + "?preview=" + choice.id;
+  await other("GET", previewPath, undefined, 404, "NOT_FOUND");
+  const { preview } = await api(previewPath);
+  assert.equal(preview.relation, "added");
+  assert.deepEqual(preview.parts.map(p => p.text), [boarding]);
+  const addReading = { ...choice, reviewed: true };
+  const add = { ...change(before.version), action: "save", boardID: before.board.id, work: before.work,
+    draft: "Check boarding time", addReading };
+  await other("POST", turns, add, 404, "NOT_FOUND");
+  await request("POST", turns, { ...add, addReading: choice }, 400, "INVALID_REQUEST");
+  for (const invalid of [pin(original.get(task.id)), pin(witness), { ...choice, version: "0".repeat(64) }]) {
+    await request("POST", turns, { ...add, ...op(), addReading: { ...invalid, reviewed: true } }, 409, "READING_UNAVAILABLE");
+  }
+  const saved = await api(turns, add);
+  assert.deepEqual(await api(turns, add), saved);
+  assert.deepEqual((await api(turns + "?view=session", add)).session.readingItems, [pin(main), choice]);
+  await request("POST", turns, { ...add, addReading: { ...addReading, version: "0".repeat(64) } }, 409, "OPERATION_REUSED");
+  await request("POST", turns, { ...add, ...op() }, 409, "VERSION_CONFLICT");
+  const after = await api(session), updated = await api(book + "?choices=1");
+  assert.equal(after.version, before.version + 1);
+  assert.deepEqual(after.board, before.board);
+  assert.equal(after.draft, add.draft);
+  assert.deepEqual(after.readingItems, [pin(main), choice]);
+  assert.deepEqual(updated.items, [...menu.items, preview]);
+  assert.deepEqual(updated.choices, []);
+  await history(sessionID, main.title, true);
+  await edit({ id: choice.id, title: "Revised boarding notice" });
+  assert.deepEqual(pin((await catalog()).get(main.id)), pin(main));
+  await history(sessionID);
+  for (const path of [session, book]) await request("GET", path, undefined, 409, "TUTOR_STALE");
+  await request("POST", turns, { ...add, ...change(after.version) }, 409, "TUTOR_STALE");
+  assert.deepEqual(await api(turns + "?view=session", add), saved);
+  assert.deepEqual(calls.slice(start), ["timetable", "bulletin"]);
+
   const payload = { ...change((await head()).version), edit: update(from) };
   await other("PATCH", materials, payload, 404, "NOT_FOUND");
   await edit(update({ ...from, sourceID: file.sourceID }), 409, "INVALID_CORRECTION");
@@ -589,7 +635,7 @@ try {
     for (const [name, list] of [["Tutor", catalog], ["Global", await api("/study/activity")],
       ["Subject", await api("/study/activity?subjectID=" + id)]]) {
       const summary = JSON.stringify(list);
-      for (const privateText of [key, prompt, correction, turn.message, bulletin, limit]) {
+      for (const privateText of [key, prompt, correction, turn.message, boarding, bulletin, limit]) {
         assert.ok(!summary.includes(privateText), name + " exposed private lesson content");
       }
       if (expectedTitle === undefined) {

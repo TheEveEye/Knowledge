@@ -101,7 +101,7 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   const catalog = () => service.catalog(owner, subject, { ...focus, query: "", reading: input.reading });
   const open = () => service.start(owner, subject, tutorStartSchema.parse(input), signal);
   const view = () => service.presentation(owner, sessions[0].id);
-  const readings = () => service.readings(owner, sessions[0].id);
+  const readings = options => service.readings(owner, sessions[0].id, options);
   const voice = (greet, plan) => service.voice(owner, sessions[0].id, sessions[0].version, "sdp",
     signal, greet, true, 4, plan, false, !greet);
   const streamID = randomUUID();
@@ -114,10 +114,10 @@ async function fixture(role = "question", text = "Which planet has a shorter yea
   };
   const general = () => service.catalog(owner, subject, { ...focus, query: "" });
   const progress = () => service.speechProgress(owner, sessions[0].id);
-  const turn = (action, message = "") => {
+  const turn = (action, message = "", extra = {}) => {
     const { id, version, state: { current } } = sessions[0];
     return service.turn(owner, id, tutorTurnSchema.parse({ operationID: randomUUID(), expectedVersion: version,
-      action, message, boardID: current.board.id, work: current.work }), signal);
+      action, message, boardID: current.board.id, work: current.work, ...extra }), signal);
   };
   return { open, view, readings, catalog, general, voice, turn, phrase, progress, head, input, turns, voices, requests, sessions, part, item };
 }
@@ -241,6 +241,109 @@ test("the lesson book and both Tutor channels share the ordered, edition-checked
   assert.deepEqual(text(panel.items),text(typed));
   mutable.parts[0].text = "A revised account.";
   await assert.rejects(f.readings(),{code:"TUTOR_STALE"});
+});
+
+test("one reviewed addition stays in the same lesson, with the original task, draft and complete approved passages", async () => {
+  let note;
+  const f = await fixture("reading","Two bells were heard at noon.",(m,linked) => {
+    m.structure = 3;
+    m.parts.length = 1;
+    const section = (segmentID,text) => ({
+      ...m, id:randomUUID(), order:linked.length+1, parts:[{ ...m.parts[0], segmentID, text }],
+    });
+    const first = section("first","The day was overcast.");
+    linked.push(first);
+    note = section("note","A clock was running five minutes fast.");
+    linked.push(note);
+    const other = section("other","CANARY");
+    linked.push(other);
+    m.links = [{ relation:"related", targetID:first.id, origin:"source" }];
+    note.links = [{ relation:"related", targetID:other.id, origin:"source" }];
+  });
+  await f.open();
+  const before = await f.view();
+  const original = (await f.readings()).items;
+  assert.equal(original.length,2);
+  await f.voice(true);
+  const previous = JSON.parse(f.voices[0].input[0].content[0].text).courseSources.readings;
+  assert.equal(previous.length,2);
+  assert.equal((await f.readings()).choices,undefined);
+  const options = await f.readings({choices:"1"});
+  const choice = options.choices.find(i => i.id === note.id);
+  assert.ok(choice);
+  assert.deepEqual(Object.keys(choice).sort(),["id","version"]);
+  const show = await f.readings({preview:note.id});
+  assert.equal(show.preview.parts[0].text,note.parts[0].text);
+  assert.equal(show.preview.relation,"added");
+  assert.doesNotMatch(JSON.stringify(show), /CANARY/u);
+  const include = {addReading:{...choice, reviewed:true}};
+  assert.throws(() => f.turn("ask","Why?",include));
+  assert.throws(() => f.turn("save","",{addReading:choice}));
+  assert.throws(() => f.turn("save","",{addReading:{...include.addReading,segmentID:"first"}}));
+  await assert.rejects(f.turn("save","",{addReading:{...include.addReading,version:"0".repeat(64)}}),{code:"READING_UNAVAILABLE"});
+  await f.turn("save","",{...include,draft:"My comparison"});
+  assert.equal(f.requests.length,0);
+  const after = await f.view(), book = await f.readings({choices:"1"});
+  assert.equal(before.id,after.id);
+  assert.deepEqual(after.board,before.board);
+  assert.equal(after.draft,"My comparison");
+  assert.notEqual(after.objective.version,before.objective.version);
+  assert.equal(book.readingVersion,after.objective.version);
+  assert.deepEqual(book.items,[...original,show.preview]);
+  assert.deepEqual(book.choices,[]);
+  await assert.rejects(f.turn("save","",include),{code:"READING_UNAVAILABLE"});
+  f.head.revisionId = "unrelated revision";
+  await f.turn("ask","Does the clock change the evidence?");
+  await f.voice(false,"focused");
+  const typed = f.requests[0].input.courseSources.readings;
+  const resumed = JSON.parse(f.voices[1].input[0].content[0].text).courseSources.readings;
+  assert.deepEqual(typed,resumed);
+  assert.deepEqual(typed.slice(0,2),previous);
+  assert.equal(typed.length,3);
+  assert.equal(typed[2].relation,"added");
+  assert.equal(typed[2].parts[0].text,note.parts[0].text);
+  assert.doesNotMatch(JSON.stringify([typed,f.voices]), /CANARY/u);
+  assert.equal((await f.catalog()).sessions.length,1);
+  note.parts[0].visibility = "private";
+  f.head.revisionId = "protection changed";
+  assert.equal((await f.catalog()).sessions.length,0);
+  for (const action of [f.view, f.readings, () => f.voice(false), () => f.turn("hint")]) {
+    await assert.rejects(action(),{code:"TUTOR_STALE"});
+  }
+  assert.equal(f.requests.length,1);
+});
+
+test("the reading picker rejects tasks, protection, dependencies, ambiguous structure and clipped additions", async () => {
+  for (const base of ["reading","question"]) {
+    const f = await fixture(base,base === "reading" ? "The tide advances." : "Where will the water be?",(m,linked) => {
+      m.structure = 3;
+      m.parts.length = 1;
+      const add = (part = {},fields = {}) => {
+        const row = { ...m, ...fields, id:randomUUID(), order:1+linked.length, role:"reading",
+          parts:[{ ...m.parts[0], segmentID:String(linked.length), text:"CANARY", role:"reading", ...part }] };
+        linked.push(row);
+        return row;
+      };
+      const good = add({ text:"The harbor is shallow." });
+      add().parts.push({ ...m.parts[0], segmentID:"private", visibility:"private", role:"work" });
+      add().parts.push({ ...m.parts[0], segmentID:"key", visibility:"answer", role:"solution" });
+      add({role:"assignment"});
+      add({role:"figure"});
+      add({reading:{role:"instruction",method:"layout"}});
+      add({reading:{role:"row",method:"layout",cells:["1","2"]}});
+      add({reading:{role:"body",method:"layout",marks:"note"}});
+      add({}, {structure:2});
+      add({correction:"CANARY"});
+      add({concern:"uncertain"});
+      add({text:"火".repeat(4000)});
+      add({}, {links:[{relation:"uses", targetID:good.id, origin:"source"}]});
+      add({segmentID:"s"});
+    });
+    await f.open();
+    const choices = (await f.readings({choices:"1"})).choices;
+    assert.equal(choices.length,base === "reading" ? 1 : 0);
+    if (choices.length) assert.equal((await f.readings({preview:choices[0].id})).preview.parts[0].text,"The harbor is shallow.");
+  }
 });
 
 test("a comparison quotes the other account's selected claim only when present and complete", async () => {

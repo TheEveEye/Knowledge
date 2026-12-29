@@ -1,6 +1,7 @@
 import type { Evidence, LearningObjective, MaterialChoice, MaterialPart, MaterialScope, JSONObject } from "@knowledge/contracts";
 import { DomainError, hash } from "./core.js";
 import { readingText } from "./import-context.js";
+import { type Addition, readingOptions } from "./lesson-consultation.js";
 import type { Database, Transaction } from "./database.js";
 import { focalFigure, publicReading, readingFocus } from "./lesson-reading.js";
 import { materialCatalog } from "./material-catalog.js";
@@ -38,7 +39,7 @@ async function readingIndex(tx: Transaction, owner: string, subject: string) {
   return { catalog, byID };
 }
 
-function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice) {
+function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice, additional?: Addition) {
   const select = (choice: MaterialChoice) => {
     const item = byID.get(choice.id);
     if (!item || item.version !== choice.version || !item.lesson ||
@@ -71,6 +72,13 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
       matches.push({ ...other, relation });
     }
   }
+  if (additional) {
+    const extra = byID.get(additional.id);
+    const match = extra?.version === additional.version &&
+      readingOptions(catalog,matches,packReadings(matches,true).remaining)?.(extra);
+    if (!match) throw stale();
+    matches.push(match);
+  }
   const items = matches.map(({ item: { item }, segmentID }) => ({ id: item.id, version: item.version, segmentID }));
   const sourceIDs = [...new Set(matches.flatMap(m => m.item.item.sourceIDs))];
   return { matches, items, sourceIDs };
@@ -78,10 +86,10 @@ function readingMatches({ catalog, byID }: Awaited<ReturnType<typeof readingInde
 
 // Only the opening projection leaves this module. Retain the original
 // delivery internally for visual masking and exact revision checks.
-function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice) {
-  const { matches, items, sourceIDs } = readingMatches(index,choice);
+function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, choice: MaterialChoice, additional?: Addition) {
+  const { matches, items, sourceIDs } = readingMatches(index,choice,additional);
   const { selectedRows } = packReadings(matches,true);
-  return { delivery: projectedReading(selectedRows[0]!,"opening"), items, sourceIDs,
+  return { delivery: projectedReading(selectedRows[0]!,"opening"), items, sourceIDs, additional,
     companions: selectedRows.slice(1).map(row => ({ relation: row.match.relation!,
       segmentID: row.match.segmentID, delivery: projectedReading(row,"opening") })) };
 }
@@ -90,8 +98,8 @@ function resolveIndexedReading(index: Awaited<ReturnType<typeof readingIndex>>, 
 // One read snapshot can validate all of the recent session pins.
 export function readingResolver(tx: Transaction, owner: string, subject: string) {
   let index: ReturnType<typeof readingIndex> | undefined;
-  return async (choice: MaterialChoice) =>
-    resolveIndexedReading(await (index ??= readingIndex(tx,owner,subject)),choice);
+  return async (choice: MaterialChoice, additional?: Addition) =>
+    resolveIndexedReading(await (index ??= readingIndex(tx,owner,subject)),choice,additional);
 }
 
 export async function resolveReading(tx: Transaction, owner: string, subject: string, choice: MaterialChoice) {
@@ -104,7 +112,7 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   if (pin && pin.proof !== proof) throw stale();
   const allowed = new Set(sourceIDs), citations = new Map<string,{ id: string; quote: string }[]>();
   if (goal.reading) {
-    const { matches, items, sourceIDs: used } = readingMatches(await readingIndex(tx,owner,subject),goal.reading);
+    const { matches, items, sourceIDs: used } = readingMatches(await readingIndex(tx,owner,subject),goal.reading,goal.reading.additional);
     if ((pin && hash(pin.items) !== hash(items)) || (allowed.size && used.some(id => !allowed.has(id)))) throw stale();
     matches[0]!.criterionIDs = goal.criteria.map(c => c.id);
     // No synthetic lesson criterion creates new permission to quote.
@@ -161,9 +169,12 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
 function packReadings(matches: Match[], direct: boolean) {
   const selectedRows = [];
   let remaining = readingBudget;
+  // An explicit addition must fit in spare space. Never shrink or drop
+  // any existing text, table or reserved image to make room for it.
+  const fixed = matches.length - Number(matches.at(-1)?.relation === "added");
   for (const [index, match] of matches.entries()) {
     // Leave room for both sides of a comparison. Unused room rolls over.
-    let budget = remaining - (matches.length - index - 1) * 2100;
+    let budget = remaining - Math.max(0,fixed - index - 1) * 2100;
     // There is one image slot. Never fill it with a different example
     // when the learner's selected sketch is missing or withheld.
     const reading = publicReading(match.item);
@@ -171,6 +182,7 @@ function packReadings(matches: Match[], direct: boolean) {
     const reserve = imageReserve(target);
     const selected = { ...match, item: reading };
     let row = excerpt(selected,budget-reserve,target);
+    if (match.relation === "added" && (!row || row.excerpt || row.parts.length !== reading.parts.length)) throw stale();
     // Optional companions must never displace a required source line.
     if (!row && !index && match.required?.size && budget < remaining) {
       budget = remaining;
@@ -210,11 +222,29 @@ function projectedReading({ reading, row, figure }: ReturnType<typeof packReadin
   return { ...reading, parts, relation: row.relation, excerpt: row.excerpt };
 }
 
-export async function lessonReadings(tx: Transaction, owner: string, subject: string, goal: LearningObjective, pin: SourcePin) {
-  if (!goal.reading || goal.version !== hash(pin.items)) throw stale();
-  const { matches } = await resolveLessonSources(tx,owner,subject,goal,[],pin);
-  return packReadings(matches,true).selectedRows.map(row => projectedReading(row,"book"));
+export async function lessonReadings(tx: Transaction, owner: string, subject: string, goal: LearningObjective,
+  pin: SourcePin, options: {choices?: "1" | undefined; preview?: string | undefined}) {
+  if (!goal.reading || pin.proof !== hash(goal) || goal.version !== hash(pin.items)) throw stale();
+  const index = await readingIndex(tx,owner,subject);
+  const current = readingMatches(index,goal.reading,goal.reading.additional);
+  if (hash(current.items) !== goal.version) throw stale();
+  const { selectedRows, remaining } = packReadings(current.matches,true);
+  const items = selectedRows.map(row => projectedReading(row,"book"));
+  if (!options.choices && !options.preview) return { items };
+  const allowed = !goal.reading.additional && goal.reading.kind !== "question"
+    ? readingOptions(index.catalog,current.matches,remaining) : undefined;
+  if (options.preview) {
+    const offered = index.byID.get(options.preview);
+    const extra = allowed && offered && allowed(offered);
+    if (!extra) throw additionUnavailable();
+    const [row] = packReadings([extra],true).selectedRows;
+    return { items, preview:projectedReading(row!,"book") };
+  }
+  return { items, choices: allowed ? index.catalog.summaries.filter(allowed).map(({id,version}) => ({id,version})) : [] };
 }
+
+export const additionUnavailable = () =>
+  new DomainError("READING_UNAVAILABLE","This reading cannot be added. Check the available readings and try again.",409);
 
 export async function lessonSources(db: Database, owner: string, subject: string, goal: LearningObjective, sourceIDs: string[],
   signal: AbortSignal, pin?: SourcePin, criteria?: string[]): Promise<LessonInput> {

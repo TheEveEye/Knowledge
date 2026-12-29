@@ -86,7 +86,8 @@ function section({ delivery, items, companions }: Reading) {
 export function readingGoal(resolved: Reading): LearningObjective {
   const { delivery: { item }, items } = resolved;
   const { focus, name, kind } = section(resolved);
-  const reading = { id: item.id, version: item.version, kind };
+  const reading = { id: item.id, version: item.version, kind,
+    ...(resolved.additional && { additional:resolved.additional }) };
   const label = focus.concern ? "Reading to check" : focus.correction ? "Corrected reading" :
     kind === "question" ? "Source task" : name ?? item.title;
   const title = focus.page == null ? label : label + " · p. " + focus.page;
@@ -109,7 +110,7 @@ export async function checkedReadingPin(resolve: ReturnType<typeof readingResolv
       pin.items[0]?.id !== reading.id || pin.items[0].version !== reading.version ||
       pin.proof !== hash(goal) || goal.version !== hash(pin.items)) throw stale();
   if (revisionID && pin.revisionID === revisionID) return pin;
-  if (hash(readingGoal(await resolve(reading))) !== pin.proof) throw stale();
+  if (hash(readingGoal(await resolve(reading,goal.reading.additional))) !== pin.proof) throw stale();
   return { ...pin, revisionID };
 }
 
@@ -278,7 +279,8 @@ export async function discussReading(ai: AIService, userID: string, lesson: Tuto
     "Keep worked comparisons separate until after their attempt. Discuss a requested step without reciting the result. Invite a prediction before the next step.",
     "For an application, use their situation or offer one explicitly hypothetical case. Ask which detail matters and what alternative it rules out.",
     "Ask one concrete question at a time. If stuck, use a simpler contrast. Keep supplied numbers, units and symbols intact.",
-    "Stay with the current section. Never promise a display or another goal. Use plain text. For voice keep it speakable.",
+    "Stay with the selected reading. When they ask about another reading they added, explain what it contributes and identify its printed page when supplied. Never promise a display or another goal. Use plain text. For voice keep it speakable.",
+    "You only have the supplied sections. Distinguish evidence missing here from evidence missing from the course. Never imply that you searched other pages.",
     example ? "They chose a Tutor example instead of making up a situation. In 360 characters or fewer give one short, explicitly hypothetical case. " +
       "Use the selected reading's actual distinction or condition. Change one detail or contrast two plausible options. " +
       "Ask for one decision and a reason. Give the needed observations, with no keyword giveaway or answer. " +

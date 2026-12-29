@@ -227,7 +227,11 @@ export interface ObjectiveActivity {
 export type ReadingKind = "question" | "example" | "data" | "accounts" | "application" | "passage" | "check";
 export interface LearningObjective {
   /** A direct reading is an ungraded focus. Its UUID identifies the reading, not a curriculum concept. */
-  reading?: Pick<MaterialChoice, "id" | "version"> & { kind: ReadingKind };
+  reading?: Pick<MaterialChoice, "id" | "version"> & {
+    kind: ReadingKind;
+    /** One complete reading explicitly reviewed and added during this discussion. */
+    additional?: Pick<MaterialChoice, "id" | "version">;
+  };
   id: string; version: string; title: string; dimension: ObjectiveDimension;
   teachingIntent: string; demonstrationForms: string[];
   conceptID: string; conceptIDs: string[]; materialIDs: string[];
