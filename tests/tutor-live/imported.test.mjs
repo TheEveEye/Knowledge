@@ -118,8 +118,8 @@ test("reading selection follows source-filtered visible rows and sends only the 
     {id:"wrong",sourceIDs:["other","one"],lesson:true,title:"Exact"},
     {id:"unavailable",sourceIDs:["one"],lesson:false,title:"Exact"},
     {id:"first",sourceIDs:["one"],lesson:true,title:"Duplicate",version:"edition"},
-    {id:"second",sourceIDs:["one"],lesson:true,title:"Duplicate",version:"edition-2"},
-    {id:"third",sourceIDs:["one"],lesson:true,title:"Exact",version:"edition-3"},
+    {id:"second",sourceIDs:["one"],lesson:true,title:"Duplicate ",version:"edition-2"},
+    {id:"third",sourceIDs:["one"],lesson:true,title:"Exact ",version:"edition-3"},
   ];
   const fixture = {subjectId:"subject",imports:[{sourceID:"other"},{sourceID:"one"}],api:async(path,payload)=>{
     if (path === "/subjects/subject/snapshot") return {materials};

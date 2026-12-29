@@ -30,7 +30,7 @@ export function readManifest(directory, name) {
 // Match the eligible rows in Learn with Tutor for the primary source.
 export function chooseReading(materials,sourceID,selector) {
   const source = materials.filter(item=>item.lesson === true && item.sourceIDs[0] === sourceID);
-  const matches = source.filter((item,index)=>selector.title ? item.title === selector.title : index+1 === selector.position);
+  const matches = source.filter((item,index)=>selector.title ? item.title.trim() === selector.title : index+1 === selector.position);
   assert.equal(matches.length,1,"Choose exactly one visible reading eligible for a lesson");
   const [{id,version}] = matches;
   return {id,version};
