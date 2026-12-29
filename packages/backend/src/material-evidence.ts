@@ -1,10 +1,9 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { jsonArray, jsonObject, stringValue } from "./core.js";
 import type { EntityChange, Evidence, LibraryEntity, MaterialDraft, MaterialPart, MaterialRole, SourceReading } from "@knowledge/contracts";
 import type { Transaction } from "./database.js";
-import { legacyCollections } from "./material-collections.js";
 import { inseparable, isFigureLocator, isPrompt, visibility } from "./material-reading.js";
-import { entities, imports, passages } from "./schema.js";
+import { entities, imports } from "./schema.js";
 
 const eligibleRole = (role: MaterialRole) => visibility(role) === "open" && !isPrompt(role) &&
   role !== "notice" && role !== "original";
@@ -62,9 +61,15 @@ function safeOriginal({ segmentID, text, reading }: Original) {
     !inseparable({ segmentID, text, sourceID: "", role: "reading", page: null, visibility: "open", ...(reading && { reading }) });
 }
 
+// Only the two import writers produce reviewed reading boundaries.
+// A missing or unknown format cannot supply permission.
+export function hasReadingStructure(item: MaterialDraft) {
+  return item.structure === 2 || item.structure === 3;
+}
+
 type Edition = { sourceID: string; retired: boolean; item: MaterialDraft };
 
-export function materialEvidence(reviewed: Iterable<string>, editions: Edition[], protectedSegments: ReadonlySet<string>) {
+export function materialEvidence(reviewed: Iterable<string>, editions: Edition[], protectedSegments?: ReadonlySet<string>) {
   const decisions = new Set(reviewed);
   const approved = new Map<string, string | null>();
   for (const { sourceID, item, retired } of editions) {
@@ -74,7 +79,7 @@ export function materialEvidence(reviewed: Iterable<string>, editions: Edition[]
       if (part.sourceID !== sourceID) continue;
       const key = evidenceKey(sourceID, part.segmentID);
       // Conflicting live decisions must never reopen a withheld segment.
-      const permitted = !protectedSegments.has(key) && canCitePart(part, item) &&
+      const permitted = !protectedSegments?.has(key) && canCitePart(part, item) &&
         (!approved.has(key) || approved.get(key) === part.text);
       approved.set(key, permitted ? part.text : null);
     }
@@ -84,10 +89,22 @@ export function materialEvidence(reviewed: Iterable<string>, editions: Edition[]
     safeOriginal({ segmentID, text, reading });
 }
 
+// A saved import can approve concepts and zero readings. Keep that
+// decision distinct from authored material with no import at all.
+export async function reviewedSources(tx: Transaction, userId: string, subjectId: string,
+  scope: ReadonlySet<string>, recorded: string[]) {
+  const known = new Set(recorded);
+  const missing = [...scope].filter(id => !known.has(id));
+  if (missing.length) {
+    const saved = await tx.select({ id: imports.sourceId }).from(imports).where(and(eq(imports.userId, userId),
+      eq(imports.subjectId, subjectId), eq(imports.status, "saved"), inArray(imports.sourceId, missing)));
+    for (const { id } of saved) known.add(id);
+  }
+  return known;
+}
+
 // Callers obtain the original rows from ready, unarchived, in-scope sources
-// in the same snapshot. Restrict the material lookup to those sources. An
-// explicit selection of zero items is a decision, unlike an authored course
-// with no import or reading records.
+// in the same snapshot. Restrict the material lookup to those sources.
 export async function loadMaterialEvidence(tx: Transaction, owner: { userId: string; subjectId: string },
   sourceIDs: string[], segmentIDs?: string[]) {
   const scope = new Set(sourceIDs), ids = [...scope];
@@ -95,32 +112,18 @@ export async function loadMaterialEvidence(tx: Transaction, owner: { userId: str
   const { userId, subjectId } = owner;
   // A session refresh needs a few witnesses. Return only their editions
   // plus source IDs for unrelated items (an omitted witness stays omitted).
-  // Legacy regrouping still needs the original boundaries.
   const source = sql<string>`${entities.record}->'fields'->>'sourceID'`;
   const fields = sql<MaterialDraft>`${entities.record}->'fields'`;
   const keys = segmentIDs && JSON.stringify(Object.fromEntries(segmentIDs.map(id => [id, true])));
-  const item = !keys ? fields : sql<MaterialDraft | null>`CASE WHEN ${fields}->>'structure' IS NULL OR EXISTS (
+  const item = !keys ? fields : sql<MaterialDraft | null>`CASE WHEN EXISTS (
     SELECT 1 FROM jsonb_array_elements(${fields}->'parts') p WHERE ${keys}::jsonb ? (p->>'segmentID')
   ) THEN ${fields} END`;
   const rows = await tx.select({ sourceID: source, retired: sql<boolean>`(${entities.record}->>'isRetired')::boolean`, item })
     .from(entities)
     .where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectId), eq(entities.kind, "material"), inArray(source, ids)));
-  const editions = rows.flatMap(r => r.item ? [{ sourceID: r.sourceID, retired: r.retired, item: r.item }] : []);
-  const known = new Set(rows.map(e => e.sourceID));
-  const missing = ids.filter(id => !known.has(id));
-  if (missing.length) {
-    const saved = await tx.select({ id: imports.sourceId }).from(imports).where(and(eq(imports.userId, userId),
-      eq(imports.subjectId, subjectId), eq(imports.status, "saved"), inArray(imports.sourceId, missing),
-      sql`jsonb_typeof(${imports.draft}->'materials') = 'array'`));
-    for (const { id } of saved) known.add(id);
-  }
-  const legacy = editions.filter(e => !e.retired && !e.item.structure);
-  const positions = legacy.length ? await tx.select({ id: passages.id, sourceID: passages.sourceId,
-    annotation: sql<boolean>`${passages.reading}->>'role' = 'annotation'` }).from(passages)
-    .where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectId),
-      inArray(passages.sourceId, [...new Set(legacy.map(e => e.sourceID))]))).orderBy(asc(passages.ordinal)) : [];
-  const { protectedSegments } = legacyCollections(legacy.map(e => e.item), positions);
-  const permits = materialEvidence(known, editions, protectedSegments);
+  const editions = rows.flatMap(r => r.item && hasReadingStructure(r.item) ? [{ sourceID: r.sourceID, retired: r.retired, item: r.item }] : []);
+  const known = await reviewedSources(tx, userId, subjectId, scope, rows.map(e => e.sourceID));
+  const permits = materialEvidence(known, editions);
   return (sourceID: string, segmentID: string, text: string, reading?: SourceReading | null) =>
     scope.has(sourceID) && permits(sourceID, segmentID, text, reading);
 }

@@ -66,7 +66,7 @@ struct MaterialRows: View {
     var intent = "study"
 
     var body: some View {
-        ForEach(items.groupedMaterials, id: \.cloudID) { item in
+        ForEach(items, id: \.cloudID) { item in
             if intent == "lesson" {
                 ReadingTutorLink(item: item, showTitle: true)
             } else {
@@ -95,7 +95,7 @@ struct LinkedMaterials: View {
                 if collapsed {
                     NavigationLink {
                         MaterialBrowser(initialSource: sourceID ?? "")
-                    } label: { Label("Study guide (\(items.groupedMaterials.count))", systemImage: "books.vertical") }
+                    } label: { Label("Study guide (\(items.count))", systemImage: "books.vertical") }
                 } else if conceptID == nil {
                     MaterialGuideRows(items: items)
                 } else {

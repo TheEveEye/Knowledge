@@ -105,10 +105,9 @@ test("match imports by ordered originals, intent and learner controls regardless
 
 test("reading selection follows source-filtered visible rows and sends only the stored edition",async ()=>{
   const materials = [
-    {id:"wrong",sourceIDs:["other","one"],lesson:true},
-    {id:"hidden",sourceIDs:["one"],lesson:true,collectionIDs:["second"]},
-    {id:"unavailable",sourceIDs:["one"],lesson:false},
-    {id:"first",sourceIDs:["one"],lesson:true,collectionIDs:["wrong","unavailable"],title:"Duplicate",version:"edition"},
+    {id:"wrong",sourceIDs:["other","one"],lesson:true,title:"Exact"},
+    {id:"unavailable",sourceIDs:["one"],lesson:false,title:"Exact"},
+    {id:"first",sourceIDs:["one"],lesson:true,title:"Duplicate",version:"edition"},
     {id:"second",sourceIDs:["one"],lesson:true,title:"Duplicate",version:"edition-2"},
     {id:"third",sourceIDs:["one"],lesson:true,title:"Exact",version:"edition-3"},
   ];

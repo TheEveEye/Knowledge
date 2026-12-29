@@ -61,7 +61,7 @@ export interface MaterialPart {
   text: string; page: number | null; reading?: SourceReading; correction?: string; context?: boolean;
 }
 export interface MaterialDraft {
-  structure?: number;
+  structure: 2 | 3;
   missingContext?: boolean;
   priorVersion?: string;
   id: string; title: string; role: MaterialRole; author: string | null; order: number;
@@ -73,8 +73,6 @@ export interface MaterialSummary {
   lesson?: boolean;
   pages?: number[];
   preview?: string;
-  memberIDs?: string[];
-  collectionIDs?: string[];
   editable: boolean;
   id: string; version: string; title: string; role: MaterialRole; author: string | null;
   sourceIDs: string[]; collection: string | null; order: number; issue: string | null;

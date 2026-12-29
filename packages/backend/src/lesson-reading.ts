@@ -8,7 +8,7 @@ const content = (p: MaterialPart) => p.reading?.role !== "blank" && !!(p.correct
 // Run against the catalog's complete entry as well as a fresh tutor
 // delivery. Withheld siblings never become a reason to open help.
 export function canStartReading(item: MaterialSummary, parts: MaterialPart[]) {
-  if (!item.canDiscuss || !eligible(item.role) || !(item.editable || item.memberIDs?.length)) return false;
+  if (!item.canDiscuss || !eligible(item.role) || !item.editable) return false;
   let focus = false;
   const figures = new Set(parts.filter(p => p.visibility === "open" && p.reading?.role === "figure")
     .map(p => p.sourceID + "/" + p.segmentID));

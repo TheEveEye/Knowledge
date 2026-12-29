@@ -17,11 +17,6 @@ extension CloudJSON {
 }
 
 extension Array where Element == CloudJSON {
-    var groupedMaterials: [CloudJSON] {
-        let visible = Set(map(\.cloudID))
-        return filter { !($0.value("collectionIDs").array.contains { visible.contains($0.string ?? "") }) }
-    }
-
     var guidePreview: String {
         var seen = Set<String>()
         var names: [String] = []
@@ -38,7 +33,7 @@ extension Array where Element == CloudJSON {
     /// near the start of the newest usable source. An exercise near the
     /// end of a long course is rarely a good first lesson.
     var suggestedReading: CloudJSON? {
-        let eligible = groupedMaterials.filter {
+        let eligible = filter {
             TutorReading($0) != nil && $0.text("issue").isEmpty
         }
         guard let source = eligible.last?.guideSource else { return nil }
@@ -128,7 +123,7 @@ struct MaterialGuideRows: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let visible = items.groupedMaterials
+        let visible = items
         if visible.count <= 12 {
             MaterialRows(items: visible, topicID: topicID, intent: intent)
         } else {

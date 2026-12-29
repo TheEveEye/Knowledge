@@ -115,12 +115,12 @@ export async function resolveLessonSources(tx: Transaction, owner: string, subje
   const matches: (Match & { score: number })[] = [];
   for (const choice of pin?.items ?? catalog.summaries) {
     const item = candidates.get(choice.id);
-    if (!item || item.version !== choice.version || (!item.editable && !item.memberIDs) || !item.canDiscuss || item.task || isPrompt(item.role) ||
+    if (!item || item.version !== choice.version || !item.editable || !item.canDiscuss || item.task || isPrompt(item.role) ||
         item.sourceIDs.some(id => allowed.size && !allowed.has(id))) {
       if (pin) throw stale();
       continue;
     }
-    if (!pin && (item.collectionIDs?.length || !catalog.references(item.id,citations))) continue;
+    if (!pin && !catalog.references(item.id,citations)) continue;
     const delivered = catalog.deliver({ items: [{ id: item.id, version: item.version }], sourceIDs: item.sourceIDs, intent: "tutor" })[0]!;
     if (delivered.help.length || !delivered.parts.every(safe)) {
       if (pin) throw stale();

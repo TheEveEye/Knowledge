@@ -27,13 +27,10 @@ export function readManifest(directory, name) {
   return manifest;
 }
 
-// Match Learn with Tutor: filter eligible rows, group by primary
-// source, then hide members with a parent in that group (MaterialGuide).
+// Match the eligible rows in Learn with Tutor for the primary source.
 export function chooseReading(materials,sourceID,selector) {
   const source = materials.filter(item=>item.lesson === true && item.sourceIDs[0] === sourceID);
-  const groups = new Set(source.map(item=>item.id));
-  const visible = source.filter(item=>!item.collectionIDs?.some(id=>groups.has(id)));
-  const matches = visible.filter((item,index)=>selector.title ? item.title === selector.title : index+1 === selector.position);
+  const matches = source.filter((item,index)=>selector.title ? item.title === selector.title : index+1 === selector.position);
   assert.equal(matches.length,1,"Choose exactly one visible reading eligible for a lesson");
   const [{id,version}] = matches;
   return {id,version};

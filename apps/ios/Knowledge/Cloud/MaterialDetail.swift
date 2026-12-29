@@ -278,12 +278,6 @@ struct MaterialDetail: View {
     }
 
     @ViewBuilder private func connections(_ item: CloudJSON) -> some View {
-        let members = Set(item.value("memberIDs").array.compactMap(\.string))
-        if !members.isEmpty {
-            Section("Saved passages") {
-                MaterialRows(items: library.subjectMaterials.filter { members.contains($0.cloudID) })
-            }
-        }
         let links = item.value("links").array.filter { $0.text("relation") != "assesses" }
         let skills = item.value("objectives").array
         if !skills.isEmpty {
