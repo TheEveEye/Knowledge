@@ -300,6 +300,16 @@ test("drawing labels stay attached to the original, while headings, givens and t
   assert.equal((await f.view()).board.instructions, "Construction\nx = 20°\nAB = BC\nFind the missing angle.");
 });
 
+test("a numbered title is not a standalone instruction when the whole stem cannot fit", async () => {
+  const f = await fixture("question", "3. At the market", fields => {
+    fields.parts.splice(1, 0, { ...fields.parts[0], segmentID: "passage", role: "reading", text: "One crate per customer. ".repeat(23) });
+  });
+  await f.open();
+  const board = (await f.view()).board;
+  assert.match(board.instructions, /full question/);
+  assert.doesNotMatch(board.instructions, /At the market/);
+});
+
 test("ordinary text stems, choices and subparts arrive on the opening board in source order", async () => {
   const f = await fixture("question", "Find its average speed.", fields => {
     const line = { ...fields.parts[0], role: "reading" };

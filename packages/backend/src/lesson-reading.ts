@@ -72,7 +72,8 @@ export function readingReference(item: MaterialSummary, parts: MaterialPart[], c
     exercise && context.length === 1 && context[0]!.role === "table" && direct(context[0]!);
   const accounts = exercise && context.length > 0 && context.every(m => m.role === "account" && direct(m));
   if (!table && !accounts) {
-    if (exercise && context.length) return { kind: "reading", parts: [] };
+    if (exercise && (context.length || open.reduce((n,p) => n + p.text.length + 1,0) > 361))
+      return { kind: "reading", parts: [] };
     return;
   }
   const lines = open.filter(p => !!p.context === exercise);

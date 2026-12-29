@@ -30,6 +30,11 @@ export function inseparable(p: MaterialPart) {
   return [p.text, p.correction, p.reading?.marks, ...p.reading?.cells ?? []]
     .some(text => !!text && (inlineKey.test(text) || key.test(clean(text))));
 }
+export function taskLabel(p: MaterialPart) {
+  const text = clean(p.text);
+  return !/[?？؟]/u.test(text) && !task.test(text) && !instructionTask(text) &&
+    (p.reading?.role === "heading" || /^\d+[.)]\s+[^.!]{1,80}$/u.test(text));
+}
 // This only proposes a line for review. Even a plausible paragraph
 // between a heading and a question might be someone's unmarked answer.
 export function sharedGiven(owner: MaterialDraft, segmentID: string) {
@@ -44,8 +49,7 @@ export function sharedGiven(owner: MaterialDraft, segmentID: string) {
   if (r.role === "given") return p;
   if (r.role === "body" && p === owner.parts[1] && first.visibility === "open" &&
       !first.correction && !first.concern && !first.reading?.uncertainty &&
-      !/[?？؟]/u.test(first.text) && !task.test(clean(first.text)) && !instructionTask(clean(first.text)) &&
-      (first.reading?.role === "heading" || /^\s*\d+[.)]\s+[^?？؟.!]{1,80}$/u.test(first.text)) &&
+      taskLabel(first) &&
       owner.parts.slice(2).some(q => q.visibility === "open" && !q.label && !q.correction && !q.concern &&
         ["body","instruction","question"].includes(q.reading?.role ?? ""))) return p;
 }

@@ -3,7 +3,7 @@ import type { MaterialDraft, MaterialLink, MaterialPart, ReadingPages, SourcePas
 import { cautionTypes, materialWarnings, solutionWarning } from "./material-warnings.js";
 import { DomainError } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
-import { containsTask, inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, visibility } from "./material-reading.js";
+import { containsTask, inseparable, interpretMaterial, isPrompt, materialID, previewText, sharedGiven, taskLabel, visibility } from "./material-reading.js";
 
 // The model chooses boundaries, purposes and relationships. It cannot
 // replace a transcription or invent a quotation, correction or answer.
@@ -242,8 +242,15 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     const author = section.author && parts.some(p => p.text.includes(section.author!)) ? section.author : null;
     if (role === "notice") for (const p of parts) p.role = "notice";
     if (isPrompt(role) && !parts.some(p => isPrompt(p.role))) {
-      const task = parts.find(p => !p.label && !["heading","given","figure","table","row","blank"].includes(p.reading?.role ?? ""));
-      (task ?? parts[0]!).role = role;
+      const candidates = parts.filter(p => !p.label && !["heading","given","figure","table","row","blank"].includes(p.reading?.role ?? ""));
+      // Plain text often starts a long task with a numbered label. A
+      // question may be followed by a request for justification in the
+      // same paragraph. Keep the entire paragraph on the opening board.
+      const lead = candidates[0], last = candidates.at(-1);
+      const ask = candidates.find(p => p.reading?.role === "body" && /[?？؟]/u.test(p.text));
+      const paragraph = lead && taskLabel(lead) && last?.reading?.role === "body" && last.role === "reading" &&
+        !/^\s*[\p{L}\d][.)]\s+/u.test(last.text) && /[.!。！]\s*$/u.test(last.text) ? last : undefined;
+      (ask ?? paragraph ?? lead ?? parts[0]!).role = role;
     }
     const issue = parts.find(p => p.concern)?.concern ?? null;
     const title = span.length === group.length ? section.title : "Check this reading";

@@ -94,6 +94,18 @@ test("question headings over explanations are not independent tasks", async () =
   assert.ok(independent(task, task.parts));
 });
 
+test("numbered labels before a long task do not displace the request or absorb the next key", async () => {
+  const prompt = "Kläckte alla frön? Motivera ditt svar med två kontroller.";
+  const data = "Tio frön per låda. ".repeat(22).trim();
+  for (const text of [prompt, "Ge två skäl till varför lådorna behöver samma mängd vatten."]) {
+    const [task] = await assemble("1. Växter i fönstret\n" + data + "\n" + text + "\n# Facit\n1. SECRET",
+      [section(1, "assignment")]);
+    assert.equal(readingFocus(task.parts,task.role).text,text);
+    assert.equal(task.parts.at(-1).visibility,"answer");
+    assert.equal(task.parts[0].role,"reading");
+  }
+});
+
 test("a numbered key can follow tasks recognized only in the guide, without teaching from its words", async () => {
   const text = "# Questions\n1. Is one source sufficient? Give reasons.\n2. Suggest another record.\n# Answer key\n1. SECRET-A\n2. SECRET-B";
   const input = guideInput("src", await source(text));

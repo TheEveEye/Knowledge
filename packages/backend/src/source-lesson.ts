@@ -3,7 +3,7 @@ import type { LearningObjective, MaterialDelivery, MaterialPart } from "@knowled
 import type { AIService } from "./ai.js";
 import { DomainError, hash } from "./core.js";
 import type { LessonInput, readingResolver, resolveReading, SourcePin } from "./lesson-sources.js";
-import { inseparable, isFigureLocator, isPrompt } from "./material-reading.js";
+import { inseparable, isFigureLocator, isPrompt, taskLabel } from "./material-reading.js";
 import { solutionWarning } from "./material-warnings.js";
 import { asJSON, structured } from "./structured.js";
 import { openingBoard } from "./tutor-board.js";
@@ -131,7 +131,7 @@ function originalTask({ parts, item }: MaterialDelivery, page: string) {
   // choices and subparts with the task even without explicit question tags.
   const body = lines.filter(p => asked(p) || !p.context && (p.reading?.role === "instruction" ||
     p.role === "reading" && p.reading?.role !== "heading"));
-  const questions = text(lines.filter(asked));
+  const questions = text(lines.filter(p => asked(p) && !taskLabel(p)));
   const complete = [task, questions && text(body), questions].find(t => t && t.length <= 360);
   if (item.issue === solutionWarning && !parts.some(p => p.concern && !worked(p))) {
     const verify = "The supplied solution may contain a mistake. Work from the givens first.";
