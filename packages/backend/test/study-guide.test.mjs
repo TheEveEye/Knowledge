@@ -118,6 +118,19 @@ test("unique adjacent solution belongs to its task, repeated numbers require rev
   assert.doesNotMatch(JSON.stringify(items.slice(0,2)), /SECRET/);
 });
 
+test("a single unnumbered task can own a protected key across a plain rule but not another sheet", async () => {
+  for (const gap of ["---", "Another class", "--- another sheet ---"]) {
+    const text = "Describe one way to check a date.\n" + gap + "\nFor the teacher\nAccept the SECRET method.";
+    const items = await assemble(text, [section(1, "assignment"), section(2, "notice")]);
+    const task = items[0], saved = items.filter(m => m.selected);
+    assert.deepEqual(saved, [task]);
+    assert.equal(task.parts.some(p => p.text.includes("SECRET")), gap === "---");
+    const key = items.flatMap(m => m.parts).find(p => p.text.includes("SECRET"));
+    assert.equal(key.visibility, "answer");
+    assert.doesNotMatch(JSON.stringify(publicReading({ item: task, parts: task.parts })), /SECRET/);
+  }
+});
+
 test("answer tables and descendants stay together and out of mapping, public titles and lessons", async () => {
   for (const text of [
     "| Problem | Answer |\n| --- | --- |\n| 6 × 7 | 42 |\n| 5 × 7 | 35 |",

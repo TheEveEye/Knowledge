@@ -157,6 +157,10 @@ function printedNumber(text: string) {
 
 function answerTarget(items: MaterialDraft[]) {
   const prompts = items.filter(m => isPrompt(m.role));
+  // A Markdown rule before a folded key isn't another exercise. Even an
+  // excluded notice with actual words can start a different worksheet.
+  const last = items.findLast(m => m.role !== "notice" || !m.parts.every(p =>
+    p.reading?.method === "text" && /^(?:-{3,}|\*{3,}|_{3,})$/u.test(p.text.trim())));
   const numbers = Map.groupBy(prompts, m => {
     const stem = m.parts.find(p => isPrompt(p.role) && p.reading?.role !== "heading") ??
       m.parts.find(p => p.reading?.role !== "heading");
@@ -173,7 +177,7 @@ function answerTarget(items: MaterialDraft[]) {
       return;
     }
     if (proposed) return proposed.order < order ? proposed : undefined;
-    if (prompts.length === 1 && items.at(-1) === prompts[0] && prompts[0]!.order < order &&
+    if (prompts.length === 1 && last === prompts[0] && prompts[0]!.order < order &&
         part.reading?.role !== "table" && part.reading?.role !== "row") return prompts[0];
     return;
   };
