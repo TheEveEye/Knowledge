@@ -61,13 +61,7 @@ struct ReadingCorrectionForm: View {
                             entered = cells
                             corrections[id] = cells == row.values ? nil : row.line(cells)
                         })
-                    LabeledContent(name) {
-                        TextField("Value", text: value)
-                            .multilineTextAlignment(.trailing)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .accessibilityLabel(name)
-                    }
+                    CorrectionCell(name: name, value: value)
                     if value.wrappedValue != row.values[index] {
                         Text("Was \(row.values[index])").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -96,6 +90,26 @@ struct ReadingCorrectionForm: View {
                 get: { reference }, set: { references[id] = $0 }))
         }
         .onChange(of: canSave, initial: true) { ready = canSave }
+    }
+}
+
+private struct CorrectionCell: View {
+    let name: String
+    @Binding var value: String
+    @FocusState private var editing: Bool
+    @State private var selection: TextSelection?
+
+    var body: some View {
+        LabeledContent(name) {
+            TextField("", text: $value, selection: $selection)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($editing)
+                .onChange(of: editing) { _, active in
+                    selection = active ? TextSelection(range: value.startIndex..<value.endIndex) : nil
+                }
+        }
     }
 }
 
