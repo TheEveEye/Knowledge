@@ -56,10 +56,11 @@ struct TutorFigureDetail: Identifiable, View {
     }
 }
 
-/// Magnifies an already displayed diagram, including a bounded source
-/// crop. The viewer has no access to the page underneath that crop.
+/// Magnifies only the supplied view. The caller must explicitly open
+/// the original before providing a full page.
 struct DiagramDetail<Picture: View, Details: View>: View {
     let title: String
+    var original = false
     @ViewBuilder let picture: () -> Picture
     @ViewBuilder let details: () -> Details
     @Environment(\.dismiss) private var dismiss
@@ -93,7 +94,7 @@ struct DiagramDetail<Picture: View, Details: View>: View {
                 .padding()
             }
             .background(.background)
-            .navigationTitle("Diagram")
+            .navigationTitle(original ? "Original" : "Diagram")
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityAction(.escape) { dismiss() }
             .toolbar {
@@ -105,7 +106,7 @@ struct DiagramDetail<Picture: View, Details: View>: View {
                     Button("Zoom out", systemImage: "minus.magnifyingglass") { zoom = max(1, zoom / 1.5) }
                         .disabled(zoom <= 1)
                         .keyboardShortcut("-")
-                    Button("Fit diagram", systemImage: "arrow.down.right.and.arrow.up.left") { zoom = 1 }
+                    Button(original ? "Fit page" : "Fit diagram", systemImage: "arrow.down.right.and.arrow.up.left") { zoom = 1 }
                         .disabled(zoom == 1)
                         .keyboardShortcut("0")
                     Button("Zoom in", systemImage: "plus.magnifyingglass") { zoom = min(4, zoom * 1.5) }

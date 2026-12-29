@@ -10,7 +10,7 @@ struct TutorSectionReading: Identifiable {
         case "added": "Added to this lesson"
         case "compares": "For comparison"
         case "related": "Related reading"
-        default: "Your selection"
+        default: "Starting reading"
         }
         return entry.value("excerpt").flag ? title + " · Excerpt" : title
     }
@@ -62,13 +62,13 @@ struct TutorLessonReadings: View {
                 List {
                     if !choices.isEmpty, model.lesson.editable {
                         Section {
-                            Button("Add from this file", systemImage: "plus") { choosing = true }
+                            Button("Search this file", systemImage: "magnifyingglass") { choosing = true }
                                 .disabled(!model.canAddReading)
                         } footer: {
                             if model.voice.active || model.voice.connecting {
                                 Text("End voice first to add another reading. You can resume voice in this lesson.")
                             } else {
-                                Text("You can add one more passage without changing the question.")
+                                Text("Preview other passages that fit, then add one to this lesson if you need it.")
                             }
                         }
                     }
@@ -164,8 +164,8 @@ private struct AdditionalReadings: View {
             }
         }
         .modifier(ImportReadingWidth())
-        .navigationTitle("Add a reading")
-        .navigationSubtitle("Only passages that fit this lesson")
+        .navigationTitle("Search this file")
+        .navigationSubtitle("Only passages you can add to this lesson")
         .searchable(text: $query, prompt: "Search text or “Page 3”")
         .navigationDestination(item: $selected) { item in
             ReviewAdditionalReading(model: model, item: item)
@@ -206,7 +206,7 @@ private struct ReviewAdditionalReading: View {
                         ActionProgressLabel(title: "Add to lesson", systemImage: "plus", isBusy: adding)
                     }
                     .disabled(!model.canAddReading)
-                    .confirmationDialog("Does this reading stand on its own, without answers or private work?",
+                    .confirmationDialog("Can you read this on its own, without an exercise key or private work?",
                                         isPresented: $confirm, titleVisibility: .visible) {
                         Button("Yes, add it") { model.addReading(choice) }
                     }
@@ -220,7 +220,7 @@ private struct ReviewAdditionalReading: View {
             }
         }
         .modifier(ImportReadingWidth())
-        .navigationTitle("Review reading")
+        .navigationTitle("Preview reading")
         .navigationBarBackButtonHidden(adding)
         .modifier(SourcePreview(request: $original, enabled: choice != nil))
         .task(id: item.cloudID) {

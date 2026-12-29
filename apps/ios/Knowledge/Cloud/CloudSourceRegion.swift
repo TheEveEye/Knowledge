@@ -9,14 +9,18 @@ struct CloudSourceRegion: View {
     let page: Int
     let isPhoto: Bool
     let segment: SourceSegment?
+    var additional: [SourceSegment] = []
+    var fullPageOnly = false
 
     @Environment(CloudLibraryStore.self) private var library
     @State private var preview: CGImage?
     @State private var request: UUID?
     @State private var error: String?
+    @State private var enlarged = false
+    @State private var confirming = false
 
-    private var region: CGRect? {
-        guard let segment else { return nil }
+    private func region(for segment: SourceSegment) -> CGRect? {
+        guard segment.page == page, segment.reading.value("region").array.count == 4 else { return nil }
         let edges = segment.reading.value("region").array.compactMap { value -> CGFloat? in
             guard case .number(let number) = value, (0...1000).contains(number) else { return nil }
             return CGFloat(number) / 1000
@@ -28,38 +32,73 @@ struct CloudSourceRegion: View {
     var controlsFirst = false
 
     var body: some View {
-        let box = region
-        if segment == nil || box != nil {
-            if controlsFirst {
-                control
-                if let error { InlineErrorMessage(message: error) }
-                pageImage(box)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    pageImage(box)
+        let boxes = ([segment].compactMap { $0 } + additional).compactMap(region)
+        if segment == nil || !boxes.isEmpty || fullPageOnly {
+            Group {
+                if fullPageOnly {
                     control
                     if let error { InlineErrorMessage(message: error) }
+                } else if controlsFirst {
+                    control
+                    if let error { InlineErrorMessage(message: error) }
+                    inlinePreview(boxes)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        inlinePreview(boxes)
+                        control
+                        if let error { InlineErrorMessage(message: error) }
+                    }
+                }
+            }
+            .sheet(isPresented: $enlarged) {
+                DiagramDetail(title: "Page \(page)", original: true) {
+                    pageImage(boxes)
+                } details: {
+                    if !boxes.isEmpty {
+                        Text("Highlights show approximate locations on the original page.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .confirmationDialog("The original page may show answers or personal notes.", isPresented: $confirming,
+                                titleVisibility: .visible) {
+                Button("Show page \(page)") {
+                    if preview != nil { enlarged = true }
+                    else { error = nil; request = UUID() }
                 }
             }
         }
     }
 
-    @ViewBuilder private func pageImage(_ region: CGRect?) -> some View {
+    @ViewBuilder private func inlinePreview(_ regions: [CGRect]) -> some View {
+        if preview != nil {
+            Button { enlarged = true } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    pageImage(regions)
+                    Label("Enlarge page", systemImage: "plus.magnifyingglass").font(.subheadline)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Enlarge page \(page)")
+        }
+    }
+
+    @ViewBuilder private func pageImage(_ regions: [CGRect]) -> some View {
         if let preview {
             Image(decorative: preview, scale: 1)
                 .resizable()
                 .scaledToFit()
                 .overlay {
-                    if let region {
-                        GeometryReader { proxy in
-                            let size = proxy.size
-                            Rectangle()
-                                .strokeBorder(Color.accentColor, lineWidth: 2)
-                                .background(Color.accentColor.opacity(0.12))
-                                .frame(width: size.width * region.width, height: size.height * region.height)
-                                .position(x: size.width * region.midX, y: size.height * region.midY)
+                    Canvas { context, size in
+                        var path = Path()
+                        for box in regions {
+                            path.addRect(CGRect(x: size.width * box.minX, y: size.height * box.minY,
+                                                width: size.width * box.width, height: size.height * box.height))
                         }
+                        context.fill(path, with: .color(.accentColor.opacity(0.10)))
+                        context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
                     }
+                    .allowsHitTesting(false)
                 }
                 .accessibilityHidden(true)
         }
@@ -67,11 +106,13 @@ struct CloudSourceRegion: View {
 
     private var control: some View {
         Button {
-            if preview != nil { preview = nil }
+            if fullPageOnly { confirming = true }
+            else if preview != nil { preview = nil }
             else { error = nil; request = UUID() }
         } label: {
             let title = segment == nil ? "Preview page \(page)" : "Locate on page \(page)"
-            ActionProgressLabel(title: request != nil ? "Opening page…" : preview == nil ? title : "Hide page",
+            let action = fullPageOnly ? "Show full page \(page)" : preview == nil ? title : "Hide page"
+            ActionProgressLabel(title: request != nil ? "Opening page…" : action,
                                 systemImage: segment == nil ? "doc" : "doc.viewfinder", isBusy: request != nil)
                 .foregroundStyle(Color(.label))
                 .frame(maxWidth: controlsFirst ? .infinity : nil, minHeight: controlsFirst ? 44 : nil, alignment: .leading)
@@ -89,6 +130,7 @@ struct CloudSourceRegion: View {
                 try Task.checkCancellation()
                 guard let image else { throw KnowledgeAccountError.invalidResponse }
                 preview = image
+                if fullPageOnly { enlarged = true }
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled { self.error = "Couldn’t preview this page. Open the original to check it." }

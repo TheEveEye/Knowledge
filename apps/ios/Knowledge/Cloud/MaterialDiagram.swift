@@ -80,6 +80,7 @@ struct MaterialDiagram: View {
     let part: CloudJSON
     let labels: [ReadingLine.DiagramLabel]
     var maxHeight: CGFloat = 300
+    var offerOriginal = true
     @Environment(CloudLibraryStore.self) private var library
     @State private var state: Display = .loading
     @State private var attempt = 0
@@ -126,16 +127,23 @@ struct MaterialDiagram: View {
                         picture(image)
                     } details: {
                         scopeNotice
-                        if partial { partialWarning(clipped) }
+                        if partial {
+                            partialWarning(clipped)
+                            original
+                        }
                         diagramLabels
                     }
                 }
                 scopeNotice
-                if partial { partialWarning(clipped) }
+                if partial {
+                    partialWarning(clipped)
+                    original
+                }
             case .unavailable:
                 Label(name, systemImage: "photo")
                 Text("Open the original to see the drawing. It may include answers.")
                     .font(.footnote).foregroundStyle(.secondary)
+                original
             case .failed:
                 Text("Couldn’t load the diagram.")
                 Button("Try again", systemImage: "arrow.clockwise") { attempt += 1 }
@@ -177,6 +185,17 @@ struct MaterialDiagram: View {
         Image(image, scale: 1, label: Text(name))
             .resizable()
             .scaledToFit()
+    }
+
+    @ViewBuilder private var original: some View {
+        let page = part.value("page").int
+        if offerOriginal, page > 0, let id = UUID(uuidString: part.text("sourceID")),
+           let source = library.sources.first(where: { $0.cloudID == part.text("sourceID") }),
+           ["pdf", "images"].contains(source.text("kind")) {
+            CloudSourceRegion(sourceID: id, page: page, isPhoto: source.text("kind") == "images",
+                              segment: SourceSegment(part), fullPageOnly: true)
+                .font(.subheadline)
+        }
     }
 
     private func partialWarning(_ ids: Set<String>) -> some View {

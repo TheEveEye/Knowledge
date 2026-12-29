@@ -413,7 +413,7 @@ private struct TutorLessonView: View {
             VStack(alignment: .leading, spacing: model.usesNotebook ? 8 : 20) {
                 status
                 if let item = referenceItem {
-                    TutorReadingReference(item: item, lesson: lesson, notebook: model.usesNotebook) {
+                    TutorReadingReference(item: item, lesson: lesson, notebook: model.usesNotebook, offerOriginal: !inCall) {
                         panel = .reading
                     }
                     .id(lesson.objective.version)

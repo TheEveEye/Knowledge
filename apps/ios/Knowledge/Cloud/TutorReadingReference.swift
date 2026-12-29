@@ -6,6 +6,7 @@ struct TutorReadingReference: View {
     let item: CloudJSON
     let lesson: TutorSession
     let notebook: Bool
+    let offerOriginal: Bool
     let openReading: () -> Void
     @Environment(CloudLibraryStore.self) private var library
     @State private var expanded = true
@@ -63,7 +64,8 @@ struct TutorReadingReference: View {
 
     @ViewBuilder private func evidence(_ rows: [ReadingLine]) -> some View {
         if kind == "figure", let line = rows.first {
-            MaterialDiagram(item: item, part: line.part, labels: line.labels, maxHeight: notebook ? 172 : 280)
+            MaterialDiagram(item: item, part: line.part, labels: line.labels, maxHeight: notebook ? 172 : 280,
+                            offerOriginal: offerOriginal)
                 .id(line.id)
         } else if kind == "update", let change = rows.first(where: { $0.part.value("correctionFrom") != .null })?.part {
             VStack(alignment: .leading, spacing: 8) {

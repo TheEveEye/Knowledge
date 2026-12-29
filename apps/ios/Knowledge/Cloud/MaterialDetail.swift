@@ -498,9 +498,11 @@ private struct MaterialOriginal: View {
                 .font(.footnote).foregroundStyle(.secondary)
             let photos = source.text("kind") == "images"
             ForEach(pages, id: \.self) { page in
-                if let id = UUID(uuidString: source.cloudID),
-                   let part = local.first(where: { $0.value("page").int == page && !$0.value("reading").value("region").array.isEmpty }) {
-                    CloudSourceRegion(sourceID: id, page: page, isPhoto: photos, segment: SourceSegment(part))
+                let regions = local.filter {
+                    $0.value("page").int == page && !$0.value("reading").value("region").array.isEmpty
+                }.map(SourceSegment.init)
+                if let id = UUID(uuidString: source.cloudID), let first = regions.first {
+                    CloudSourceRegion(sourceID: id, page: page, isPhoto: photos, segment: first, additional: Array(regions.dropFirst()))
                 }
                 if photos { open(page: page) }
             }
