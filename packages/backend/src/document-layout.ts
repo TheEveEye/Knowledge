@@ -5,6 +5,7 @@ import { maximumSourceCharacters, type JSONObject, type PhotoPage, type SourcePa
 import { DomainError, jsonObject } from "./core.js";
 import { needsPageImage } from "./document-paths.js";
 import { readVisualPage, render, resumeVisualPages, visualSource, type Recognition } from "./document-vision.js";
+import { checkPageCount } from "./reading-pages.js";
 
 type Line = { text: string; x: number; y: number; end: number; bottom: number; size: number; underlines?: string[]; uncertain?: boolean };
 type Ancestor = { id: string; indent: number };
@@ -131,8 +132,11 @@ const original = (page: number): SourcePassage => ({ id: "original-" + page, pag
 // per job, including rendering and checkpointing. structured() separately
 // enforces the worker-wide request limit across jobs and validation retries.
 const visualWindow = 4;
-async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: number, signal: AbortSignal | undefined,
+async function readPages(bytes: Buffer, photos: PhotoPage[] | null, pageCount: number, signal: AbortSignal | undefined,
   ctx: Recognition | undefined, local?: (page: number, ancestors: Ancestor[], section: string | null) => Promise<SourcePassage[] | null>) {
+  const scope = ctx?.readingPages;
+  if (scope) checkPageCount(scope, pageCount);
+  const first = scope?.first ?? 1, last = scope?.last ?? pageCount, total = last - first + 1;
   const ancestors: Ancestor[] = [];
   let section: string | null = null;
   const pages: SourcePassage[][] = [];
@@ -140,7 +144,7 @@ async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: numbe
   let failure: { error: unknown } | undefined;
   let cache = jsonObject(ctx?.job.checkpoint.readings ?? {});
   const source = ctx ? visualSource(ctx, bytes, photos) : "";
-  const saved = resumeVisualPages(cache, source, total);
+  const saved = resumeVisualPages(cache, source, pageCount, scope);
   let length = 0, completed = saved.size;
   const previous = ctx?.job.progress;
   let reported = previous?.stage === "preparingSource" && previous.total === total && typeof previous.completed === "number"
@@ -149,7 +153,7 @@ async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: numbe
     const ordered = parts.length ? parts : [original(page)];
     for (const p of ordered) length += Array.from(p.text).length;
     if (length > maximumSourceCharacters) throw new DomainError("SOURCE_TOO_LONG", "Choose a source with at most 300,000 characters.");
-    pages[page - 1] = ordered;
+    pages[page - first] = ordered;
   }
   for (const [page, parts] of saved) place(page, parts);
 
@@ -175,7 +179,7 @@ async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: numbe
   let offset = 0;
   try {
     await persist();
-    for (let page = 1; page <= total; page++) {
+    for (let page = first; page <= last; page++) {
       signal?.throwIfAborted();
       if (failure) break;
       const photo = photos?.[page - 1];
@@ -198,7 +202,7 @@ async function readPages(bytes: Buffer, photos: PhotoPage[] | null, total: numbe
       if (failure) break;
       const image = await render(input, page, !photos, ctx.signal);
       if (failure) break;
-      const pending = readVisualPage(ctx, image, source, page, total).then(async ({ receipt, parts }) => {
+      const pending = readVisualPage(ctx, image, source, page, pageCount).then(async ({ receipt, parts }) => {
         place(page, parts);
         await persist({ page, receipt });
       }).catch(error => { failure ??= { error }; }).finally(() => active.delete(pending));
@@ -223,6 +227,7 @@ export async function reconstructDocument(bytes: Buffer, photos: PhotoPage[] | n
     ctx = { ...ctx, signal };
   }
   signal?.throwIfAborted();
+  if (photos && ctx?.readingPages) throw new DomainError("INVALID_PAGES", "Only PDFs have a page selection.");
   if (photos) return originals ? photos.map((_, i) => original(i + 1)) : readPages(bytes, photos, photos.length, signal, ctx);
 
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");

@@ -27,6 +27,7 @@ import { recordDraftCounts, recordFirstSection, recordImportRetry, recordImportR
 import { enqueueImportObjectives } from "./objectives.js";
 import { FileStore } from "./files.js";
 import { planGuide } from "./study-guide-worker.js";
+import { readingScope } from "./reading-pages.js";
 import { affectedEntries, inferenceInput, passageIssue, reviewUncitedPassages, sourceIssueInput, sourceIssueKey, sourceReviewRunner, type ReviewPassage, type SourceReviewIssue } from "./import-source-review.js";
 
 export interface DraftEntry {
@@ -351,7 +352,8 @@ export class ImportService {
         return { sourceID: id, ...await enqueueImport(tx, subject, id, settings, undefined, sourceID) };
       }
       const segments = await sourcePassages(tx, userId, subjectID, sourceID);
-      return enqueueImport(tx, subject, sourceID, settings, segments);
+      const reused = source.readingPages ? importSettings(selection, objectiveSelection, materialsOnly, source.readingPages) : settings;
+      return enqueueImport(tx, subject, sourceID, reused, segments);
     });
   }
   async recheck(userId: string, id: string, operationID: string, version: number, selection: AISelection, expectedSelection?: AISelection | null,
@@ -566,12 +568,18 @@ export class ImportService {
     });
   }
   async process(job: ClaimedJob, signal: AbortSignal) {
-    const row = await this.get(job.userId, requireValue(job.importId)), selection = requireValue(job.selection);
+    const { row, source } = requireValue((await this.db.select({ row: imports, source: { kind: sources.kind, readingPages: sources.readingPages } })
+      .from(imports).innerJoin(sources, and(eq(sources.userId, imports.userId), eq(sources.subjectId, imports.subjectId), eq(sources.id, imports.sourceId)))
+      .where(and(eq(imports.userId, job.userId), eq(imports.subjectId, job.subjectId), eq(imports.id, requireValue(job.importId)))))[0]);
+    const selection = requireValue(job.selection);
     if (row.status === "saved") { await this.queue.complete(job, async () => {}); return; }
+    const scope = readingScope(source, job.input);
     const allPassages = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
+    if (scope && allPassages.some(p => p.page === null || p.page < scope.first || p.page > scope.last))
+      throw new DomainError("INVALID_CHECKPOINT", "A saved passage is outside the chosen pages. Choose the pages to study again.", 409);
     const guide = job.input.guide === true;
     if (job.input.materialsOnly === true || guide) {
-      const materials = guide ? await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal)
+      const materials = guide ? await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal, scope)
         : interpretMaterial(row.sourceId, allPassages);
       signal.throwIfAborted();
       await this.queue.complete(job, async tx => {
@@ -588,6 +596,12 @@ export class ImportService {
             role: p.reading?.role ?? "body" };
         });
         const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: [] };
+        if (scope) {
+          const range = scope.first === scope.last ? "page " + scope.first : "pages " + scope.first + "–" + scope.last;
+          draft.reviewNotes.push("This guide covers " + range + " of " + scope.total + ". Check for missing context at the edges. The full PDF is saved.");
+          if (!items.some(m => m.selected && visibility(m.role) === "open"))
+            draft.reviewNotes.push("No section was ready to study. Try including the preceding heading or opening the full PDF.");
+        }
         if (job.input.rereadOf) {
           for (const item of items) item.selected = false;
           draft.reviewNotes.push("New reading. Choose what to add. Earlier material and corrections stay in place.");

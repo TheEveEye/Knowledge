@@ -74,14 +74,17 @@ function link(item: MaterialDraft, relation: MaterialLink["relation"], targetID:
   if (item.id !== targetID && !item.links.some(l => l.targetID === targetID && l.relation === relation))
     item.links.push({ relation, targetID, origin });
 }
-export function interpretMaterial(sourceID: string, source: SourcePassage[], suggestions: Interpretation[] = [], keepHeadings = false) {
+export function interpretMaterial(sourceID: string, source: SourcePassage[], suggestions: Interpretation[] = [],
+  { keepHeadings = false, startsMidDocument = false } = {}) {
   const { roots, annotations, captions, byID: passages } = structure(source);
   const hints = new Map(suggestions.map(h => [h.segmentID, h]));
   const items: MaterialDraft[] = [], owners = new Map<string, MaterialDraft>();
   const outlineTail = new Map<string, MaterialDraft | null>();
   const hidden = new Map<string, MaterialRole>(), numbered = new Map<string, MaterialDraft[]>();
   const refs = new Map<MaterialDraft, string[]>(), help: MaterialDraft[] = [];
-  let section: string | null = null, privateSection: MaterialRole | undefined;
+  // An unseen preceding page could have introduced a key or personal work.
+  // Hold a continuation until the document opens an independent section.
+  let section: string | null = null, privateSection: MaterialRole | undefined = startsMidDocument ? "work" : undefined;
   let previous: MaterialDraft | undefined, table: MaterialDraft | undefined;
   let worked: MaterialDraft | undefined;
   let shared: MaterialDraft[] = [], questions: MaterialDraft[] = [], readings: MaterialDraft[] = [];

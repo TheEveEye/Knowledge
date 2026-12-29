@@ -1,4 +1,4 @@
-import type { JSONObject, SourcePassage } from "@knowledge/contracts";
+import type { JSONObject, ReadingPages, SourcePassage } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonObject, requireValue } from "./core.js";
 import { recordFirstSection, recordImportReuse, withImportBatch } from "./import-work.js";
@@ -11,10 +11,13 @@ const parallel = 4;
 const invalid = () => new DomainError("INVALID_CHECKPOINT", "A saved section does not match this reading. The original is unchanged.");
 
 export async function planGuide(ai: AIService, queue: JobQueue, job: ClaimedJob, sourceID: string,
-  source: SourcePassage[], signal: AbortSignal) {
-  const input = guideInput(sourceID, source);
+  source: SourcePassage[], signal: AbortSignal, scope?: ReadingPages) {
+  const input = guideInput(sourceID, source, scope);
   const windows = guideWindows(input);
-  const key = hash([sourceID, guideInstructions, windows]);
+  const instructions = scope ? guideInstructions +
+    `\nThis reading is limited to PDF pages ${scope.first}–${scope.last} of ${scope.total}. Treat a missing setup, continuation or definition as incomplete. Never infer an answer pairing or a premise from outside the selection.`
+    : guideInstructions;
+  const key = hash([sourceID, instructions, windows]);
   const answers: Guide[] = [];
   let receipts = jsonObject(job.checkpoint.guideSections ?? {});
   for (const [k, raw] of Object.entries(receipts)) {
@@ -46,7 +49,7 @@ export async function planGuide(ai: AIService, queue: JobQueue, job: ClaimedJob,
         if (answers[i]) continue;
         signal.throwIfAborted();
         const guide = await withImportBatch(i, () => structured(ai, job.userId, requireValue(job.selection), "study_guide",
-          guideInstructions, jsonObject(asJSON(window)), guideSchema, signal, true, 2, undefined, value => checkGuide(window, value)));
+          instructions, jsonObject(asJSON(window)), guideSchema, signal, true, 2, undefined, value => checkGuide(window, value)));
         writes = writes.then(async () => {
           signal.throwIfAborted();
           answers[i] = guide;

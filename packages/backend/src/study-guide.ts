@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { MaterialDraft, MaterialLink, MaterialPart, SourcePassage } from "@knowledge/contracts";
+import type { MaterialDraft, MaterialLink, MaterialPart, ReadingPages, SourcePassage } from "@knowledge/contracts";
 import { cautionTypes, materialWarnings } from "./material-warnings.js";
 import { DomainError } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
@@ -38,13 +38,13 @@ type Line = {
   n: number; order: number; part: MaterialPart; group: string | null; owner: MaterialDraft;
 };
 type Held = { order: number; part: MaterialPart; anchor?: string; block?: number };
-export type GuideInput = { lines: Line[]; held: Held[]; sourceID: string };
+export type GuideInput = { lines: Line[]; held: Held[]; sourceID: string; scope?: ReadingPages };
 
-export function guideInput(sourceID: string, source: SourcePassage[]): GuideInput {
+export function guideInput(sourceID: string, source: SourcePassage[], scope?: ReadingPages): GuideInput {
   const { held: cautions, excluded } = readingRestrictions(source);
   const position = new Map(source.map((p, i) => [p.id, i]));
   const lines: Line[] = [], held: Held[] = [];
-  const parsed = interpretMaterial(sourceID, source, [], true);
+  const parsed = interpretMaterial(sourceID, source, [], { keepHeadings: true, startsMidDocument: (scope?.first ?? 1) > 1 });
   const hidden = new Map<string, MaterialPart["role"]>();
   const parts = new Map(parsed.flatMap(m => m.parts.map(p => [p.segmentID, p] as const)));
   // The reader validates that each parent precedes its children. Propagate
@@ -80,7 +80,7 @@ export function guideInput(sourceID: string, source: SourcePassage[]): GuideInpu
   }
   lines.sort((a, b) => a.order - b.order);
   lines.forEach((line, i) => { line.n = i + 1; });
-  return { lines, held, sourceID };
+  return { lines, held, sourceID, ...(scope && { scope }) };
 }
 
 function display({ n, part, group }: Line, ids: Map<string, number>) {
@@ -255,13 +255,27 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
   }
   // Only a task itself can own a numbered key by containment. A shared
   // header isn't evidence that the first task owns all of its children.
-  const match = answerTarget([...items]);
+  // A range can omit another exercise with the very same number, or the
+  // question that a trailing key actually refers to. Require containment.
+  const match = input.scope ? undefined : answerTarget([...items]);
   const withheld = new Map<string, MaterialDraft>();
   const blocks = new Map<number, MaterialDraft>();
   const visible = lines.filter(l => byLine.has(l.n));
+  let leading: MaterialDraft | undefined;
   let latest = -1;
   for (const { anchor, order, part, block } of held.sort((a,b) => a.order - b.order)) {
     while (visible[latest + 1] && visible[latest + 1]!.order < order) latest++;
+    if ((input.scope?.first ?? 1) > 1 && order < (lines[0]?.order ?? Infinity) && part.visibility === "private") {
+      if (!leading) {
+        leading = { id: materialID(sourceID, part.segmentID), title: "Start of the selection", order,
+          role: "work", structure: 3, selected: false, issue: "This may continue a previous section or answer. Include its heading to study it.",
+          parts: [], author: null, links: [], protectedFields: [], collection: null };
+        items.push(leading);
+      }
+      leading.parts.push(part);
+      withheld.set(part.segmentID, leading);
+      continue;
+    }
     const preceding = latest >= 0 ? byLine.get(visible[latest]!.n) : undefined;
     const parentID = part.reading?.parentID;
     const parent = parentID ? withheld.get(parentID) : undefined;
@@ -279,7 +293,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     // printed parent and guide must agree. Keep the answer folded.
     const nested = container?.role === "reference" && container === preceding && proposed === container &&
       direct?.reading?.role === "body" && anchor === parentID && part.visibility === "answer";
-    const target = explicit ?? (nested ? container : match(part, order, proposed));
+    const target = explicit ?? (nested ? container : match?.(part, order, proposed));
     const host = parent ?? (explicit ? undefined : continuation) ??
       (target?.selected && (nested || isPrompt(target.role) || target.role === "example" ||
         target.parts.some(p => isPrompt(p.role)) || part.visibility === "private") ? target : undefined);

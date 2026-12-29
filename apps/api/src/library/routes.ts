@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, draftProgress, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
-import { readImportBatch, subjects as jobSubjects } from "@knowledge/backend";
+import { readImportBatch, readingPagesSchema, subjects as jobSubjects } from "@knowledge/backend";
 import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope } from "@knowledge/backend";
 import { importBatchPreview } from "./import-batch.js";
 import type { ImportSaveRequest } from "@knowledge/contracts";
@@ -30,7 +30,10 @@ const chatMessages = z.array(z.strictObject({ role: z.enum(["user", "assistant"]
   .transform(messages => messages.filter(m => m.content.trim().length > 0));
 const parseID = (r: FastifyRequest, key: string) => uuid.parse((r.params as Record<string, unknown>)[key]);
 const userID = (r: FastifyRequest) => requireValue((r as FastifyRequest & { knowledgeUserID: string | null }).knowledgeUserID);
-const sourceDTO = (s: Awaited<ReturnType<SourceService["get"]>>): Source => ({ id: s.id, subjectID: s.subjectId, title: s.title, kind: s.kind as Source["kind"], digest: s.digest, byteCount: s.byteCount, status: s.status as Source["status"], error: s.error, archived: s.archived, createdAt: s.createdAt.toISOString(), ...(s.photos ? { photos: s.photos } : {}) });
+const sourceDTO = (s: Awaited<ReturnType<SourceService["get"]>>): Source => ({ id: s.id, subjectID: s.subjectId, title: s.title,
+  kind: s.kind as Source["kind"], digest: s.digest, byteCount: s.byteCount, status: s.status as Source["status"],
+  error: s.error, archived: s.archived, createdAt: s.createdAt.toISOString(),
+  ...(s.photos && { photos: s.photos }), ...(s.readingPages && { readingPages: s.readingPages }) });
 // Keep pagination on collection endpoints, without making app startup pay a
 // phone-to-server round trip for every page.
 async function collectPages<T>(read: (cursor?: string) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
@@ -161,6 +164,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     const uploadFields = z.strictObject({ operationID: uuid, title: z.string().min(1).max(240), kind: z.enum(["pdf", "text", "markdown"]) });
     const importSettings = { selection: selectionSchema, objectiveSelection: selectionSchema.nullish(), materialsOnly: z.boolean().optional() };
     const uploadImport = uploadFields.extend({ ...importSettings, kind: z.enum(["pdf", "text", "markdown", "images"]),
+      readingPages: readingPagesSchema.optional(),
       photos: z.array(z.strictObject({ name: z.string().min(1).max(160), byteCount: z.number().int().positive() })).min(1).max(32).optional() });
     app.post("/subjects/:subjectID/sources", { bodyLimit: 25 * 1024 * 1024 }, async r => {
       const q = uploadFields.parse(r.query);
@@ -176,7 +180,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       catch { throw new DomainError("INVALID_REQUEST", "The import settings could not be read."); }
       const b = uploadImport.parse(metadata);
       return sources.upload(userID(r), parseID(r, "subjectID"), b.operationID, b.title, b.kind, r.body,
-        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos, materialsOnly: b.materialsOnly });
+        { selection: b.selection, objectiveSelection: b.objectiveSelection ?? null, photos: b.photos,
+          materialsOnly: b.materialsOnly, readingPages: b.readingPages });
     });
     app.patch("/subjects/:subjectID/sources/:sourceID", r => {
       const b = mutationSchema.extend({ archived: z.boolean() }).parse(r.body);

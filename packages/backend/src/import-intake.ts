@@ -1,11 +1,12 @@
-import type { AISelection, JSONObject, SourcePassage } from "@knowledge/contracts";
+import type { AISelection, JSONObject, ReadingPages, SourcePassage } from "@knowledge/contracts";
 import { DomainError, invalidate, requireValue } from "./core.js";
 import type { Transaction } from "./database.js";
 import { batchPlan, extractionProgress, sourceBatches } from "./import-batches.js";
 import { imports, jobs, type subjects } from "./schema.js";
+import { readingPagesSchema } from "./reading-pages.js";
 import { tutorSelection } from "./tutor-model.js";
 
-type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection; materialsOnly?: true };
+type ImportSettings = { selection: AISelection; objectiveSelection?: AISelection; materialsOnly?: true; readingPages?: ReadingPages };
 
 export function sameImportSelection(a: AISelection, b: AISelection) {
   return a.funding === b.funding && a.connectionID?.toLowerCase() === b.connectionID?.toLowerCase()
@@ -13,7 +14,13 @@ export function sameImportSelection(a: AISelection, b: AISelection) {
 }
 
 /** Detailed curriculum preparation is opt-in. The ordinary import builds a source guide. */
-export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null, materialsOnly = false): ImportSettings {
+export function importSettings(selection: AISelection, objectiveSelection?: AISelection | null, materialsOnly = false,
+  readingPages?: ReadingPages): ImportSettings {
+  if (readingPages !== undefined) {
+    if (materialsOnly || objectiveSelection || !readingPagesSchema.safeParse(readingPages).success)
+      throw new DomainError("INVALID_PAGES", "Choose a range of PDF pages for a study guide without learning objectives.");
+    return { selection, readingPages };
+  }
   if (materialsOnly) {
     if (objectiveSelection) throw new DomainError("INVALID_OBJECTIVE_SELECTION", "Choose analysis to prepare objectives.");
     return { selection, materialsOnly: true };
@@ -46,6 +53,7 @@ export async function enqueueImport(tx: Transaction, subject: typeof subjects.$i
   // revokes it. The separate Tutor job applies its own model at enqueue.
   const input: JSONObject = { importID: draft.id, inputVersion: draft.version, objectiveSelection: objectiveSelection ? { ...selection } : null };
   if (guide) input.guide = true;
+  if (settings.readingPages) input.readingPages = settings.readingPages;
   if (!segments) input.sourceID = sourceID;
   if (rereadOf) input.rereadOf = rereadOf;
   if (settings.materialsOnly) input.materialsOnly = true;

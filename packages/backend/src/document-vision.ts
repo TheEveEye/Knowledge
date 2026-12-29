@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { sourceRoles, type JSONObject, type PhotoPage, type SourcePassage } from "@knowledge/contracts";
+import { sourceRoles, type JSONObject, type PhotoPage, type ReadingPages, type SourcePassage } from "@knowledge/contracts";
 import type { AIService } from "./ai.js";
 import { DomainError, hash, jsonObject, requireValue } from "./core.js";
 import { readingRestrictions } from "./import-context.js";
@@ -119,22 +119,24 @@ function validateReading(value: Reading) {
 
 export interface Recognition {
   ai: AIService; job: ClaimedJob; queue: JobQueue; signal: AbortSignal;
+  readingPages?: ReadingPages;
 }
 
 // A change of funding on resume applies to outstanding pages only. An
 // accepted page belongs to this source, byte sequence and page boundary.
 export function visualSource(ctx: Recognition, bytes: Buffer, photos: PhotoPage[] | null) {
-  return hash([ctx.job.input.sourceID, createHash("sha256").update(bytes).digest("hex"), photos?.map(p => p.byteCount) ?? null]);
+  return hash([ctx.job.input.sourceID, createHash("sha256").update(bytes).digest("hex"),
+    photos?.map(p => p.byteCount) ?? null, ctx.readingPages ?? null]);
 }
 
-export function resumeVisualPages(cache: JSONObject, source: string, total: number) {
+export function resumeVisualPages(cache: JSONObject, source: string, total: number, scope?: ReadingPages) {
   const pages = new Map<number, SourcePassage[]>();
   for (const [key, receipt] of Object.entries(cache)) {
     const page = Number(key);
     try {
       const saved = jsonObject(receipt);
       const reading = readingSchema.parse(saved.reading);
-      if (!Number.isSafeInteger(page) || String(page) !== key || page < 1 || page > total ||
+      if (!Number.isSafeInteger(page) || String(page) !== key || page < (scope?.first ?? 1) || page > (scope?.last ?? total) ||
           saved.signature !== hash([source, page, reading])) throw new Error();
       validateReading(reading);
       pages.set(page, passages(reading, page));

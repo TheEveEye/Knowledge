@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, stat, statfs, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { and, asc, eq, gt, inArray, lt, sql } from "drizzle-orm";
-import type { AISelection, JSONObject, PhotoPage, Source, SourcePassage } from "@knowledge/contracts";
+import type { AISelection, JSONObject, PhotoPage, ReadingPages, Source, SourcePassage } from "@knowledge/contracts";
 import { maximumSourceBytes, maximumSourceCharacters } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
 import { completedOperation, DomainError, expected, invalidate, jsonObject, mutation, ownedSubject, requireValue } from "./core.js";
@@ -12,6 +12,7 @@ import { importMetrics, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
 import { photoManifest, type Recognition } from "./document-vision.js";
 import { reconstructDocument } from "./document-layout.js";
+import { readingScope } from "./reading-pages.js";
 import { taskSection } from "./document-headings.js";
 import { textTableRows } from "./document-tables.js";
 import { fileCleanup, imports, jobs, passages, sources } from "./schema.js";
@@ -109,9 +110,11 @@ export async function extractPassages(bytes: Buffer, kind: string, signal?: Abor
 export class SourceService {
   constructor(readonly db: Database, readonly files: FileStore) {}
   async upload(userId: string, subjectID: string, operationID: string, title: string, kind: Source["kind"], bytes: Buffer,
-               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; materialsOnly?: boolean | undefined; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
+               intent?: { selection: AISelection; objectiveSelection?: AISelection | null; materialsOnly?: boolean | undefined;
+                 readingPages?: ReadingPages | undefined; photos?: Pick<PhotoPage, "name" | "byteCount">[] | undefined }) {
     await ownedSubject(this.db, userId, subjectID);
-    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.materialsOnly);
+    const settings = intent && importSettings(intent.selection, intent.objectiveSelection, intent.materialsOnly, intent.readingPages);
+    if (kind !== "pdf" && settings?.readingPages) throw new DomainError("INVALID_PAGES", "Only PDFs have a page selection.");
     if (kind !== "images" && intent?.photos) throw new DomainError("INVALID_SOURCE", "Only photo imports have an image list.");
     const photos = kind === "images" ? photoManifest(bytes, intent?.photos ?? []) : null;
     const digest = createHash("sha256").update(bytes).digest("hex");
@@ -123,7 +126,8 @@ export class SourceService {
     // Keep unsuccessful/duplicate upload bytes for the delayed orphan sweep; never remove a committed source on an uncertain transaction result.
     return mutation(this.db, userId, operationID, input, async (tx): Promise<JSONObject> => {
       const subject = await ownedSubject(tx, userId, subjectID, true);
-      const source = requireValue((await tx.insert(sources).values({ userId, subjectId: subjectID, title, kind, photos, storageKey: stored.key, digest, byteCount: stored.byteCount }).returning())[0]);
+      const source = requireValue((await tx.insert(sources).values({ userId, subjectId: subjectID, title, kind, photos,
+        readingPages: settings?.readingPages ?? null, storageKey: stored.key, digest, byteCount: stored.byteCount }).returning())[0]);
       await invalidate(tx, userId, "sources", subjectID, 1);
       if (!settings) {
         await tx.insert(jobs).values({ userId, subjectId: subjectID, kind: "extract", input: { sourceID: source.id } });
@@ -193,16 +197,19 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
   if (job.progress.stage !== "preparingSource" || typeof sourceID !== "string" || job.checkpoint.batchPlan) return job;
   const { extracted, checkpoint, progress: initialProgress } = await withImportStage("preparingSource", async () => {
     signal.throwIfAborted();
-    const source = requireValue((await db.select({ storageKey: sources.storageKey, kind: sources.kind, photos: sources.photos, status: sources.status, version: imports.version })
+    const source = requireValue((await db.select({ storageKey: sources.storageKey, kind: sources.kind, photos: sources.photos,
+      readingPages: sources.readingPages, status: sources.status, version: imports.version })
       .from(sources).innerJoin(imports, and(eq(imports.userId, sources.userId), eq(imports.subjectId, sources.subjectId), eq(imports.sourceId, sources.id)))
       .where(and(eq(sources.userId, job.userId), eq(sources.subjectId, job.subjectId), eq(sources.id, sourceID), eq(imports.id, requireValue(job.importId)))))[0]);
     expected(source.version, Number(job.input.inputVersion));
     if (source.status === "ready") throw new DomainError("INVALID_CHECKPOINT", "The saved import plan is unavailable. Your original passages are kept.", 409);
 
+    const readingPages = readingScope(source, job.input);
     const bytes = await files.bytes(source.storageKey);
     const extracted = job.input.materialsOnly && (source.kind === "pdf" || source.kind === "images")
       ? await reconstructDocument(bytes, source.photos, signal, undefined, true)
-      : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined : { job, ai, signal, queue }, source.photos);
+      : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined :
+        { job, ai, signal, queue, ...(readingPages && { readingPages }) }, source.photos);
     signal.throwIfAborted();
     const { readings: _readings, ...remaining } = job.checkpoint;
     return { extracted, ...initialExtraction(extracted, remaining, job.input.guide === true) };

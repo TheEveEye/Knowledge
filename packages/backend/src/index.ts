@@ -6,6 +6,7 @@ export { MaterialService, materialAction, materialScope } from "./materials.js";
 export { materialEdit } from "./material-reading.js";
 export { materialCatalog } from "./material-catalog.js";
 export * from "./files.js";
+export { readingPagesSchema } from "./reading-pages.js";
 export * from "./jobs.js";
 export * from "./ai.js";
 export * from "./imports.js";

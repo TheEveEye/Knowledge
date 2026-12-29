@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import type { AISelection, EntityChange, JSONObject, LearningObjective, LibraryEntity, PhotoPage, SourceReading, StudyResource } from "@knowledge/contracts";
+import type { AISelection, EntityChange, JSONObject, LearningObjective, LibraryEntity, PhotoPage, ReadingPages, SourceReading, StudyResource } from "@knowledge/contracts";
 import { knowledgeSchema as k, user } from "./auth-schema.js";
 export * from "./auth-schema.js";
 
@@ -14,10 +14,12 @@ export const sources = k.table("sources", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), title: text("title").notNull(), kind: text("kind").notNull(),
   storageKey: text("storage_key").notNull().unique(), digest: text("digest").notNull(), byteCount: integer("byte_count").notNull(),
   photos: jsonb("photos").$type<PhotoPage[]>(),
+  readingPages: jsonb("reading_pages").$type<ReadingPages>(),
   status: text("status").default("uploaded").notNull(), error: text("error"), archived: boolean("archived").default(false).notNull(), createdAt: date("created_at"),
 }, t => [unique("sources_owner_subject_id").on(t.userId, t.subjectId, t.id),
   foreignKey({ columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"), index("sources_subject").on(t.userId, t.subjectId),
   check("source_size", sql`${t.byteCount} BETWEEN 0 AND 26214400`), check("source_kind", sql`${t.kind} IN ('pdf','text','markdown','images')`),
+  check("pdf_reading_pages", sql`${t.readingPages} IS NULL OR ${t.kind} = 'pdf'`),
   check("source_status", sql`${t.status} IN ('uploaded','ready','failed')`)]);
 export const passages = k.table("source_passages", {
   userId: owner(), subjectId: uuid("subject_id").notNull(), sourceId: uuid("source_id").notNull(), id: text("id").notNull(),

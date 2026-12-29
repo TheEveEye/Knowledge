@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge"."sources" ADD COLUMN "reading_pages" jsonb;--> statement-breakpoint
+ALTER TABLE "knowledge"."sources" ADD CONSTRAINT "pdf_reading_pages" CHECK ("knowledge"."sources"."reading_pages" IS NULL OR "knowledge"."sources"."kind" = 'pdf');

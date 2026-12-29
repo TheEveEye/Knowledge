@@ -88,9 +88,12 @@ export interface MaterialScope {
 export interface MaterialDelivery {
   item: MaterialSummary; parts: MaterialPart[]; help: ("hint" | "answer")[];
 }
+/** Inclusive, one-based PDF page numbers. Omit for a complete reading. */
+export type ReadingPages = { first: number; last: number; total: number };
 export interface Source {
   id: string; subjectID: string; title: string; kind: "pdf" | "text" | "markdown" | "images";
   photos?: PhotoPage[];
+  readingPages?: ReadingPages;
   digest: string; byteCount: number; status: "uploaded" | "ready" | "failed";
   error: string | null; archived: boolean; createdAt: string;
   reviewNotes?: string[];

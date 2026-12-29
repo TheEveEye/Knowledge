@@ -72,8 +72,8 @@ function fixture(reply = reading, state = {}) {
   };
   return { job, checkpoints, progress, calls, queue, controller,
     saved: () => ({ checkpoint: checkpoints.at(-1), progress: progress.at(-1) }),
-    run: ([bytes, manifest]) => reconstructDocument(bytes, manifest, controller.signal,
-      { ai, queue, job, signal: controller.signal }) };
+    run: ([bytes, manifest], readingPages) => reconstructDocument(bytes, manifest, controller.signal,
+      { ai, queue, job, signal: controller.signal, readingPages }) };
 }
 
 test("a full visual window completes out of order with serialized, immutable progress", { timeout: 5000 }, async () => {
@@ -243,6 +243,41 @@ test("mixed PDF keeps layout ancestry local across a restored visual page", asyn
   assert.equal(counts.at(-1), 4);
   const local = await reconstructDocument(...files, undefined, undefined, true);
   assert.deepEqual(local.map(p => p.id), ["p1-s1", "original-2", "p3-s1", "original-4"]);
+});
+
+test("the selected PDF interval alone supplies text, images, progress and citations, including on resume", async () => {
+  const files = [mixedPDF(), null], scope = { first: 2, last: 3, total: 4 };
+  const f = fixture();
+  const result = await f.run(files, scope);
+  assert.deepEqual(result.map(p => [p.id, p.text]), [["p2-s1", "Page 2"], ["p3-s1", "After"]]);
+  assert.deepEqual(f.calls, [2]);
+  assert.ok(f.progress.every(p => p.total === 2 && p.completed <= 2));
+  assert.equal(f.progress.at(-1).completed, 2);
+  const retry = fixture(reading, f.saved());
+  assert.deepEqual(await retry.run(files, scope), result);
+  assert.deepEqual(retry.calls, []);
+  for (const changed of [undefined, { ...scope, first: 1 }, { ...scope, first: 3 }]) {
+    const invalid = fixture(reading, f.saved());
+    await assert.rejects(invalid.run(files, changed), { code: "INVALID_CHECKPOINT" });
+    assert.deepEqual(invalid.calls, []);
+  }
+});
+
+test("page selection never expands an invalid PDF request to the whole file", async () => {
+  const files = [mixedPDF(), null];
+  for (const [first, last, total] of [[0,2,4],[1,2.5,4],[2,1,4],[1,4,4],[2,5,4],[2,2,3],[2,2,5]]) {
+    const f = fixture();
+    await assert.rejects(f.run(files, { first, last, total }), { code: "INVALID_PAGES" });
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.progress, []);
+  }
+  const f = fixture();
+  await assert.rejects(f.run(photos(4), { first: 1, last: 1, total: 4 }), { code: "INVALID_PAGES" });
+  assert.deepEqual(f.calls, []);
+  const single = await f.run(files, { first: 3, last: 3, total: 4 });
+  assert.deepEqual(single.map(p => p.id), ["p3-s1"]);
+  assert.equal(single[0].reading.parentID, null);
+  assert.deepEqual(f.calls, []);
 });
 
 test("repair malformed geometry only on the rejected page and keep an empty page as a locator", async t => {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { extractPassages } from "../dist/files.js";
 import { guideInput, guideWindows, checkGuide, guideSchema, assembleGuide } from "../dist/study-guide.js";
 import { planGuide } from "../dist/study-guide-worker.js";
+import { readingScope } from "../dist/reading-pages.js";
 import { reviseMaterial } from "../dist/material-reading.js";
 import { canStartReading, publicReading, readingFocus } from "../dist/lesson-reading.js";
 
@@ -16,6 +17,36 @@ async function assemble(text, sections) {
   checkGuide(pages[0], guide);
   return assembleGuide(input, [guide]);
 }
+
+test("a range cannot become a whole or objective reading when resumed with different job metadata", () => {
+  const readingPages = { first: 4, last: 5, total: 9 };
+  const source = { kind: "pdf", readingPages };
+  const job = { guide: true, readingPages };
+  assert.deepEqual(readingScope(source, job), readingPages);
+  assert.equal(readingScope({ kind: "pdf", readingPages: null }, { guide: true }), undefined);
+  for (const change of [{ readingPages: undefined }, { readingPages: { ...readingPages, first: 3 } },
+    { guide: false }, { materialsOnly: true }, { recheck: true }, { objectiveSelection: {} }])
+    assert.throws(() => readingScope(source, { ...job, ...change }), { code: "INVALID_CHECKPOINT" });
+  assert.throws(() => readingScope({ ...source, readingPages: null }, job), { code: "INVALID_CHECKPOINT" });
+});
+
+test("an unseen page might introduce a key, so leading continuations never reach the guide or an exercise", async () => {
+  const range = { first: 7, last: 8, total: 12 };
+  const input = guideInput("src", await source("3. SECRET-A\n4. SECRET-B\n# Questions\n1. Which route is shorter?\n# Answers\n1. SECRET-C"), range);
+  assert.doesNotMatch(JSON.stringify(guideWindows(input)), /SECRET/);
+  assert.deepEqual(input.lines.map(l => l.part.text), ["1. Which route is shorter?"]);
+  const [start, task, key] = assembleGuide(input, [{ sections: [section(1, "question")] }]);
+  assert.equal(start.selected, false);
+  assert.equal(start.parts.length, 2);
+  assert.ok(start.parts.every(p => p.visibility === "private"));
+  assert.equal(task.selected, true);
+  assert.equal(task.parts.length, 1);
+  assert.equal(key.selected, false, "an omitted page may have the same question number");
+  assert.doesNotMatch(JSON.stringify(task), /SECRET/);
+  const continuation = guideInput("src", await source("SECRET-A\n2. SECRET-B"), range);
+  assert.deepEqual(guideWindows(continuation), []);
+  assert.deepEqual(assembleGuide(continuation, []).map(m => m.selected), [false]);
+});
 
 test("a numbered key can follow tasks recognized only in the guide, without teaching from its words", async () => {
   const text = "# Questions\n1. Is one source sufficient? Give reasons.\n2. Suggest another record.\n# Answer key\n1. SECRET-A\n2. SECRET-B";
