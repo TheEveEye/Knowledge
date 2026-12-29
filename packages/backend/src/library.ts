@@ -3,10 +3,11 @@ import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { EntityChange, EntityKind, JSONObject, LibraryEntity, Page, Revision, RevisionSummary, Subject } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
 import { DomainError, canonical, expected, hash, invalidate, jsonArray, jsonObject, mutation, normalizeName, ownedSubject, requireValue, stringValue } from "./core.js";
-import { entities, entityLinks, entityVersions, fileCleanup, imports, jobs, learningEvents, operations, passages, pendingDecisions, recallMaterials, recallSessions, recallTargets, revisions, sources, subjects } from "./schema.js";
+import { entities, entityLinks, entityVersions, imports, jobs, learningEvents, operations, passages, pendingDecisions, recallMaterials, recallSessions, recallTargets, revisions, sources, subjects } from "./schema.js";
 import { z } from "zod";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
 import { evidenceKey, restrictedClaims, withdrawnEvidence } from "./material-evidence.js";
+import { queueSourceFileCleanup } from "./source-lifecycle.js";
 import { invalidateObjectives } from "./objectives.js";
 
 const subjectDTO = (row: typeof subjects.$inferSelect): Subject => ({ id: row.id, name: row.name, version: row.version, revisionID: row.revisionId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
@@ -242,8 +243,9 @@ export class LibraryService {
     return mutation(this.db, userId, operationID, { action: "deleteSubject", id, version }, async tx => {
       const subject = await ownedSubject(tx, userId, id, true); expected(subject.version, version);
       await tx.update(operations).set({ subjectId: null, response: { resourceDeleted: true }, leaseId: null, leaseExpiresAt: null }).where(and(eq(operations.userId, userId), eq(operations.subjectId, id)));
-      const files = await tx.select({ key: sources.storageKey }).from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, id)));
-      for (const file of files) await tx.insert(fileCleanup).values({ storageKey: file.key, after: new Date(Date.now() + 86_400_000) }).onConflictDoNothing();
+      const files = await tx.selectDistinct({ key: sources.storageKey }).from(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, id)));
+      // A file is shared only within this locked subject. All its readings go together.
+      for (const file of files) await queueSourceFileCleanup(tx, file.key);
       // Explicit dependent order also handles references preserved within revision history.
       for (const table of [learningEvents, recallSessions, recallTargets, recallMaterials, pendingDecisions, jobs, imports, entityLinks, entities, revisions, passages, sources]) {
         await tx.delete(table).where(and(eq(table.userId, userId), eq(table.subjectId, id)));

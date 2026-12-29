@@ -12,11 +12,11 @@ export const subjects = k.table("subjects", {
 }, t => [unique("subjects_owner_id").on(t.userId, t.id), unique("subjects_owner_name").on(t.userId, t.normalizedName), index("subjects_owner_updated").on(t.userId, t.updatedAt)]);
 export const sources = k.table("sources", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(), title: text("title").notNull(), kind: text("kind").notNull(),
-  storageKey: text("storage_key").notNull().unique(), digest: text("digest").notNull(), byteCount: integer("byte_count").notNull(),
+  storageKey: text("storage_key").notNull(), digest: text("digest").notNull(), byteCount: integer("byte_count").notNull(),
   photos: jsonb("photos").$type<PhotoPage[]>(),
   readingPages: jsonb("reading_pages").$type<ReadingPages>(),
   status: text("status").default("uploaded").notNull(), error: text("error"), archived: boolean("archived").default(false).notNull(), createdAt: date("created_at"),
-}, t => [unique("sources_owner_subject_id").on(t.userId, t.subjectId, t.id),
+}, t => [unique("sources_owner_subject_id").on(t.userId, t.subjectId, t.id), index("sources_storage_key").on(t.storageKey),
   foreignKey({ columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"), index("sources_subject").on(t.userId, t.subjectId),
   check("source_size", sql`${t.byteCount} BETWEEN 0 AND 26214400`), check("source_kind", sql`${t.kind} IN ('pdf','text','markdown','images')`),
   check("pdf_reading_pages", sql`${t.readingPages} IS NULL OR ${t.kind} = 'pdf'`),

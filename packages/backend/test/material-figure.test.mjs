@@ -55,9 +55,9 @@ test("a figure preview returns only a rotated bounded JPEG and a partial flag", 
   c.fillStyle = "white";
   c.fillRect(100,100,400,280);
   const bytes = await canvas.encode("jpeg",98);
-  t.mock.method(FileStore.prototype,"bytes",async key => {
+  t.mock.method(FileStore.prototype,"bytes",async source => {
     assert.equal(active(),0);
-    assert.equal(key,"key");
+    assert.equal(source.storageKey,"key");
     return bytes;
   });
   page.push({ id: "next", text: "[figure]", reading: { role: "figure", region: [100,380,500,800] } });

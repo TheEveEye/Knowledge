@@ -308,14 +308,15 @@ export class ImportService {
     return { items: rows.slice(0, limit).map(importDTO), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
   }
   async allDrafts(userId: string, cursor?: string, limit = 50): Promise<Page<ImportDraftSummary>> {
-    const rows = await this.db.select({ draft: { id: imports.id, subjectId: imports.subjectId, sourceId: imports.sourceId, version: imports.version, status: imports.status, updatedAt: imports.updatedAt }, title: sources.title }).from(imports)
+    const rows = await this.db.select({ draft: { id: imports.id, subjectId: imports.subjectId, sourceId: imports.sourceId, version: imports.version, status: imports.status, updatedAt: imports.updatedAt }, title: sources.title, readingPages: sources.readingPages }).from(imports)
       .innerJoin(sources, and(eq(sources.userId, imports.userId), eq(sources.subjectId, imports.subjectId), eq(sources.id, imports.sourceId)))
       .where(and(eq(imports.userId, userId), ne(imports.status, "saved"), cursor ? gt(imports.id, cursor) : undefined)).orderBy(asc(imports.id)).limit(limit + 1);
     const page = rows.slice(0, limit), ids = page.map(r => r.draft.id);
     const work = ids.length ? await this.db.select({ id: jobs.id, importId: jobs.importId, status: jobs.status, progress: draftProgress }).from(jobs).where(and(eq(jobs.userId, userId), inArray(jobs.importId, ids))).orderBy(desc(jobs.updatedAt)) : [];
-    return { items: page.map(({ draft, title }) => {
+    return { items: page.map(({ draft, title, readingPages }) => {
       const job = work.find(j => j.importId === draft.id && j.status !== "completed" && (j.status !== "cancelled" || draft.status === "processing"));
       return { id: draft.id, subjectID: draft.subjectId, sourceID: draft.sourceId, version: draft.version, status: draft.status, updatedAt: draft.updatedAt.toISOString(), sourceTitle: title,
+        ...(readingPages && { readingPages }),
         processing: !!job && ["queued", "running"].includes(job.status), jobStatus: job?.status as ImportDraftSummary["jobStatus"] ?? null,
         jobID: job?.id ?? null, progress: job?.progress ?? {} };
     }), nextCursor: rows.length > limit ? rows[limit - 1]!.draft.id : null };
@@ -347,14 +348,12 @@ export class ImportService {
           .where(and(eq(imports.userId,userId),eq(imports.subjectId,subjectID),ne(imports.status,"saved"),
             sql`${jobs.input}->>'rereadOf' = ${sourceID}`)).limit(1);
         if (copyInReview) throw new DomainError("DRAFT_EXISTS","A new reading is already in your drafts.",409);
-        // Never replace passage IDs underneath a saved citation. A fresh copy
-        // follows the same storage, checkpoint and discard rules as an upload.
-        const files = new FileStore();
-        const stored = await files.put(await files.bytes(source.storageKey));
-        if (stored.digest !== source.digest) throw new DomainError("SOURCE_CHANGED", "Check the original before importing.", 409);
-        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title.slice(0,218).toWellFormed() + " (new reading)",
+        // Under the subject lock, share only this owned source's immutable
+        // file. Each reading gets independent passages and citations.
+        await new FileStore().bytes(source);
+        const [copy] = await tx.insert(sources).values({ userId, subjectId: subjectID, title: source.title,
           readingPages: readingPages ?? null,
-          photos: source.photos, kind: source.kind, digest: stored.digest, storageKey: stored.key, byteCount: stored.byteCount }).returning();
+          photos: source.photos, kind: source.kind, digest: source.digest, storageKey: source.storageKey, byteCount: source.byteCount }).returning();
         const id = requireValue(copy).id;
         await invalidate(tx, userId, "sources", subjectID, 1);
         return { sourceID: id, ...await enqueueImport(tx, subject, id, settings, undefined, sourceID) };
@@ -611,13 +610,13 @@ export class ImportService {
         const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: [] };
         if (scope) {
           const range = scope.first === scope.last ? "page " + scope.first : "pages " + scope.first + "–" + scope.last;
-          draft.reviewNotes.push("This guide covers " + range + " of " + scope.total + ". Check for missing context at the edges. The full PDF is saved.");
-          if (!items.some(m => m.selected && visibility(m.role) === "open"))
+          draft.reviewNotes.push("This guide covers " + range + " of " + scope.total + ". The full PDF is saved.");
+          if (!items.some(m => m.startsMidSection || m.selected && visibility(m.role) === "open"))
             draft.reviewNotes.push("No section was ready to study. Try including the preceding heading or opening the full PDF.");
         }
         if (job.input.rereadOf) {
           for (const item of items) item.selected = false;
-          draft.reviewNotes.push("New reading. Choose what to add. Earlier material and corrections stay in place.");
+          draft.reviewNotes.push("Your earlier reading and corrections stay in place.");
         }
         recordDraftCounts("review", draft);
         await tx.update(imports).set({ status: "review", version: latest.version + 1, updatedAt: new Date(),
@@ -885,7 +884,7 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
         for (const m of draft.materials) m.selected = false;
         for (const e of draft.entries) e.selected = false;
         draft.updates = [];
-        draft.reviewNotes.unshift("New reading. Choose only the material you want to add. The earlier reading and your edits stay in place.");
+        draft.reviewNotes.unshift("This reading is separate from your earlier material and corrections.");
       }
       recordDraftCounts("review", draft);
       const metadata: JSONObject = { objectiveSelection: objectiveGrant(job.input.objectiveSelection, selection) };

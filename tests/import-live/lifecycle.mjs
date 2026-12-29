@@ -3,6 +3,7 @@
 import { assertOffline, networkAudit, setLocalResponder } from "../tutor-live/offline.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { harborPDF, harbors } from "./harbors.mjs";
 import { eq } from "drizzle-orm";
@@ -22,6 +23,7 @@ const { loadConfig } = await import("../../apps/api/dist/config.js");
 const { createDatabase } = await import("../../apps/api/dist/db/client.js");
 const { createApp } = await import("../../apps/api/dist/app.js");
 const { revisionSnapshot } = await import("../../packages/backend/dist/library.js");
+const { FileStore } = await import("../../packages/backend/dist/files.js");
 const { runWorker } = await import("../../packages/backend/dist/worker.js");
 const t = await import("../../packages/backend/dist/schema.js");
 const config = loadConfig(), { db, pool } = createDatabase(config), app = createApp(config);
@@ -177,10 +179,34 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   const { subject: alternate } = await api("/subjects", { ...op(), name: "Other waters" });
   await request("POST", "/subjects/" + alternate.id + "/imports", { ...op(), ...reuse }, 404, "NOT_FOUND");
 
+  await request("POST", "/subjects/" + alternate.id + "/imports", { ...op(), ...reuse, rereadOriginal: true }, 404, "NOT_FOUND");
+  const files = new FileStore();
+  const physicalFiles = async () => (await readdir(files.root)).sort();
+  const storedSource = async id => (await db.select().from(t.sources).where(eq(t.sources.id, id)))[0];
+  const pendingCleanup = key => db.select().from(t.fileCleanup).where(eq(t.fileCleanup.storageKey, key));
+  const originalFile = await storedSource(upload.sourceID);
+  const originals = await physicalFiles();
+  async function checkDraft(receipt, range) {
+    const source = await api("/sources/" + receipt.sourceID);
+    assert.equal(source.title, "Harbors");
+    assert.deepEqual(source.readingPages, range);
+    assert.equal(source.storageKey, undefined);
+    const summary = (await api("/imports")).items.find(row => row.id === receipt.importID);
+    assert.equal(summary.sourceID, receipt.sourceID);
+    assert.equal(summary.sourceTitle, "Harbors");
+    assert.deepEqual(summary.readingPages, range);
+    const stored = await storedSource(receipt.sourceID);
+    assert.equal(stored.storageKey, originalFile.storageKey);
+    assert.equal(stored.digest, originalFile.digest);
+    assert.equal(stored.byteCount, pdf.length);
+    assert.deepEqual(await physicalFiles(), originals);
+  }
+
   async function review(receipt, sourceID, pages) {
     const scoped = sourceID === upload.sourceID;
     const finished = await completed(receipt.jobID);
     assert.deepEqual(finished.input.readingPages, scoped ? readingPages : undefined);
+    await checkDraft({ importID: receipt.importID, sourceID }, scoped ? readingPages : undefined);
     const path = "/imports/" + receipt.importID;
     const { sourceID: owner, draft, version } = await api(path);
     assert.equal(owner, sourceID);
@@ -218,10 +244,12 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   const separate = "/imports/" + extra.importID;
   const expanded = await api(separate);
   assert.ok(expanded.draft.materials.every(m => !m.selected));
-  assert.deepEqual((await api("/sources/" + extra.sourceID)).readingPages, wider.readingPages);
+  await checkDraft(extra, wider.readingPages);
+  await other("GET", "/sources/" + extra.sourceID + "/download", undefined, 404, "NOT_FOUND");
   assert.deepEqual([...new Set(pdfCalls.at(-1).input.lines.map(l => l.page))], [1,2,3]);
   assert.ok(!pdfCalls.at(-1).raw.includes(harbors[3]));
   await request("DELETE", separate, change(expanded.version));
+  assert.deepEqual(await pendingCleanup(originalFile.storageKey), []);
   assert.deepEqual((await api(first.path)).draft, first.draft);
   assert.deepEqual((await api(source)).readingPages, readingPages);
   const saved = await save(first.path);
@@ -274,6 +302,9 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   await request("PATCH", path, { ...change(receipt.version), selection: sections.slice(1).map(({ id }) => ({ id, selected: false })) });
   assert.deepEqual((await api(copy.path)).draft.materials.filter(m => m.selected).map(m => m.id), [addition.id]);
   const entries = await revision(await save(copy.path));
+  const savedReading = await api("/sources/" + full.sourceID);
+  assert.equal(savedReading.title, "Harbors");
+  assert.doesNotMatch(savedReading.reviewNotes.join(" "), /choose (?:what|only the material).*add/i);
   assert.deepEqual(entries.find(m => m.id === item.id), originalItem);
   assert.equal(entries.find(m => m.id === addition.id).fields.parts[0].sourceID, full.sourceID);
   assert.deepEqual(calls.slice(initial), Array(4).fill("harbors"));
@@ -282,18 +313,44 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   // neither keep the old upload nor invalidate the child's own PDF.
   const parent = await submit(op());
   await completed(parent.jobID);
-  const child = await api(imports, { ...wider, ...op(), sourceID: parent.sourceID });
+  const file = await storedSource(parent.sourceID);
+  assert.notEqual(file.storageKey, originalFile.storageKey);
+  const before = await physicalFiles();
+  const reread = { ...wider, ...op(), sourceID: parent.sourceID };
+  // No files, jobs or operation receipts on failed integrity checks.
+  const count = (await db.select().from(t.jobs)).length;
+  for (const change of [{ digest: "0".repeat(64) }, { byteCount: file.byteCount + 1 }]) {
+    await db.update(t.sources).set({ digest: file.digest, byteCount: file.byteCount, ...change }).where(eq(t.sources.id, file.id));
+    await request("POST", imports, reread, 409, "SOURCE_CHANGED");
+    assert.equal((await db.select().from(t.jobs)).length, count);
+  }
+  await db.update(t.sources).set({ digest: file.digest, byteCount: file.byteCount }).where(eq(t.sources.id, file.id));
+  const child = await api(imports, reread);
+  assert.deepEqual(await physicalFiles(), before);
   await completed(child.jobID);
   for (const row of [parent, child]) {
-    const [stored] = await db.select().from(t.sources).where(eq(t.sources.id, row.sourceID));
+    assert.equal((await storedSource(row.sourceID)).storageKey, file.storageKey);
     const url = "/sources/" + row.sourceID, draft = "/imports/" + row.importID;
     assert.deepEqual(await api(url + "/download"), pdf);
     const result = await request("DELETE", draft, change((await api(draft)).version));
     assert.equal(result.sourceDeleted, true);
     await request("GET", url, undefined, 404, "NOT_FOUND");
-    const queued = await db.select().from(t.fileCleanup).where(eq(t.fileCleanup.storageKey, stored.storageKey));
-    assert.equal(queued.length, 1);
+    const queued = await pendingCleanup(file.storageKey);
+    if (row === parent) {
+      assert.deepEqual(queued, []);
+      // Even a stale cleanup request must leave a live reading intact.
+      await db.insert(t.fileCleanup).values({ storageKey: file.storageKey, after: new Date(0) });
+    } else {
+      assert.equal(queued.length, 1);
+      assert.ok(queued[0].after.getTime() > Date.now() + 23 * 3_600_000);
+    }
+    await files.cleanup(db);
+    assert.deepEqual(await physicalFiles(), before);
   }
+  await db.update(t.fileCleanup).set({ after: new Date(0) }).where(eq(t.fileCleanup.storageKey, file.storageKey));
+  await files.cleanup(db);
+  assert.deepEqual(await pendingCleanup(file.storageKey), []);
+  assert.deepEqual(await physicalFiles(), originals);
   assert.deepEqual(await api(source + "/download"), pdf);
 }
 

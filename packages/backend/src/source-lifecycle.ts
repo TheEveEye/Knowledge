@@ -9,8 +9,7 @@ export async function removeUnusedImportSource(tx: Transaction, userId: string, 
   if (!source) return false;
   // Match the complete JSON string value, not a UUID substring. Conservatively retain
   // any reference, including retired knowledge, immutable versions and learning history.
-  // An import's rereadOf is provenance only. Its independent copy already
-  // has its own bytes, so it must not keep an abandoned upload alive.
+  // rereadOf is provenance only. The new source references the file directly.
   const reference = '%"' + sourceID + '"%';
   const [usage] = await tx.select({ retained: sql<boolean>`
     EXISTS(SELECT 1 FROM ${imports} WHERE ${imports.userId}=${userId} AND
@@ -40,10 +39,16 @@ export async function removeUnusedImportSource(tx: Transaction, userId: string, 
   await tx.update(operations).set({ response: { resourceDeleted: true }, leaseId: null, leaseExpiresAt: null })
     .where(and(eq(operations.userId, userId), sql`${operations.response}->>'sourceID'=${sourceID}`));
   await tx.delete(sources).where(and(eq(sources.userId, userId), eq(sources.subjectId, subjectID), eq(sources.id, sourceID)));
-  // Bytes remain recoverable through the existing backup-coordinated delayed sweep.
-  const after = new Date(Date.now() + 86_400_000);
-  await tx.insert(fileCleanup).values({ storageKey: source.storageKey, after }).onConflictDoUpdate({ target: fileCleanup.storageKey, set: { after } });
+  // Include archived and in-progress readings. Start the retention window
+  // only when the last source referencing this file disappears.
+  const [remaining] = await tx.select({ id: sources.id }).from(sources).where(eq(sources.storageKey, source.storageKey)).limit(1);
+  if (!remaining) await queueSourceFileCleanup(tx, source.storageKey);
   await invalidate(tx, userId, "sources", subjectID, 1);
   await invalidate(tx, userId, "jobs", subjectID, 1);
   return true;
+}
+
+export async function queueSourceFileCleanup(tx: Transaction, storageKey: string) {
+  const after = new Date(Date.now() + 86_400_000);
+  await tx.insert(fileCleanup).values({ storageKey, after }).onConflictDoUpdate({ target: fileCleanup.storageKey, set: { after } });
 }

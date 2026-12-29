@@ -27,7 +27,7 @@ export async function runWorker(signal: AbortSignal) {
     try {
       if (job.kind === "extract") {
         const source = requireValue((await db.select().from(sources).where(and(eq(sources.userId, job.userId), eq(sources.subjectId, job.subjectId), eq(sources.id, stringValue(job.input.sourceID)))))[0]);
-        const extracted = await extractPassages(await files.bytes(source.storageKey), source.kind, combined); combined.throwIfAborted();
+        const extracted = await extractPassages(await files.bytes(source), source.kind, combined); combined.throwIfAborted();
         await queue.complete(job, tx => storePassages(tx, job.userId, job.subjectId, source.id, extracted));
       } else if (job.kind === "import") {
         const prepared = await prepareImportSource(db, queue, files, job, combined, ai);

@@ -142,6 +142,7 @@ export interface ImportSaveRequest extends Mutation {
 }
 export interface ImportDraftSummary {
   id: string; subjectID: string; sourceID: string; version: number; status: string; updatedAt: string; sourceTitle: string;
+  readingPages?: ReadingPages;
   processing: boolean; jobStatus: JobStatus | null; jobID: string | null; progress: JSONObject;
 }
 export interface PendingDecision { id: string; subjectID: string; importID: string | null; state: JSONObject; version: number }

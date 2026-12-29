@@ -196,7 +196,7 @@ async function renderVisual(selected: Selection,
   signal: AbortSignal, renderPage: typeof render) {
   const { p, page, sourceID, source, complete, denied, box, turn, region, issue } = selected;
   signal.throwIfAborted();
-  const bytes = await new FileStore().bytes(source.storageKey);
+  const bytes = await new FileStore().bytes(source);
   signal.throwIfAborted();
   const start = source.photos?.slice(0,page-1).reduce((n,photo) => n + photo.byteCount,0) ?? 0;
   const input = source.photos ? bytes.subarray(start,start + requireValue(source.photos[page-1]).byteCount) : bytes;

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readFile, readdir, rename, stat, statfs, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, rename, stat, statfs, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { and, asc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, notExists, sql } from "drizzle-orm";
 import type { AISelection, JSONObject, PhotoPage, ReadingPages, Source, SourcePassage } from "@knowledge/contracts";
 import { maximumSourceBytes, maximumSourceCharacters } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
@@ -35,15 +35,32 @@ export class FileStore {
     return { key, digest, byteCount: data.length };
   }
   async remove(key: string) { try { await unlink(this.path(key)); } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error; } }
-  async bytes(key: string) { return readFile(this.path(key)); }
+  // Verify the exact buffer used by extraction or rendering, even if the
+  // original was checked when the job was queued.
+  async bytes(source: Pick<typeof sources.$inferSelect, "storageKey" | "byteCount" | "digest">) {
+    const changed = () => new DomainError("SOURCE_CHANGED", "Check the original before importing.", 409);
+    const file = await open(this.path(source.storageKey), "r").catch(error => {
+      if (error.code === "ENOENT") throw changed();
+      throw error;
+    });
+    try {
+      if ((await file.stat()).size !== source.byteCount) throw changed();
+      const bytes = await file.readFile();
+      if (bytes.length !== source.byteCount || createHash("sha256").update(bytes).digest("hex") !== source.digest) throw changed();
+      return bytes;
+    } finally { await file.close(); }
+  }
   stream(key: string, range?: { start: number; end: number }) { return createReadStream(this.path(key), range); }
   async cleanup(db: Database) {
     // Backups take the exclusive form of this same advisory lock while copying bytes.
     await db.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(782115903)`);
-      const candidates = await tx.select().from(fileCleanup).where(lt(fileCleanup.after, new Date())).limit(100);
+      // Skip live files before limiting the batch. Lock deadlines against
+      // concurrent refreshes. A key can only be shared from a live source.
+      const candidates = await tx.select().from(fileCleanup).where(and(lt(fileCleanup.after, new Date()),
+        notExists(tx.select({ id: sources.id }).from(sources).where(eq(sources.storageKey, fileCleanup.storageKey)))))
+        .limit(100).for("update", { skipLocked: true });
       for (const candidate of candidates) {
-        if ((await tx.select({ id: sources.id }).from(sources).where(eq(sources.storageKey, candidate.storageKey))).length) continue;
         await this.remove(candidate.storageKey);
         await tx.delete(fileCleanup).where(eq(fileCleanup.storageKey, candidate.storageKey));
       }
@@ -191,13 +208,13 @@ function missingPageNotice(checkpoint: JSONObject, extracted: SourcePassage[]) {
   return "No passages were read on " + (missing.length === 1 ? "page " : "pages ") + ranges.join(", ") + ". Check the original.";
 }
 
-/** Only jobs created with new bytes own preparation. Existing sources and rechecks keep their passage IDs. */
+/** Only jobs created with new source IDs own preparation. Existing sources and rechecks keep their passage IDs. */
 export async function prepareImportSource(db: Database, queue: JobQueue, files: FileStore, job: ClaimedJob, signal: AbortSignal, ai: Recognition["ai"]): Promise<ClaimedJob> {
   const sourceID = job.input.sourceID;
   if (job.progress.stage !== "preparingSource" || typeof sourceID !== "string" || job.checkpoint.batchPlan) return job;
   const { extracted, checkpoint, progress: initialProgress } = await withImportStage("preparingSource", async () => {
     signal.throwIfAborted();
-    const source = requireValue((await db.select({ storageKey: sources.storageKey, kind: sources.kind, photos: sources.photos,
+    const source = requireValue((await db.select({ storageKey: sources.storageKey, digest: sources.digest, byteCount: sources.byteCount, kind: sources.kind, photos: sources.photos,
       readingPages: sources.readingPages, status: sources.status, version: imports.version })
       .from(sources).innerJoin(imports, and(eq(imports.userId, sources.userId), eq(imports.subjectId, sources.subjectId), eq(imports.sourceId, sources.id)))
       .where(and(eq(sources.userId, job.userId), eq(sources.subjectId, job.subjectId), eq(sources.id, sourceID), eq(imports.id, requireValue(job.importId)))))[0]);
@@ -205,7 +222,7 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
     if (source.status === "ready") throw new DomainError("INVALID_CHECKPOINT", "The saved import plan is unavailable. Your original passages are kept.", 409);
 
     const readingPages = readingScope(source, job.input);
-    const bytes = await files.bytes(source.storageKey);
+    const bytes = await files.bytes(source);
     const extracted = job.input.materialsOnly && (source.kind === "pdf" || source.kind === "images")
       ? await reconstructDocument(bytes, source.photos, signal, undefined, true)
       : await extractPassages(bytes, source.kind, signal, job.input.materialsOnly ? undefined :
