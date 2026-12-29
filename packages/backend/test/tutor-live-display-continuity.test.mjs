@@ -63,7 +63,8 @@ function session(task, answer) {
   say(task);
   say(answer, "student");
   return { say, show, extend: text => say(text, "tutor", true), task: () => notebookTask(lesson),
-    question: () => activeQuestion(lesson).question };
+    question: () => activeQuestion(lesson).question,
+    displayed: () => lesson.voiceDisplay?.question?.text };
 }
 
 const put = (id, kind, xy, label = "") => ({
@@ -73,6 +74,23 @@ const marks = n => Array.from({ length: n }, (_, i) => put("mark" + i, "point", 
 const drum = "A drum clicks five times, once each second. How many seconds elapse from the first click to the last?";
 const beam = "A horizontal beam has a pivot. A 6 N weight hangs 1 m to its left and a 4 N weight hangs 2 m to its right. Which side, if any, starts to drop?";
 const spans = [put("left", "measure", [150, 200, 300, 200], "1 m"), put("right", "measure", [300, 200, 550, 200], "2 m")];
+
+test("a request for justification keeps its own question when the last word arrives separately", () => {
+  const setup = "Suppose the drum still clicks five times, but at irregular intervals.";
+  const request = "Would your method still work?";
+  for (const revise of [true, false]) {
+    const s = session(drum, "I counted four gaps.");
+    s.say(setup + " " + request + (revise ? "" : " Why?"));
+    if (revise) s.extend("Why?");
+    assert.equal(s.displayed(), setup + " " + request + " Why?");
+  }
+  const fresh = session(drum, "Four seconds.");
+  fresh.say("What is the first time? What is the last time?");
+  assert.doesNotMatch(fresh.displayed(), /first time/);
+  fresh.say("At four seconds.", "student");
+  fresh.say("Why?");
+  assert.doesNotMatch(fresh.displayed(), /last time/);
+});
 
 test("the stopwatch question and an inferred starting time keep the marks, changed spacing replaces them", () => {
   const s = session(drum, "I get five seconds.");

@@ -526,7 +526,15 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   const dismissed = leaving >= 0 && (added === undefined || added.includes(sentences[leaving]!));
   if (leaving >= 0) sentences.splice(0, leaving + 1);
   while (sentences.length > 1 && aside.test(sentences.at(-1)!)) sentences.pop();
-  const question = sentences.pop()?.trim();
+  let question = sentences.pop()?.trim();
+  // A bare request for justification belongs to the question just asked.
+  // Keep both on the paper only within the same confirmed utterance.
+  const preceding = sentences.at(-1)?.trim();
+  if (question && /^(?:why(?: not)?|warum|wieso)\?$/iu.test(question) && preceding?.endsWith("?") &&
+      !live.uncertain && message.text.includes(preceding) && asksLearner(lesson, preceding)) {
+    question = preceding + " " + question;
+    sentences.pop();
+  }
   // The narration of a failed drawing can contain repeated numbers and
   // a coaching question. It is not a new problem or a new sheet of paper.
   if (lesson.settings.voiceVersion === tutor023 &&
