@@ -35,15 +35,22 @@ For a section that teaches a concept, set focus to one short term, subject or me
 Use checks only for specific doubts, otherwise []. Point to the line IN THIS SECTION. Use calculation for a likely arithmetic, algebra or unit error, definition for a misleading definition, condition for a missing qualification, conflict for a contradiction, incomplete for missing necessary material, uncertain for doubtful notation or attribution. Preserve the source even when it seems wrong. Do not supply your own solution or explanation.`;
 
 type Line = {
-  n: number; order: number; part: MaterialPart; group: string | null; owner: MaterialDraft;
+  n: number; order: number; run: number; part: MaterialPart; group: string | null; owner: MaterialDraft;
 };
 type Held = { order: number; part: MaterialPart; anchor?: string; block?: number };
-export type GuideInput = { lines: Line[]; held: Held[]; sourceID: string; scope?: ReadingPages };
+export type GuideInput = { lines: Line[]; held: Held[]; originals: MaterialDraft[]; sourceID: string; scope?: ReadingPages };
 
 export function guideInput(sourceID: string, source: SourcePassage[], scope?: ReadingPages): GuideInput {
   const { held: cautions, excluded } = readingRestrictions(source);
-  const position = new Map(source.map((p, i) => [p.id, i]));
-  const lines: Line[] = [], held: Held[] = [];
+  // Keep the preliminary reader's answer protection across gaps, but
+  // stop carrying its previous title until another heading appears.
+  let run = 0, carryTitle = true;
+  const position = new Map(source.map((p, order) => {
+    if (p.id.startsWith("original-")) { run++; carryTitle = false; }
+    else if (p.reading?.role === "heading") carryTitle = true;
+    return [p.id, { order, run, carryTitle }] as const;
+  }));
+  const lines: Line[] = [], held: Held[] = [], originals: MaterialDraft[] = [];
   const parsed = interpretMaterial(sourceID, source, [], { keepHeadings: true, startsMidDocument: (scope?.first ?? 1) > 1 });
   const hidden = new Map<string, MaterialPart["role"]>();
   const parts = new Map(parsed.flatMap(m => m.parts.map(p => [p.segmentID, p] as const)));
@@ -66,7 +73,16 @@ export function guideInput(sourceID: string, source: SourcePassage[], scope?: Re
   }
   for (const owner of parsed) {
     for (const part of owner.parts) {
-      const order = position.get(part.segmentID)!;
+      const { order, run, carryTitle } = position.get(part.segmentID)!;
+      // An empty visual read supplies a physical page locator, even inside
+      // an otherwise private section. It has no wording for the guide.
+      if (part.segmentID.startsWith("original-")) {
+        const issue = "No text was read on page " + part.page + ". Open the original or try a clearer copy.";
+        originals.push({ id: materialID(sourceID, part.segmentID), title: part.text, order, structure: 3,
+          role: "original", selected: true, issue, author: null, collection: null, links: [], protectedFields: [],
+          parts: [{ ...part, role: "original", visibility: "open", concern: issue }] });
+        continue;
+      }
       if (part.visibility !== "open") {
         // The preliminary reader can guess an owner using numbering or
         // proximity. Recheck against the *finished* set of guide tasks.
@@ -75,12 +91,12 @@ export function guideInput(sourceID: string, source: SourcePassage[], scope?: Re
       }
       const concern = cautions.get(part.segmentID);
       if (concern && part.reading?.role !== "blank") part.concern ??= concern;
-      lines.push({ n: 0, order, part, group: owner.collection, owner });
+      lines.push({ n: 0, order, run, part, group: carryTitle ? owner.collection : null, owner });
     }
   }
   lines.sort((a, b) => a.order - b.order);
   lines.forEach((line, i) => { line.n = i + 1; });
-  return { lines, held, sourceID, ...(scope && { scope }) };
+  return { lines, held, originals, sourceID, ...(scope && { scope }) };
 }
 
 function display({ n, part, group }: Line, ids: Map<string, number>) {
@@ -107,12 +123,15 @@ export function guideWindows({ lines, held }: GuideInput) {
     for (; last < lines.length; last++) {
       const line = lines[last]!, size = JSON.stringify(rows[last]).length;
       const boundary = last > first && lines[last - 1]!.owner !== line.owner;
-      if (last > first && (count + size > 36_000 || last - first >= 144 ||
+      if (last > first && (line.run !== lines[first]!.run || count + size > 36_000 || last - first >= 144 ||
           (boundary && (last - first >= 112 || count + size > 23_000 ||
             (count > 14_000 && lines[last - 1]!.group !== line.group))))) break;
       count += size;
     }
-    const neighbors = [...rows.slice(Math.max(first - 5, 0), first), ...rows.slice(last, last + 3)];
+    // Every window must begin a new section. A missing page also
+    // separates the neighbors available for inferred relationships.
+    const neighbors = [...rows.slice(Math.max(first - 5, 0), first), ...rows.slice(last, last + 3)]
+      .filter(row => lines[row.n - 1]!.run === lines[first]!.run);
     result.push({ lines: rows.slice(first, last), neighbors });
   }
   return result;
@@ -291,9 +310,10 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
   }
   // Only a task itself can own a numbered key by containment. A shared
   // header isn't evidence that the first task owns all of its children.
-  // A range can omit another exercise with the very same number, or the
+  // A range or gap can omit another exercise with the same number, or the
   // question that a trailing key actually refers to. Require containment.
-  const match = input.scope ? undefined : answerTarget([...items]);
+  const incomplete = !!input.scope || input.originals.length > 0;
+  const match = incomplete ? undefined : answerTarget([...items]);
   const withheld = new Map<string, MaterialDraft>();
   const blocks = new Map<number, MaterialDraft>();
   const visible = lines.filter(l => byLine.has(l.n));
@@ -330,7 +350,7 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     // printed parent and guide must agree. Keep the answer folded.
     const nested = container?.role === "reference" && container === preceding && proposed === container &&
       direct?.reading?.role === "body" && anchor === parentID && part.visibility === "answer";
-    const local = !input.scope && (!container || direct?.reading?.role === "heading")
+    const local = !incomplete && (!container || direct?.reading?.role === "heading")
       ? followsSetup(visible[latest], preceding, row) : undefined;
     const target = explicit ?? local ?? (nested ? container : match?.(part, order, proposed));
     // A calculation on the preceding table or diagram belongs with
@@ -357,5 +377,5 @@ export function assembleGuide(input: GuideInput, pages: Guide[]) {
     }
     if (block) blocks.set(block, withheld.get(part.segmentID)!);
   }
-  return items.sort((a,b) => a.order - b.order);
+  return items.concat(input.originals).sort((a,b) => a.order - b.order);
 }

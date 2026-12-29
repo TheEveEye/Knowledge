@@ -73,6 +73,21 @@ async function sourcePassages(tx: Database | Transaction, userId: string, subjec
     .from(passages).where(and(eq(passages.userId, userId), eq(passages.subjectId, subjectID), eq(passages.sourceId, sourceID))).orderBy(asc(passages.ordinal));
   return rows.map(({ reading, ...p }) => reading ? { ...p, reading } : p);
 }
+// Empty recognition persists a page locator. Read the actual passages on
+// every attempt, including a retry after the page checkpoints are gone.
+function unreadPages(parts: SourcePassage[]) {
+  const pages = parts.flatMap(p => p.id.startsWith("original-") && p.page ? [p.page] : []);
+  if (!pages.length) return;
+  const ranges: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const first = pages[i]!;
+    while (pages[i + 1] === pages[i]! + 1) i++;
+    ranges.push(first === pages[i] ? String(first) : first + "–" + pages[i]);
+  }
+  return "Couldn’t read " + (pages.length === 1 ? "page " : "pages ") + ranges.join(", ") +
+    ". Check the original or try a clearer copy.";
+}
+
 async function previousMaterials(tx: Transaction, row: typeof imports.$inferSelect) {
   const [previous] = await tx.select({ materials:sql<MaterialDraft[]>`${imports.draft}->'materials'` }).from(imports)
     .where(and(eq(imports.userId,row.userId),eq(imports.subjectId,row.subjectId),eq(imports.sourceId,row.sourceId),
@@ -589,6 +604,7 @@ export class ImportService {
     const allPassages = await sourcePassages(this.db, job.userId, row.subjectId, row.sourceId);
     if (scope && allPassages.some(p => p.page === null || p.page < scope.first || p.page > scope.last))
       throw new DomainError("INVALID_CHECKPOINT", "A saved passage is outside the chosen pages. Choose the pages to study again.", 409);
+    const notice = job.input.materialsOnly ? undefined : unreadPages(allPassages);
     const guide = job.input.guide === true;
     if (job.input.materialsOnly === true || guide) {
       const materials = guide ? await planGuide(this.ai, this.queue, job, row.sourceId, allPassages, signal, scope)
@@ -607,11 +623,11 @@ export class ImportService {
             contentKind: part ? "material" : "structural", reason: part?.concern ?? (part ? "Reviewed as material" : "Source structure"),
             role: p.reading?.role ?? "body" };
         });
-        const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: [] };
+        const draft: DraftState = { ...(guide && { guide }), materials: items, coverage, entries: [], updates: [], reviewNotes: notice ? [notice] : [] };
         if (scope) {
           const range = scope.first === scope.last ? "page " + scope.first : "pages " + scope.first + "–" + scope.last;
           draft.reviewNotes.push("This guide covers " + range + " of " + scope.total + ". The full PDF is saved.");
-          if (!items.some(m => m.startsMidSection || m.selected && visibility(m.role) === "open"))
+          if (!notice && !items.some(m => m.startsMidSection || m.selected && visibility(m.role) === "open"))
             draft.reviewNotes.push("No section was ready to study. Try including the preceding heading or opening the full PDF.");
         }
         if (job.input.rereadOf) {
@@ -867,7 +883,6 @@ alone is structure, not a new concept. Preserve ambiguous details for review sep
     const suggestions = chunks.flatMap(b => state(jsonObject(batches[String(b.index)])).interpretations ?? []);
     draft.materials = interpretMaterial(row.sourceId, allPassages, suggestions);
     finalizeCoverage(draft, allPassages, row.sourceId, restrictions);
-    const notice = stringValue(checkpoint.readingNotice);
     if (notice && !draft.reviewNotes.includes(notice)) draft.reviewNotes.push(notice);
     await this.queue.complete(job, async tx => {
       const latest = requireValue((await tx.select().from(imports).where(and(eq(imports.id, row.id), eq(imports.userId, job.userId))).for("update"))[0]);

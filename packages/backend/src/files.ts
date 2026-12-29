@@ -6,7 +6,7 @@ import { and, asc, eq, gt, inArray, lt, notExists, sql } from "drizzle-orm";
 import type { AISelection, JSONObject, PhotoPage, ReadingPages, Source, SourcePassage } from "@knowledge/contracts";
 import { maximumSourceBytes, maximumSourceCharacters } from "@knowledge/contracts";
 import type { Database, Transaction } from "./database.js";
-import { completedOperation, DomainError, expected, invalidate, jsonObject, mutation, ownedSubject, requireValue } from "./core.js";
+import { completedOperation, DomainError, expected, invalidate, mutation, ownedSubject, requireValue } from "./core.js";
 import { enqueueImport, importSettings, initialExtraction } from "./import-intake.js";
 import { importMetrics, withImportStage } from "./import-work.js";
 import type { ClaimedJob, JobQueue } from "./jobs.js";
@@ -190,24 +190,6 @@ export async function storePassages(tx: Transaction, userId: string, subjectId: 
   await tx.update(sources).set({ status: "ready", error: null }).where(and(eq(sources.userId, userId), eq(sources.id, sourceId)));
 }
 
-// An empty visual reading has no passage to attach a review flag to.
-// The durable page checkpoints also cover trailing pages and retries.
-// Keep a notice without inventing a quotation or changing later IDs.
-function missingPageNotice(checkpoint: JSONObject, extracted: SourcePassage[]) {
-  const pages = Object.keys(jsonObject(checkpoint.readings ?? {})).map(Number);
-  if (!pages.length) return;
-  const represented = new Set(extracted.map(p => p.page));
-  const missing = pages.filter(n => Number.isSafeInteger(n) && n > 0 && !represented.has(n)).sort((a,b) => a - b);
-  if (!missing.length) return;
-  const ranges: string[] = [];
-  for (let i = 0; i < missing.length; i++) {
-    const first = missing[i]!;
-    while (missing[i + 1] === missing[i]! + 1) i++;
-    ranges.push(first === missing[i] ? String(first) : first + "–" + missing[i]);
-  }
-  return "No passages were read on " + (missing.length === 1 ? "page " : "pages ") + ranges.join(", ") + ". Check the original.";
-}
-
 /** Only jobs created with new source IDs own preparation. Existing sources and rechecks keep their passage IDs. */
 export async function prepareImportSource(db: Database, queue: JobQueue, files: FileStore, job: ClaimedJob, signal: AbortSignal, ai: Recognition["ai"]): Promise<ClaimedJob> {
   const sourceID = job.input.sourceID;
@@ -238,11 +220,9 @@ export async function prepareImportSource(db: Database, queue: JobQueue, files: 
     signal.throwIfAborted();
     await storePassages(tx, job.userId, job.subjectId, sourceID, extracted);
     const version = current.version + 1, updatedAt = new Date();
-    const readingNotice = missingPageNotice(current.checkpoint, extracted);
-    const prepared = readingNotice ? { ...checkpoint, readingNotice } : checkpoint;
-    await tx.update(jobs).set({ checkpoint: prepared, progress, version, updatedAt }).where(eq(jobs.id, job.id));
+    await tx.update(jobs).set({ checkpoint, progress, version, updatedAt }).where(eq(jobs.id, job.id));
     await invalidate(tx, job.userId, "sources", job.subjectId, 1);
     await invalidate(tx, job.userId, "importProgress", job.subjectId, version);
-    return { ...job, ...current, leaseId: job.leaseId, checkpoint: prepared, progress, version, updatedAt };
+    return { ...job, ...current, leaseId: job.leaseId, checkpoint, progress, version, updatedAt };
   }, "checkpoint");
 }

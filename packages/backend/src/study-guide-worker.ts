@@ -14,9 +14,12 @@ export async function planGuide(ai: AIService, queue: JobQueue, job: ClaimedJob,
   source: SourcePassage[], signal: AbortSignal, scope?: ReadingPages) {
   const input = guideInput(sourceID, source, scope);
   const windows = guideWindows(input);
-  const instructions = scope ? guideInstructions +
+  const scoped = scope ? guideInstructions +
     `\nThis reading is limited to PDF pages ${scope.first}–${scope.last} of ${scope.total}. Treat a missing setup, continuation or definition as incomplete. Never infer an answer pairing or a premise from outside the selection.`
     : guideInstructions;
+  const instructions = input.originals.length ? scoped +
+    "\nSome pages could not be read. Use only this uninterrupted part of the reading. Flag missing premises or continuations as incomplete."
+    : scoped;
   const key = hash([sourceID, instructions, windows]);
   const answers: Guide[] = [];
   let receipts = jsonObject(job.checkpoint.guideSections ?? {});

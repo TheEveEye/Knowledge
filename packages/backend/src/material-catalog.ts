@@ -171,6 +171,9 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
     const objectives = distinct([...targets, ...m.parts.filter(p => p.visibility === "open")
       .flatMap(p => [...(witnesses.get(key(p.sourceID, p.segmentID)) ?? [])])]).map(goalRef);
     const marked = parts.some(p => p.visibility === "open" && inseparable(p));
+    // A physical-page locator permits the learner to open the original.
+    // Relabeling it or using it as context cannot make it a quotation.
+    const locator = parts.some(p => p.segmentID.startsWith("original-"));
     const amended = parts.some(p => p.correctionFrom);
     const issue = staleUpdate ? "The linked update changed or is unavailable. Check the correction in Study." :
       unchecked ? "Review the shared information before using this task." :
@@ -178,9 +181,9 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       m.issue ?? context.find(c => c.issue)?.issue ?? null;
     const id = m.id, version = hash([m,context]);
     // Supplied keys and practice checks can still reflect the prior data.
-    const task = !amended && !obsoleteKey(parts) && !issue && independent(m, parts)
+    const task = !locator && !amended && !obsoleteKey(parts) && !issue && independent(m, parts)
       ? { id, version: hash([id, parts, m.role]) } : null;
-    const canDiscuss = !missing && !marked && m.role !== "notice" && m.parts.some(p => p.visibility === "open");
+    const canDiscuss = !locator && !missing && !marked && m.role !== "notice" && m.parts.some(p => p.visibility === "open");
     const item: MaterialSummary = { id, version, sourceIDs, links, objectives, task, issue, editable: true,
       title: visibility(m.role) === "open" ? previewText(m.title) || "Marked material" : "Protected material", role: m.role, author: m.author,
       origin: m.protectedFields.includes("corrections") ? "learner" : "source",
@@ -191,8 +194,9 @@ export async function materialCatalog(tx: Transaction, owner: string, subject: s
       if (canSupportCorrection(m)) item.canSupportCorrection = true;
     }
     const visible = m.parts.filter(p => p.visibility === "open" && !p.label && !p.addition);
-    if (canDiscuss && visible.length) {
+    if ((canDiscuss || locator) && visible.length)
       item.pages = distinct(visible.flatMap(p => p.page === null ? [] : [p.page]));
+    if (canDiscuss && visible.length) {
       const drawings = new Set(visible.filter(p => p.reading?.role === "figure").map(p => p.segmentID));
       const samples = visible.filter(p => !drawings.has(p.reading?.parentID ?? "") && p.role !== "example" &&
         !["heading","blank","annotation","step","equation"].includes(p.reading?.role ?? "") &&
