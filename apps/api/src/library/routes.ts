@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
 import { AIService, ChatService, DomainError, FileStore, ImportService, JobQueue, LibraryService, RecallService, aiRequests, draftChangeSchema, draftProgress, entities, entityKinds, events, expected, imports, invalidate, jobDisplayColumns, jobDTO, jobs, mutation, mutationSchema, ownedSubject, pendingDecisions, preferences, requireValue, selectionSchema, sources as sourceRows, SourceService, uuid, workerHeartbeats } from "@knowledge/backend";
 import type { Database } from "@knowledge/backend";
 import { readImportBatch, readingPagesSchema, subjects as jobSubjects } from "@knowledge/backend";
-import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope } from "@knowledge/backend";
+import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope, materialSelection } from "@knowledge/backend";
 import { importBatchPreview } from "./import-batch.js";
 import type { ImportSaveRequest } from "@knowledge/contracts";
 import type pg from "pg";
@@ -21,6 +21,10 @@ import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js"
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160) });
+const materialChange = z.union([
+  mutationSchema.extend({ edit: materialEdit }),
+  mutationSchema.extend({ selection: materialSelection }),
+]);
 const answerSchema = mutationSchema.extend({ answer: z.string().min(1).max(20_000), inputValue: z.json().default(null) });
 const object = z.record(z.string().max(120), z.json());
 // Recover conversations already containing a blank assistant reply from older builds.
@@ -242,8 +246,8 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     });
     app.patch("/imports/:importID", r => { const b = mutationSchema.extend({ changes: z.array(z.strictObject({ id: uuid, selected: z.boolean().optional(), name: z.string().min(1).max(240).optional(), fields: object.optional(), acceptMerge: z.boolean().optional(), resolutionAction: z.enum(["apply", "undo", "dismiss", "restore"]).optional() })).max(2000) }).parse(r.body); return importer.edit(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.changes); });
     app.patch("/imports/:importID/materials", r => {
-      const b = mutationSchema.extend({ edit: materialEdit }).parse(r.body);
-      return importer.editMaterial(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, b.edit);
+      const b = materialChange.parse(r.body);
+      return importer.editMaterial(userID(r), parseID(r, "importID"), b.operationID, b.expectedVersion, "edit" in b ? b.edit : b.selection);
     });
     app.get("/subjects/:subjectID/materials", r => {
       const q = z.object({ search: z.string().max(500).default("") }).parse(r.query);

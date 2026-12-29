@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { MaterialDraft, ReadingPages } from "@knowledge/contracts";
 import { validateSkills } from "./material-catalog.js";
-import { interpretMaterial, isFigureLocator, preserveMaterial, proposeLinks, restrictedEvidence, reviseMaterial, visibility, type MaterialEdit, type Interpretation } from "./material-reading.js";
+import { interpretMaterial, isFigureLocator, preserveMaterial, proposeLinks, restrictedEvidence, reviseMaterial, selectGuideMaterials, visibility, type MaterialEdit, type MaterialSelection, type Interpretation } from "./material-reading.js";
 import { z } from "zod";
 import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { AISelection, ImportDraft, ImportDraftSummary, ImportEntryChange, JSONObject, JSONValue, LibraryEntity, Page, SourcePassage } from "@knowledge/contracts";
@@ -407,13 +407,18 @@ export class ImportService {
       await invalidate(tx, userId, "imports", row.subjectId, version + 1); return { version: version + 1 };
     });
   }
-  async editMaterial(userId: string, id: string, operationID: string, version: number, edit: MaterialEdit) {
+  async editMaterial(userId: string, id: string, operationID: string, version: number, edit: MaterialEdit | MaterialSelection) {
     return mutation(this.db, userId, operationID, { action: "editMaterialDraft", id, version, edit }, async tx => {
       const { row } = await lockImport(tx, userId, id, version);
       if (row.status !== "review") throw new DomainError("DRAFT_UNAVAILABLE", "Wait for import review.", 409);
       const draft = state(row.draft);
-      const item = reviseMaterial(draft.materials ?? [], edit);
-      if (edit.links) await validateSkills(tx, userId, row.subjectId, [item]);
+      if (Array.isArray(edit)) {
+        if (!draft.guide) throw new DomainError("INVALID_SELECTION", "Select sections together in a study guide.");
+        selectGuideMaterials(draft.materials ?? [], edit);
+      } else {
+        const item = reviseMaterial(draft.materials ?? [], edit);
+        if (edit.links) await validateSkills(tx, userId, row.subjectId, [item]);
+      }
       await tx.update(imports).set({ draft: draftJSON(draft), version: version + 1, updatedAt: new Date() }).where(eq(imports.id, id));
       await invalidate(tx, userId, "imports", row.subjectId, version + 1);
       return { version: version + 1 };

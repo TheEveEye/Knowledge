@@ -15,6 +15,7 @@ export const interpretation = z.strictObject({
   continues: z.string().nullable(), references: z.array(z.string()), doubt: z.string().nullable(),
 });
 export type Interpretation = z.infer<typeof interpretation>;
+const answerWarning = "The answer may be visible in the original.";
 const clean = (s: string) => s.trim().replace(/^(?:#{1,6}\s*|[*_>]+\s*)/u, "").replace(/[*_]+$/u, "").trim();
 const number = (s: string) => clean(s).match(/^(?:(?:question|q|problem|uppgift|fråga|exercise|exercice|ejercicio|aufgabe)\s*)?(\d+)(?:[.):\s]|$)/iu)?.[1];
 const task = /^(?:(?:\d+|[a-z])[.)]\s*)?(?:task|assignment|question|exercise|problem|fråga|uppgift|exercice|ejercicio|aufgabe|calculate|compare|explain|write|prove|discuss|determine|justify|identify|solve|find|describe|décrivez|beräkna|förklara)\b/iu;
@@ -176,7 +177,7 @@ export function interpretMaterial(sourceID: string, source: SourcePassage[], sug
         (previous.parts.at(-1)?.page === p.page || /^[\p{Ll}]/u.test(s) && !/[.!?。؟]$/u.test(previous.parts.at(-1)!.text)) &&
         previous.parts.length < 12 ? previous
       : undefined);
-    const issue = r?.uncertainty || hint?.doubt || (inseparable(part) && visibility(role) === "open" ? "The answer may be visible in the original." : null);
+    const issue = r?.uncertainty || hint?.doubt || (inseparable(part) && visibility(role) === "open" ? answerWarning : null);
     if (issue) part.concern = issue;
     if (note && container && (part.visibility === "private" || label) && container.role !== "notice") {
       container.parts.push(part);
@@ -460,6 +461,26 @@ export const materialEdit = z.strictObject({
   splitAt: z.string().optional(), join: uuid.optional(),
 });
 export type MaterialEdit = z.infer<typeof materialEdit>;
+export const materialSelection = z.array(z.strictObject({ id: uuid, selected: z.boolean() })).min(1).max(2000)
+  .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "Choose each section once.");
+export type MaterialSelection = z.infer<typeof materialSelection>;
+
+export function selectGuideMaterials(items: MaterialDraft[], selection: MaterialSelection) {
+  const byID = new Map(items.map(item => [item.id, item]));
+  const changes = selection.map(({ id, selected }) => {
+    const item = requireValue(byID.get(id)), first = item.parts[0];
+    if (item.priorVersion || item.role === "notice" || visibility(item.role) !== "open" || item.issue === answerWarning ||
+        first?.visibility !== "open" || visibility(first.role) !== "open" || first.concern === answerWarning ||
+        ["solution", "response", "deleted"].includes(first.reading?.role ?? ""))
+      throw new DomainError("INVALID_SELECTION", "Choose new study sections with a visible first passage.");
+    return { item, selected };
+  });
+  for (const { item, selected } of changes) {
+    item.selected = selected;
+    if (!item.protectedFields.includes("selected")) item.protectedFields.push("selected");
+  }
+}
+
 export function reviseMaterial(items: MaterialDraft[], edit: MaterialEdit) {
   const item = requireValue(items.find(m => m.id === edit.id));
   if (item.issue === "Required context was excluded.") item.missingContext = true;

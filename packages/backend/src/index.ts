@@ -3,7 +3,7 @@ export * from "./core.js";
 export * from "./schema.js";
 export * from "./library.js";
 export { MaterialService, materialAction, materialScope } from "./materials.js";
-export { materialEdit } from "./material-reading.js";
+export { materialEdit, materialSelection } from "./material-reading.js";
 export { materialCatalog } from "./material-catalog.js";
 export * from "./files.js";
 export { readingPagesSchema } from "./reading-pages.js";

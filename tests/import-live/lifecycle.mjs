@@ -254,8 +254,25 @@ async function selectedPages({ api, request, other, selection, base, materials, 
   assert.deepEqual(await api("/sources/" + full.sourceID + "/download"), pdf);
   assert.deepEqual((await api(source)).readingPages, readingPages);
   assert.deepEqual((await api(source + "/passages")).items.map(p => p.page), [2, 2, 2, 3, 3, 3]);
-  const addition = copy.draft.materials[0];
-  await request("PATCH", copy.path + "/materials", { ...change(copy.version), edit: { id: addition.id, selected: true } });
+  const sections = copy.draft.materials, [addition] = sections, path = copy.path + "/materials";
+  assert.ok(sections.length >= 3);
+  const include = sections.map(({ id }) => ({ id, selected: true }));
+  const batch = { ...change(copy.version), selection: include };
+  await other("PATCH", path, batch, 404, "NOT_FOUND");
+  for (const invalid of [{}, { selection: [] }, { selection: include, edit: include[0] },
+    { selection: [...include, include[0]] }, { selection: [{ ...include[0], links: [] }] }])
+    await request("PATCH", path, { ...change(copy.version), ...invalid }, 400, "INVALID_REQUEST");
+  await request("PATCH", path, { ...change(copy.version), selection: [...include, { id: randomUUID(), selected: true }] },
+    404, "NOT_FOUND");
+  assert.deepEqual((await api(copy.path)).draft, copy.draft);
+  const receipt = await request("PATCH", path, batch);
+  assert.deepEqual(receipt, { version: copy.version + 1 });
+  assert.deepEqual(await request("PATCH", path, batch), receipt);
+  await request("PATCH", path, { ...batch, selection: include.slice(1) }, 409, "OPERATION_REUSED");
+  await request("PATCH", path, { ...batch, ...op() }, 409, "VERSION_CONFLICT");
+  assert.ok((await api(copy.path)).draft.materials.every(m => m.selected && m.protectedFields.includes("selected")));
+  await request("PATCH", path, { ...change(receipt.version), selection: sections.slice(1).map(({ id }) => ({ id, selected: false })) });
+  assert.deepEqual((await api(copy.path)).draft.materials.filter(m => m.selected).map(m => m.id), [addition.id]);
   const entries = await revision(await save(copy.path));
   assert.deepEqual(entries.find(m => m.id === item.id), originalItem);
   assert.equal(entries.find(m => m.id === addition.id).fields.parts[0].sourceID, full.sourceID);
@@ -413,7 +430,9 @@ try {
   const again = await api(base + "/imports", { ...op(), sourceID: a.sourceID, selection });
   await completed(again.jobID);
   const reimport = "/imports/" + again.importID;
-  const [preserved] = (await api(reimport)).draft.materials;
+  const restored = await api(reimport), [preserved] = restored.draft.materials;
+  await request("PATCH", reimport + "/materials", { ...change(restored.version), selection: [{ id: preserved.id, selected: false }] },
+    400, "INVALID_SELECTION");
   assert.equal(preserved.id, item.id);
   assert.equal(preserved.parts[0].correction, correction);
   assert.equal(preserved.title, title);
