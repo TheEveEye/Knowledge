@@ -92,7 +92,7 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   assert.ok(oldTask.task && summary(table).canReceiveCorrection && summary(note).canSupportCorrection);
   const previous = readingGoal(await f.resolve(oldTask));
   const initial = await f.load(previous);
-  assert.match(JSON.stringify(initial.evidence),/845/);
+  assert.match(JSON.stringify(initial.evidence),/\b845\b/);
   await f.apply();
   assert.ok(withdrawnEvidence([{ before,after:asEntity(table) }]).has(sheet + "/line"));
   await assert.rejects(f.load(previous,[],initial.pin),{ code:"TUTOR_STALE" });
@@ -119,7 +119,7 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   assert.deepEqual(row.reading.cells,["North","8.45"]);
   assert.deepEqual(table.parts[1].reading.cells,["North","845"]);
   const safe = publicReading(delivery);
-  assert.doesNotMatch(JSON.stringify(safe),/845|CANARY/);
+  assert.doesNotMatch(JSON.stringify(safe),/\b845\b|CANARY/);
   assert.deepEqual(safe.parts.find(p => p.correction).reading.cells,["North","8.45"]);
   const goal = readingGoal(await f.resolve(task));
   await assert.rejects(f.load(goal,[sheet]),{ code:"TUTOR_STALE" });
@@ -128,7 +128,7 @@ test("a learner amendment pins the whole note, preserves the original and withdr
   assert.deepEqual(reading.parts.filter(p => p.sourceID === errata).map(p => p.text),[explanation,qualification]);
   assert.deepEqual(reading.parts.find(p => p.text === current).basedOn,{sourceID:errata,segmentID:"line"});
   assert.deepEqual(reading.parts.find(p => p.text === current).cells,["North","8.45"]);
-  assert.doesNotMatch(JSON.stringify(evidence),/845|CANARY/);
+  assert.doesNotMatch(JSON.stringify(evidence),/\b845\b|CANARY/);
   const selected = await f.resolve(m), opening = startReading(selected,readingGoal(selected));
   assert.match(opening.text,/8\.45.*linked update/);
   assert.doesNotMatch(opening.text,/\|/u);
@@ -205,7 +205,7 @@ test("an ambiguous or wide update uses the whole reading instead of a partial ta
     const corrected = delivery.parts.find(p => p.correction);
     assert.equal(corrected.reading.cells,undefined);
     assert.equal(corrected.correction,text);
-    assert.doesNotMatch(JSON.stringify(publicReading(delivery)),/845|CANARY/);
+    assert.doesNotMatch(JSON.stringify(publicReading(delivery)),/\b845\b|CANARY/);
   }
   const f = await setup();
   f.table.parts[2].text = "| South | " + "2".repeat(680) + " |";
