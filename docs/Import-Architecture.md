@@ -1,5 +1,7 @@
 # From an upload to a subject
 
+**Implementation status.** This reference describes the running code. The [agreed design](Tutor-Experience.md#one-import-path-three-things-to-understand) calls for automatic objective preparation and assessment across all lessons. The current implementation still separates the two paths.
+
 The default import builds a **study guide**. The learner reviews sections of the original and saves the ones they want to study. An eligible section can start a Tutor lesson immediately. Preparing concepts and learning objectives is a separate choice at import time.
 
 | Record | What it identifies |
@@ -74,6 +76,14 @@ The [catalog](../packages/backend/src/material-catalog.ts) projects saved readin
 Study, Tutor and Practice resolve the requested editions, sources and required links. Study can still show material that lacks a complete independent task. Practice separates the response from opened help. A [figure request](../packages/backend/src/material-visual.ts) checks the selected region, nearby content and source again after rendering. An unsafe image can be withheld while text remains available.
 
 A [lesson from a reading](../packages/backend/src/source-lesson.ts) uses the selected passage or task as its focus. It has no grading criteria and grants no proficiency credit. The lesson book and Tutor use the same approved excerpts. Required evidence takes priority over optional comparisons. Oversized or ambiguous material may require opening Study or the original. Typed and Live sessions recheck pinned readings as the subject changes. A changed dependency requires reopening the lesson. An unrelated revision can refresh the saved revision ID.
+
+During an eligible discussion the student can preview and [add one more reading](../packages/backend/src/lesson-consultation.ts) from the same file. It must fit in full without displacing existing material. The question and draft stay in place. A voice connection using the old selection must reconnect. The option closes at sign-off and is unavailable for an original question.
+
+The student can revisit the conversation and available readings after finishing. Even an explicit check here is feedback on reasoning. This path has no marking criteria, proficiency update, gap recommendation or assigned next practice.
+
+### Choosing a linked skill
+
+When a saved file or section supports a verified skill, selecting it starts one objective with its own criteria. Tutor checks the link and both versions, then favors the selected passage over equally relevant examples. In review, a short passage can show the source of the goal if it still supports it. That passage alone cannot establish what Tutor said or what the student demonstrated.
 
 ## Cost and recovery
 

@@ -29,7 +29,7 @@ Sharing applies to the whole selected page. Only **This page and new pages** may
 
 ## Verification
 
-On macOS, use the [Tutor session lab](../tests/tutor-live/README.md) for a text and screenshot lesson with independent Codex roles, the local backend and a fresh iOS Simulator. Follow the coordinator prompt in the runbook. The runner waits for role decisions and has no paid provider fallback. Compare [what appeared on screen](../tests/tutor-live/RESULTS.md) with the next question and the saved answer.
+On macOS, use the [Tutor session lab](../tests/tutor-live/README.md) for a text and screenshot lesson with independent Codex roles, the local backend and a fresh iOS Simulator. Follow the coordinator prompt in the runbook. The runner waits for role decisions and has no paid provider fallback. Compare the screenshot with the next question and saved answer. A successful delivery receipt alone cannot establish that the drawing remained visible while the student worked.
 
 `npm run test:tutor-live` by itself runs five scripted text checks. Use `-- --all` for the full scripted suite. Audio transport is a separate optional check. To run just the compiler checks with Node 24, use `npm run build` then `node --test packages/backend/test/tutor-canvas*.test.mjs`. For an iPad check, use a case outside the set used to design the drawings.
 

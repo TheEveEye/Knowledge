@@ -1,6 +1,8 @@
 # How Tutor receives its instructions
 
-[Experience goals](Tutor-Experience.md) · [Lesson design](Tutor-First-Session.md) · [Material and delivery](Tutor-Material-Diagnostics.md)
+[Experience goals](Tutor-Experience.md) · [Current import paths](Import-Architecture.md) · [Material and delivery](Tutor-Educational-Resources.md#reviewing-material-delivery)
+
+This guide describes the current implementation. Saved readings still exclude protected solutions and bypass ordinary assessment. The [agreed direction](Tutor-Experience.md#tutors-freedom-to-teach) gives Tutor access to authorized solutions and assesses reading discussions after the lesson.
 
 **Tutor decides how to teach the next useful step.** Knowledge keeps the actual task, verifies changes to it and records what the learner supplied. A supported success can settle a question today while leaving independent use open for another day.
 
@@ -14,7 +16,13 @@ For a worked example, ask about the setup, an intermediate relation or the meani
 
 Give one clue for a hint and teach the missing idea for an explanation. Keep worked comparisons until after the learner’s attempt. Protected answers and saved student work stay outside the supplied reading. Distinguish corrections and interpretations from original wording. When the student adds a reading, explain what it contributes and cite its page if available. A detail missing from the supplied sections may still be elsewhere in the file.
 
-These [discussions](Tutor-First-Session.md#starting-from-a-saved-reading) are ungraded. The objective checks and guided Topic transitions below apply to lessons with prepared goals.
+These [discussions](Import-Architecture.md#what-goes-into-a-lesson) are ungraded. The objective checks and guided Topic transitions below apply to lessons with prepared goals.
+
+## Lessons with prepared objectives
+
+The [session arc](../packages/backend/src/tutor-session-arc.ts) covers orientation, diagnosis, development, application, consolidation and closing. Skip steps the student has already demonstrated. Completing the outline establishes no proficiency.
+
+In guided Topic lessons the planner chooses a starting goal and up to three related ideas. It favors objectives that teach a connection to the starting idea. Each transition rechecks the material within the original source boundary and drops stale or repeated goals. Two components can both connect to the starting idea without a direct link between them. The text view keeps the feedback beside the next task. A student can ask where they are in the lesson without submitting an answer.
 
 ## Comparing the voice versions
 

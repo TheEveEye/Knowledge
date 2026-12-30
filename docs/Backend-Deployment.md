@@ -18,7 +18,7 @@ Email sign-in uses Resend's HTTPS API rather than a separate mail container. The
 
 Only Caddy is published on the Pi, at `127.0.0.1:8088`. The API and database are private to the Knowledge network. The public origin is `https://knowledge.kiwiapps.dev`; Cloudflare supplies public HTTPS and the encrypted outbound tunnel. The connector uses HTTP to reach Caddy on the private Docker network.
 
-The site root currently returns 404. A future web application will use `/`, while application endpoints retain `/api/`.
+The deployed Caddy configuration returns 404 at the site root. The [web client](../README.md#web-client) runs separately in development. Application endpoints use `/api/`.
 
 ## Deploy a source release
 

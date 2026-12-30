@@ -4,9 +4,11 @@
 
 > I want to be able to just talk to the tutor and have it recognize when I've understood something and move on without me having to press a button.
 
-This is the experience described in *Evaluate progressive tutor mode* and *Tutor · First session* on 19–20 December 2026. Blockquotes reproduce the student's requests verbatim. The surrounding text consolidates the discussion, using the later decision where a preference changed. The teaching examples illustrate the decisions. Proposed policies and longer-term ideas are marked separately.
+**Why build Tutor?** A teacher responsible for a hundred students rarely has time to investigate every individual's reasoning. Tutor can follow one student's thinking over many conversations. It can form a tentative explanation for a difficulty, ask a question that could prove it wrong, teach the missing idea and check later whether the student can use it independently.
 
-See [first-session design and examples](Tutor-First-Session.md) for longer exchanges and [Tutor instructions](Tutor-Instructions.md) for current behavior.
+**How to read this document.** The main sections describe the agreed experience. [Longer-term ambitions](#longer-term-ambitions) and [open questions](#open-questions-and-evaluation) are separate. Examples illustrate the intent. Proposed policies remain proposals. The vision draws on *Evaluate progressive tutor mode* and *Tutor · First session* on 19–20 December 2026 and the import and teaching discussion on 30 December. Blockquotes reproduce the student's requests verbatim.
+
+See [Tutor instructions](Tutor-Instructions.md) and [import architecture](Import-Architecture.md) for what the app implements today. The current import and assessment paths still differ from the agreed experience.
 
 ## What it should feel like
 
@@ -16,25 +18,45 @@ Tutor should give one person that kind of attention. It should remember the poin
 
 Recall remains useful for remembering material over time. Tutor investigates what the student understands, how they reason and where they need help. A pattern in Recall can suggest a topic. A forgotten term can be worth practising in Recall. Keep the two records and their scheduling decisions distinct.
 
-A student can start **Tutor** from a saved reading before preparing any learning objectives. They can also choose a verified skill when they want practice against specific criteria. Psychology and mathematics were the main development examples. English was an important check that the design works when several answers can be defensible.
+We chose a **general-purpose Tutor inside Knowledge**. The student's purpose and the subject determine how Tutor teaches. A literature lesson may turn on the exact words in a passage. In physics, the most revealing first move may be to ask the student to draw what they think will happen next.
 
-## Ways to start the same conversation
+## One import path, three things to understand
+
+A student can bring a study guide, textbook, research paper, handwritten notes or a photograph of the board. **Every import helps build the subject.** Knowledge prepares concepts and learning objectives automatically. Students should never have to choose an analysis method or decide whether they want a subject that Tutor can teach. Keep development controls for models and funding out of the ordinary learning flow.
+
+| What Knowledge needs to understand | What it is for |
+|---|---|
+| **Library** | Preserve the resources, including exact wording, diagrams, data and page locations where they matter. Let students search and inspect the originals and correct their transcriptions. |
+| **Subject** | Organize what there is to learn across those resources. Connect topics, concepts, prerequisites, learning objectives and evidence of success. Keep track of what the course actually requires. |
+| **Student** | Remember what this person has demonstrated, what helped, where their reasoning broke down and which explanations still need testing. |
+
+Link resources and topics in both directions. A student can find the topics covered by a set of notes or ask Tutor to find the relevant experiment across several files. They needn't remember where they saw it. Browsing the library is optional. A study guide is one possible resource a student brings or asks Knowledge to create.
+
+If separate notes cover momentum and kinetic energy, Knowledge can connect both through velocity even if the notes never make that link. Tutor can then ask whether two objects with equal momentum must have equal kinetic energy. Make clear when Knowledge supplied a connection or example if its origin matters. A useful connection alone tells us nothing about the student's proficiency.
+
+### What the student should have to check
+
+Students should be able to start learning without verifying the accuracy of their notes. Resolve ordinary layout and transcription issues automatically. Ask only when the student can reasonably help and the answer matters, such as whether a handwritten sign is negative, two pages belong together or a particular instruction came from their teacher. Keep corrections available without requiring routine approval of sections or links.
+
+If notes describe negative reinforcement as punishment, preserve what the notes say. Investigate the discrepancy and keep genuine uncertainty visible. Tutor can ask what happened to the behavior in each example and teach the distinction. An import warning should never require a beginner to decide which account is true. A sentence in uploaded notes is also insufficient evidence that the student holds a misconception.
+
+## Three ways to start the same conversation
 
 > I think adaptive. I want to be able to pick a topic and have the tutor figure out what I need to learn, but also be able to come in with a specific question or problem and have it work through that with me.
 
 | Entry | What the student brings | What Tutor does first |
 |---|---|---|
-| **Reading** | A saved section, question, example or set of data | Work from the selected material. Ask about a specific detail and help the student reason through it without grading. |
-| **Skill** | A verified goal linked to a file or section | Start practice on that goal and keep the chosen passage available as evidence. |
 | **Topic** | A subject, broad topic, subtopic or recommendation | Choose a useful starting point from the material and previous work. Ask one concrete, answerable question or present a small activity. Learn from the response without a separate placement quiz. |
 | **Problem** | A question, a confusing step, a drawing or work on paper | Let the student choose voice or keyboard first. Then invite them to describe or show the problem. Find the relevant knowledge for them. Stay with the original problem until it is resolved or the student redirects. |
 | **Gaps** | A wish to work on something that has repeatedly held them back | Show the specific difficulty, why it matters and the attempts behind it. Let the student choose. Check whether it is still a problem before reteaching it. If there is little evidence, let them describe the difficulty. |
 
 > Just keep going. You don't need to like ask me every five seconds what I want. You're the tutor. You're supposed to guide the session.
 
-In a guided Topic lesson, the student can pick a narrow starting point without committing to a whole lesson on that one fact. **Stage 2 sleep** belongs to **Sleep and sleep stages**. Start there, then connect it to deep sleep and the repeating cycle. If a student confuses two stages, have them decide which recording fits and explain the clue they used. Giving the answer and asking them to repeat it shows very little. When the idea is clear, continue within the chosen topic without a permission question. Respect a pause, correction or change of direction. Ask before a longer detour or leaving that topic. Keep one review for the session, with the evidence for each idea still available.
+The student can pick a narrow starting point without committing to a whole lesson on that one fact. **Stage 2 sleep** belongs to **Sleep and sleep stages**. Start there, then connect it to deep sleep and the repeating cycle. If a student confuses two stages, have them decide which recording fits and explain the clue they used. Giving the answer and asking them to repeat it shows very little. When the idea is clear, continue within the chosen topic without a permission question. Respect a pause, correction or change of direction. Ask before a longer detour or leaving that topic. Keep one review for the session, with the evidence for each idea still available.
 
 Selecting **Problem** keeps the start screen in place. It must not open a session or microphone immediately. There is no need to identify the right objective among hundreds, configure a graph, or attach a photo before starting. During the conversation the student can show a photo or turn on the camera. Someone who starts in Topic can bring up a problem just as naturally.
+
+A student can also select a passage, exercise or diagram and open **Tutor**. That gives the same conversation a starting point. When the intention is clear, act on it. If several purposes are plausible, ask briefly what the student wants to do. They can ask for an explanation, try the problem or investigate a related idea without choosing a skill from a list or switching lesson types.
 
 ## How a lesson should unfold
 
@@ -90,7 +112,9 @@ The original idea was to move from shallow processing towards deeper thinking. W
 
 ### From notes to a teachable objective
 
-A [saved reading](Import-Architecture.md) is enough for discussion. When the student opts into objective preparation, use the accepted concepts, facts, connections and supporting passages to define the capability and its success criteria before assessing an answer. Adapt the activities during the lesson.
+Prepare what the lesson needs automatically so the student can begin promptly. Once the task is known, Tutor should have a useful goal, an understanding of what success would look like and enough material to teach it. A student working on one chapter shouldn't have to wait for every chapter to be ready. Adapt the activities during the lesson.
+
+Preserve qualifications, the direction of relationships, supporting passages and teacher intent. When developing objectives and activities, consult the original evidence wherever detail matters. If an experiment becomes a single fact about correlation, then a generic objective, then an unrelated practice question, the study design that made the lesson worthwhile has disappeared. Keep the experiment available alongside the objective so Tutor can ask which feature of **that study** limits the conclusion.
 
 | Level | Example |
 |---|---|
@@ -108,8 +132,12 @@ Define acceptable evidence, alternate answers and what would be insufficient bef
 These are three different decisions.
 
 1. **Can the conversation move on?** Often yes after one clear spoken answer, a short exchange or a meaningful action. There is no compulsory Submit, Check or transcript confirmation. A natural observation can inform the next activity.
-2. **What did the student demonstrate on this attempt?** For each criterion distinguish met, partial, missing, contradicted and unresolved. Missing means the task gave a clear opportunity and an essential part was absent. Unresolved covers an unasked question, unsuitable task or uncertain transcription. A deliberate answer or board check can support a formal assessment. Private exploration stays private.
+2. **What did the student demonstrate on this attempt?** Describe the reasoning in the student's own context. Distinguish an essential step they had a fair chance to supply and missed from one the task never elicited. Preserve ambiguity when a mark or transcription is unclear. Private exploration stays private.
 3. **How reliable is the ability over time?** Look across distinct opportunities. A correct answer with help, one independent success, repeated success, using an idea in a changed context and doing it again after a delay tell us different things.
+
+**Assess every Tutor lesson afterward, including reading discussions.** Tutor decides how to teach during the conversation. The assessment can draw on a spontaneous observation, an annotation or a deliberate attempt. It can also conclude there is too little evidence to update progress. A question, a pause or the act of opening a solution needn't earn a judgment.
+
+Record what would help a future tutor. For example, “The student applied Newton's second law independently. When asked how the force changed the object's kinetic energy, they treated force and energy as interchangeable. Try a case where the force is perpendicular to the motion.” Preserve the observation and the tentative interpretation even when a predefined category would lose the distinction. Relevant evidence from any lesson can inform later practice and gap investigation.
 
 | What the learner profile should distinguish | Why it matters |
 |---|---|
@@ -177,6 +205,23 @@ In the flashcard survey, “correlation isn't causation” recalls a rule. “Mo
 
 In the passage “I wasn’t nervous. By the time the curtain rose, I had torn my ticket into tiny pieces,” ask the student to highlight the detail behind their reading. Explore the contradiction or a plausible alternative such as impatience. Challenge “first-person narrators always lie.” Different readings can succeed if the language and reasoning support them.
 
+## Tutor's freedom to teach
+
+Have relevant explanations, examples and practice problems ready for the lesson. Give Tutor tools to look up subject information, find material across the library and request a new example or visual as the conversation changes. If a student asks, “Didn't my teacher explain this differently?”, Tutor should be able to find the slides and compare the methods without asking the student to assemble a new set of readings or restart the call.
+
+**Prepare solutions for Tutor to use responsibly.** Give Tutor access to authorized answers and worked solutions. Train Tutor to decide when and how much to reveal. Identify their role when it might be unclear. Tutor can use the intended method to spot where a student's reasoning diverged. Give the student room for an independent attempt, offer the smallest useful hint when appropriate and explain the solution directly when asked. Keep answers out of the student's initial exercise display. Record the help the student actually received. Knowing the answer and revealing it are different events.
+
+### When the original matters
+
+| Student's purpose | How Tutor uses the material |
+|---|---|
+| Evaluate a psychology experiment | Bring up the actual method, results and limitations. Ask which conclusion the design supports. |
+| Interpret a passage | Keep the exact language visible. Follow the student's choice of evidence and consider a competing interpretation. |
+| Solve a particular assignment | Preserve the question, values, conditions and diagram. Return to that problem after a helpful variation. |
+| Understand forces on an incline | Use the notes to identify the idea. Draw a clear incline, let the student add forces and change the angle to test a prediction. Show their handwritten sketch when the sketch itself is under discussion. |
+
+Tutor should reliably create and revise diagrams, charts and other teaching aids in the shared workspace. A rough photograph can be enough to identify a useful activity. The student shouldn't have to decipher the photograph to do it.
+
 ## One conversation and a shared workspace
 
 > It is very important for me that we use GPT Live 1.2 for this and not real-time or an older version of GPT Live because a central part of this tutoring is going to be the fact that the user can interact with the UI and the AI can work with that, right?
@@ -233,17 +278,43 @@ The direction is native SwiftUI with standard Apple controls and system typograp
 | During voice | Give the workspace the screen. Keep a single mute toggle and call controls within reach at the bottom. Show the current question or activity. The 23 December preference adds optional live captions for Tutor’s current reply above the work. Keep the full transcript in Conversation. Separate ending voice from finishing the lesson. |
 | During typing | Reuse the **Ask a subject question** composer, including the keyboard dismissal behavior. Keep the field, send action and call controls clear of each other and the keyboard. Keep secondary actions such as hint, explanation and new example out of the way. |
 
-## Longer-term classroom experience
+## Longer-term ambitions
+
+These are directions to work toward. The immediate goal is excellent tutoring on the material and topics we can identify today.
+
+### Building a course from sparse material
+
+A teacher or student might bring an entire textbook or just a photograph of a whiteboard. Ultimately, either should be enough to develop a coherent subject at the appropriate level. Aim for equally capable teaching of the same identified topic while being honest about how little a photograph may tell us about the rest of the course.
+
+Knowledge could supplement incomplete notes with reliable outside resources, keep those resources in the library and use them to check uncertain claims. For example, notes on sleep might lead Knowledge to consult relevant AP Psychology material to fill in missing foundations. Keep the basis for additions visible. Verify teacher expectations separately.
+
+Reusable subject templates could provide the common foundation for courses at the same level across schools. Each teacher could adapt the emphasis, methods, materials and assignments for their class.
+
+### Teaching across subjects
+
+Develop richer activities with teachers who know each subject. For example, a literature tutor might explore a passage from *Lord of the Flies* with the student. Can they follow what happened, interpret a character's choice, mark language that supports their interpretation and defend an opinion against another reading? Tutor should be able to see and respond to their annotations. These are possible directions for the conversation, with no compulsory sequence.
+
+Students could also choose to turn handwritten notes into legible digital pages with redrawn figures, keeping the originals available for comparison.
+
+### Teachers and classrooms
 
 > And at the end, I want this to be a platform where teachers can give more personalized tutoring one-on-one to their students.
 
 The individual experience comes first. Eventually a teacher should be able to create a subject, invite students to a class, upload course material and assign homework. Knowledge proposes objectives, prerequisites, activities and evidence of success. Teachers can accept the proposal or refine the purpose conversationally.
 
-Teachers should be able to influence **what** students learn, **how** it is taught and **what counts** as independent success. For example, remembering an identity and deriving it by a specified method can be different requirements. Students can follow different paths to the same goal.
+Teachers should be able to influence **what** students learn, **how** it is taught and **what counts** as independent success. For example, remembering an identity and deriving it by a specified method can be different requirements. Students can follow different paths to the same goal. Ask about a preferred explanation or required method when it would change the lesson. A teacher should be able to give a short direction and leave the rest of the teaching decisions to Tutor.
 
 The proposed teacher view should distinguish common difficulties, students who later succeeded unaided, gaps still blocking progress and areas with too little evidence. Link conclusions to relevant work. Let the teacher correct an interpretation, plan a class discussion or assign follow-up. Make sharing clear to students, preserve private experimentation and leave consequential academic decisions with the teacher.
 
-## What we still wanted to establish
+## Open questions and evaluation
+
+The agreed experience leaves several implementation choices open.
+
+- **Preparation time.** Compare faster processing at import, background preparation and prioritizing the requested lesson when a student presses Start. Measure time to useful teaching and the quality of the resulting lesson on the same material.
+- **Subject structure.** Which details need structure for navigation, retrieval and the concept map? Where would a plain-language explanation preserve more meaning? Check whether objectives and examples still reflect the original evidence.
+- **Live tools.** Which resources should be ready at the start, which might be generated while the lesson runs and which can Tutor request quickly enough during conversation? Test whether Tutor can retrieve another source or draw a changed case without losing the student's place.
+- **External resources and books.** How should teachers and students control outside supplementation? How should book import, quotation and citation respect the rights attached to each resource?
+- **Teaching with solutions.** Test whether Tutor can use a worked solution to diagnose a mistake, preserve an uncued first attempt and explain the method when asked. Check both speech and visible work.
 
 The [optional audio review](Tutor-Audio-Review.md) gives us a way to check how well an observation captures a specific act of reasoning, the help available at the time and what a tutor should ask next. The first sessions keep these observations separate from learner progress.
 

@@ -1,10 +1,12 @@
 # Tutor session lab
 
-[Single-session experiments with independent judges](LAB.md) · [Caption calibration](CALIBRATION.md) · [Verified runs and teaching findings](RESULTS.md) · [Compare runs](#compare-runs) · [Replay a failure](#reproduce-a-specific-failure)
+[Single-session experiments with independent judges](LAB.md) · [Caption calibration](CALIBRATION.md) · [Historical runs from 29 December](https://github.com/TheEveEye/Knowledge/blob/49ee9c7627b46a49bd8e275a9dea4878fbdfea3e/tests/tutor-live/RESULTS.md) · [Compare runs](#compare-runs) · [Replay a failure](#reproduce-a-specific-failure)
 
 Run a single teaching session on a fresh iOS Simulator. Independent Codex roles make the decisions. The learner gets a private starting profile, actual dialogue and screenshots. Tutor gets the production Live instructions, course readings, released resources, conversation and app updates. A planner receives the real notebook request only if the app makes one. After the app closes, an independent evaluator compares the screens, replies and journal against the withheld evidence.
 
 **No API credits are required.** Codex roles use the existing Codex allowance. The local program has no model subscription bridge and never starts a model CLI. It waits for decisions in files. Running the command alone in a terminal will wait for a participant. Use the Codex workflow below or have separate people fill those roles. Use synthetic cases by default. For authorized local materials, follow [the imported lesson protocol](LAB.md#teach-from-an-approved-import).
+
+When inviting a person to try a lesson, explain what changed, what the session tests, where to start and which feedback would help. Explain unfamiliar scenario terms without revealing the solution. In the handoff, lead with the question, what the learner saw, what happened and what remains uncertain. Link the detailed evidence after the findings.
 
 ## Run one session in Codex
 
