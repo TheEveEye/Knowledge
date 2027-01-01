@@ -23,7 +23,7 @@ export function checkSketch({ marks, scene }: TutorSketch) {
   // Scenes can only come from the server compiler. Keep the two rendering
   // formats disjoint, including on an authenticated replay.
   if (scene) {
-    if (marks.length || !scene.revision || !scene.shapes.length && !scene.labels.length) invalid("Invalid notebook revision.");
+    if (marks.length || !scene.revision || !scene.program?.comparison && !scene.shapes.length && !scene.labels.length) invalid("Invalid notebook revision.");
     return;
   }
   if (!marks.length || marks.length > 32 || !marks.some(m => m.kind !== "text")) {

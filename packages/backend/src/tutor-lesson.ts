@@ -466,6 +466,7 @@ export function newLesson(input: TutorStart, objective: LearningObjective, reply
 function submission(turn: TutorTurn) {
   const { cells, points, selected, links } = turn.work;
   const original = [turn.boardID, turn.message, cells, points, [...selected].sort()];
+  if (turn.work.canvas) return hash([...original, turn.work.canvas]);
   if (turn.work.activity) return hash([...original, turn.work.activity]);
   // Drawing the same arrows in a different order does not change the answer.
   return hash(links ? [...original, links.map(e => [e.from, e.to]).sort()] : original);

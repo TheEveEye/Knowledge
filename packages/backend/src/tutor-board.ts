@@ -1,3 +1,4 @@
+import { canvasDefaults, canvasReadings } from "./tutor-canvas-controls.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { JSONObject, ObjectiveActivity } from "@knowledge/contracts";
@@ -65,12 +66,20 @@ const plain = z.strictObject({ ...boardHeader, kind: z.enum(["prompt", "canvas"]
 
 type Surface = Exclude<GeneratedBoard["kind"], "prompt">;
 
+// A prediction with a reveal needs the canvas controls. Ordinary function
+// tracing and point construction still use the mathematical graph editor.
+export function requestsCanvasInteraction(text: string) {
+  return /\b(?:interactive|switch|toggle|animate|animated|reveal|compare|predict\w*|forecast\w*)\b/iu.test(text) &&
+    /\b(?:layers?|paths?|routes?|scenes?|forgetting curve|time series|prediction graph|forecast graph|missing (?:point|observation)|equal intervals?)\b/iu.test(text);
+}
+
 // Narrow only an explicit, unambiguous representation request. The model
 // keeps its choice of representation during an open teaching exchange.
 export function requestedSurface(text: string, activities: boolean, workspaces = false): Surface | undefined {
   if (activities && workspaces && /^(?:please )?(?:let me|can i|could i|i'd like to) (?:just )?(?:select|tap|pick|choose|highlight) (?:a |an |the )?(?:excerpt|phrase|row|data point|bar)(?: here| on (?:the |this )?(?:graph|chart|table|passage)| myself| please)?[.!?]*$/iu.test(text.trim())) return "activity";
   if (!/\b(?:show|draw|plot|display|make|build|create|give|put|open|see|write|sketch|zeig\w*|zeichne\w*)\b/iu.test(text) ||
       /\b(?:don't|don’t|do not|without|instead of|not|ohne|nicht)\b/iu.test(text)) return;
+  if (requestsCanvasInteraction(text)) return "diagram";
   // Keep the existing graph board for plain sketches and ink.
   if (activities && workspaces && /\b(?:function|parabola|tangent|polynomial|curve|integral|graph|plot)\b/iu.test(text) &&
       /\b(?:interactive|trace|slider|adjust|shad(?:e|ing)|moving tangent|vary|coefficient)\b/iu.test(text)) return "activity";
@@ -152,6 +161,7 @@ export type TutorBoard = Omit<GeneratedBoard, "showSlopes" | "plot"> & {
 function validText(value: string) { return !value.includes("\0") && value.isWellFormed(); }
 const unit = z.number().min(0).max(1);
 export const boardWorkSchema = z.strictObject({
+  canvas: z.array(z.int().min(-1).max(1000)).max(8).optional(),
   activity: activityState.optional(),
   points: z.array(position).max(10),
   cells: z.array(z.array(z.string().max(120).refine(validText)).max(5)).max(8),
@@ -421,6 +431,7 @@ export function validateGeneratedBoard(board: GeneratedBoard): void {
 
 export function initialWork(board: TutorBoard): TutorBoardWork {
   return { points: board.points.map(({ x, y }) => ({ x, y })), cells: board.rows.map(row => [...row]), selected: [], strokes: [],
+    ...(board.sketch?.scene?.program && { canvas: canvasDefaults(board.sketch.scene.program) }),
     ...(board.ui && { activity: emptyActivity(board.ui) }),
     ...(board.kind === "connections" ? { links: [] } : {}) };
 }
@@ -486,6 +497,7 @@ export function validateWork(board: TutorBoard, work: TutorBoardWork): void {
       throw new DomainError("INVALID_TUTOR_WORK", "Answer the current visible step.");
     }
   }
+  canvasReadings(board.sketch?.scene?.program, work.canvas);
   validateActivityState(board.ui, work.activity);
   const { links } = work;
   if (board.kind === "connections" ? !links || work.selected.length > 0 ||
@@ -517,6 +529,7 @@ export function validateWork(board: TutorBoard, work: TutorBoardWork): void {
  * Ink stays out of text prompts and cannot establish a structured answer. */
 export function describeWork(board: TutorBoard, work: TutorBoardWork, previous?: BoardSnapshot) {
   validateWork(board, work);
+  const canvas = canvasReadings(board.sketch?.scene?.program, work.canvas);
   const movedPoints = work.points.flatMap((p, index) => {
     const original = board.points[index]!;
     return moved(original, p) ? [{ index, original: { x: original.x, y: original.y }, ...p }] : [];
@@ -542,11 +555,11 @@ export function describeWork(board: TutorBoard, work: TutorBoardWork, previous?:
     defined: work.points[1]!.x !== work.points[0]!.x, constrainedToCurve: true }
     : track ? { kind: "input" as const, x: work.points[track.index]!.x, constrainedToCurve: true } : undefined;
   return { board: visible, points: work.points, segments, selected, cells: work.cells, editedCells, movedPoints, learnerLinks,
-    ...(interaction && { interaction }),
+    ...(canvas && { canvas }), ...(interaction && { interaction }),
     sincePreviousTurn: changesSince(board, work, previous),
     slopesDisplayed: board.kind === "graph" && segments.length > 0 && board.showSlopes !== false &&
       !(interaction?.kind === "secant" && !interaction.defined),
-    changed: Boolean(movedPoints.length || selected.length || editedCells.length || learnerLinks.length ||
+    changed: Boolean(canvas?.changed || movedPoints.length || selected.length || editedCells.length || learnerLinks.length ||
       interaction?.kind === "activity" && interaction.changed), strokeCount: work.strokes.length } satisfies JSONObject;
 }
 

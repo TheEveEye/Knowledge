@@ -157,7 +157,7 @@ function paths(axes: Axes, xs: number[], value: (x: number) => number, pole?: nu
   return paths;
 }
 
-function draw(axes: Axes, plot: GraphPlot) {
+export function samplePlot(axes: Axes, plot: GraphPlot) {
   const { xMin, xMax, yMin, yMax } = axes;
   const inside = (x: number, y: number) => x >= xMin && x <= xMax && y >= yMin && y <= yMax;
   const series: { label: string; tangent: boolean; paths: Pair[][] }[] = [];
@@ -217,7 +217,7 @@ export function checkPlot(axes: Axes, points: { movable: boolean }[], plot: Grap
       plot.motion.some((m, i) => (m === "fixed") === points[i]!.movable)) {
     invalid("Specify one motion per point, fixed only for immovable points.");
   }
-  draw(axes, plot);
+  samplePlot(axes, plot);
 }
 
 // Sampling stays out of stored lessons, language model inputs and work
@@ -227,7 +227,7 @@ export function presentedBoard(board: TutorBoard) {
   if (reaction) return { ...board, reaction };
   if (!board.plot || !board.axes) return board;
   const { track, ...visible } = board;
-  const drawing = draw(board.axes, board.plot);
+  const drawing = samplePlot(board.axes, board.plot);
   if (!track) return { ...visible, drawing };
   const samples = tracePoints(board.plot.curves[0]!, track);
   return { ...visible, drawing: { ...drawing, track: { kind: track.kind, index: track.index, samples } } };

@@ -1,8 +1,10 @@
+import { canvasVisibility, compileControls, interactionPlan, type CanvasControls, type InteractionPlan } from "./tutor-canvas-controls.js";
+import { plotSchema, samplePlot } from "./tutor-plot.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DomainError } from "./core.js";
 import type { LearningObjective } from "@knowledge/contracts";
-import { diagramGrounding, diagramPremises, diagramValues } from "./tutor-sketch-values.js";
+import { diagramGrounding, diagramNumbers, diagramPremises, diagramValues } from "./tutor-sketch-values.js";
 import { recommendsCare } from "./tutor-material.js";
 import type { TutorSketch } from "./tutor-sketch.js";
 
@@ -28,10 +30,19 @@ const grid = z.strictObject({ action: z.literal("grid"), id, rows: z.array(z.arr
 const cell = z.strictObject({ action: z.literal("cell"), id, row: z.number().int().min(0), column: z.number().int().min(0), text: plain });
 const select = z.strictObject({ action: z.enum(["erase", "hide", "reveal", "highlight", "circle", "underline"]),
   id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}(?:\.[0-6]\.[0-4])?$/u) });
+// A function uses the same sampler and discontinuity handling as the graph
+// editor. Its group can be mixed with labels and bound to a choice.
+const bound = z.number().min(-10_000).max(10_000);
+const plot = z.strictObject({
+  action: z.literal("plot"), id: id.max(26), ink: shape.shape.ink,
+  frame: z.array(z.number()).length(4),
+  xMin: bound, xMax: bound, yMin: bound, yMax: bound,
+  curve: plotSchema.shape.curves.element,
+});
 export const canvasPlan = z.strictObject({
   mode: z.enum(["create", "edit", "clarify"]),
   title: plain, description: z.string().min(1).max(340),
-  operations: z.array(z.union([put, grid, cell, select])).max(80),
+  operations: z.array(z.union([put, grid, cell, select, plot, interactionPlan])).max(80),
   help: z.enum(["givens", "hint", "example"]),
 });
 type Plan = z.output<typeof canvasPlan>;
@@ -40,10 +51,10 @@ type Shape = { id: string; kind: ObjectSpec["kind"]; xy: number[]; ink: ObjectSp
 type Box = { x: number; y: number; width: number; height: number };
 type Label = Box & { id: string; lines: string[]; size: number; ink: Shape["ink"] };
 type Focus = Box & { style: "highlight" | "circle" | "underline"; id: string };
-export type CanvasDocument = { id: string; revision: number; objects: ObjectSpec[]; sourceHash?: string };
+export type CanvasDocument = { id: string; revision: number; objects: ObjectSpec[]; interaction?: InteractionPlan; sourceHash?: string };
 export type CanvasScene = {
   id: string; revision: number; shapes: Shape[]; labels: Label[]; emphasis: Focus[];
-  help: Plan["help"]; sourceHash?: string;
+  program?: CanvasControls; help: Plan["help"]; sourceHash?: string;
 };
 
 function invalid(reason: string): never { throw new DomainError("INVALID_TUTOR_BOARD", reason); }
@@ -61,7 +72,7 @@ const onSheet = (value: number, index: number) => Number.isFinite(value) && valu
 // A conservative estimate leaves room for platform font differences. The
 // native renderer measures every line again before acknowledging a revision.
 const minimumSize = 16;
-function units(s: string) {
+export function labelUnits(s: string) {
   return [...s].reduce((n, c) => n + (/[^\u0000-\u024f]/u.test(c) ? 1.05 :
     /[iljI .,:;!|']/u.test(c) ? 0.34 : /[MW@%]/u.test(c) ? 0.95 : /[A-Z]/u.test(c) ? 0.76 : 0.62), 0);
 }
@@ -70,10 +81,10 @@ function fit(text: string, area: Box, preferred: number, ink: Shape["ink"], id: 
     const lines: string[] = [];
     for (const word of text.split(/\s+/u)) {
       const last = lines.at(-1), next = last + " " + word;
-      if (last && units(next) * size <= area.width - 6) lines[lines.length - 1] = next;
+      if (last && labelUnits(next) * size <= area.width - 6) lines[lines.length - 1] = next;
       else lines.push(word);
     }
-    const width = Math.ceil(Math.max(...lines.map(units)) * size) + 6, height = lines.length * (size + 5);
+    const width = Math.ceil(Math.max(...lines.map(labelUnits)) * size) + 6, height = lines.length * (size + 5);
     if (lines.length <= 6 && width <= area.width && height <= area.height) {
       return { id, lines, size, ink, width, height, x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2 };
     }
@@ -108,13 +119,13 @@ function gridWidths(rows: string[][], area: Box, id: string) {
 function placeLabel(o: ObjectSpec, x: number, y: number, shapes: Shape[], blocked: (label: Label) => boolean): Label {
   const size = o.kind === "equation" ? 26 : 22;
   const height = o.kind === "equation" ? 31 : 110;
-  const label = fit(o.label, { x: 0, y: 0, width: Math.min(580, Math.max(175, units(o.label)*size+7)),
+  const label = fit(o.label, { x: 0, y: 0, width: Math.min(580, Math.max(175, labelUnits(o.label)*size+7)),
     height }, size, o.ink, o.id) ?? tooLong(o.id);
   const direct = o.kind !== "point" || o.at.length;
-  function place(dx: number, dy: number) {
-    label.x = Math.min(594-label.width, Math.max(6,x+dx-label.width/2));
-    label.y = Math.min(394-label.height, Math.max(6,y+dy-label.height/2));
-    return !blocked(label);
+  function place(dx: number, dy: number, candidate = label) {
+    candidate.x = Math.min(594-candidate.width, Math.max(6,x+dx-candidate.width/2));
+    candidate.y = Math.min(394-candidate.height, Math.max(6,y+dy-candidate.height/2));
+    return !blocked(candidate);
   }
   if (place(0, direct ? 0 : -27)) return label;
 
@@ -136,12 +147,46 @@ function placeLabel(o: ObjectSpec, x: number, y: number, shapes: Shape[], blocke
     [-36,-20],[36,-20],[-36,20],[36,20],[48,0],[-48,0],[0,-54],[0,54]] as const) {
     if (place(dx, dy)) return label;
   }
+  // A small box between neighboring strokes may only have room along
+  // part of its upper or lower edge. Keep the label center within its span.
+  if (frame?.kind === "box" && frame.id === o.id) {
+    const area = bounds(frame.xy);
+    const shift = Math.min(20, area.width / 2);
+    const edge = (area.height + label.height) / 2 + 10;
+    for (const dx of [0, -shift, shift]) {
+      if (place(dx, -edge) || place(dx, edge)) return label;
+    }
+  }
   // For a vertical or sloping stroke, put the near edge of a long label
   // next to the anchor. Moving its center a fixed distance can never clear it.
   if (["line", "bar", "arrow", "ray", "measure", "dashed", "path", "curve"].includes(o.kind)) {
     const dx = label.width/2 + 10, dy = label.height + 6;
     for (const offset of [0, -dy, dy]) {
       if (place(dx, offset) || place(-dx, offset)) return label;
+    }
+  }
+  // A caption at the edge can be pushed into the next object even when
+  // there is room above and below it. Reflow words near the same anchor
+  // before spending a generation attempt on a new drawing.
+  if (o.kind !== "equation" && o.label.includes(" ")) {
+    for (const [fraction, font] of [[0.7, size], [0.5, size], [0.7, 18], [1, minimumSize]] as const) {
+      const wrapped = fit(o.label, { x: 0, y: 0, width: label.width * fraction, height }, font, o.ink, o.id);
+      if (!wrapped) continue;
+      if (place(0, 0, wrapped) || place(0, -30, wrapped) || place(0, 30, wrapped)) return wrapped;
+    }
+  }
+  // The center of a polygon or a junction of arrows often has strokes
+  // radiating through it. Try the open wedges close to the anchor.
+  if (o.kind === "polygon" || o.kind === "text") {
+    for (const font of [size, 18, minimumSize]) {
+      const compact = fit(o.label, { x: 0, y: 0, width: Math.min(115, label.width), height: 74 }, font, o.ink, o.id);
+      if (!compact) continue;
+      for (const radius of [36, 54, 72]) {
+        for (const step of [0, 6, 1, 5, -1, -5, 2, 4, -2, -4]) {
+          const angle = step * Math.PI / 6;
+          if (place(radius * Math.cos(angle), radius * Math.sin(angle), compact)) return compact;
+        }
+      }
     }
   }
   invalid("Space out the labels around " + o.id);
@@ -183,7 +228,7 @@ function strokeBounds({ kind, xy }: Shape): Box[] {
   return boxes;
 }
 
-function arrange(objects: ObjectSpec[], pointers: Map<string, Focus["style"]>) {
+function arrange(objects: ObjectSpec[], pointers: Map<string, Focus["style"]>, program?: CanvasControls) {
   const shapes: Shape[] = [], labels: Label[] = [], emphasis: Focus[] = [];
   const boxes = new Map<string, Box>(), resolved = new Map<string, number[]>(), visiting = new Set<string>();
   const byID = new Map(objects.map(o => [o.id, o]));
@@ -250,6 +295,10 @@ function arrange(objects: ObjectSpec[], pointers: Map<string, Focus["style"]>) {
     }
     const rows = o.rows, cols = rows?.[0]?.length;
     if (!rows || !cols || rows.some(row => row.length !== cols)) invalid("Use grid for a table with equal row lengths.");
+    // A matrix may have a blank corner where its row and column headers meet.
+    if (rows[0]!.slice(1).some(header => !header) || (!rows[0]![0] && rows.slice(1).some(row => !row[0]))) {
+      invalid("Label each column. A blank top-left corner requires row headings.");
+    }
     const widths = gridWidths(rows, area, id), dy = area.height / rows.length;
     rows.forEach((row, i) => {
       let x = area.x;
@@ -265,13 +314,17 @@ function arrange(objects: ObjectSpec[], pointers: Map<string, Focus["style"]>) {
       });
     });
   }
-  const strokes = shapes.flatMap(strokeBounds);
-  const blocked = (label: Label) => labels.some(l => collides(l,label)) || strokes.some(s => collides(s,label));
+  const canCoexist = canvasVisibility(program);
+  const geometry = shapes.map(shape => ({ shape, strokes: strokeBounds(shape) }));
   for (const o of objects) {
     if (o.hidden || !o.label || o.kind === "table") continue;
+    const neighbors = geometry.filter(g => canCoexist(o.id, g.shape.id));
+    const otherLabels = labels.filter(l => canCoexist(o.id, l.id));
+    const blocked = (label: Label) => otherLabels.some(l => collides(l,label)) ||
+      neighbors.some(g => g.strokes.some(s => collides(s,label)));
     const area = bounds(resolved.get(o.id)!);
     const center = o.at.length ? o.at.map(scalar) : [area.x + area.width/2, area.y + area.height/2];
-    const label = placeLabel(o, center[0]!, center[1]!, shapes, blocked);
+    const label = placeLabel(o, center[0]!, center[1]!, neighbors.map(g => g.shape), blocked);
     labels.push(label);
     const existing = boxes.get(o.id);
     boxes.set(o.id, existing ? merge(existing, label) : label);
@@ -290,9 +343,34 @@ function arrange(objects: ObjectSpec[], pointers: Map<string, Focus["style"]>) {
     const { x, y, width, height } = target || list.reduce(merge);
     emphasis.push({ style, id, x, y, width, height });
   }
-  if (!shapes.length && !labels.length) invalid("The page needs visible content.");
+  if (!program?.comparison && !shapes.length && !labels.length) invalid("The page needs visible content.");
   if (shapes.length > 128 || labels.length > 54 || emphasis.length > 6) invalid("Simplify this page.");
   return { shapes, labels, emphasis };
+}
+
+function plotObjects(op: z.output<typeof plot>): ObjectSpec[] {
+  const [left = 0, top = 0, right = 0, bottom = 0] = op.frame;
+  const { xMin, xMax, yMin, yMax } = op;
+  if (!op.frame.every(onSheet) || right - left < 40 || bottom - top < 40 ||
+      xMax - xMin < 1e-6 || yMax - yMin < 1e-6) invalid("Give a visible plot frame and increasing axis bounds.");
+  const { series } = samplePlot({ xMin, xMax, yMin, yMax, step: 1 },
+    { curves: [op.curve], annotations: [], motion: [], extend: false });
+  const result: ObjectSpec[] = [];
+  for (const stroke of series) for (const path of stroke.paths) {
+    // Split at the path limit with one shared endpoint. Never bridge gaps.
+    for (let start = 0; start + 1 < path.length; start += 63) {
+      const xy = path.slice(start, start + 64).flatMap(([x,y]) => [
+        +(left + (x-xMin) / (xMax-xMin) * (right-left)).toFixed(3),
+        +(bottom - (y-yMin) / (yMax-yMin) * (bottom-top)).toFixed(3),
+      ]);
+      const area = bounds(xy);
+      if (Math.hypot(area.width, area.height) < 3) continue;
+      result.push({ id: op.id + "_" + result.length, group: op.id, xy, kind: "path",
+        ink: stroke.tangent ? "orange" : op.ink, fill: false, at: [], label: "" });
+    }
+  }
+  if (!result.length) invalid("Use a larger visible section of the curve.");
+  return result;
 }
 
 export function applyCanvas(plan: Plan, parent?: CanvasDocument, sourceHash?: string) {
@@ -305,19 +383,29 @@ export function applyCanvas(plan: Plan, parent?: CanvasDocument, sourceHash?: st
   const base = plan.mode === "edit" ? parent : undefined;
   const objects = new Map(base?.objects.map(o => [o.id, structuredClone(o)]));
   const pointers = new Map<string, Focus["style"]>();
+  const declarations = plan.operations.filter(op => op.action === "interact");
+  if (declarations.length > 1) invalid("Use one interaction per page.");
+  const interaction = declarations[0] ?? base?.interaction;
   for (const op of plan.operations) {
-    if (op.action === "put") {
+    if (op.action === "interact") continue;
+    if (op.action === "plot") {
+      if (objects.has(op.id) || [...objects.values()].some(o => o.group === op.id)) {
+        invalid("Use a fresh group ID or erase the earlier plot before replacing it.");
+      }
+      for (const path of plotObjects(op)) {
+        if (objects.has(path.id)) invalid("Choose a distinct name for this plot.");
+        objects.set(path.id, path);
+      }
+    } else if (op.action === "put") {
       const o = structuredClone(op.object);
       if (o.group && !id.safeParse(o.group).success) invalid("Use a group identifier or the empty string.");
       if (o.kind === "table") invalid("Create tables with grid.");
       objects.set(o.id, o);
     } else if (op.action === "grid") {
-      if (op.rows[0]!.some(header => !header)) invalid("Label each column.");
       objects.set(op.id, { id: op.id, group: "", kind: "table", rows: structuredClone(op.rows), xy: [10,10,590,390],
         ink: "blue", fill: false, label: "", at: [] });
     } else if (op.action === "cell") {
       const row = objects.get(op.id)?.rows?.[op.row];
-      if (op.row === 0 && !op.text) invalid("Label each column.");
       if (!row || row[op.column] === undefined) invalid("Address an existing grid cell.");
       row[op.column] = op.text;
     } else {
@@ -345,8 +433,9 @@ export function applyCanvas(plan: Plan, parent?: CanvasDocument, sourceHash?: st
   }
   const identity = { id: base?.id ?? randomUUID(), revision: (base?.revision ?? 0) + 1,
     ...(references.length && sourceHash && { sourceHash }) };
-  const document: CanvasDocument = { ...identity, objects: list };
-  const scene: CanvasScene = { ...identity, ...arrange(list, pointers), help: plan.help };
+  const program = interaction && compileControls(interaction, list);
+  const document: CanvasDocument = { ...identity, objects: list, ...(interaction && { interaction }) };
+  const scene: CanvasScene = { ...identity, ...arrange(list, pointers, program), ...(program && { program }), help: plan.help };
   if (Buffer.byteLength(JSON.stringify([document,scene])) > 54_000) invalid("Use a smaller composition.");
   return { scene, document };
 }
@@ -365,8 +454,14 @@ export function fromSketch(sketch: TutorSketch, id: string): CanvasDocument {
   return { id: sketch.baseID ?? id, revision: 0, objects };
 }
 
-function canvasPremises(exercise: string, request: string, document?: CanvasDocument) {
+function canvasPremises(exercise: string, request: string, document?: CanvasDocument, display: string[] = []) {
   const prior = document?.objects.filter(o => !o.hidden).flatMap(o => [o.label, ...o.rows?.flat() ?? []]) ?? [];
+  prior.push(...display.map(diagramPremises));
+  if (document?.interaction) {
+    for (const c of document.interaction.controls) prior.push(c.label, ...c.options);
+    const graph = document.interaction.comparison;
+    if (graph) prior.push(graph.x, graph.y);
+  }
   const requested = request.replace(/^(?:can|could|would) (?:you|we)\s+/iu, "").replace(/[?!]+$/u, "");
   const additions = /\b(?:i (?:think|got|guess|believe)|my (?:answer|solution|guess)|assumed)\b/iu.test(requested)
     ? prior : [...prior, diagramPremises(requested)];
@@ -377,12 +472,12 @@ function canvasPremises(exercise: string, request: string, document?: CanvasDocu
 // A layout failure can otherwise consume the only repair before the planner
 // learns that its wording also needs to change. Only teachingDrawing decides acceptance.
 export function canvasPlanner(exercise: string, request: string, goal: LearningObjective,
-  document?: CanvasDocument, sourceHash?: string) {
-  const { task, additions } = canvasPremises(exercise, request, document);
+  document?: CanvasDocument, sourceHash?: string, display?: string[]) {
+  const { task, additions } = canvasPremises(exercise, request, document, display);
   const known = new Set([diagramPremises(task), ...additions].flatMap(text => [...diagramValues(text)]));
   function draw(plan: Plan) {
     try {
-      return teachingDrawing(plan, exercise, request, goal, document, sourceHash);
+      return teachingDrawing(plan, exercise, request, goal, document, sourceHash, display);
     } catch (error) {
       if (!(error instanceof DomainError) || error.code !== "INVALID_TUTOR_BOARD") throw error;
       const text = [plan.title, plan.description, ...plan.operations.flatMap(op =>
@@ -392,19 +487,44 @@ export function canvasPlanner(exercise: string, request: string, goal: LearningO
         for (const value of diagramValues(line)) if (!known.has(value)) unsupported.add(value);
         if (unsupported.size >= 8) break;
       }
-      if (!unsupported.size) throw error;
-      invalid(error.message + "\nCheck quantities in the description, title and labels. Unsupported forms include " +
-        [...unsupported].slice(0, 8).join(", ") + ". Use unnumbered shapes or qualitative wording instead.");
+      let issue = error.message;
+      // The retry receives no previous draft. An auto-generated mark ID
+      // alone cannot tell the planner which label to move. Describe only
+      // the offending object from this attempt, never the saved document.
+      const collision = /^Space out the labels around (\S+)$/u.exec(issue);
+      const op = collision && plan.operations.findLast(o => o.action === "put" && o.object.id === collision[1]);
+      if (op?.action === "put") {
+        const { kind, label, xy, at } = op.object;
+        const mark = { kind, label, xy: xy.slice(0, 8), ...(at.length && { at }) };
+        issue += "\nCrowded mark in the previous draft: " + JSON.stringify(mark) +
+          (kind === "text" || kind === "equation"
+            ? ". Place the text in clear space away from lines and neighboring labels."
+            : ". Keep the geometry accurate. Leave this label empty and add a separate text object in clear space beside it.");
+      }
+      if (unsupported.size) issue += "\nCheck quantities in the description, title and labels. Unsupported forms include " +
+        [...unsupported].slice(0, 8).join(", ") + ". Use unnumbered shapes or qualitative wording instead.";
+      if (issue === error.message) throw error;
+      invalid(issue);
     }
   }
   return { draw, quantities: [...known] };
 }
 
+// A count of drawn points is independently verifiable. Do not add that
+// number to the exercise, where it could authorize an unrelated label.
+function captionClaims(text: string, scene: CanvasScene, question: string) {
+  if (scene.program || /\b(?:how many|count|number of)\b/iu.test(question)) return text;
+  const count = scene.shapes.filter(o => o.kind === "point").length;
+  if (!count) return text;
+  return text.replace(/(?<![\p{L}\d.,+−-])(\d+|[a-z]+)(?=\s+(?:data|given|supplied|plotted|observed)\s+(?:\p{L}+\s+){0,3}(?:points?|observations?|readings?|samples?)\b)/giu,
+    word => diagramNumbers(word) === String(count) ? "" : word);
+}
+
 // Use the same public content checks for a standalone text illustration and
 // a Live page. Corrections can add givens but never redefine the unknown.
 export function teachingDrawing(plan: Plan, exercise: string, request: string, goal: LearningObjective,
-  document?: CanvasDocument, sourceHash?: string) {
-  const { task, additions } = canvasPremises(exercise, request, document);
+  document?: CanvasDocument, sourceHash?: string, display?: string[]) {
+  const { task, additions } = canvasPremises(exercise, request, document, display);
   const grounded = diagramGrounding(task, additions);
   const knownNotation = [diagramPremises(task), ...additions].map(s => s.replace(/\s+/gu, ""));
   if (document && plan.mode === "create" &&
@@ -412,16 +532,35 @@ export function teachingDrawing(plan: Plan, exercise: string, request: string, g
       !/\b(?:new|another|separate) (?:page|drawing|figure|diagram)\b/iu.test(request)) {
     invalid("Edit the supplied objects. Keep the existing page and its coordinates.");
   }
-  const { scene, document: next } = applyCanvas(plan, document, sourceHash);
-  const content = [plan.title, plan.description, ...scene.labels.map(l => l.lines.join(" "))];
-  for (const line of content) {
-    if (recommendsCare(line, exercise, goal)) invalid("Omit treatment and care recommendations.");
+  const drawing = applyCanvas(plan, document, sourceHash);
+  return assembleDrawing(plan, exercise, goal, drawing, (text, caption) => {
+    const line = caption ? captionClaims(text, drawing.scene, task.slice(diagramPremises(task).length)) : text;
     const copied = /[=<>]/u.test(line) && knownNotation.some(s => s.includes(line.replace(/\s+/gu, "")));
     // A name followed by an empty answer slot does not assert an equation.
     const blank = /^\p{L}[\p{L}\p{M}]{0,31}\s*=\s*\?$/u.test(line);
     if (!grounded(line, "", plan.help !== "givens" || copied || blank)) {
       invalid("Keep stated numbers, signs and units. Do not assign an answer to a requested value.");
     }
+  });
+}
+
+// Server-selected only. An authored example can introduce values beyond its
+// caption. Its factual accuracy is a separate educational review.
+export function originalCanvasResource(input: unknown, exercise: string, goal: LearningObjective) {
+  const plan = canvasPlan.parse(input);
+  if (plan.mode !== "create") invalid("Create a new page for an original resource.");
+  return assembleDrawing(plan, exercise, goal, applyCanvas(plan));
+}
+
+function assembleDrawing(plan: Plan, exercise: string, goal: LearningObjective,
+  { scene, document: next }: ReturnType<typeof applyCanvas>, checkClaim?: (line: string, caption: boolean) => void) {
+  const content = [plan.title, plan.description, ...scene.labels.map(l => l.lines.join(" "))];
+  const program = scene.program;
+  if (program) content.push(...program.controls.flatMap(c => [c.label, ...c.options]));
+  if (program?.comparison) content.push(program.comparison.x, program.comparison.y);
+  for (const [index, line] of content.entries()) {
+    if (recommendsCare(line, exercise, goal)) invalid("Omit treatment and care recommendations.");
+    checkClaim?.(line, index === 1);
   }
   const board = { kind: "diagram" as const, title: plan.title, instructions: plan.description,
     sketch: { marks: [], scene }, items: [{ label: plan.title, detail: plan.description }],
@@ -430,6 +569,9 @@ export function teachingDrawing(plan: Plan, exercise: string, request: string, g
 }
 
 export const canvasInstructions = [
+  "To combine a function with a diagram or switch between curves, use plot with group id, ink, frame [left,top,right,bottom] in page coordinates and increasing graph bounds. Supply the axes and their labels separately with put. Use polynomial coefficients in ascending powers or [a,b,c,d] for a f(bx+c)+d. Set tangentAt null unless needed. Bind the plot id as one layer. Erase that group before replacing it.",
+  "When a learner should manipulate a drawing, add one interact operation. controls are independent named choices with short distinct options and zero-based initial index. Bind layer target object or group IDs to when conditions {control: id, equals: option index}. All conditions in one rule must hold, matching any rule displays that target. Unbound objects stay visible. Set trace true only for paths to animate their traversal. Keep a fixed background. Use only public layers, never hidden content or protected answers. A new interact on edit replaces the old controls.",
+  "Set comparison null unless exploring a simulated time series. For an illustrative prediction graph use interact alone with controls and layers empty, comparison {x: time unit, y: measurement with unit, maximum: positive integer, values: 4 to 13 nonnegative integer samples at times 0,1,...}. All values must fit the maximum. Label it simulated in the description. The learner sees the first two and penultimate points, predicts the last, reveals, then compares equal spans anchored at opposite ends. Do not invent empirical observations. No extra response fields needed.",
   "Act on Tutor's notebook. Choose a clear, accurate visual for the current teaching moment in any subject, in the conversation language. Keep the deciding step for the learner. Short title and exact alternative description of what will be visible.",
   "Use mode=create for a new page or unrelated figure. For changes to a parent use edit and keep its stable IDs and untouched geometry. Apply ordered operations. put inserts or replaces one object. Optional grouping uses group='' when ungrouped. Erase removes, hide and reveal preserve geometry. Highlight, circle and underline last one revision. Target an object or group ID. Never edit learner ink.",
   "Space is 600 by 400, origin top left, y down. Prefer 20 margin. xy=[x,y] for point, text and equation (Unicode). For line/bar/measure/dashed/arrow use [x1,y1,x2,y2]. For box, reference or ellipse give top-left then bottom-right. One reference displays the supplied image at its true aspect ratio. Use ONLY when it matches the request. Omit otherwise.",

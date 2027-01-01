@@ -168,7 +168,7 @@ export function diagramGrounding(task: string, additions: string[] = []) {
     // and exercises that actually ask about equality or congruence.
     let claims = formula ? text.replace(/[=<>]/gu, " ") : text;
     if (!/\b(?:equals?|equality|same|congruent|identical)\b/iu.test(question)) {
-      claims = claims.replace(/\bequal(?=\s+(?:(?:unit|centimet(?:er|re)|millimet(?:er|re)|inch)\s+)?(?:columns|rows|squares|cells|subdivisions|intervals|parts|halves|thirds|quarters)\b)/giu, "");
+      claims = claims.replace(/\bequal(?:[-‐‑](?:width|height))?(?=\s+(?:(?:unit|centimet(?:er|re)|millimet(?:er|re)|inch)\s+)?(?:columns|rows|squares|cells|subdivisions|intervals|parts|pieces|sections|strips|layers|halves|thirds|quarters)\b)/giu, "");
     }
     if (diagramClaim.test(claims) || turns(text).some(d => !rotations.includes(d))) return false;
     for (const clause of text.split(/[.!?;]\s+/u)) {

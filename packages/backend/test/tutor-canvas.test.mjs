@@ -48,6 +48,36 @@ test("hidden objects stay off the public page and can be revealed together", () 
   assert.equal(last.document.objects.length, 1);
 });
 
+test("a comparison can leave the corner blank if both axes have headers", () => {
+  const grid = rows => applyCanvas(plan([{ action: "grid", id: "history", rows }]));
+  const headings = ["", "Habituation", "Extinction"];
+  const setup = ["Earlier", "Repeated tone", "Tone with food"];
+  const matrix = grid([headings, setup, ["Now", "Tone", "Tone alone"]]);
+  assert.equal(matrix.scene.shapes.length, 9);
+  assert.equal(matrix.scene.labels.length, 8);
+  reject(() => grid([["", "", "Extinction"], setup]));
+  reject(() => grid([headings, ["", "Tone", "Tone alone"]]));
+  reject(() => applyCanvas(plan([{ action: "cell", id: "history", row: 1, column: 0, text: "" }], "edit"),
+    matrix.document));
+});
+
+test("a crowded edge caption can wrap near its anchor without obscuring adjacent labels", () => {
+  const bridge = put("bridge", "line", [365,150,535,150], "glass bridge");
+  bridge.object.at = [450,133];
+  const { scene } = applyCanvas(plan([
+    put("heading", "text", [450,35], "Ground looks far below"), bridge,
+    put("baby", "text", [365,105], "baby"), put("toy", "text", [535,105], "favorite puppet"),
+  ]));
+  const toy = scene.labels.find(l => l.id === "toy");
+  assert.equal(toy.lines.join(" "), "favorite puppet");
+  assert.ok(toy.x + toy.width <= 594 && toy.size >= 16);
+  assert.ok(toy.y + toy.height < 150);
+  for (const other of scene.labels.filter(l => l.id !== "toy")) {
+    assert.ok(other.x + other.width <= toy.x || toy.x + toy.width <= other.x ||
+      other.y + other.height <= toy.y || toy.y + toy.height <= other.y);
+  }
+});
+
 test("a cell update preserves the other cells and the immutable source grid", () => {
   const first = applyCanvas(plan([{ action: "grid", id: "verbs",
     rows: [["Subject", "Verb"], ["Nous", "?"], ["Vous", "parlez"]] }]));
