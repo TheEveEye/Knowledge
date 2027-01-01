@@ -155,6 +155,27 @@
       "when": 1798522970765,
       "tag": "0021_shared_source_files",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798722983745,
+      "tag": "0022_tutor_planning",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798725364459,
+      "tag": "0023_tutor_lesson_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798731910573,
+      "tag": "0024_diagnostic_audio",
+      "breakpoints": true
     }
   ]
 }

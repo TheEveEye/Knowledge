@@ -1,0 +1,1 @@
+ALTER TABLE "knowledge"."tutor_recordings" ADD COLUMN "diagnostic_audio" boolean DEFAULT false NOT NULL;

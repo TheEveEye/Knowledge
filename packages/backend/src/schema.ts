@@ -136,6 +136,33 @@ export const tutorSessions = k.table("tutor_sessions", {
 }, t => [unique("tutor_sessions_owner_subject_id").on(t.userId, t.subjectId, t.id),
   foreignKey({ name: "tutor_session_subject", columns: [t.userId, t.subjectId], foreignColumns: [subjects.userId, subjects.id] }).onDelete("cascade"),
   index("tutor_sessions_subject").on(t.userId, t.subjectId, t.finished, t.updatedAt)]);
+// A finished lesson owns one planning job and its immutable result. A new
+// lesson never overwrites an earlier interpretation of the student's work.
+export const tutorPlans = k.table("tutor_plans", {
+  sessionId: uuid("session_id").primaryKey(), userId: uuid("user_id").notNull(), subjectId: uuid("subject_id").notNull(),
+  status: text("status").notNull().default("queued"), attempts: integer("attempts").notNull().default(0),
+  availableAt: date("available_at"), createdAt: date("created_at"),
+  result: jsonb("result").$type<JSONObject>(),
+}, t => [
+  foreignKey({ name: "tutor_plan_owner", columns: [t.userId, t.subjectId, t.sessionId],
+    foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  index("tutor_plan_subject").on(t.userId, t.subjectId, t.createdAt),
+  index("tutor_plan_jobs").on(t.status, t.availableAt),
+]);
+// Written evidence for one completed visit and the interpretation made
+// after it. Earlier transcript-based plans remain isolated in tutor_plans.
+export const tutorLessonProfiles = k.table("tutor_lesson_profiles", {
+  sessionId: uuid("session_id").primaryKey(), userId: uuid("user_id").notNull(), subjectId: uuid("subject_id").notNull(),
+  reviewId: uuid("review_id"), members: jsonb("members").$type<{ id: string; version: number; code: string }[]>().notNull(),
+  observations: text("observations"), result: jsonb("result").$type<JSONObject>(),
+  status: text("status").notNull().default("queued"), attempts: integer("attempts").notNull().default(0),
+  availableAt: date("available_at"), createdAt: date("created_at"),
+}, t => [
+  foreignKey({ name: "tutor_profile_owner", columns: [t.userId, t.subjectId, t.sessionId],
+    foreignColumns: [tutorSessions.userId, tutorSessions.subjectId, tutorSessions.id] }).onDelete("cascade"),
+  index("tutor_profile_subject").on(t.userId, t.subjectId, t.createdAt),
+  index("tutor_profile_jobs").on(t.status, t.availableAt),
+]);
 export const tutorTurns = k.table("tutor_turns", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
   sessionId: uuid("session_id").notNull(), version: integer("version").notNull(),
@@ -177,8 +204,9 @@ export const tutorRecordings = k.table("tutor_recordings", {
   id: uuid("id").defaultRandom().primaryKey(), userId: owner(), subjectId: uuid("subject_id").notNull(),
   sessionId: uuid("session_id").notNull(), latestId: uuid("latest_id").notNull(),
   status: text("status").default("collecting").notNull(), issue: text("issue"),
-  // Null only for legacy reviews with database-backed recording parts.
+  // The receiving process owns transient audio and notebook staging.
   captureOwner: uuid("capture_owner"),
+  diagnosticAudio: boolean("diagnostic_audio").default(false).notNull(),
   revision: integer("revision").default(1).notNull(),
   leaseId: uuid("lease_id"), leaseUntil: timestamp("lease_until", { withTimezone: true }),
   frozen: text("frozen"), runs: jsonb("runs").$type<string[]>().default([]).notNull(),
