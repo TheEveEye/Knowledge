@@ -60,7 +60,7 @@ async function scripted() {
   const spec = ["valid","repair","retry","rejected","delegate"].includes(scenario)
     ? null : (await import("./cases/" + scenario + ".mjs")).default;
   const topic = spec?.topic ?? (scenario === "repair" ? letter : motion);
-  const fixture = await makeFixture(app, db, topic);
+  const fixture = spec?.fixture ? await spec.fixture(app, db, pool) : await makeFixture(app, db, topic);
   const login = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin },
     payload: { email: fixture.email, password: fixture.password } });
   assert.equal(login.statusCode, 200);

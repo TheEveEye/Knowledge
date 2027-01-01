@@ -83,8 +83,9 @@ export function readOptions(args) {
     assert.ok(new Set(names).size === names.length && names.every(name => scenarios.includes(name)),
       "Use --list to see available scenarios. Each case can run once per named run.");
     // Fragment timing and follow-up event injection assume a synthetic clock.
-    assert.ok(!audio || names.every(name => base.includes(name) || name.startsWith("phone-")),
-      "Use --audio with the original five or phone cases");
+    const needsText = ["phone-graph-ink", "phone-graph-controls", "phone-path-controls", "phone-forecast"];
+    assert.ok(!audio || names.every(name => base.includes(name) || name.startsWith("phone-") && !needsText.includes(name)),
+      "Use --audio with the original five or noninteractive phone cases");
   }
   return { audio, jobs, port, turns, run, root, names, course, condition:course ? positionals[0] : undefined };
 }

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { setLocalResponder } from "./offline.mjs";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { checkPaper, play, speech } from "./media.mjs";
 import { TextPeer, textOffer, until } from "./peer.mjs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,7 +21,7 @@ export async function simctl(id, args, extra = {}) {
 
 export function modelReply(plan) {
   const response = { status: "completed", output: [{ type: "message", content: [
-    { type: "output_text", text: JSON.stringify(plan) },
+    { type: "output_text", text: typeof plan === "string" ? plan : JSON.stringify(plan) },
   ] }] };
   return new Response("data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n",
     { headers: { "content-type": "text/event-stream" } });
@@ -29,7 +30,7 @@ export function modelReply(plan) {
 export async function launch({ device, fixture, port, live, retry = false, interactive = false }) {
   const directory = (await simctl(device, ["get_app_container", bundle, "data"])).trim() + "/tmp";
   assert.ok(directory.includes("/" + device + "/data/Containers/Data/Application/"));
-  for (const name of ["retry", "learner.pcm", "finish", "ink.json", "shared-page.png"]) rmSync(directory + "/" + name, { force: true });
+  for (const name of ["retry", "learner.pcm", "finish", "ink.json", "control.json", "shared-page.png"]) rmSync(directory + "/" + name, { force: true });
   await simctl(device, ["launch", bundle], {
     SIMCTL_CHILD_REHEARSAL_PORT: String(port),
     ...(live instanceof TextPeer && {
@@ -76,6 +77,8 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
   const opening = await line("tutor", topic.prompt);
   const speechLine = await line("tutor", "Thanks. We can stop here.");
   const question = await line("student", topic.request);
+  const continuation = test.whileDrawing && await line("tutor", test.whileDrawing);
+  const learnerTail = test.learnerTail && await line("student", test.learnerTail.join(""));
   // Successive Tutor deltas form one caption, as in the interactive lesson.
   const response = await line("tutor", expectShown ? (topic.delegation ? " " : "") + topic.followUp : topic.fallback);
   const answer = await line("student", topic.answer);
@@ -94,11 +97,18 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       const body = JSON.parse(opts.body);
       if (url === "https://api.openai.com/v1/live/sessions") return await live.answer(body);
       assert.equal(url, "https://api.openai.com/v1/responses");
+      if (test.adviser && !body.text) return modelReply(await test.adviser(body, opts.signal));
       assert.equal(body.text.format.name, "knowledge_tutor_visual");
       const input = JSON.parse(body.input[0].content);
       attempts.push(input);
       const plan = plans[attempts.length - 1];
       assert.ok(plan, "Unexpected extra model call");
+      if (continuation && attempts.length === 1) {
+        // Keep the result unavailable until the real journal has accepted
+        // speech on the same connection. No timing assumption about rendering.
+        await until("continuing speech saved during generation", async () =>
+          (await state()).state.history.at(-1)?.text.includes((learnerTail ?? continuation).words.trim()));
+      }
       const latency = test.delays?.[attempts.length - 1];
       if (latency) await delay(latency, undefined, { signal: opts.signal });
       return modelReply(plan);
@@ -130,7 +140,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       assert.equal((await state()).state.voiceDisplay?.retired, true, "Invitation must retire the original exercise");
     }
     if (delegated) {
-      if (topic.delegation) {
+      if (topic.delegation || learnerTail) {
         await play(live, directory, question);
         await until("learner before delegation", async () => (await state()).state.history.at(-1)?.text === question.words);
         if (topic.invitation) {
@@ -138,7 +148,7 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
           assert.ok(!lesson.history.at(-1).live?.requestedVisual, "An ordinary question must not request a drawing");
           assert.equal(lesson.voiceDisplay?.retired, true, "Only the new Tutor setup should reopen the display");
         }
-        await play(live, directory, await line("tutor", topic.delegation));
+        if (topic.delegation) await play(live, directory, await line("tutor", topic.delegation));
       }
       live.emit({ type: "session.delegation.created", offset_ms: live.sent * 10,
         delegation: { id: "display-fixture", target: "client" } });
@@ -147,7 +157,16 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
         if (count === test.planAfterFragment) await until("initial request before late fragment", () => attempts.length > 0);
       });
     }
-    if (test.afterRequest) await test.afterRequest({ live, directory, attempts, state, until, play, question, fragments });
+    if (continuation) {
+      await until("drawing requested", () => attempts.length);
+      const cue = await until("return to Live during generation", () => live.events.find(e =>
+        e.type === "session.instructions.append" && e.content.includes("Continue teaching now")));
+      if (delegated) assert.equal(cue.delegation_id, "display-fixture");
+      assert.match(cue.content, /after display confirmation/);
+      await play(live, directory, continuation);
+      if (learnerTail) await play(live, directory, learnerTail, test.learnerTail);
+    }
+    if (test.afterRequest) await test.afterRequest({ live, directory, attempts, state, until, play, line, question, fragments });
     const confirmed = () => live.events.filter(e => /Drawing visible|Current visual confirmed|No new visual appeared/.test(e.content ?? e.instructions ?? ""));
     if (plans.length) await until("illustration request", () => attempts.length > 0);
     if (delegated && plans.length) assert.equal(attempts[0].speaker, "tutor");
@@ -182,7 +201,23 @@ export async function rehearse({ app, fixture, pool, device, scenario, topic, re
       later[stage] = await test.checkPaper(path, visible);
     }
     if (test.checkDisplay) await test.checkDisplay(live);
-    if (test.checkInk) pixels.ink = await test.checkInk({ directory, screen, capture, live, until });
+    if (continuation) {
+      assert.ok(!live.heard(/Use the confirmed visual|Wait for display confirmation|Briefly acknowledge the missing visual/));
+      assert.equal(live.events.filter(e => e.content?.includes("Continue teaching now")).length, 1);
+    }
+    async function changeControl({ id, index }) {
+      const token = randomUUID();
+      const reply = directory + "/" + token + ".json";
+      const temp = directory + "/" + token + ".tmp";
+      writeFileSync(temp, JSON.stringify({ token, id, index }), { flag: "wx", mode: 0o600 });
+      renameSync(temp, directory + "/control.json");
+      await until("canvas control " + id, () => existsSync(reply));
+      const result = JSON.parse(readFileSync(reply, "utf8"));
+      rmSync(reply);
+      assert.equal(result.accepted, true, "Rejected canvas control " + id);
+      return result.values;
+    }
+    if (test.checkInk) pixels.ink = await test.checkInk({ directory, screen, capture, live, until, changeControl });
     await play(live, directory, response);
     const outcomes = async () => (await state()).state.history.filter(m => m.live?.visualOutcome).map(m => m.live.visualOutcome);
     await until("saved follow-up", async () => (await state()).state.history.some(m => m.role === "tutor" && m.text.includes(response.words)));

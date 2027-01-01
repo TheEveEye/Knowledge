@@ -66,13 +66,13 @@ export async function play(live, directory, clip, split = false, onFragment) {
 
 // Cross-check the rendered page, independently of the app's own visibility
 // receipt. Ignore the toolbar, transcripts, prompt and audio controls.
-export async function paperPixels(path) {
+export async function paperPixels(path, fraction = 0.46) {
   const image = await loadImage(path);
   const { width, height } = image;
   assert.ok(height > width, "Use a portrait iPad for this fixture");
   const ctx = createCanvas(width, height).getContext("2d");
   ctx.drawImage(image, 0, 0);
-  const pixels = ctx.getImageData(0, Math.round(height * 0.145), width, Math.round(height * 0.46)).data;
+  const pixels = ctx.getImageData(0, Math.round(height * 0.145), width, Math.round(height * fraction)).data;
   return { width, height: pixels.length / (4 * width), pixels };
 }
 

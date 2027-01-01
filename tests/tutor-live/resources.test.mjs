@@ -11,6 +11,11 @@ import { JobQueue } from "../../packages/backend/dist/jobs.js";
 import { objectiveMaterial, prepareObjectives } from "../../packages/backend/dist/objectives-worker.js";
 import { sketchFigures } from "../../packages/backend/dist/tutor-sketch-figures.js";
 import { subjectStudy } from "../../packages/backend/dist/study-resources.js";
+import { CredentialVault, LibraryService, TutorService, tutorStartSchema } from "@knowledge/backend";
+import { topics, courseEntry } from "../../packages/backend/dist/course.js";
+import { tutorCatalog } from "../../packages/backend/dist/tutor-catalog.js";
+import { tutorLiveSession } from "../../packages/backend/dist/tutor-live.js";
+import { coursePlan } from "../../packages/backend/dist/tutor-planning.js";
 import { courses } from "./courses.mjs";
 import { makeFixture } from "./fixture.mjs";
 import { textOffer as sdp } from "./peer.mjs";
@@ -189,12 +194,16 @@ test("Study supplies the guided lesson without leaking a key or the transfer exe
         const match = eq(t.objectiveGroups.subjectId, second.subjectId);
         const [prior] = await db.select().from(t.objectiveGroups).where(match);
         await db.update(t.objectiveGroups).set({ status: "stale", data: { ...prior.data, stamp: revisionId } }).where(match);
+        // claim() requires a strictly earlier timestamp, even if the
+        // insert and claim happen in the same millisecond.
         const [queued] = await db.insert(t.jobs).values({ ...owner, kind: "prepareObjectives", selection: state.selection,
+          availableAt: new Date(Date.now() - 1000),
           input: { revisionID: revisionId, scope: { [prior.conceptId]: revisionId } } }).returning();
         const queue = new JobQueue(db);
         const report = queue.report.bind(queue);
         queue.report = async (...args) => { await report(...args); changed = await edit(); };
         const job = await queue.claim();
+        assert.ok(job);
         assert.equal(job.id, queued.id);
         await prepareObjectives(db, { respond() { assert.fail("Unexpected model request"); } }, queue, job, new AbortController().signal);
         const [done] = await db.select().from(t.jobs).where(eq(t.jobs.id, job.id));
@@ -253,6 +262,49 @@ test("Study supplies the guided lesson without leaking a key or the transfer exe
       assert.ok(result.sourcePin.items.some(p => p.id === skill.id && p.version === skill.version));
       assert.equal(result.guide, undefined);
       assert.equal(result.settings.skill, undefined);
+    });
+    await suite.test("a whole prepared unit keeps every objective eligible and starts each lesson with its own exercise", async () => {
+      const owner = randomUUID();
+      await db.insert(t.user).values({ id: owner, email: owner + "@example.test", name: "Course fixture" });
+      const { subject } = await new LibraryService(db).create(owner, randomUUID(), "Psychology", "ap-psychology");
+      const stored = await db.select().from(t.entities).where(eq(t.entities.subjectId, subject.id));
+      const unit = stored.find(row => row.kind === "topic" && row.record.fields.parentID === null);
+      const scope = { topicID: unit.id, conceptID: null, objectiveID: null, sourceIDs: [], query: "" };
+      const { objectives } = await tutorCatalog(db, owner, subject.id, scope, "start");
+      const expected = topics.flatMap(topic => topic.objectives.map(o => o.code));
+      assert.deepEqual(objectives.map(goal => goal.courseKey).sort(), expected);
+      let handoff;
+      const tutor = new TutorService(db, {
+        vault: new CredentialVault(),
+        async createTutorVoiceSession(_owner, _sdp, context) {
+          handoff = tutorLiveSession(context);
+          return { sessionID: "fixture", contextBytes: 1000, model: "fixture" };
+        },
+      });
+      const selection = { funding: "chatgpt", connectionID: randomUUID(), model: "gpt-6.1-terra", reasoning: "medium" };
+      for (const goal of objectives) {
+        const { topic, spec } = courseEntry(goal);
+        const { prepared, teacher } = coursePlan(goal);
+        const topicID = stored.find(row => row.kind === "topic" && row.record.fields.name === topic.topic).id;
+        const input = tutorStartSchema.parse({ operationID: randomUUID(), topicID, conceptID: null, objectiveID: goal.id,
+          sourceIDs: [], mode: "topic", question: "", gapCriterionID: null, selection, voiceVersion: "0.5.2",
+          scope: "further", feedback: "direct", practice: "adaptive", guidedTopic: true,
+          activityControls: true, workspaceControls: true, curveControls: true });
+        const start = await tutor.start(owner, subject.id, input, AbortSignal.timeout(10000));
+        const view = await tutor.presentation(owner, start.sessionID);
+        assert.equal(view.objective.courseKey, goal.courseKey);
+        assert.equal(view.board.instructions, spec.visual.plan.description);
+        assert.equal(view.liveAdviser, true);
+        await tutor.voice(owner, start.sessionID, start.version, "fixture", AbortSignal.timeout(10000),
+          true, true, undefined, "local", true);
+        const context = handoff.input.flatMap(m => m.content.map(c => c.text)).join("\n");
+        const plan = JSON.parse(context.split("\n").find(s => s.startsWith("Private teaching plan ")).slice("Private teaching plan ".length));
+        assert.equal(plan.teacher.independentUse, teacher.independentUse);
+        assert.equal(plan.exercise.target, teacher.independentUse);
+        assert.equal(plan.exercise.possibleTransfer, prepared.afterHelp);
+        assert.ok(context.includes(spec.reference.boardInterpretation), goal.courseKey);
+        assert.ok(!JSON.stringify(view.board).includes(spec.reference.boardInterpretation));
+      }
     });
     assertOffline();
     assert.equal(networkAudit().livePosts, Object.keys(courses).length * 2);

@@ -23,6 +23,8 @@ export default {
       (await state()).state.history.find(m => m.role === "student" && m.text === fragments.join("")));
     assert.ok(revised.live.revision > 1);
     assert.ok(!revised.live.requestedVisual);
+    await until("cancellation communicated silently", () => live.events.some(e =>
+      e.type === "session.thinking.append" && e.content?.includes("pending drawing was canceled")));
     const id = "withdrawn-delegation";
     live.emit({ type: "session.delegation.created", offset_ms: packets[0].end_ms,
       delegation: { id, target: "client" } });

@@ -33,6 +33,10 @@ isolated() {
 isolated rehearsal apps/api/dist/db/migrate.js
 if [[ ${1:-} == --review-test ]]; then
   isolated knowledge_api tests/tutor-live/review.test.mjs
+elif [[ ${1:-} == --planning-test ]]; then
+  isolated knowledge_api tests/tutor-live/planning.test.mjs
+elif [[ ${1:-} == --topic-bridge-test ]]; then
+  isolated knowledge_api tests/tutor-live/topic-bridge.test.mjs
 elif [[ ${1:-} == --resources-test ]]; then
   isolated knowledge_api tests/tutor-live/resources.test.mjs
 elif [[ ${1:-} == --saved-reading-test ]]; then
