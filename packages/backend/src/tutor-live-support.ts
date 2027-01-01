@@ -1,6 +1,6 @@
 import { correctionToSpeech, repeatsDisclosure, tutorCue } from "./tutor-conversation.js";
 import { isNumberWord, spokenTokens } from "./tutor-spoken-math.js";
-import { tutor023 } from "./tutor-version.js";
+import { uses023Workspace } from "./tutor-version.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import type { LearningObjective } from "@knowledge/contracts";
 
@@ -226,7 +226,7 @@ export function spokenClues(lesson: TutorLesson, through: number, answer = "") {
     example: /\b(?:examples?|illustrates?|illustration|beispiel\w*|ejemplos?|exemples?|esempio|exemplos?)\b/iu.test(c.meaning),
   }));
   const prompt = normalized(current.prompt.text), instructions = normalized(current.board.instructions);
-  const setup = lesson.settings.voiceVersion === tutor023
+  const setup = uses023Workspace(lesson.settings.voiceVersion)
     ? givenSetup(lesson, new Set(criteria.flatMap(c => [...c.vocabulary]))) : null;
   const visible = setup?.terms ?? terms(prompt + " " + instructions);
   const response = normalized(answer), responseTerms = terms(answer);

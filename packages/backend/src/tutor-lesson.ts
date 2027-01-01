@@ -15,6 +15,7 @@ import type { TutorMaterial } from "./tutor-material.js";
 import type { LessonResources } from "./tutor-resources.js";
 import { tutorSelection } from "./tutor-model.js";
 import { liveTeacherVersions } from "./tutor-version.js";
+import type { PreparedLesson } from "./tutor-planning.js";
 
 const text = (size: number) => z.string().max(size).refine(s => s.isWellFormed() && !s.includes("\0"));
 const key = z.string().regex(/^[a-f0-9]{64}$/);
@@ -173,6 +174,7 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     endedWithConnection?: boolean; continued?: { version: number; streamID: string; prefixLength: number };
     acknowledgments?: { text: string; startMs: number; endMs: number }[] } };
 export type TutorLesson = {
+  preparation?: PreparedLesson;
   // A deleted review must never silently become a transcript assessment.
   enrolledForReview?: true | "onVoice";
   settings: TutorSettings; selection: AISelection; objective: LearningObjective; current: Activity; history: Message[];
@@ -190,9 +192,12 @@ export type TutorLesson = {
   earlierTasks?: string[];
   topicTrail?: string[];
   guide?: GuidedTopic;
+  // Crossing into another topic requires a reply to the spoken invitation.
+  courseInvitation?: import("./tutor-course-invitation.js").CourseInvitation;
   // The tutor may cover the next objective without asking permission. The
   // exact activity and its source proof are fixed before it is introduced.
   guidedNext?: {
+    preparation?: PreparedLesson;
     objectiveID: string; objectiveVersion: string; proof: string; topic: string; guidedPrompt: string;
     opening: TutorReply;
     material?: TutorMaterial;

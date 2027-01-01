@@ -16,7 +16,7 @@ import { RecallVoiceService, tutorVoiceOptions, voiceCommandSchema, voicePresent
 import { ObjectiveService, subjectStudy } from "@knowledge/backend";
 import { PracticeService, afterRecall, practiceEdit, practiceScope, practiceStart, practiceTurn, studyActivity } from "@knowledge/backend";
 import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tutorDiagnosticBatch, tutorDiagnosticChange, recordingHandshake, recordingMarkers,
-  tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema, stageNotebookReview } from "@knowledge/backend";
+  tutorLiveEventSchema, tutorReviseLiveSchema, tutorIllustrationSchema, tutorAdviserSchema, stageNotebookReview } from "@knowledge/backend";
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -459,6 +459,10 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
     app.post("/tutor/sessions/:sessionID/live-events", { bodyLimit: 1_500_000 }, (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), event = tutorLiveEventSchema.parse(r.body);
       return studyCommand(r, reply, () => tutor.recordSpeech(owner, id, event));
+    });
+    app.post("/tutor/sessions/:sessionID/advice", { bodyLimit: 80_000 }, (r, reply) => {
+      const owner = userID(r), id = parseID(r, "sessionID"), input = tutorAdviserSchema.parse(r.body);
+      return studyCommand(r, reply, signal => tutor.advise(owner, id, input, signal), null);
     });
     app.post("/tutor/sessions/:sessionID/illustrations", { bodyLimit: 1_500_000 }, (r, reply) => {
       const owner = userID(r), id = parseID(r, "sessionID"), input = tutorIllustrationSchema.parse(r.body);

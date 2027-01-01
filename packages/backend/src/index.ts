@@ -17,6 +17,7 @@ export { TutorService } from "./tutor.js";
 export { PracticeService, practiceScope, practiceStart, practiceEdit, practiceTurn } from "./practice.js";
 export { studyActivity, afterRecall } from "./study-activity.js";
 export { tutorVoiceOptions } from "./tutor-voice-options.js";
+export { adviserRequest as tutorAdviserSchema } from "./tutor-live-adviser.js";
 export { illustrationRequest as tutorIllustrationSchema } from "./tutor-illustration.js";
 export { liveEventSchema as tutorLiveEventSchema, reviseLiveSchema as tutorReviseLiveSchema } from "./tutor-live-history.js";
 export { diagnosticBatch as tutorDiagnosticBatch, diagnosticChange as tutorDiagnosticChange } from "./tutor-diagnostics.js";

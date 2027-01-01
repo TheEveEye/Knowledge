@@ -31,6 +31,13 @@ test("first tries leave room for partial work, requested explanations and limite
   assert.match(instructions, /For a hint, give just one and pause/);
 });
 
+test("drawing in the background does not require Live to stop teaching", () => {
+  const { instructions } = session({ illustrations: true, sketchControls: true });
+  assert.match(instructions, /continue teaching in words while the drawing is prepared/);
+  assert.match(instructions, /Wait for confirmation before referring to anything drawn/);
+  assert.doesNotMatch(instructions, /delegate once and pause|wait only for .*workspace changes/i);
+});
+
 test("changed givens retire the old picture as a reference until a matching display is confirmed", () => {
   for (const sketchControls of [true, false]) {
     const { instructions } = session({ illustrations: true, sketchControls });

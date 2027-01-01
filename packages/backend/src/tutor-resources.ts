@@ -6,7 +6,7 @@ import { entities, studyResources, tutorSessions, tutorTurns } from "./schema.js
 import type { TutorLesson } from "./tutor-lesson.js";
 import { applicationQuestions, freshQuestion } from "./tutor-application.js";
 import { contrastHistory, practiceAnswerHidden, readTutorMaterial, solutionHidden, type TutorMaterial } from "./tutor-material.js";
-import { tutor021, tutor022, tutor023, uses022Teaching } from "./tutor-version.js";
+import { liveTeacherVersions, tutor021, uses022Teaching } from "./tutor-version.js";
 
 export type ResourceMode = "criteria" | "study";
 type Origin = "compact" | "study";
@@ -70,7 +70,7 @@ export function recentExercises(db: Database | Transaction, userID: string, subj
       from ${visits} s
       cross join lateral jsonb_array_elements(s.state#>'{resources,examples}') e
       where s.state#>>'{resources,proof}' = ${proof} and s.state#>>'{resources,mode}' = 'study'
-        and s.state#>>'{settings,voiceVersion}' in (${tutor022}, ${tutor023})
+        and s.state#>>'{settings,voiceVersion}' in ${liveTeacherVersions.filter(uses022Teaching)}
         and s.state#>'{settings,sourceIDs}' = '[]'::jsonb and e->>'role' = 'application'
         and (exists ${board} or ${spokenApplication(sql`s.state->'history'`, sql`e->>'prompt'`)})
     )`;

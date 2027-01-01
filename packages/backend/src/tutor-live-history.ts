@@ -26,6 +26,7 @@ import { openingExplanation, spokenTaskVersion } from "./tutor-live-support.js";
 import { activeQuestion, hasEmbeddedQuestion, resumedAnswer, trackQuestionRevision, updateVoiceDisplay } from "./tutor-live-question.js";
 import { isSpokenTask } from "./tutor-spoken-task.js";
 import { continuationAnchor, continuesExplanation, reconnectCandidate, unfinishedSpeech, type ContinuationAnchor } from "./tutor-live-continuation.js";
+import { goalWords, offeredGoal } from "./tutor-transition-language.js";
 import { activeBoundary, guidedTurn, heldQuestion, interruptMove, isReservedQuestion, liveRepair, trackSpokenBoundary, transitionID } from "./tutor-guided-handoff.js";
 import { displayedIllustration, prepareIllustration, readIllustration } from "./tutor-illustration.js";
 import { isSketchEditRequest, needsForceChoice } from "./tutor-sketch-edit.js";
@@ -315,21 +316,16 @@ export function liveGoalMove(lesson: TutorLesson, version: number, topic: string
   if (!reply?.live || reply.live.uncertain && !held || reply.live.visual || reply.live.withdrawn ||
       reply.role !== "student" || reply.version !== version ||
       reply.live.promptVersion !== spokenTaskVersion(lesson) || lesson.settings.sourceIDs.length) return null;
-  const normalize = (s: string) => s.normalize("NFC").toLowerCase().replace(/[’‘]/gu, "'")
-    .replace(/(?<=\p{L})[-‐‑](?=\p{L})/gu, " ").replace(/[,\s]+/gu, " ").trim();
-  const phrase = normalize(reply.text).replace(/[.!。！]+$/u, "");
+  const phrase = goalWords(reply.text).replace(/[.!。！]+$/u, "");
   const skip = phrase.replace(/[?？]+$/u, "").replace(/^(?:(?:well|please|okay|ok|yes|sure|yeah|can we|could we|let's|lets|i want to|i'd like to|bitte) )+/u, "");
-  if (/^(?:move on(?: to the next (?:one|topic|goal))?|skip(?: this| this one| this topic| this question)?|(?:go to the )?next (?:topic|goal)|weiter zum nächsten (?:thema|lernziel)|nächstes (?:thema|lernziel)|(?:(?:können wir|lass uns) (?:das )?)?überspringen)(?: please| now| or what's next| bitte)?$/u.test(skip)) return "skip";
+  const changingTopic = lesson.courseInvitation?.offer.topic === topic;
+  if (changingTopic && (reply.live.blocked || offer?.live?.visual || offer?.live?.blocked || offer?.live?.withdrawn)) return null;
+  if (!changingTopic && /^(?:move on(?: to the next (?:one|topic|goal))?|skip(?: this| this one| this topic| this question)?|(?:go to the )?next (?:topic|goal)|weiter zum nächsten (?:thema|lernziel)|nächstes (?:thema|lernziel)|(?:(?:können wir|lass uns) (?:das )?)?überspringen)(?: please| now| or what's next| bitte)?$/u.test(skip)) return "skip";
+  const acceptedMove = changingTopic && /^(?:let'?s move on|move on(?: please)?|next goal(?: please)?|(?:go|move on) to the next goal|nächstes lernziel|weiter zum nächsten lernziel)$/u.test(phrase);
   if (held || teachingNeed(lesson) || !offer?.live || offer.role !== "tutor" || offer.live.uncertain || offer.live.streamID !== reply.live.streamID ||
       offer.live.promptVersion !== reply.live.promptVersion ||
-      offer.version <= lesson.current.prompt.version || !/^(?:yes(?: please| let's| next goal| please continue| move on| go ahead| let's move on)?|sure(?: please| let's move on| go ahead)?|yeah|yep|sounds good|go ahead|let's do it|ja|ja bitte|ja gerne|gerne|klar|lass uns weitermachen)$/u.test(phrase)) return null;
-  const spoken = normalize(offer.text).replace(/[.!?。！？]+$/u, "");
-  const name = normalize(topic);
-  const index = spoken.lastIndexOf(" " + name);
-  const invitation = spoken.slice(0, index).split(/[.!?。！？]\s+/u).at(-1) ?? "";
-  const accepted = index > 0 && /^(?:| next| now| weitermachen| übergehen| wechseln)$/u.test(spoken.slice(index + 1 + name.length)) &&
-    /^(?:(?:now|so|okay|ok|great|also) )?(?:(?:want to|do you want to|would you like to|ready to|are you ready to|shall we|should we|can we) (?:move on to|go on to|switch to|continue with|continue to|try another part of|explore|tackle|try|study|start|cover)|want another part of|(?:are you )?ready for(?: another part of)?|bist du bereit für|bereit für|(?:sollen wir|wollen wir|möchtest du) (?:jetzt )?(?:mit|zu))$/u.test(invitation);
-  return accepted ? "advance" : null;
+      offer.version <= lesson.current.prompt.version || !acceptedMove && !/^(?:yes(?: please| let's| next goal| please continue| move on| go ahead| let's move on)?|sure(?: please| let's move on| go ahead)?|yeah|yep|sounds good|go ahead|let's do it|ja|ja bitte|ja gerne|gerne|klar|lass uns weitermachen)$/u.test(phrase)) return null;
+  return offeredGoal(offer.text, topic) ? "advance" : null;
 }
 
 // All material edits and archives take this same subject lock. Only a

@@ -1,4 +1,9 @@
 import type { LearningObjective, ObjectiveActivity, ObjectiveCriterion } from "@knowledge/contracts";
+import { randomUUID } from "node:crypto";
+import { courseEntry } from "./course.js";
+import { coursePlan, teachingCourse } from "./tutor-planning.js";
+import { tutor060 } from "./tutor-version.js";
+import { originalCanvasResource } from "./tutor-canvas.js";
 import { DomainError, stringValue } from "./core.js";
 import { openingActivity, requiresTreatmentEvaluation, usableActivity } from "./objectives-design.js";
 import { openingBoard, validateGeneratedBoard, type TutorBoard } from "./tutor-board.js";
@@ -316,6 +321,34 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
   const eligible = criteria.filter(c => priority(c.id) === priority(focus.id));
   const discussed = [...(context.earlierTasks ?? []), ...workedOn];
   const previous = [...opened, ...discussed, ...(lastPrompt ? [lastPrompt] : [])];
+  const course = !context.restricted && courseEntry(goal);
+  if (course && context.workspaceControls && context.activityControls) {
+    const { visual, visualTargets } = course.spec;
+    const targets = visualTargets.map(i => goal.criteria[i]!);
+    if (targets.some(t => eligible.includes(t)) && !previous.includes(visual.plan.description)) {
+      const { board } = originalCanvasResource(visual.plan, visual.plan.description, goal);
+      validateGeneratedBoard(board);
+      const task = verbal(board.instructions,goal,targets[0]!);
+      const reply = opening({task, focus:targets[0]!, supplemental:true, board:{...board,id:randomUUID()}},goal);
+      reply.targetCriterionIDs = targets.map(t => t.id);
+      reply.citations = targets.flatMap(t => t.evidence);
+      return selected(reply,"prepared course visual");
+    }
+  }
+  if (course && context.courseVisit) {
+    const options = (context.courseVisit.voiceVersion === tutor060
+      ? teachingCourse(goal)?.returnCases : coursePlan(goal)?.prepared.returnCases) ?? [];
+    const preferred = options[(context.courseVisit.returnCase ?? 1) - 1];
+    const cases = preferred ? [preferred, ...options.filter(item => item !== preferred)] : options;
+    // Keep an untouched display on the first visit. Once seen, choose a
+    // different case with a real criterion and the original course proof.
+    const next = cases.find(item => eligible.includes(goal.criteria[item.criterion]!) && !previous.includes(item.question));
+    if (next) {
+      const target = goal.criteria[next.criterion]!;
+      return selected(opening({ task: verbal(next.question, goal, target), focus: target, supplemental: true }, goal),
+        "prepared course investigation");
+    }
+  }
   const prepared: Opportunity[] = [];
   const familiar: TutorReply[] = [];
   const verified: ObjectiveActivity[] = context.restricted ? [] : [refreshed, goal.openingActivity]

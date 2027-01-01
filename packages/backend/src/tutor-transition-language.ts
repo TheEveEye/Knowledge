@@ -129,3 +129,16 @@ export function announcedStep(text: string, topic: string, visual: boolean) {
   const name = plain(topic);
   return (name ? cue.surface && cue.target === name : /^(?:the |our )?next graph$/u.test(cue.target)) ? cue.start : null;
 }
+
+export const goalWords = (s: string) => s.normalize("NFC").toLowerCase().replace(/[’‘]/gu, "'")
+    .replace(/(?<=\p{L})[-‐‑](?=\p{L})/gu, " ").replace(/[,\s]+/gu, " ").trim();
+
+// Match the last spoken question. Mentioning the topic does not offer a switch.
+export function offeredGoal(text: string, topic: string) {
+  const spoken = goalWords(text).replace(/[.!?。！？]+$/u, "");
+  const name = goalWords(topic);
+  const index = spoken.lastIndexOf(" " + name);
+  const invitation = spoken.slice(0, index).split(/[.!?。！？]\s+/u).at(-1) ?? "";
+  return index > 0 && /^(?:| next| now| weitermachen| übergehen| wechseln)$/u.test(spoken.slice(index + 1 + name.length)) &&
+    /^(?:(?:now|so|okay|ok|great|also) )?(?:(?:want to|do you want to|would you like to|ready to|are you ready to|shall we|should we|can we) (?:move on to|go on to|switch to|continue with|continue to|try another part of|explore|tackle|try|study|start|cover)|want another part of|(?:are you )?ready for(?: another part of)?|bist du bereit für|bereit für|(?:sollen wir|wollen wir|möchtest du) (?:jetzt )?(?:mit|zu))$/u.test(invitation);
+}

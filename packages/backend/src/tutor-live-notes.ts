@@ -1,3 +1,4 @@
+import { courseEntry } from "./course.js";
 import type { checkObjective } from "./tutor.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import type { Attempt } from "./tutor-progress.js";
@@ -12,7 +13,9 @@ import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep }
 import { teachingNeed } from "./tutor-live-focus.js";
 import { requiresTreatmentEvaluation } from "./tutor-material.js";
 import { sessionOutcome } from "./tutor-session-arc.js";
-import { tutor022, tutor023, uses022Teaching } from "./tutor-version.js";
+import { tutor022, tutor040, tutor041, tutor042, usesAdvisedTeaching, usesCoursePlanning, uses023Workspace, uses022Teaching } from "./tutor-version.js";
+import { liveTeachingPlan } from "./tutor-planning.js";
+import { offeredGoal } from "./tutor-transition-language.js";
 
 type State = ReturnType<typeof objectiveState>;
 type Offer = { topic: string; question: string } | null;
@@ -20,7 +23,7 @@ type Offer = { topic: string; question: string } | null;
 // A lexical match in earlier speech tells Live to check what it supplied.
 // It cannot settle how much of a later decision the learner made alone.
 function supportNote(lesson: TutorLesson, kinds: string[] | undefined) {
-  return lesson.settings.voiceVersion === tutor023 && kinds?.length === 1 && kinds[0] === "clue"
+  return uses023Workspace(lesson.settings.voiceVersion) && kinds?.length === 1 && kinds[0] === "clue"
     ? { possiblePriorCue: true } : { helpGiven: true };
 }
 
@@ -51,6 +54,15 @@ function reservation(lesson: TutorLesson, offer: Offer) {
   if (!offer || lesson.detour || lesson.suggestion || lesson.suspended || lesson.current.wrapped ||
       teachingNeed(lesson) || activeBoundary(lesson)) return null;
   if (!lesson.guide) return "Optional invitation requiring acceptance " + JSON.stringify(offer.question);
+  if (lesson.courseInvitation?.offer.question === offer.question) {
+    // Keep a reply actionable, but never prompt Live to repeat an invitation
+    // the learner has already heard, including after a reconnect or decline.
+    if (lesson.history.some(m => m.role === "tutor" && m.live && !m.live.withdrawn && offeredGoal(m.text, offer.topic))) return null;
+    return "Optional connection. " + lesson.courseInvitation.link +
+      " Only after useful exploration here, if their reasoning is settled and the connection fits, relate it to their example. " +
+      "You may ask once, exactly " + JSON.stringify(offer.question) +
+      " Wait for acceptance and a new display before switching. Honor a decline or stop.";
+  }
   const step = reservedStep(lesson);
   if (!step || step.guidedPrompt !== offer.question) return null;
   const display = displayBeforeAsking(lesson, step);
@@ -85,13 +97,67 @@ function livePurpose(lesson: TutorLesson) {
   return lesson.guide?.livePurpose?.text;
 }
 
+// Carry the same resources into guided handoffs and reconnects. The
+// exercise can change during a lesson, so keep its interpretation scoped.
+function courseContext(lesson: TutorLesson) {
+  const entry = courseEntry(lesson.objective);
+  const { settings, current } = lesson;
+  if (!entry || lesson.suspended || lesson.detour || settings.sourceIDs.length || settings.reading) return;
+  const { topic, spec } = entry;
+  const concepts = topic.concepts.filter(c => spec.concepts.includes(c.id));
+  const links = topic.connections.filter(c => spec.concepts.includes(c.from));
+  const active = settings.mode === "topic" && !lesson.suggestion && !current.wrapped;
+  const visible = current.board.instructions === spec.visual.plan.description;
+  const withObjectives = settings.voiceVersion === tutor042 || usesCoursePlanning(settings.voiceVersion);
+  if ((settings.voiceVersion === tutor041 || withObjectives) && settings.mode === "topic") {
+    // Keep questions for the older policies intact. Here the teacher gets
+    // the same cases as background, with each solution beside its givens.
+    const ref = spec.reference;
+    const excerpts = new Set(concepts.map(c => c.description));
+    const criteria = lesson.objective.criteria;
+    const indexed = criteria.every(c => c.evidence.length && c.evidence.every(e => excerpts.has(e.quote)));
+    // Skill numbers connect observations, objectives and evidence. Keep
+    // each meaning beside the course reference so both the short opening
+    // and later task notes carry it without spending the excerpt budget.
+    const objectives = active && withObjectives
+      ? Object.fromEntries(criteria.map((c, i) => ["skill " + (i + 1), c.meaning])) : undefined;
+    const glossary = concepts.map(c => {
+      const skills = criteria.flatMap((criterion, i) =>
+        criterion.evidence.some(e => e.quote === c.description) ? [i + 1] : []);
+      const key = indexed && skills.length ? " [" + (skills.length === 1 ? "skill " : "skills ") + skills.join(", ") + "]" : "";
+      return c.title + key + " — " + c.description;
+    });
+    const plan = active && !activeBoundary(lesson) ? liveTeachingPlan(lesson) : undefined;
+    const lines = [...(plan ? ["Private teaching plan " + JSON.stringify(plan)] : []),
+      "Private course reference. Choose what helps with the learner’s idea.",
+      ...(objectives ? ["Learning objectives " + JSON.stringify(objectives)] : []),
+      topic.overview, spec.resource.explanation,
+      ...links.map(c => c.explanation), ...glossary,
+      "Optional illustration — " + ref.exampleFocus, spec.resource.example, ref.variation,
+      "Optional worked contrast — " + ref.workedFocus, ref.situation, spec.resource.solution];
+    if (visible) lines.push("Current display", spec.visual.try, spec.visual.data, ref.boardInterpretation);
+    return { brief: active ? { lessonPurpose: spec.lessonPurpose } : undefined, lines, indexed };
+  }
+  const brief = active && settings.voiceVersion === tutor040
+    ? { lessonPurpose: spec.lessonPurpose, concepts: concepts.map(c => c.title) } : undefined;
+  const lines = ["Private course notes. Use selectively. Let the learner reason before giving a solution.",
+    topic.overview, ...concepts.map(c => c.title + " — " + c.description),
+    ...links.map(c => c.explanation),
+    ...Object.entries(spec.resource).map(([role, text]) => role + " — " + text)];
+  if (visible) lines.push(spec.visual.try, spec.visual.data, spec.visual.notes);
+  return { brief, lines };
+}
+
 export function openingNotes(lesson: TutorLesson) {
   if (lesson.settings.sourceIDs.length || "pendingGoal" in lesson) return "";
   if (lesson.settings.reading) return "Section focus " + JSON.stringify({ purpose: lesson.objective.teachingIntent,
     scope: lesson.settings.scope, practice: lesson.settings.practice });
   const outcome = JSON.stringify(sessionOutcome(lesson));
+  const course = courseContext(lesson);
+  if (course?.brief) return ["Lesson brief " + JSON.stringify(course.brief), "Starting exercise " + outcome, ...course.lines].join("\n");
   const purpose = livePurpose(lesson);
-  return purpose ? "Lesson purpose " + JSON.stringify(purpose) + "\nStarting exercise " + outcome : "Purpose " + outcome;
+  const summary = purpose ? "Lesson purpose " + JSON.stringify(purpose) + "\nStarting exercise " + outcome : "Purpose " + outcome;
+  return [summary,...(course?.lines ?? [])].join("\n");
 }
 
 function resourceRecord(items: unknown[], skill: number, role: string, text: string) {
@@ -148,7 +214,10 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
     return true;
   }
   const purpose = sessionOutcome(lesson);
-  const hasTaskNotes = add("Task notes", { purpose, scope: settings.scope, practice: settings.practice });
+  const course = closing ? undefined : courseContext(lesson);
+  const brief = course?.brief;
+  const hasTaskNotes = add("Task notes", { ...(brief ? { ...brief, startingExercise: purpose } : { purpose }),
+    scope: settings.scope, practice: settings.practice });
   if (lesson.detour) {
     add("Agreed detour", lesson.detour);
     return { focus: lines.join("\n"), transition: null };
@@ -169,6 +238,13 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
   const grounded = new Set<number>();
   let reserved: number | undefined;
   for (const { c, index, active, prior } of skills) {
+    if (course?.indexed) {
+      grounded.add(index);
+      for (const { quote } of c.evidence) sources.set(quote, index);
+      if (!resources && prior && prior.sessionID !== sessionID)
+        add("Previous visit for skill " + index, { result: prior.result, assisted: prior.assisted });
+      continue;
+    }
     if (resources) {
       if (!active && reserved === undefined) {
         reserved = activeRecordSpace(lesson, grounded, remaining);
@@ -209,8 +285,8 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
   const fits = (skill: number, role: string, text: string) =>
     Buffer.byteLength(resourceRecord(items, skill, role, text)) <= recordBudget;
   if (resources && uses022Teaching(settings.voiceVersion)) remaining = Math.max(0, remaining - observationBytes);
-  const choice = resources && chooseResource(lesson, resources, sessionID, checks, grounded,
-    state?.nextCriterionID ?? null, closing, study ? fits : undefined);
+  const choice = resources && !(course && usesAdvisedTeaching(settings.voiceVersion)) ? chooseResource(lesson, resources, sessionID, checks, grounded,
+    state?.nextCriterionID ?? null, closing, study ? fits : undefined) : undefined;
   if (resources && choice) {
     const { target, option, reason } = choice;
     const skill = skills.find(s => s.c.id === target)?.index;
@@ -272,7 +348,7 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
   }
   // Spend only the remaining bytes. The wider purpose must never displace
   // a quotation, board instruction or available practice case.
-  const wider = !closing && hasTaskNotes && livePurpose(lesson);
+  const wider = !brief && !closing && hasTaskNotes && livePurpose(lesson);
   if (wider) {
     const line = "Task notes " + JSON.stringify({ lessonPurpose: wider, startingExercise: purpose,
       scope: settings.scope, practice: settings.practice });
@@ -291,5 +367,6 @@ export function lessonNotes({ lesson }: Awaited<ReturnType<typeof checkObjective
       }
     } else trace?.skipped.push({ field: "Lesson purpose", line, bytes, remaining });
   }
+  if (course) lines.push(...course.lines);
   return { focus: lines.join("\n"), transition: closing ? null : reservation(lesson, offer), record };
 }

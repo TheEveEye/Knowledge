@@ -15,6 +15,7 @@ export type GuidedTopic = {
   topicID: string | null;
   seedConceptID: string | null;
   visitedConceptIDs: string[];
+  visitedTopicIDs?: string[];
   seenPassages?: string[];
   earlierPrompts: string[];
   steps: number;

@@ -28,6 +28,8 @@ import { connectionAsked, connectionCheck, distinctionCheck, worthDistinguishing
 import type { difficultyGuidance } from "./tutor-difficulty.js";
 
 export type TutorContext = {
+  courseVisit?: { returnCase?: number; voiceVersion?: string };
+  teachingPlan?: JSONObject;
   sources?: Omit<import("./lesson-sources.js").LessonInput, "pin"> & { pin?: import("./lesson-sources.js").SourcePin };
   objectives: LearningObjective[];
   action: "start" | "answer" | "hint" | "explain" | "ask" | "check" | "detour" | "stay" | "next" | "voice";
@@ -622,6 +624,7 @@ function submission(context: TutorContext, learnerProposal: boolean) {
     ...work.movedPoints.map(p => `${work.board.points[p.index]!.label} → (${p.x}, ${p.y})`),
     ...work.editedCells.map(c => `Row ${c.row + 1}, ${work.board.columns[c.column]} → “${c.after}”`),
     ...work.selected.map(i => ["Selected " + (i.index + 1), i.label, i.detail].filter(Boolean).join(" · ")),
+    ...(work.canvas?.changed ? ["Canvas controls (not evidence of reasoning): " + JSON.stringify(work.canvas)] : []),
     ...activityActions,
     ...work.learnerLinks.map(edge => `Linked “${edge.source}” → “${edge.destination}”`),
   ].map((description, index) => ({ index, description })) : [];
@@ -1398,6 +1401,7 @@ export async function teach(ai: AIService, userID: string, requestedSelection: A
   const remaining = remainingForHandoff(context, candidates[0]!);
   const thread = context.lessonThread;
   const handoff = {
+    ...(context.teachingPlan && { privateTeachingPlan: context.teachingPlan }),
     ...(offerNextGoal(context) && { mayOfferNextGoal: remaining.every(i => candidates[0]!.input.criteria[i]?.canVolunteer) }),
     ...(remaining.length ? { remainingForHandoff: remaining } : {}),
     ...(thread && { lessonThread: { purpose: thread.purpose,

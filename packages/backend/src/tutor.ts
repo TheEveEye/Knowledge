@@ -30,6 +30,8 @@ import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
+import { coursePlan, plannedTopic, selectPreparation, teachingBrief } from "./tutor-planning.js";
+import { preparedVisit, queuePlanning } from "./tutor-planning-worker.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { additionUnavailable, lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources,
   resolveReading, reviewPassage } from "./lesson-sources.js";
@@ -50,11 +52,13 @@ import { dialogueProgress } from "./tutor-dialogue.js";
 import { guidedSessionSummary, recentGuidedLesson } from "./tutor-topic-summary.js";
 import { currentFindings } from "./tutor-proficiency.js";
 import { canResolveTransition, guidedTurn, liveRepair, reservedStep } from "./tutor-guided-handoff.js";
+import { availableInvitation, planInvitation } from "./tutor-course-invitation.js";
 import { linkHeldAnswers } from "./tutor-transition-review.js";
 import { selectionSchema } from "./structured.js";
 import { readTutorMaterial, type TutorMaterial } from "./tutor-material.js";
 import { tutorSelection } from "./tutor-model.js";
 import { controlText, demonstratedCriterionIDs, finalExchange, sessionArc, sessionOutcome, settledCriterionIDs, teachingPhase } from "./tutor-session-arc.js";
+import { askAdviser, currentAdvice, offersAdvice, type AdviserRequest } from "./tutor-live-adviser.js";
 import { teachingNeed } from "./tutor-live-focus.js";
 import { graphInk } from "./tutor-graph-ink.js";
 import { resumeRequest, sessionIntent } from "./tutor-session-intent.js";
@@ -144,10 +148,14 @@ export async function checkObjective(db: Database | Transaction, userID: string,
   }
 }
 
-function strategy(settings: TutorSettings, objectives: LearningObjective[]) {
+function strategy(settings: TutorSettings, objectives: LearningObjective[], preparation?: TutorLesson["preparation"]) {
   const { mode, question, feedback, practice, scope, sourceIDs, gapCriterionID } = settings;
   const gap = objectives[0]?.criteria.find(c => c.id === gapCriterionID)?.meaning ?? null;
   return { mode, question, feedback, practice, scope, objectives, restricted: sourceIDs.length > 0, gap, gapCriterionID,
+    ...(plannedTopic(settings) && { courseVisit: {
+      ...(settings.voiceVersion && { voiceVersion:settings.voiceVersion }),
+      ...(preparation && { returnCase:preparation.returnCase }),
+    } }),
     activityControls: settings.activityControls === true, workspaceControls: settings.workspaceControls === true };
 }
 
@@ -217,7 +225,8 @@ export class TutorService {
       input.reading ? sql`${tutorSessions.state}#>'{settings,reading}' = ${JSON.stringify(input.reading)}::jsonb` : undefined,
       input.conceptID ? sql`(${tutorSessions.state}->'objective'->'conceptIDs' ? ${input.conceptID} or
         ${tutorSessions.state}#>'{guide,visitedConceptIDs}' ? ${input.conceptID})` : undefined,
-      input.topicID ? sql`${tutorSessions.state}->'settings'->>'topicID' = ${input.topicID}` : undefined,
+      input.topicID ? sql`(${tutorSessions.state}->'settings'->>'topicID' = ${input.topicID} or
+        ${tutorSessions.state}#>'{guide,visitedTopicIDs}' ? ${input.topicID})` : undefined,
       input.sourceIDs.length ? sql`${tutorSessions.state}->'settings'->'sourceIDs' = ${JSON.stringify(input.sourceIDs)}::jsonb` : undefined,
     )).orderBy(desc(tutorSessions.updatedAt)).limit(12);
     const subject = input.reading || recent.some(r => r.reading) ? await ownedSubject(tx, userID, subjectID) : null;
@@ -327,6 +336,31 @@ export class TutorService {
         promptVersion: input.promptVersion, phraseID: input.phraseID, revision: input.revision,
         reference, board: presentedBoard(board), work } };
     } catch { return receipt; }
+  }
+
+  // One short-lived request per session. A late or unavailable adviser
+  // cannot block a journal write, spend API funds or change lesson state.
+  private readonly advising = new Set<string>();
+  async advise(userID: string, id: string, input: AdviserRequest, signal: AbortSignal) {
+    const row = await this.session(userID, id);
+    const lesson = storedLesson(row);
+    verifyReceipt(this.ai.vault, row, lesson, input.receiptToken);
+    if (row.finished || !currentAdvice(lesson, input) || this.advising.has(id)) return { note: null };
+    this.advising.add(id);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+    const recheck = async () => {
+      const saved = await this.session(userID, id);
+      const current = storedLesson(saved);
+      if (saved.finished || current.selection.connectionID !== lesson.selection.connectionID ||
+          !currentAdvice(current, input)) throw stale();
+      await checkObjective(this.db, userID, saved.subjectId, current);
+      deadline.throwIfAborted();
+    };
+    try {
+      const note = await askAdviser(this.ai, userID, lesson, input, deadline, recheck);
+      if (note) await recheck();
+      return { note };
+    } finally { this.advising.delete(id); }
   }
 
   // An illustration is a reversible teaching aid. Reserve the operation
@@ -555,7 +589,7 @@ export class TutorService {
         }) : [];
       const arc = sessionArc(lesson, contributions, { version: row.version, finished: row.finished, outdated,
         sessionID: row.id, goals: guided?.goals, pending: progressReceipt?.pending,
-        finalGoal: !nextGoal && !liveGoal && !turn, progress, earlier: guided?.recap,
+        finalGoal: !nextGoal && (!liveGoal || !!lesson.courseInvitation) && !turn, progress, earlier: guided?.recap,
         currentTopic: guided?.currentTopic, next: practice?.suggestion });
       const closing = arc.phase === "closing";
       const display = naturalVoice && !awaitingProblem ? voiceDisplay(lesson) : null;
@@ -612,6 +646,7 @@ export class TutorService {
         notebookPage: display && !current.wrapped ? notebookPage(lesson, display) : null,
         liveQuestion: liveAvailable && !current.wrapped && !current.board.progression && !liveQuestionRetired && display?.question
           ? { version: display.version, ...display.question } : null,
+        liveAdviser: naturalVoice && offersAdvice(lesson),
         liveIllustrations: naturalVoice && !awaitingProblem && !settings.sourceIDs.length &&
           lesson.selection.funding === "chatgpt" && Boolean(lesson.selection.connectionID),
         reuseOpeningPlan: naturalVoice && !awaitingProblem && row.version === 1 && !lesson.liveRoot && !!plan,
@@ -627,7 +662,7 @@ export class TutorService {
         pendingTransitionID: liveAvailable && !confirmedClose ? turn?.boundary?.transitionID ?? null : null,
         ...(liveAvailable && !closing && canResolveTransition(lesson, turn) && { canResolveTransition: true }),
         liveRepair: liveAvailable && !closing && !turn?.spoken
-          ? liveRepair(lesson, row.version, Boolean(liveGoal)) : null,
+          ? liveRepair(lesson, row.version, Boolean(liveGoal) && !lesson.courseInvitation) : null,
         liveCoverage: !teacher && !settings.reading && liveAvailable && !closing && !turn?.spoken ? liveCoverage(lesson, contributions, progressReceipt?.attention) : null,
         liveChannelID: naturalVoice ? liveChannelID : null,
         liveBrief: plan ? liveBrief(plan) : null,
@@ -789,7 +824,7 @@ export class TutorService {
       !lastStudent.live?.blocked && sessionIntent(lastStudent.text) === "finish";
     const available = natural && !stopping && !lesson.suspended && !lesson.detour && !lesson.suggestion;
     const turn = guidedTurn(lesson, row.version);
-    const offer = !available ? null : lesson.guide ? turn?.offer ?? null
+    const offer = !available ? null : lesson.guide ? turn?.offer ?? availableInvitation(lesson)?.offer ?? null
       : (await this.followingGoal(tx, row, lesson, undefined, true))?.offer ?? null;
     return { available, turn, offer, lastStudent, stopping };
   }
@@ -801,7 +836,7 @@ export class TutorService {
     if (!guide || (guide.seedConceptID && !guide.topicID)) return;
     if (guide.outline?.every(item => item.id === objective.id)) {
       guide.outline = [];
-      return;
+      return planInvitation(tx, userID, subjectID, lesson);
     }
     const { data, history } = await this.shortlist(tx, userID, subjectID, {
       topicID: settings.topicID, conceptID: null, sourceIDs: settings.sourceIDs, objectiveID: null, query: "",
@@ -811,7 +846,7 @@ export class TutorService {
     // can survive a handoff, even if an import adds more while we talk.
     guide.outline = path.map(({ id, version }) => ({ id, version }));
     const goal = path[0];
-    if (!goal) return;
+    if (!goal) return planInvitation(tx, userID, subjectID, lesson);
     const topics = await tx.select({ id: entities.id, name: sql<string>`${entities.record}->'fields'->>'name'` })
       .from(entities).where(and(eq(entities.userId, userID), eq(entities.subjectId, subjectID),
         inArray(entities.id, path.map(item => item.conceptID)), eq(entities.kind, "concept")));
@@ -823,8 +858,11 @@ export class TutorService {
       return label ? [{ topic: label, focus: step.title, bridge: guidedBridge(path[index]!, step) }] : [];
     });
     const reserved: OpeningTrace | undefined = trace ? {} : undefined;
+    const visit = plannedTopic(settings) && coursePlan(goal)
+      ? await preparedVisit(tx, { userId: userID, subjectId: subjectID }, lesson.selection, settings.voiceVersion) : undefined;
+    const preparation = visit && selectPreparation(visit.plans, goal, visit.from);
     const { reply: opening, material } = await this.initialExercise(tx, userID, subjectID, goal, {
-      ...strategy(settings, [goal]), action: "start", message: "", board: null, work: null, history: [], detour: null,
+      ...strategy(settings, [goal], preparation), action: "start", message: "", board: null, work: null, history: [], detour: null,
       earlierTasks: [...guide.earlierPrompts, lesson.current.prompt.text], assistedCriterionIDs: [],
       previousEvidence: settings.sourceIDs.length ? [] : teachingEvidence(history, [goal]),
       proficiency: objectiveState(history, goal),
@@ -838,10 +876,11 @@ export class TutorService {
     if (trace && reserved) trace.reserved = reserved.origin ?? reserved.path ?? "unknown";
     const guidedPrompt = opening.board.kind === "prompt" ? opening.text : "Let’s look at " + topic + " on the board.";
     lesson.guidedNext = { objectiveID: goal.id, objectiveVersion: goal.version, proof: hash(goal), topic, guidedPrompt, opening,
+      ...(preparation && { preparation }),
       ...(material ? { material } : {}), bridge: guidedBridge(objective, goal), outlook };
   }
 
-  // An offer stays inside the learner's selection. Recompute it on acceptance
+  // Recheck the selected scope (or explicitly invited destination) on acceptance
   // so an edit, another device or a correction can withdraw the suggestion.
   private async followingGoal(tx: Transaction, row: Row, lesson: TutorLesson, focused?: Awaited<ReturnType<typeof attempts>>, natural = false) {
     const { userId, subjectId } = row, { settings, current, topicTrail } = lesson;
@@ -863,10 +902,16 @@ export class TutorService {
     }
     if (lesson.guide) {
       if (reservedStep(lesson)?.objectiveID === lesson.objective.id) return null;
-      const step = lesson.guidedNext, offer = guidedTurn(lesson, row.version)?.offer;
+      const invitation = natural ? availableInvitation(lesson) : undefined;
+      const step = lesson.guidedNext ?? invitation;
+      const offer = guidedTurn(lesson, row.version)?.offer ?? invitation?.offer;
       if (!step || !offer) return null;
       const { objectives } = await tutorCatalog(tx, userId, subjectId,
-        { topicID, conceptID, sourceIDs, objectiveID: step.objectiveID, query: "" }, "selected");
+        { topicID: invitation?.topicID ?? topicID, conceptID, sourceIDs, objectiveID: offer.objectiveID, query: "" }, "selected")
+        .catch(error => {
+          if (invitation && error instanceof DomainError && error.code === "NOT_FOUND") return { objectives: [] };
+          throw error;
+        });
       const goal = objectives[0];
       if (!goal || hash(goal) !== step.proof || lesson.guide.visitedConceptIDs.includes(goal.conceptID)) return null;
       return { goal, history: [], more: true, offer };
@@ -967,15 +1012,18 @@ export class TutorService {
       }
       const move = input.liveVersion !== undefined && !delivered ? liveGoalMove(saved, input.liveVersion, target.offer.topic)
         : input.guidedSkip ? "skip" : "advance";
-      if (!move) {
+      const invitation = availableInvitation(saved);
+      if (!move || invitation && (input.liveVersion !== row.version || move !== "advance" || delivered)) {
         throw new DomainError("TUTOR_OFFER_EXPIRED", "The active question changed. Choose the next topic again.", 409);
       }
       const { goal, history } = target;
+      const visit = invitation && await preparedVisit(tx, { userId: userID, subjectId }, selection, settings.voiceVersion);
+      const preparation = saved.guidedNext?.preparation ?? (visit && selectPreparation(visit.plans, goal, visit.from));
       const trace: OpeningTrace | undefined = input.diagnostics && diagnosticStatus(row).enabled &&
         tracesLesson(settings.voiceVersion) && !settings.sourceIDs.length
         ? { previousSessionID: row.id, ...(saved.guidedNext && { path: "reserved handoff" }) } : undefined;
       const context: TutorContext = {
-        ...strategy(settings, [goal]), action: "start", message: "", board: null, work: null, history: [], detour: null,
+        ...strategy(settings, [goal], preparation), action: "start", message: "", board: null, work: null, history: [], detour: null,
         assistedCriterionIDs: [], previousEvidence: settings.sourceIDs.length ? [] : teachingEvidence(history, [goal]),
         proficiency: objectiveState(history, goal),
       };
@@ -990,7 +1038,9 @@ export class TutorService {
       if (trace && opening !== prepared) trace.path = "spoken handoff";
       const lesson = newLesson({ ...settings, selection: selectionSchema.parse(selection), operationID: input.operationID, diagnostics,
         voiceVersion: settings.voiceVersion ?? "baseline",
+        ...(invitation && { topicID: invitation.topicID, conceptID: null }),
         objectiveID: goal.id, question: "", gapCriterionID: null }, goal, opening);
+      if (preparation) lesson.preparation = preparation;
       if (saved.enrolledForReview) lesson.enrolledForReview = saved.enrolledForReview;
       const spoken = delivered && !delivered.present && prepared.board?.kind === "prompt"
         ? confirmed ?? saved.history.at(-1)?.live : undefined;
@@ -1010,11 +1060,21 @@ export class TutorService {
       }
       if (saved.guide) {
         const discussed = !settings.sourceIDs.length && !input.guidedSkip &&
-          (input.liveVersion === undefined || !!delivered && !delivered.unanswered) &&
-          saved.history.some(m => m.role === "student" && !m.live?.uncertain && !m.live?.visual &&
+          (input.liveVersion === undefined || !!invitation || !!delivered && !delivered.unanswered) &&
+          saved.history.some(m => m.role === "student" && (!invitation || m.version !== input.liveVersion) && !m.live?.uncertain && !m.live?.visual &&
             !m.live?.blocked && !m.live?.withdrawn && !sessionIntent(m.text) && !tutorCue(m.text, null, false, false));
         lesson.guide = nextGuidedTopic(saved.guide, goal, current.prompt.text, target.offer.topic,
           discussed ? saved.objective : null, row.id);
+        if (invitation && saved.guide.topicID) {
+          const guide = lesson.guide;
+          guide.visitedTopicIDs = [...new Set([...(guide.visitedTopicIDs ?? []), saved.guide.topicID, invitation.fromTopicID])];
+          guide.topicID = invitation.topicID;
+          guide.title = invitation.title;
+          guide.outcome = material?.outcome || goal.title;
+          guide.startTopic = target.offer.topic;
+          delete guide.livePurpose;
+          delete guide.outline;
+        }
         await this.planNext(tx, userID, subjectId, lesson, trace);
       }
       active.throwIfAborted();
@@ -1029,10 +1089,12 @@ export class TutorService {
       await tx.insert(tutorTurns).values({ userId: userID, subjectId, sessionId: id, version, action: "finish",
         objectiveId: saved.objective.id, objectiveVersion: saved.objective.version, boardId: current.board.id,
         payload: jsonObject({ nextSessionID: receipt.sessionID, messages: [], move,
+          ...(invitation && { acceptedTopicID: invitation.topicID }),
           transitionID: input.transitionID, spokenVersion: confirmed?.version, recovered, work: current.work,
           ...(openNext && { resolveTransition: "next" }) }) });
       if (diagnostics) await this.diagnostics.record(tx, row, version, current.board.id, [
         { kind: "decision", text: (openNext ? "Learner opened the prepared task after an unconfirmed transition to " :
+          invitation ? "Learner accepted the invitation to explore " :
           saved.guide ? "Continued within the topic to " : "The learner chose to continue with ") +
           target.offer.topic + "." + (lesson.spokenOpening?.lead
             ? " Preserved the spoken introduction. " + lesson.current.assistedCriterionIDs.length + " criteria cued before the question." : "") },
@@ -1081,9 +1143,18 @@ export class TutorService {
         throw new DomainError("TUTOR_GAP_CHANGED", "That difficulty is no longer suggested. Refresh your goals.", 409);
       }
       const workspace = input.graph ? problemGraph(input.graph, input.sketch ?? []) : { board: null, work: null };
+      const visit = plannedTopic(input) && goals[0] && coursePlan(goals[0])
+        ? await preparedVisit(this.db, { userId: userID, subjectId: subjectID }, input.selection, input.voiceVersion) : undefined;
+      // Planning can order verified options within a selected topic. A
+      // specific concept or objective always wins over a recommendation.
+      if (visit && input.topicID && !input.objectiveID && !input.conceptID && goals.every(coursePlan)) {
+        const preferred = visit.plans.find(p => goals.some(g => g.courseKey === p.code));
+        if (preferred) goals.sort((a,b) => Number(b.courseKey === preferred.code) - Number(a.courseKey === preferred.code));
+      }
       const goal = goals[0]!;
+      const preparation = visit && selectPreparation(visit.plans, goal, visit.from);
       const context: TutorContext = {
-        ...strategy(input, goals), action: "start", message: "", ...workspace, history: [], detour: null,
+        ...strategy(input, goals, preparation), action: "start", message: "", ...workspace, history: [], detour: null,
         ...(followUp ? { followUp, earlierTasks } : {}),
         startingStrokeCount: input.sketch?.length ?? 0,
         ...(!input.sourceIDs.length && input.mode !== "problem" ? {
@@ -1112,6 +1183,7 @@ export class TutorService {
       }
       const objective = requireValue(goals.find(goal => goal.id === reply.objectiveID));
       const lesson = newLesson(input, objective, reply);
+      if (preparation && objective.id === goal.id) lesson.preparation = preparation;
       if (input.mode === "topic" && !input.sourceIDs.length && !input.continueFrom && !input.question &&
           uses022Teaching(lesson.settings.voiceVersion)) {
         // Use the same scoped, checked work that selected this opening.
@@ -1342,8 +1414,10 @@ export class TutorService {
           ? await this.db.transaction(tx => guidedSessionSummary(tx, row, lesson, true), readOnly) : null;
         const choices = (action === "explain" || action === "ask") && !turn.work.strokes.length
           ? textHelp(lesson, turn.message) : undefined;
+        const plan = !lesson.suspended && !lesson.detour && !lesson.suggestion && !current.wrapped && teachingBrief(lesson);
         const context: TutorContext = {
           ...strategy(settings, [objective]), action, message: turn.message, board: current.board, work: turn.work,
+          ...(plan && { teachingPlan: plan }),
           checksGrouping: !!current.groupCheck,
           mayOfferNextGoal: successor, guidedTopic: Boolean(lesson.guide && successor),
           ...(guided ? { lessonThread: {
@@ -1460,6 +1534,7 @@ export class TutorService {
         const values = { state: jsonObject(next), finished: row.finished || action === "finish", version, updatedAt: new Date(),
           objectiveId: next.objective.id, objectiveVersion: next.objective.version };
         await tx.update(tutorSessions).set(values).where(sessionWhere(userID, id));
+        if (action === "finish" && !row.finished) await queuePlanning(tx, row, id, next);
         if (action !== "save") {
           const recognition = next.recognitions?.find(r => r.version === version) ?? null;
           const payload: JSONObject = jsonObject({

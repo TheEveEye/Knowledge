@@ -10,7 +10,7 @@ import { activeBoundary, isReservedQuestion, restatesCurrentTask } from "./tutor
 import { spokenTokens, isNumberWord } from "./tutor-spoken-math.js";
 import { writtenReaction } from "./tutor-reaction.js";
 import { speechAside as aside, directQuestionAfterOverlap, invitesExplanation, isSpokenTask } from "./tutor-spoken-task.js";
-import { tutor023, uses022Teaching } from "./tutor-version.js";
+import { uses023Workspace, uses022Teaching } from "./tutor-version.js";
 import { declinedInvitation, hasSpokenClose, invitesQuestions, quotedInvitation } from "./tutor-closing.js";
 import { sessionIntent } from "./tutor-session-intent.js";
 import { diagramNumbers, diagramValues } from "./tutor-sketch-values.js";
@@ -32,7 +32,7 @@ function trailingQuestion(text: string) {
 }
 
 function asksLearner(lesson: TutorLesson, text: string) {
-  if (lesson.settings.voiceVersion === tutor023 && trailingQuestion(text)) return false;
+  if (uses023Workspace(lesson.settings.voiceVersion) && trailingQuestion(text)) return false;
   return isSpokenTask(text) || uses022Teaching(lesson.settings.voiceVersion) && invitesExplanation(text);
 }
 
@@ -222,7 +222,7 @@ export function activeQuestion(lesson: TutorLesson, history: readonly Message[] 
     const optional = uses022Teaching(lesson.settings.voiceVersion);
     const invitation = optional && invitesQuestions(m.text);
     const asked = !invitation && asksOrRepeatsBoard(lesson, m.text);
-    if (!combined && lesson.settings.voiceVersion === tutor023 && trailingQuestion(recovered ?? m.text)) {
+    if (!combined && uses023Workspace(lesson.settings.voiceVersion) && trailingQuestion(recovered ?? m.text)) {
       // Do not turn the preceding task into a certain evidence link.
       uncertain = true;
       continue;
@@ -304,7 +304,7 @@ function changedSetup(previous: string, candidate: string, declared = false) {
 // A complete placement or transfer can start with a name and contain
 // no numerals. Keep all its clauses, including the first named endpoint.
 function drawnSetup(lesson: TutorLesson, clauses: string[]) {
-  return clauses.length > 0 && lesson.settings.voiceVersion === tutor023 && lesson.current.board.kind === "prompt" &&
+  return clauses.length > 0 && uses023Workspace(lesson.settings.voiceVersion) && lesson.current.board.kind === "prompt" &&
     !lesson.settings.sourceIDs.length && statedDiagram(clauses.join(" "));
 }
 
@@ -403,7 +403,7 @@ function boardSetup(lesson: TutorLesson) {
 // Never undo an unrelated retirement, a decline, or an interruption.
 // The learner's words do not become a new assignment or trusted givens.
 function afterInvitation(lesson: TutorLesson, prior: Display, index: number) {
-  if (!prior.retired || lesson.settings.voiceVersion !== tutor023) return false;
+  if (!prior.retired || !uses023Workspace(lesson.settings.voiceVersion)) return false;
   const { history, current } = lesson;
   const message = history[index]!;
   const live = message.live!;
@@ -513,7 +513,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   if (!speech) return prior;
   if (invitesQuestions(speech) && !quotedInvitation(speech)) return { ...anchor, page: prior.page ?? null, retired: true };
   if (activeBoundary(lesson)) return prior;
-  if (lesson.settings.voiceVersion === tutor023 && trailingQuestion(speech)) return prior;
+  if (uses023Workspace(lesson.settings.voiceVersion) && trailingQuestion(speech)) return prior;
   const example = live.currentQuestionAt === undefined ? completeExample(lesson, speech) : undefined;
   // The orientation can precede an exact reading of the displayed task.
   // It must not be interpreted as givens for a new sheet of paper.
@@ -521,7 +521,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
       speech.trim().endsWith(current.board.instructions.trim())) return anchor;
   const previous = prior.page?.text ?? current.board.instructions;
   const sentences = sentencesIn(example?.prompt ?? speech);
-  const leaving = lesson.settings.voiceVersion === tutor023 && current.board.kind === "prompt" && !live.uncertain && !example
+  const leaving = uses023Workspace(lesson.settings.voiceVersion) && current.board.kind === "prompt" && !live.uncertain && !example
     ? sentences.findLastIndex(s => setsAside(s, previous)) : -1;
   const dismissed = leaving >= 0 && (added === undefined || added.includes(sentences[leaving]!));
   if (leaving >= 0) sentences.splice(0, leaving + 1);
@@ -537,7 +537,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   }
   // The narration of a failed drawing can contain repeated numbers and
   // a coaching question. It is not a new problem or a new sheet of paper.
-  if (lesson.settings.voiceVersion === tutor023 &&
+  if (uses023Workspace(lesson.settings.voiceVersion) &&
       /\b(?:diagram|drawing|sketch|visual|picture) (?:still )?(?:didn['’]t|hasn['’]t|isn['’]t|did not|has not|is not|failed to|won['’]t)\b/iu.test(speech) &&
       !sentences.some(s => caseStart.test(s) || changeCase.test(s))) return prior;
   // Two cases can end with the identical request ("What is its
@@ -551,7 +551,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
     // A fully spoken spatial setup is useful while the question is
     // still being asked. Keep it separate from an answerable question.
     // Only the confirmed, unreserved words can reach the notebook.
-    if (lesson.settings.voiceVersion !== tutor023 || live.uncertain || live.currentQuestionAt !== undefined ||
+    if (!uses023Workspace(lesson.settings.voiceVersion) || live.uncertain || live.currentQuestionAt !== undefined ||
         current.board.kind !== "prompt" || current.wrapped || current.board.progression || lesson.settings.sourceIDs.length ||
         lesson.detour || lesson.suspended || lesson.suggestion || lesson.spokenBoundary || "pendingGoal" in lesson ||
         !/[.!。！]$/u.test(speech) || /[?？؟]/u.test(speech) || isReservedQuestion(lesson, speech) ||
@@ -606,10 +606,10 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
     /^(?:a|an|if|for|in|take|use|at|wenn)\b/iu.test(s) ||
     /[\p{N}=+×÷√]/u.test(s) || spokenTokens(s).some(token => isNumberWord(token.value)));
   const setupWords = start >= 0 ? sentences.slice(start).join(" ") : "";
-  const setupText = (lesson.settings.voiceVersion === tutor023 && !example &&
+  const setupText = (uses023Workspace(lesson.settings.voiceVersion) && !example &&
     movedAttachment(previous, setupWords, question)) || setupWords;
   const probingAnswer = !setupText && probesReasoning.test(question);
-  const currentTeaching = lesson.settings.voiceVersion === tutor023;
+  const currentTeaching = uses023Workspace(lesson.settings.voiceVersion);
   if (currentTeaching && leaving < 0 && !example && !prior.retired && usingVisibleReference(speech, setupText, question)) {
     // Preserve the actual public drawing as the reference, separately
     // from the question about a hypothetical change.
@@ -629,7 +629,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   // A previously valid schematic can suggest a sign that was never
   // specified, or omit a second force introduced by the question. Keep
   // that sheet intact in history and do not redraw it under new work.
-  if (!startsPage && !probingAnswer && current.board.kind === "prompt" && lesson.settings.voiceVersion === tutor023 &&
+  if (!startsPage && !probingAnswer && current.board.kind === "prompt" && uses023Workspace(lesson.settings.voiceVersion) &&
       exerciseSketch(previous, "comparison", drawingQuestion(previous, prior)) &&
       !exerciseSketch(previous, "comparison", question)) {
     return { ...anchor, question: { text: question, sameCase: false },
@@ -639,7 +639,7 @@ function confirmDisplay(lesson: TutorLesson, prior: Display, index: number, exte
   // genuinely different exercise, including a one-fact variation on the
   // same prepared board, gets its own paper and its own display receipt.
   let page = prior.page ?? null;
-  const originalDrawing = lesson.settings.voiceVersion === tutor023 && !changed && !!setupText &&
+  const originalDrawing = uses023Workspace(lesson.settings.voiceVersion) && !changed && !!setupText &&
     !prior.retired && (!startsPage || text === previous) && comparableDrawing(previous, true);
   if (originalDrawing && isDeepStrictEqual(originalDrawing, comparableDrawing(text, true))) {
     // A repeat may be dictated with different units or punctuation.
@@ -689,7 +689,7 @@ export function updateVoiceDisplay(before: TutorLesson, next: TutorLesson, messa
   if (display === prior && prior.version === previous?.version) {
     // The correction invalidated the displayed question. Neither its
     // predecessor nor the original board is a new assignment.
-    const clippedTail = next.settings.voiceVersion === tutor023 && trailingQuestion(message.text);
+    const clippedTail = uses023Workspace(next.settings.voiceVersion) && trailingQuestion(message.text);
     next.voiceDisplay = (!live.uncertain || clippedTail) && message.text.startsWith(previous.text)
       ? { ...prior, version: message.version }
       : { boardID: prior.boardID, promptVersion: prior.promptVersion, version: message.version, retired: true };

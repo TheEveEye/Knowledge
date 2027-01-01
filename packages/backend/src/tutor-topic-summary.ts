@@ -10,7 +10,7 @@ import { attempts, type Attempt } from "./tutor-progress.js";
 import { currentFindings, findingKind, intactSummary } from "./tutor-proficiency.js";
 
 type Session = Pick<typeof tutorSessions.$inferSelect, "id" | "userId" | "subjectId"> & { finished?: boolean };
-type Step = { id: string; next: string; title: string; pending: number; goal: LearningObjective | null;
+type Step = { id: string; next: string; topicID: string | null; title: string; pending: number; goal: LearningObjective | null;
   helped: string[] | null; topic: string | null; skipped: boolean };
 export type RelatedGoal = { sessionID: string; topic: string; objective: LearningObjective; helped: string[] };
 type Earlier = {
@@ -57,18 +57,22 @@ export function reviewedGoal(goal: LearningObjective, items: Attempt[]): Pick<Go
 }
 
 async function approvedSteps(tx: Transaction, row: Session, lesson: TutorLesson, steps: Step[]) {
-  const { topicID, conceptID, sourceIDs } = lesson.settings;
-  const objectiveIDs = new Set(steps.flatMap(s => s.goal ? [s.goal.id] : []));
-  if (!objectiveIDs.size) return [];
-  // A change to a quotation need not change the objective version. Verify
-  // the complete proof again in one catalog pass over the connected steps.
-  const { objectives } = await tutorCatalog(tx, row.userId, row.subjectId,
-    { topicID, conceptID, sourceIDs, objectiveIDs, query: "" }, "catalog").catch(error => {
-    if (error instanceof DomainError && error.code === "NOT_FOUND") return { objectives: [] };
-    throw error;
-  });
-  const approved = new Set(objectives.map(hash));
-  return steps.flatMap(step => step.goal && approved.has(hash(step.goal)) && !step.skipped ?
+  const { conceptID, sourceIDs } = lesson.settings;
+  const approved = new Set<Step>();
+  // Verify the full proof under each step's original scope, including
+  // earlier topics the learner chose to leave during this visit.
+  for (const [topicID, group] of Map.groupBy(steps, s => s.topicID)) {
+    const objectiveIDs = new Set(group.flatMap(s => s.goal ? [s.goal.id] : []));
+    if (!objectiveIDs.size) continue;
+    const { objectives } = await tutorCatalog(tx, row.userId, row.subjectId,
+      { topicID, conceptID, sourceIDs, objectiveIDs, query: "" }, "catalog").catch(error => {
+      if (error instanceof DomainError && error.code === "NOT_FOUND") return { objectives: [] };
+      throw error;
+    });
+    const proofs = new Set(objectives.map(hash));
+    for (const step of group) if (step.goal && proofs.has(hash(step.goal))) approved.add(step);
+  }
+  return steps.flatMap(step => step.goal && approved.has(step) && !step.skipped ?
     [{ sessionID: step.id, topic: step.topic || step.title, objective: step.goal, helped: step.helped ?? [] }] : []);
 }
 
@@ -111,7 +115,12 @@ const handoff = sql`
     and successor.state->>'liveRoot' = ${root}
     and successor.state#>>'{settings,mode}' = 'topic' and ${tutorSessions.state}#>>'{settings,mode}' = 'topic'
     and successor.state#>'{settings,sourceIDs}' = ${tutorSessions.state}#>'{settings,sourceIDs}'
-    and successor.state#>'{guide,topicID}' = ${tutorSessions.state}#>'{guide,topicID}'
+    and (successor.state#>'{guide,topicID}' = ${tutorSessions.state}#>'{guide,topicID}'
+      or (link.payload->>'move' = 'advance'
+        and link.payload->>'acceptedTopicID' = ${tutorSessions.state}#>>'{courseInvitation,topicID}'
+        and successor.state#>>'{guide,topicID}' = link.payload->>'acceptedTopicID'
+        and successor.objective_id = ${tutorSessions.state}#>>'{courseInvitation,offer,objectiveID}'
+        and successor.objective_version = ${tutorSessions.state}#>>'{courseInvitation,offer,objectiveVersion}'))
     and successor.state#>'{guide,seedConceptID}' = ${tutorSessions.state}#>'{guide,seedConceptID}'
     and (successor.state#>>'{guide,steps}')::int = (${tutorSessions.state}#>>'{guide,steps}')::int + 1`;
 
@@ -126,6 +135,7 @@ async function linkedSteps(tx: Transaction, row: Session, lesson: TutorLesson, w
   // can change updatedAt on an old step without changing the order.
   const links = await tx.execute<Step>(sql`
     select ${tutorSessions.id} as id, edge.next, ${tutorSessions.state}#>>'{objective,title}' as title,
+      ${tutorSessions.state}#>>'{guide,topicID}' as "topicID",
       edge.skipped, ${withGoals ? sql`${tutorSessions.state}#>'{current,assistedCriterionIDs}'` : sql`null`} as helped,
       coalesce(${tutorSessions.state}#>>'{guide,currentTopic}', ${tutorSessions.state}#>>'{guide,startTopic}') as topic,
       ${withGoals ? sql`case when ${tutorSessions.state}#>>'{objective,id}' = ${tutorSessions.objectiveId}

@@ -6,7 +6,7 @@ import { resumeRequest, sessionIntent } from "./tutor-session-intent.js";
 import { compareExercise } from "./tutor-exercise.js";
 import { hash } from "./core.js";
 import { matchGroups } from "./tutor-activity.js";
-import { usesLiveTeacher } from "./tutor-version.js";
+import { usesAdvisedTeaching, usesLiveTeacher } from "./tutor-version.js";
 
 type Need = "form" | "reason" | "condition" | "teach" | "clarify" | "apply" | "visual" | "target" | "arrangement" | "verify" | "step";
 type Focus = { kind: Need; version: number; question: string; followedUp: boolean };
@@ -157,9 +157,10 @@ export function teachingNeed(lesson: TutorLesson, ignoreDisplay = false): Focus 
     if (!acknowledgment.test(words(text)) && !visualTail(text) && !questionEnd.test(text)) {
       checkingGivens = false;
     }
-    // Live judges the substance of the answer in 0.2. Preserve actual
-    // requests and workspace obligations across interruptions.
-    const kind = helpRequest(text) ?? (usesLiveTeacher(lesson.settings.voiceVersion) ? undefined : missingForm(question, text));
+    // The course teacher and adviser decide when to revisit a difficulty.
+    // Keep workspace obligations, without locking the lesson to a help phrase.
+    const kind = usesAdvisedTeaching(lesson.settings.voiceVersion) && lesson.settings.mode === "topic" && lesson.objective.courseKey
+      ? undefined : helpRequest(text) ?? (usesLiveTeacher(lesson.settings.voiceVersion) ? undefined : missingForm(question, text));
     if (kind) {
       need = { kind, question, version, followedUp: false };
       continue;
