@@ -363,6 +363,17 @@ export class TutorService {
     } finally { this.advising.delete(id); }
   }
 
+  private visualDispatch(row: Row, lesson: TutorLesson, check: (saved: Row) => TutorLesson) {
+    if (lesson.settings.reading) return this.readingCheck(row, lesson, check);
+    // The initial request already checked the anchor. Before spending a
+    // repair, allow intervening speech only while the same drawing applies.
+    let first = true;
+    return async () => {
+      if (!first) check(await this.session(row.userId, row.id));
+      first = false;
+    };
+  }
+
   // An illustration is a reversible teaching aid. Reserve the operation
   // once and keep its sealed result for retries, but never advance the
   // lesson, block the journal, or create a synthetic learner turn.
@@ -392,7 +403,7 @@ export class TutorService {
           lesson.selection.connectionID ? await this.db.transaction(tx => overviewNotes(tx, row, lesson), readOnly) : undefined;
         const { sheet, origin } = await designIllustration(this.ai, row, lesson, input, active, notes,
           () => this.db.transaction(tx => sketchFigures(tx, row, lesson), readOnly), () => loadCrop(active),
-          lesson.settings.reading ? this.readingCheck(row,lesson,check) : undefined);
+          this.visualDispatch(row, lesson, check));
         const proposal = sealIllustration(this.ai.vault, row, lesson, input.streamID, sheet);
         return async tx => {
           const saved = await this.session(userID, id, tx);
