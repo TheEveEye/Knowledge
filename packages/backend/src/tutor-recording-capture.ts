@@ -3,10 +3,10 @@ import type WebSocket from "ws";
 import { z } from "zod";
 import type { AIService } from "./ai.js";
 import type { Database } from "./database.js";
-import { tutorRecordings as recordings, tutorRecordingCalls as calls } from "./schema.js";
-import { idleMediaMs, recordingBuffer } from "./tutor-recording-buffer.js";
+import { tutorRecordings as recordings, tutorRecordingCalls as calls, tutorRecordingParts as parts } from "./schema.js";
+import { idleMediaMs, maxLifetimeMs, recordingBuffer } from "./tutor-recording-buffer.js";
 import { uuid } from "./structured.js";
-import { bytesPerMs, CallClock, emptyPart, recordingBinding, type Recording } from "./tutor-recording-media.js";
+import { CallClock, emptyPart, partRange, recordingBinding, sealPart, type Recording } from "./tutor-recording-media.js";
 
 export const recordingHandshake = z.strictObject({ recordingID: uuid, streamID: uuid });
 export type RecordingHandshake = z.output<typeof recordingHandshake>;
@@ -18,8 +18,6 @@ export const recordingMarkers = recordingHandshake.extend({
 });
 const ms = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 43_200_000 ? n : undefined;
 const callKey = (id: string, stream: string) => and(eq(calls.recordingId, id), eq(calls.streamId, stream));
-// The observer takes two full mono tracks, including silent gaps.
-const reviewDurationMs = Math.floor(64 * 1024 * 1024 / (2 * bytesPerMs));
 
 // A fresh WebRTC admission gets a fresh stream. Never reattach blindly to a
 // broken socket: Live replays three seconds of unnumbered microphone audio.
@@ -37,6 +35,7 @@ class Capture {
   private seen = new Set<string>();
   private readonly started = performance.now();
   private lastAudio = this.started;
+  private lastFlush = this.started;
   private timer: NodeJS.Timeout;
   private stopTimer?: NodeJS.Timeout;
 
@@ -44,9 +43,9 @@ class Capture {
     readonly stream: string, private readonly remaining: number, private readonly remove: () => void) {
     this.timer = setInterval(() => {
       if (Date.now() >= row.expiresAt.getTime()) { void this.stop("expired"); return; }
-      if (performance.now() - this.lastAudio >= idleMediaMs) { void this.stop("interrupted"); return; }
+      if (!row.diagnosticAudio && performance.now() - this.lastAudio >= idleMediaMs) { void this.stop("interrupted"); return; }
       this.flush();
-    }, 4000);
+    }, row.diagnosticAudio ? 1000 : 4000);
     this.timer.unref();
   }
 
@@ -114,6 +113,11 @@ class Capture {
 
   private flush() {
     if (this.failed || this.finishing) return;
+    // Keep an open, muted connection alive under the stale-call check.
+    // A server crash will stop this heartbeat within one interval.
+    if (this.row.diagnosticAudio && !this.partSize && !this.buffer.events.length &&
+        performance.now() - this.lastFlush < 15_000) return;
+    this.lastFlush = performance.now();
     if (this.queued >= 6) { this.failed = true; void this.stop("storage"); return; }
     const batch = this.buffer;
     this.buffer = emptyPart();
@@ -124,8 +128,12 @@ class Capture {
     this.tail = this.tail.then(async () => {
       if (this.failed) return;
       const key = this.stream + "/" + part;
-      const sealed = this.ai.vault.seal(batch, recordingBinding(this.row, key));
-      if (!recordingBuffer(this.db).put(this.row.id, key, sealed)) {
+      const sealed = await sealPart(this.ai.vault, batch, recordingBinding(this.row, key));
+      if (this.failed) { sealed.fill(0); return; }
+      const archived = this.row.diagnosticAudio ? sealed.toString("base64") : undefined;
+      if (archived) sealed.fill(0);
+      else if (!recordingBuffer(this.db).put(this.row.id, key, sealed)) {
+        sealed.fill(0);
         this.failed = true;
         void this.stop("storageLimit");
         return;
@@ -138,6 +146,10 @@ class Capture {
         const updated = await tx.update(calls).set({ chunks: part + 1, inputBytes, outputBytes, durationMs, updatedAt: new Date() })
           .where(and(callKey(this.row.id, this.stream), isNull(calls.endedAt))).returning({ id: calls.streamId });
         if (!updated.length) return false;
+        // Commit the encrypted audio and its exact sample counts together.
+        // Once committed, neither review errors nor restarts discard it.
+        if (archived) await tx.insert(parts).values({ recordingId: this.row.id, streamId: this.stream,
+          part, ...partRange(batch), sealed: archived });
         return true;
       });
       if (!keep) {
@@ -161,7 +173,9 @@ class Capture {
     if (this.finishing) return this.finishing;
     clearInterval(this.timer);
     clearTimeout(this.stopTimer);
-    if (issue) {
+    // Preserve the tail of an interrupted diagnostic call, but never write
+    // more after deletion or a storage fault. Reconnects have their own track.
+    if (issue && (!this.row.diagnosticAudio || issue === "revoked" || this.failed)) {
       this.failed = true;
       this.buffer = emptyPart();
       recordingBuffer(this.db).discard(this.row.id);
@@ -173,7 +187,7 @@ class Capture {
         : !this.clock.inputBytes || !this.clock.outputBytes ? "missingTrack" : null);
       if (reason) recordingBuffer(this.db).discard(this.row.id);
       await this.db.transaction(async tx => {
-        if (reason) await tx.update(recordings).set({ status: reason === "oversize" ? "oversize" : "incomplete",
+        if (reason && !this.row.diagnosticAudio) await tx.update(recordings).set({ status: reason === "oversize" ? "oversize" : "incomplete",
           issue: reason, updatedAt: new Date() }).where(and(eq(recordings.id, this.row.id), eq(recordings.status, "collecting")));
         await tx.update(calls).set({ endedAt: new Date(), updatedAt: new Date(),
           issue: sql<string | null>`coalesce(${calls.issue}, ${reason})` })
@@ -208,22 +222,28 @@ export class RecordingCapture {
           .where(eq(recordings.id, row.id));
         return { revoke: row.id };
       };
-      if (row.captureOwner !== buffer.owner || this.closing) return decline("interrupted");
+      if (this.closing || (!row.diagnosticAudio && row.captureOwner !== buffer.owner)) return decline("interrupted");
+      if (row.diagnosticAudio && row.captureOwner !== buffer.owner) {
+        await tx.update(recordings).set({ captureOwner: buffer.owner }).where(eq(recordings.id, row.id));
+        row.captureOwner = buffer.owner;
+      }
       if (!request || row.id !== request.recordingID) return decline("missingCall");
       const previous = await tx.select({ stream: calls.streamId, duration: calls.durationMs })
         .from(calls).where(eq(calls.recordingId, row.id));
-      const remaining = reviewDurationMs - previous.reduce((total, c) => total + c.duration, 0);
+      // Capture the complete visit. The observer limits individual
+      // requests after Finish, once it knows where exchanges end.
+      const remaining = row.diagnosticAudio ? 43_200_000 : maxLifetimeMs - previous.reduce((total, c) => total + c.duration, 0);
       if (previous.some(c => c.stream === request.streamID)) return decline("missingCall");
       if (remaining <= 0) return decline("oversize");
       if (previous.length >= 64) return decline("storageLimit");
-      if (previous.length && !buffer.has(row.id)) return decline("interrupted");
+      if (!row.diagnosticAudio && previous.length && !buffer.has(row.id)) return decline("interrupted");
       await tx.insert(calls).values({ recordingId: row.id, streamId: request.streamID, ordinal: previous.length + 1 });
       return { row, remaining, stream: request.streamID };
     });
     if (!result) return false;
     if ("revoke" in result) { await this.revoke(result.revoke); return false; }
     const { row, stream, remaining } = result;
-    buffer.open(row.id);
+    if (!row.diagnosticAudio) buffer.open(row.id);
     const key = row.id + "/" + stream;
     const capture = new Capture(this.db, this.ai, row, stream, remaining, () => { this.active.delete(key); });
     this.active.set(key, capture);
@@ -248,7 +268,7 @@ export class RecordingCapture {
     const now = Date.now(), expired = ids.filter(id => buffer.expired(id, now));
     for (const id of expired) buffer.discard(id);
     for (const capture of this.active.values()) {
-      if (expired.includes(capture.row.id)) void capture.stop("interrupted");
+      if (!capture.row.diagnosticAudio && expired.includes(capture.row.id)) void capture.stop("interrupted");
     }
     // A previous database check can still be waiting for a connection.
     // Only the database portion may wait. Memory disposal must always run.
@@ -260,7 +280,8 @@ export class RecordingCapture {
 
   private async reconcile(ids: string[], expired: string[], owner: string) {
     if (expired.length) await this.db.update(recordings).set({ status: "incomplete", issue: "interrupted", updatedAt: new Date() })
-      .where(and(inArray(recordings.id, expired), eq(recordings.status, "collecting"), eq(recordings.captureOwner, owner)));
+      .where(and(inArray(recordings.id, expired), eq(recordings.diagnosticAudio, false),
+        eq(recordings.status, "collecting"), eq(recordings.captureOwner, owner)));
     const rows = await this.db.select({ id: recordings.id }).from(recordings).where(and(inArray(recordings.id, ids),
       eq(recordings.captureOwner, owner), gt(recordings.expiresAt, new Date()), inArray(recordings.status, ["collecting", "preparing"])));
     const live = new Set(rows.map(r => r.id));
@@ -273,7 +294,7 @@ export class RecordingCapture {
     for (const id of buffer.ids()) buffer.discard(id);
     await Promise.all([...this.active.values()].map(c => c.stop("shutdown")));
     await this.db.update(recordings).set({ status: "incomplete", issue: "shutdown", updatedAt: new Date() })
-      .where(and(eq(recordings.status, "collecting"), eq(recordings.captureOwner, buffer.owner)))
+      .where(and(eq(recordings.status, "collecting"), eq(recordings.diagnosticAudio, false), eq(recordings.captureOwner, buffer.owner)))
       .catch(() => { process.stderr.write('{"event":"tutor_recording_close_failed"}\n'); });
   }
 }

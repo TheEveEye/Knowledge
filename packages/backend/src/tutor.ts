@@ -13,7 +13,7 @@ import { matchesLine, presentedBoard, plotLabels } from "./tutor-plot.js";
 import { topicStep, tutorCatalog } from "./tutor-catalog.js";
 import { correctionToSpeech, tutorCue } from "./tutor-conversation.js";
 import { TutorDiagnostics, diagnosticStatus, newCapture } from "./tutor-diagnostics.js";
-import { TutorRecordings } from "./tutor-recordings.js";
+import { diagnosticAudioReview, TutorRecordings } from "./tutor-recordings.js";
 import type { RecordingHandshake } from "./tutor-recording-capture.js";
 import { BriefTrace, exerciseEntry, type OpeningTrace } from "./tutor-diagnostic-trace.js";
 import { advanceLesson, advancePreparedBoard, reaffirmQuestion, beforeLastVoice, checkTurn, newLesson, nextPreparedCase,
@@ -454,7 +454,9 @@ export class TutorService {
         ...history.filter(item => item.objectiveID !== explicit.id),
       ] : history;
       const objectives = data.objectives.slice(0, 24);
-      return { ...data, objectives, sessions, temporaryAudioReview: true, proficiency: goalSummaries(reviewed, objectives),
+      const durable = diagnosticAudioReview(userID);
+      return { ...data, objectives, sessions, temporaryAudioReview: !durable, diagnosticAudioReview: durable,
+        proficiency: goalSummaries(reviewed, objectives),
         gaps: gapsFor(reviewed, data.objectives, input.objectiveID) };
     }, readOnly);
   }
@@ -989,6 +991,7 @@ export class TutorService {
       const lesson = newLesson({ ...settings, selection: selectionSchema.parse(selection), operationID: input.operationID, diagnostics,
         voiceVersion: settings.voiceVersion ?? "baseline",
         objectiveID: goal.id, question: "", gapCriterionID: null }, goal, opening);
+      if (saved.enrolledForReview) lesson.enrolledForReview = saved.enrolledForReview;
       const spoken = delivered && !delivered.present && prepared.board?.kind === "prompt"
         ? confirmed ?? saved.history.at(-1)?.live : undefined;
       if (spoken && delivered) {
@@ -1043,6 +1046,7 @@ export class TutorService {
 
   async start(userID: string, subjectID: string, input: TutorStart, signal: AbortSignal) {
     await ownedSubject(this.db, userID, subjectID);
+    if (input.audioReview === "onVoice" && !diagnosticAudioReview(userID)) throw stale();
     return this.run(userID, subjectID, input.operationID, { resource: "tutorStart", subjectID, input }, signal, async active => {
       const { reading } = input;
       // Resolve while the subject lock is held. This opening uses only
@@ -1449,6 +1453,10 @@ export class TutorService {
         }
         if (action === "save" && turn.sharedGraph) await captureSharedGraph(tx, this.ai.vault, this.diagnostics, locked, next, turn);
         active.throwIfAborted();
+        if (action === "finish" && !row.finished && next.enrolledForReview === "onVoice" &&
+            !next.history.some(m => m.live) && await this.recordings.releaseUnused(tx, userID, subjectID, next.liveRoot ?? id, id)) {
+          delete next.enrolledForReview;
+        }
         const values = { state: jsonObject(next), finished: row.finished || action === "finish", version, updatedAt: new Date(),
           objectiveId: next.objective.id, objectiveVersion: next.objective.version };
         await tx.update(tutorSessions).set(values).where(sessionWhere(userID, id));

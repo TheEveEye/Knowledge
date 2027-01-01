@@ -49,7 +49,7 @@ export const tutorStartSchema = focus.extend({
   workspaceControls: z.literal(true).optional(),
   continueFrom: uuid.optional(),
   diagnostics: z.boolean().optional(),
-  audioReview: z.literal(true).optional(),
+  audioReview: z.union([z.literal(true), z.literal("onVoice")]).optional(),
   sketch: boardWorkSchema.shape.strokes.min(1).optional(),
   graph: problemGraphSchema.optional(),
 }).refine(value => (!value.audioReview || !value.sourceIDs.length)
@@ -173,6 +173,8 @@ type Message = Prompt & { role: "student" | "tutor"; action: string; copiedFrom?
     endedWithConnection?: boolean; continued?: { version: number; streamID: string; prefixLength: number };
     acknowledgments?: { text: string; startMs: number; endMs: number }[] } };
 export type TutorLesson = {
+  // A deleted review must never silently become a transcript assessment.
+  enrolledForReview?: true | "onVoice";
   settings: TutorSettings; selection: AISelection; objective: LearningObjective; current: Activity; history: Message[];
   // Reviewed teaching aids are a snapshot for this lesson, never part of
   // the evidence or identity of the objective itself.
@@ -458,6 +460,7 @@ export function newLesson(input: TutorStart, objective: LearningObjective, reply
   else delete settings.voiceVersion;
   const current = activity(reply.board, reply, 1, sketch);
   return { settings, selection: tutorSelection(selection), objective, current,
+    ...(_review && { enrolledForReview: _review }),
     ...(input.mode === "problem" && !input.question ? { pendingGoal: objectiveID } : {}),
     history: messages("start", 1, input.question, prompt(reply, 1)),
     suspended: null, detour: null, suggestion: null, declined: [] };

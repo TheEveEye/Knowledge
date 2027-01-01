@@ -14,7 +14,7 @@ const unavailable = () => new DomainError("NOTEBOOK_UNAVAILABLE", "Notebook revi
 const maxBytes = 110 * 1024;
 const page = z.strictObject({
   sessionID: uuid, streamID: uuid, questionVersion: z.number().int().positive(),
-  elapsedMs: z.number().int().min(0).max(1_200_000),
+  elapsedMs: z.number().int().min(0).max(43_200_000),
   jpeg: z.base64().min(100).max(4 * Math.ceil(maxBytes / 3)).refine(value => {
     const bytes = Buffer.from(value, "base64");
     if (bytes.length > maxBytes || bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) return false;
@@ -44,6 +44,7 @@ export async function stageNotebookReview(db: Database, vault: CredentialVault, 
   const input = submission.parse(body), buffer = recordingBuffer(db);
   const streams = await db.select({
     id: jobs.id, userId: jobs.userId, subjectId: jobs.subjectId, sessionId: jobs.sessionId, stream: calls.streamId,
+    diagnosticAudio: jobs.diagnosticAudio,
     receivedMs: sql<number>`floor(extract(epoch from statement_timestamp()) * 1000)::float8`,
   }).from(jobs).innerJoin(tutorSessions, and(eq(tutorSessions.id, jobs.latestId), eq(tutorSessions.userId, jobs.userId),
     eq(tutorSessions.subjectId, jobs.subjectId))).innerJoin(calls, eq(calls.recordingId, jobs.id))
@@ -60,6 +61,9 @@ export async function stageNotebookReview(db: Database, vault: CredentialVault, 
         sql`${tutorSessions.state}->>'liveRoot' = ${row.sessionId}`));
     if (linked.length !== earlier.length) throw unavailable();
   }
+  // Diagnostic audio lives in the database. Only the optional pages need
+  // transient space here, and they expire even if the review is never run.
+  if (row.diagnosticAudio && !buffer.has(row.id)) buffer.open(row.id);
   if (!buffer.has(row.id) || buffer.expired(row.id, Date.now()) ||
       !buffer.put(row.id, slot, vault.seal({ ...input, sessionID, receivedMs: row.receivedMs }, recordingBinding(row, slot)), 90_000)) {
     throw unavailable();

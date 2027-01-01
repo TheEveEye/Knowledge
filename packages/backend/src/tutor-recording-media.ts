@@ -1,10 +1,12 @@
 import { and, asc, eq, gt, lt } from "drizzle-orm";
 import { setImmediate } from "node:timers/promises";
+import { promisify } from "node:util";
+import { deflateRaw, inflateRaw } from "node:zlib";
 import type { CredentialVault } from "./ai.js";
 import { DomainError } from "./core.js";
 import type { Database } from "./database.js";
 import { tutorRecordingParts as parts, type tutorRecordings, type tutorRecordingCalls } from "./schema.js";
-import { recordingBuffer } from "./tutor-recording-buffer.js";
+import { maxLifetimeMs, recordingBuffer } from "./tutor-recording-buffer.js";
 
 export type Recording = typeof tutorRecordings.$inferSelect;
 export type RecordedCall = typeof tutorRecordingCalls.$inferSelect;
@@ -26,6 +28,29 @@ export function marks(vault: CredentialVault, row: Recording, call: RecordedCall
 
 export function emptyPart(): CapturePart {
   return { frames: [], fragments: [], events: [] };
+}
+
+// Lossless packing before encryption avoids keeping base64 inside base64.
+// One bounded batch at a time, off the live request path.
+const pack = promisify(deflateRaw), unpack = promisify(inflateRaw);
+const partLimit = 12 * 1024 * 1024;
+export async function sealPart(vault: CredentialVault, batch: CapturePart, binding: string) {
+  const source = Buffer.from(JSON.stringify(batch));
+  try {
+    if (source.length > partLimit) throw captureError();
+    const data = await pack(source, { level: 2 });
+    try { return vault.sealBytes(data, binding); }
+    finally { data.fill(0); }
+  } finally { source.fill(0); }
+}
+
+async function openPart(vault: CredentialVault, sealed: Buffer, binding: string) {
+  const data = vault.openBytes(sealed, binding);
+  try {
+    const source = await unpack(data, { maxOutputLength: partLimit });
+    try { return JSON.parse(source.toString()) as CapturePart; }
+    finally { source.fill(0); }
+  } finally { data.fill(0); }
 }
 
 export function captureError() {
@@ -78,20 +103,31 @@ export function rangeFor(call: RecordedCall) {
   return and(eq(parts.recordingId, call.recordingId), eq(parts.streamId, call.streamId));
 }
 
+// Incoming and outgoing speech arrive independently. A batch can cover
+// earlier samples than the previous batch's end, even after a silent gap.
+export function partRange(batch: CapturePart) {
+  let startMs = Infinity, endMs = 0;
+  for (const frame of batch.frames) {
+    startMs = Math.min(startMs, Math.floor(frame.sample / samplesPerMs));
+    endMs = Math.max(endMs, Math.ceil((frame.sample * 2 + Buffer.byteLength(frame.data, "base64")) / bytesPerMs));
+  }
+  return { startMs: endMs ? startMs : 0, endMs };
+}
+
 export async function* readParts(db: Database, vault: CredentialVault, row: Recording, call: RecordedCall,
   window?: { from: number; to: number }) {
-  if (row.captureOwner !== null) {
+  if (row.captureOwner !== null && !row.diagnosticAudio) {
     const buffer = recordingBuffer(db);
     if (window || row.captureOwner !== buffer.owner || row.id !== call.recordingId) throw captureError();
     for (let i = 0; i < call.chunks; i++) {
       const key = call.streamId + "/" + i;
-      const sealed = buffer.get(row.id, key);
+      const sealed = buffer.bytesFor(row.id, key);
       if (!sealed) throw captureError();
-      // The one-shot observer is the only reader of this copy.
-      buffer.release(row.id, key);
-      try {
-        yield vault.open<CapturePart>(sealed, recordingBinding(row, key));
-      } catch { throw captureError(); }
+      let batch: CapturePart;
+      try { batch = await openPart(vault, sealed, recordingBinding(row, key)); }
+      catch { throw captureError(); }
+      finally { buffer.release(row.id, key); }
+      yield batch;
       // Short reconnects can each have fewer than four chunks. Yield at
       // call boundaries too so a long chain cannot monopolize the API.
       if ((i + 1) % 4 === 0 || i + 1 === call.chunks) await setImmediate();
@@ -109,7 +145,9 @@ export async function* readParts(db: Database, vault: CredentialVault, row: Reco
       if (!window && index !== last + 1) throw captureError();
       last = index;
       try {
-        yield vault.open<CapturePart>(sealed, recordingBinding(row, call.streamId + "/" + index));
+        const binding = recordingBinding(row, call.streamId + "/" + index);
+        yield row.diagnosticAudio ? await openPart(vault, Buffer.from(sealed, "base64"), binding)
+          : vault.open<CapturePart>(sealed, binding);
       } catch { throw captureError(); }
     }
     if (rows.length < 6) break;
@@ -122,7 +160,7 @@ export async function* readParts(db: Database, vault: CredentialVault, row: Reco
 export async function renderTracks(db: Database, vault: CredentialVault, row: Recording, call: RecordedCall,
   window?: { from: number; to: number }) {
   const from = window?.from ?? 0, to = window?.to ?? call.durationMs;
-  if (to <= from || to > call.durationMs || to - from > 1_200_000) throw captureError();
+  if (to <= from || to > call.durationMs || to - from > maxLifetimeMs) throw captureError();
   const learner = Buffer.alloc((to - from) * bytesPerMs), tutor = Buffer.alloc(learner.length);
   let input = 0, output = 0;
   const fragments: Fragment[] = [], events: RecordingEvent[] = [];

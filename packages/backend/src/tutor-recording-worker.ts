@@ -4,13 +4,13 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizz
 import type { AIService } from "./ai.js";
 import { DomainError } from "./core.js";
 import type { Database } from "./database.js";
-import { tutorRecordings as jobs, tutorRecordingCalls as calls, tutorSessions } from "./schema.js";
+import { tutorRecordings as jobs, tutorRecordingCalls as calls, tutorLessonProfiles as profiles, tutorSessions } from "./schema.js";
 import { observeAudio, prepareAudioReview, startRun, type AudioRun } from "./tutor-audio-observer.js";
 import { releaseAudio } from "./tutor-audio-upload.js";
 import { recordingBinding, type Recording } from "./tutor-recording-media.js";
 import { idleMediaMs, recordingBuffer } from "./tutor-recording-buffer.js";
 
-type Claimed = Recording & { leaseId: string };
+type Claimed = Recording & { leaseId: string; timeoutMs: number };
 const owned = (job: Claimed) => and(eq(jobs.id, job.id), eq(jobs.userId, job.userId),
   eq(jobs.revision, job.revision), eq(jobs.leaseId, job.leaseId), gt(jobs.expiresAt, new Date()), gt(jobs.leaseUntil, new Date()));
 const released = { leaseId: null, leaseUntil: null };
@@ -25,15 +25,15 @@ async function recover(db: Database) {
       sql`exists (select 1 from ${jobs} r join ${tutorSessions} s on s.id = r.latest_id
         where r.id = ${calls.recordingId} and s.finished and s.updated_at < ${stale.toISOString()})`)));
   // Neither a crash nor a lost delivery acknowledgement permits another
-  // dispatch. Only a historical recording can be replayed manually.
+  // dispatch. A retained recording can be replayed manually.
   await db.update(jobs).set({ ...released, updatedAt: now, issue: sql`coalesce(${jobs.issue}, 'interrupted')`,
     status: sql`case when ${jobs.issue} is null then 'failed' else 'incomplete' end` })
     .where(and(inArray(jobs.status, ["preparing", "assessing"]), lt(jobs.leaseUntil, now)));
-  // A process exit loses all media immediately. The database only knows a
-  // process is gone once the last capture heartbeat has become stale.
+  // A process exit loses transient media. Diagnostic calls are durable
+  // across both idle periods and restarts, including between reconnects.
   const idle = new Date(now.getTime() - idleMediaMs);
   await db.update(jobs).set({ status: "incomplete", issue: "interrupted", updatedAt: now })
-    .where(and(isNotNull(jobs.captureOwner), eq(jobs.status, "collecting"), lt(jobs.updatedAt, idle),
+    .where(and(isNotNull(jobs.captureOwner), eq(jobs.diagnosticAudio, false), eq(jobs.status, "collecting"), lt(jobs.updatedAt, idle),
       sql`not exists (select 1 from ${calls} c where c.recording_id = ${jobs.id} and c.updated_at >= ${idle.toISOString()})`));
 }
 
@@ -41,7 +41,7 @@ async function claim(db: Database, owner: string | null): Promise<Claimed | unde
   const now = new Date();
   return db.transaction(async tx => {
     const [row] = await tx.select().from(jobs)
-      .where(and(owner === null ? isNull(jobs.captureOwner) : eq(jobs.captureOwner, owner),
+      .where(and(owner === null ? isNull(jobs.captureOwner) : or(eq(jobs.captureOwner, owner), eq(jobs.diagnosticAudio, true)),
         gt(jobs.expiresAt, now), inArray(jobs.status, ["collecting", "queued"]),
         sql`exists (select 1 from ${tutorSessions} s where s.id = ${jobs.latestId} and s.user_id = ${jobs.userId}
           and s.subject_id = ${jobs.subjectId} and s.finished and s.updated_at < now() - interval '5 seconds')`,
@@ -49,9 +49,12 @@ async function claim(db: Database, owner: string | null): Promise<Claimed | unde
       .orderBy(asc(jobs.updatedAt)).limit(1).for("update", { skipLocked: true });
     if (!row) return;
     const leaseId = randomUUID();
-    await tx.update(jobs).set({ leaseId, status: "preparing", updatedAt: now, leaseUntil: new Date(now.getTime() + 360_000) })
+    const [{ duration } = { duration: 0 }] = await tx.select({ duration: sql<number>`coalesce(sum(${calls.durationMs}), 0)::float8` })
+      .from(calls).where(eq(calls.recordingId, row.id));
+    const timeoutMs = Math.max(1, Math.ceil(duration / 600_000)) * 240_000 + 80_000;
+    await tx.update(jobs).set({ leaseId, status: "preparing", updatedAt: now, leaseUntil: new Date(now.getTime() + timeoutMs + 40_000) })
       .where(eq(jobs.id, row.id));
-    return { ...row, leaseId };
+    return { ...row, leaseId, timeoutMs };
   });
 }
 
@@ -71,14 +74,24 @@ function failure(error: unknown, dispatched: boolean) {
 async function publish(db: Database, ai: AIService, row: Claimed, run: AudioRun, status: string) {
   run.elapsedMs = Math.max(0, Date.now() - Date.parse(run.startedAt));
   const result = ai.vault.seal(run, recordingBinding(row, "run/" + row.runs.length));
-  await db.update(jobs).set({ ...released, status, issue: run.issue ?? null, updatedAt: new Date(),
-    runs: [...row.runs, result] }).where(owned(row));
+  await db.transaction(async tx => {
+    const [published] = await tx.update(jobs).set({ ...released, status, issue: run.issue ?? null, updatedAt: new Date(),
+      runs: [...row.runs, result] }).where(owned(row)).returning({ id: jobs.id });
+    // A successful retry can fill an assessment gap. Never replace valid
+    // findings or create a second visit just because a review was replayed.
+    if (published && row.diagnosticAudio && row.revision > 1 && status === "complete") {
+      await tx.update(profiles).set({ status: "queued", attempts: 0, availableAt: new Date() })
+        .where(and(eq(profiles.userId, row.userId), eq(profiles.subjectId, row.subjectId),
+          eq(profiles.sessionId, row.latestId), eq(profiles.reviewId, row.id), isNull(profiles.observations),
+          inArray(profiles.status, ["superseded", "failed"])));
+    }
+  });
 }
 
 async function processRecording(db: Database, ai: AIService, row: Claimed, shutdown: AbortSignal) {
   const run = startRun(row);
   const revoked = new AbortController();
-  const signal = AbortSignal.any([shutdown, revoked.signal, AbortSignal.timeout(320_000)]);
+  const signal = AbortSignal.any([shutdown, revoked.signal, AbortSignal.timeout(row.timeoutMs)]);
   let prepared: Awaited<ReturnType<typeof prepareAudioReview>> | undefined;
   let checking = false;
   const guard = setInterval(async () => {
@@ -92,7 +105,7 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
   try {
     const streams = await db.select().from(calls).where(eq(calls.recordingId, row.id)).orderBy(asc(calls.ordinal));
     prepared = await prepareAudioReview(db, ai, row, streams, signal);
-    const { frozen, problem, content } = prepared;
+    const { frozen, problem, packets } = prepared;
     if (row.captureOwner) recordingBuffer(db).discard(row.id);
     run.inputDigest = frozen.digest;
     run.model = frozen.selection.model;
@@ -111,7 +124,7 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
       await publish(db, ai, row, run, problem === "oversize" ? "oversize" : "incomplete");
       return;
     }
-    await observeAudio(ai, row.userId, frozen, content, run, signal, async () => {
+    await observeAudio(ai, row.userId, frozen, packets, run, signal, async () => {
       const [current] = await db.select({ id: jobs.id }).from(jobs).where(owned(row));
       if (!current) revoked.abort();
       signal.throwIfAborted();
@@ -120,18 +133,18 @@ async function processRecording(db: Database, ai: AIService, row: Claimed, shutd
     signal.throwIfAborted();
   } catch (error) {
     run.issue = row.issue ?? (signal.aborted ? "interrupted" : failure(error, run.dispatched));
-    if (run.inputTokens !== undefined) run.issue = "response";
+    if (error instanceof SyntaxError || error instanceof Error && error.name === "ZodError") run.issue = "response";
   } finally {
     clearInterval(guard);
     // Admission, revocation or shutdown can stop a review before upload.
-    if (prepared) releaseAudio(prepared.content);
+    for (const packet of prepared?.packets ?? []) releaseAudio(packet.content);
     if (row.captureOwner) recordingBuffer(db).discard(row.id);
   }
   await publish(db, ai, row, run, row.issue ? "incomplete" : run.issue ? "failed" : "complete");
 }
 
-// One lesson at a time per process. The separate worker serves legacy
-// recordings only. Each API instance handles the recordings it owns.
+// One lesson at a time per process. A restarted API can pick up a closed
+// diagnostic visit. Transient recordings stay with their original process.
 export async function runAudioReviews(db: Database, ai: AIService, signal: AbortSignal, owner: string | null = null) {
   let recoveredAt = 0;
   while (!signal.aborted) {

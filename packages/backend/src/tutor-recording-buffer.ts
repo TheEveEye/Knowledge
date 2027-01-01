@@ -8,7 +8,7 @@ type Lesson = { bytes: number; parts: Map<string, Part>; openedAt: number; touch
 const maxLessonBytes = 128 * 1024 * 1024;
 const maxBufferedBytes = 256 * 1024 * 1024;
 export const idleMediaMs = 5 * 60_000;
-const maxLifetimeMs = 30 * 60_000;
+export const maxLifetimeMs = 30 * 60_000;
 
 class RecordingBuffer {
   readonly owner = randomUUID();
@@ -22,14 +22,14 @@ class RecordingBuffer {
     else this.lessons.set(id, { bytes: 0, parts: new Map(), openedAt: now, touchedAt: now });
   }
 
-  put(id: string, key: string, sealed: string, ttlMs?: number) {
+  put(id: string, key: string, sealed: string | Buffer, ttlMs?: number) {
     const lesson = this.lessons.get(id);
     if (!lesson || (ttlMs !== undefined && (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > maxLifetimeMs))) return false;
     const old = lesson.parts.get(key);
     const delta = Buffer.byteLength(sealed) - (old?.data.length ?? 0);
     if (lesson.bytes + delta > maxLessonBytes || this.bytes + delta > maxBufferedBytes) return false;
     if (old) this.release(id, key);
-    const part: Part = { data: Buffer.from(sealed) };
+    const part: Part = { data: typeof sealed === "string" ? Buffer.from(sealed) : sealed };
     lesson.parts.set(key, part);
     if (ttlMs !== undefined) {
       part.expiresAt = Date.now() + ttlMs;
@@ -58,6 +58,7 @@ class RecordingBuffer {
   }
 
   get(id: string, key: string) { return this.part(id, key)?.data.toString(); }
+  bytesFor(id: string, key: string) { return this.part(id, key)?.data; }
   keys(id: string) { return [...(this.lessons.get(id)?.parts.keys() ?? [])].filter(key => this.part(id, key)); }
   has(id: string) { return this.lessons.has(id); }
   ids() { return [...this.lessons.keys()]; }

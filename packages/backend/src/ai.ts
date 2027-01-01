@@ -30,10 +30,28 @@ function secret(name: string): string | undefined { const file = process.env[nam
 const jwks = createRemoteJWKSet(new URL("https://auth.openai.com/.well-known/jwks.json"), { timeoutDuration: 10_000 });
 export class CredentialVault {
   private key() { const key = secret("AI_ENCRYPTION_KEY"); if (!key || !/^[a-f0-9]{64}$/i.test(key)) throw new DomainError("AI_UNCONFIGURED", "AI credential storage is not configured.", 503); return Buffer.from(key, "hex"); }
-  seal(value: unknown, binding: string) {
+  private encrypt(value: string | Buffer, binding: string) {
     const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key(), iv); cipher.setAAD(Buffer.from(binding));
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
-    return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), ciphertext.toString("base64url")].join(".");
+    const ciphertext = Buffer.concat([cipher.update(value), cipher.final()]);
+    return { iv, tag: cipher.getAuthTag(), ciphertext };
+  }
+  private decrypt(iv: Buffer, tag: Buffer, ciphertext: Buffer, binding: string) {
+    const decipher = createDecipheriv("aes-256-gcm", this.key(), iv, { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(binding)); decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+  // Temporary media never enters a JSON column. Keep its authenticated
+  // envelope binary so a recording doesn't pay for a second base64 copy.
+  sealBytes(value: Buffer, binding: string) {
+    const { iv, tag, ciphertext } = this.encrypt(value, binding);
+    return Buffer.concat([iv, tag, ciphertext]);
+  }
+  openBytes(value: Buffer, binding: string) {
+    return this.decrypt(value.subarray(0, 12), value.subarray(12, 28), value.subarray(28), binding);
+  }
+  seal(value: unknown, binding: string) {
+    const { iv, tag, ciphertext } = this.encrypt(JSON.stringify(value), binding);
+    return ["v1", iv.toString("base64url"), tag.toString("base64url"), ciphertext.toString("base64url")].join(".");
   }
   open<T = Credentials>(value: string, binding: string): T {
     const [version, iv, tag, ciphertext, extra] = value.split(".");
@@ -41,9 +59,8 @@ export class CredentialVault {
         !/^[\w-]{16}$/.test(iv) || !/^[\w-]{22}$/.test(tag) || !/^[\w-]+$/.test(ciphertext)) {
       throw new DomainError("AI_UNAUTHORIZED", "Reconnect this AI connection.", 401);
     }
-    const decipher = createDecipheriv("aes-256-gcm", this.key(), Buffer.from(iv, "base64url"), { authTagLength: 16 });
-    decipher.setAAD(Buffer.from(binding)); decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString()) as T;
+    return JSON.parse(this.decrypt(Buffer.from(iv, "base64url"), Buffer.from(tag, "base64url"),
+      Buffer.from(ciphertext, "base64url"), binding).toString()) as T;
   }
 }
 function providerError(status: number, code = "", funding = "chatgpt") {
