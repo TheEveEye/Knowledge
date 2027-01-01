@@ -79,9 +79,7 @@ struct TutorTopicBranch: View {
     let node: TopicLibraryNode
     let choices: TutorTopicChoices
     @Binding var expansion: TutorTopicExpansion
-    var depth = 0
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var name: String { node.topic.name }
     private var whole: TutorStartDraft.Focus { .init(topicID: node.id) }
@@ -95,57 +93,41 @@ struct TutorTopicBranch: View {
         return "\(countLabel), starting with \(concept.concept.title)"
     }
 
+    private func setExpanded(_ expanded: Bool) {
+        expansion.setExpanded(expanded, for: node.id, in: choices.index.hierarchy)
+    }
+
     var body: some View {
-        let inset = CGFloat(min(depth, 4)) * (typeSize >= .xxLarge ? 10 : 20)
-        HStack(spacing: 8) {
-            if node.conceptCount > 0 {
-                Button { choices.select(whole) } label: { title }
-                    .accessibilityLabel(choosingStart ? "Let Tutor choose where to start in \(name)" : "Select \(name)")
-                    .accessibilityValue(countLabel)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            Button {
-                withAnimation(reduceMotion ? nil : .default) {
-                    expansion.setExpanded(!open, for: node.id, in: choices.index.hierarchy)
-                }
-            } label: {
-                HStack {
-                    if node.conceptCount == 0 { title }
-                    TutorTopicIndicator(selected: markTopic, count: node.conceptCount)
-                        .font(typeSize.isAccessibilitySize ? .caption : .body)
-                    Image(systemName: open ? "chevron.down" : "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                }
-                .foregroundStyle(Color.primary.opacity(0.68))
-                .frame(minWidth: 44, minHeight: 44, maxHeight: .infinity, alignment: .trailing)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel(open ? "Collapse \(name)" : "Expand \(name)")
-            .accessibilityValue(browseValue)
-            .accessibilityHint("Browse without changing your selection.")
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, inset)
-        .listRowInsets(.vertical, 4)
-        if open {
+        DisclosureGroup(isExpanded: Binding(get: { open }, set: setExpanded)) {
             ForEach(node.children) { child in
-                TutorTopicBranch(node: child, choices: choices, expansion: $expansion, depth: depth + 1)
+                TutorTopicBranch(node: child, choices: choices, expansion: $expansion)
             }
-            choices.concepts(node.conceptIDs).padding(.leading, inset + 32)
+            choices.concepts(node.conceptIDs)
             if node.conceptCount == 0 {
-                Text("No concepts yet").foregroundStyle(.secondary).padding(.leading, inset + 32)
+                Text("No concepts yet").foregroundStyle(.secondary)
+            }
+        } label: {
+            HStack {
+                if node.conceptCount > 0 {
+                    Button { choices.select(whole) } label: { title }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(choosingStart ? "Let Tutor choose where to start in \(name)" : "Select \(name)")
+                        .accessibilityValue(browseValue)
+                        .accessibilityAction(named: open ? "Collapse" : "Expand") {
+                            setExpanded(!open)
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                } else {
+                    title.accessibilityValue(countLabel)
+                }
+                TutorTopicIndicator(selected: markTopic, count: node.conceptCount)
+                    .font(typeSize.isAccessibilitySize ? .caption : .body)
             }
         }
     }
 
     private var title: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "folder")
-                .foregroundStyle(Color.secondary)
-                .font(.body)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(minWidth: 22)
+        Label {
             VStack(alignment: .leading) {
                 Text(name).foregroundStyle(Color.primary)
                 if choosingStart {
@@ -154,10 +136,11 @@ struct TutorTopicBranch: View {
                         .foregroundStyle(Color.primary.opacity(0.68))
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "folder").foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
     }
 }
