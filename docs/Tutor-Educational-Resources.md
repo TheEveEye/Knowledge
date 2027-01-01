@@ -1,4 +1,18 @@
-# From imported material to independent reasoning
+# Tutor educational resources
+
+## Prepared courses
+
+The AP Psychology template covers all nine topics in [College Board’s Unit 3 framework](https://apcentral.collegeboard.org/media/pdf/ap-psychology-course-and-exam-description.pdf#page=81). The [course files](../packages/backend/src/courses/) include the subject, teacher priorities, opening exercises, diagrams and return cases. Astra 6.3 Extra High drafted subject entries. Astra 6.3 Medium helped draft exercises and visuals. The examples, questions and native layouts were edited before publication. Exercise data are fictional.
+
+Creating the subject publishes the outline, concepts, directly cited connections and 15 learning objectives. Tutor can start on a prepared board without a generation call. Topic 3.2 has four possible starting points. Learners can compare prenatal exposure groups, explore a visual cliff, examine growth at different ages or change the volume of a cue in a response time experiment.
+
+[Topic 3.3](https://apcentral.collegeboard.org/media/pdf/ap-psychology-course-and-exam-description.pdf#page=84) uses a fictional school radio club. The chart shows who ran the sound desk. Choosing **With invitations** reveals who had the opportunity. The same records support a discussion of how earlier encouragement, practice and confidence could shape later participation. The lesson uses fictional cases throughout. Its distinctions between sex, gender and orientation follow the [National Academies’ measurement guidance](https://www.nationalacademies.org/read/26424/chapter/2).
+
+[Tutor 0.6.0](Tutor-Instructions.md#tutor-060) gives Live and the adviser a teaching goal, a connection to prior learning, a concrete explanation, a cue for recall and a new application. The [3.3 return cases](../packages/backend/src/courses/ap-psychology-teaching.json) ask how expectations can shape a choice or a skill. Live can use a learner’s own example instead.
+
+[Tutor 0.5.3](Tutor-Instructions.md#tutor-053) and [0.5.2](Tutor-Instructions.md#tutor-052) give Live the full exercise at the start. Live and the private adviser can use the learner’s example or a prepared variation to put a decision back in the learner’s hands. All 0.5.x versions use written post-lesson observations for future planning. [Tutor 0.5.0](Tutor-Instructions.md#tutor-050) introduced the teacher’s aim and a private investigation to the course materials. A returning student can start with one of two prepared cases per objective. Live receives optional explanations and examples. [Tutor 0.4.2](Tutor-Instructions.md#tutor-042) also receives the specific abilities behind each learning objective, alongside the reasoning and examples introduced in 0.4.1. The board interpretation accompanies the matching exercise. A guided handoff carries the next objective's own resources. A control change alone establishes no understanding.
+
+## Imported materials
 
 New objective preparation uses grouped goals with separate success criteria. Unrestricted 0.2.2 and 0.2.3 topic and gap lessons can select one matching aid from the approved study edition or compact note. The central question from [Tutor Experience](Tutor-Experience.md) is whether a learner can make and justify a fresh decision after receiving help.
 

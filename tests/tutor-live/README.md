@@ -88,18 +88,39 @@ A match means the observed behavior repeated, including any failures. The new `r
 
 ## Scripted reliability checks
 
+These checks use isolated databases and offline model responses. Run them after building the backend.
+
+```sh
+bash tests/tutor-live/local.sh --topic-bridge-test
+bash tests/tutor-live/local.sh --review-test
+bash tests/tutor-live/local.sh --planning-test
+```
+
+The first follows a learner's choice to explore a second topic in one call. It also checks a text start with and without a later voice call. The other two cover audio recovery and changes in the learner's understanding across visits.
+
+The simulator checks exercise the app and transport together.
+
 ```sh
 npm run test:tutor-live -- --all --jobs 3 --run checks
 npm run test:tutor-live -- board-followup phone-rejected phone-retry timing-reason units-repaired
+npm run test:tutor-live -- phone-adviser phone-background phone-background-failure timing-cancel
 npm run test:tutor-live -- board-tempo board-prism board-brook board-invitation board-request-after-invitation
+npm run test:tutor-live -- board-forecast phone-forecast board-graph-controls phone-graph-controls board-path-controls phone-path-controls --jobs 2
+npm run test:tutor-live -- board-graph-ink phone-graph-ink board-learner-label board-phrases phone-series --jobs 2
 bash tests/tutor-live/local.sh --stress 16 8
 ```
+
+The graph and ink checks send scripted actions through the simulator app’s control bindings and drawing handlers. They compare screenshots, shared frames and the context sent to Live. Use a device to check finger reach and Apple Pencil feel.
 
 These use fixed local responses. No Codex roles are needed. The fleet builds once and runs the backend and transport tests before booting the app. A run with no case arguments uses the original five checks. The full set adds transcript fragmentation, interruptions, stale actions, multilingual routing, unit safety, label colors and geometry, notebook edits, rejected drawings and phone recovery. The runner checks actual app receipts, saved answers, Finish and shutdown. Host Vision reads selected screenshots including the phone failure and recovery states. The retry uses the app's button action. It does not simulate a physical tap. The local stress command uses the built backend directly. Run database stress separately from simulator startup. It tests HTTP and journal behavior without rendering.
 
 The five notebook cases in the last npm command capture both the initial picture and the screen after Tutor continues. Check the files ending in `-followup.png` and each case’s `later` field. The beam variation also captures a `-changed.png` and checks that the original drawing stays out of the new answer. The invitation cases cover Tutor-initiated and learner-requested drawings. Run each fleet to completion before launching another build. A concurrent Xcode build stops simulator operations, including screen capture and cleanup.
 
 For a separate native transport smoke test, install the pinned optional dependency once with `npm ci --prefix tests/tutor-live --ignore-scripts --no-audit --no-fund`. Use `npm run test:tutor-live -- --audio valid` with the macOS Samantha and Daniel voices installed. Local PCM travels through the actual WebRTC peer. Transcripts are still supplied separately. This checks media transport only.
+
+The [phone-flow case](cases/phone-flow.mjs) checks that a short description of parallel paths produces a native diagram while Tutor continues speaking. The `phone-background` cases hold the drawing response until the journal saves Tutor’s next sentence. They check that the eventual success or failure does not prompt a second reply. Use `--audio phone-background phone-background-failure` to exercise this sequence with scripted speech over WebRTC.
+
+The [phone-adviser case](cases/phone-adviser.mjs) starts a prepared AP Psychology 3.3 lesson on 0.6.0. It checks that the adviser receives the teaching plan, that a pause alone triggers no request, Tutor’s reply stays out of the adviser snapshot and speech reaches the journal while Astra is pending. The suggestion reaches Live privately. [CheckAdviser](CheckAdviser.swift) uses timed fragments to cover overlap, late advice, the 15-second limit and an interrupted caption. It also checks the 0.5.2 timer, duplicate suggestions, cancellation and quota exhaustion.
 
 ## Boundaries
 
