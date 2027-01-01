@@ -1,0 +1,77 @@
+{
+  "3.1.A": {
+    "priority": "Help students explain how seemingly incompatible developmental patterns can coexist.",
+    "approach": "Let them choose what to track about the same people. Connect their observation to a possible influence on development.",
+    "independentUse": "They can change the measure or comparison and explain how that changes the conclusion."
+  },
+  "3.1.B": {
+    "priority": "Make the people behind a developmental claim matter more than the name of the study design.",
+    "approach": "Use a claim about a particular person as a reason to reconstruct who was measured when.",
+    "independentUse": "They can decide what would settle a disputed claim about individual change and why a group result can mislead."
+  },
+  "3.2.A": {
+    "priority": "Connect a possible prenatal influence to behavior without treating risk as destiny.",
+    "approach": "Move between the group pattern and an individual child. Treat plausible mechanisms as explanations to investigate.",
+    "independentUse": "They can explain how two different outcomes fit the evidence and judge what could strengthen a causal claim."
+  },
+  "3.2.B": {
+    "priority": "Help students distinguish what an infant can perceive or do from what the infant chooses to do.",
+    "approach": "Build on the learner’s own explanation. Let them work out a comparison that could separate two interpretations of the same behavior.",
+    "independentUse": "They can predict what would differ under competing accounts and limit their conclusion to what the behavior supports."
+  },
+  "3.2.C": {
+    "priority": "Use differences in developmental timing to explain a change in everyday performance.",
+    "approach": "Trace a physical change through a familiar skill. Give the student room to explain an unexpected outcome or refine their mechanism.",
+    "independentUse": "They can explain why similar growth can have different consequences and what evidence would favor their account."
+  },
+  "3.2.D": {
+    "priority": "Help students reason about changes in adult performance without assuming a single inevitable decline.",
+    "approach": "Work backward from a task to the abilities it draws on. Let them change one demand and predict the result.",
+    "independentUse": "They can separate a sensory explanation from another plausible one and explain the limits of a comparison."
+  },
+  "3.3.A": {
+    "priority": "Help students explain how gender expectations and physical changes can shape opportunities, beliefs and skills over time.",
+    "approach": "Work from fictional cases. Let the student distinguish access from preference and trace what repeated opportunities might change. Never request personal disclosures about identity or orientation.",
+    "independentUse": "In a new setting they can trace a developmental pathway and choose evidence that would help distinguish their explanation from an alternative."
+  },
+  "3.4.A": {
+    "priority": "Connect an explanation of how someone thinks to the details of what they did.",
+    "approach": "Follow the learner’s own example when possible. A change in the task or the help available may reveal a different explanation.",
+    "independentUse": "In a new case the learner can defend an interpretation with specific observations and identify another observation that would distinguish it from a rival."
+  },
+  "3.5.A": {
+    "priority": "Make clear how shared meanings and rules allow people to understand new messages.",
+    "approach": "A fictional child’s puzzling sentence could invite exploration of its sounds, word parts or word order.",
+    "independentUse": "Given an unfamiliar sentence, the student can explain how its parts and arrangement guide interpretation."
+  },
+  "3.5.B": {
+    "priority": "Emphasize what repeated observations can reveal about a child’s developing use of language.",
+    "approach": "A fictional family’s observations across several playtimes could feature gestures, spoken words or signs.",
+    "independentUse": "Given a new case, the student can justify a tentative interpretation and identify what further evidence would strengthen it."
+  },
+  "3.6.A": {
+    "priority": "Explain how a relationship or social expectation could change what someone thinks and does over time.",
+    "approach": "Use fictional cases. Follow an interesting explanation into another age or setting. Never request personal disclosures about childhood, family, adversity or identity.",
+    "independentUse": "Given a new behavior, the learner can explain a plausible social pathway and identify evidence that would favor it over another account."
+  },
+  "3.7.A": {
+    "priority": "Use the learning history to explain why an apparently identical response occurs or fades.",
+    "approach": "Let the learner invent a harmless example or compare fictional response records. Keep any distressing events fictional.",
+    "independentUse": "A learner interprets unfamiliar response data and identifies a comparison that challenges a competing explanation."
+  },
+  "3.8.A": {
+    "priority": "Judge a consequence by how it affects later behavior, even when the outcome surprises the person who arranged it.",
+    "approach": "Let the learner invent a rule for a familiar game or routine and try to distinguish it from another rule that fits the same pattern.",
+    "independentUse": "They can choose an action that would separate two payoff rules and explain how the resulting consequences could shape later behavior."
+  },
+  "3.9.A": {
+    "priority": "Keep the model's action, the model's outcome and the observer's own experience distinct.",
+    "approach": "Start from a fictional case or a skill the learner brings up. What could someone learn by watching even if they choose a different action?",
+    "independentUse": "Given a new case, the student predicts an observable choice and explains what evidence would change their account of how it was learned."
+  },
+  "3.9.B": {
+    "priority": "Separate what someone learned from when they learned it and when it first showed.",
+    "approach": "Try an invented detour or a familiar route. Give the learner room to build a case for what someone knew before a task changed.",
+    "independentUse": "Given a sudden success, the student weighs two plausible explanations and identifies evidence that favors one over the other."
+  }
+}

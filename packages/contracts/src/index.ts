@@ -228,6 +228,8 @@ export interface ObjectiveActivity {
 export type ReadingKind = "question" | "example" | "data" | "accounts" | "application" | "passage" | "check";
 /** A curriculum capability. No grade, memory or learner state is implied by its existence. */
 export interface LearningObjective {
+  /** Identifies an authored curriculum objective on a prepared subject. */
+  courseKey?: string;
   /** A direct reading is an ungraded focus. Its UUID identifies the reading, not a curriculum concept. */
   reading?: Pick<MaterialChoice, "id" | "version"> & {
     kind: ReadingKind;

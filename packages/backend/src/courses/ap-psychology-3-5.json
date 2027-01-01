@@ -1,0 +1,845 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.5 · Communication and Language Development",
+  "overview": "A point can draw someone’s attention to a passing truck. A spoken word or sign can bring up that truck again long after it has gone. Children learn to use shared symbols and rules to express new ideas. Patterns in their speech or signs offer clues to how they learn those rules.",
+  "concepts": [
+    {
+      "id": "shared-symbols",
+      "title": "Shared symbols",
+      "description": "A symbol stands for something because people share an understanding of what it means. Many links are arbitrary. Nothing about a dog’s appearance or behavior requires English speakers to call it “dog” or Spanish speakers to call it “perro.”"
+    },
+    {
+      "id": "phonemes",
+      "title": "Phonemes",
+      "description": "A phoneme is a basic sound unit that can distinguish words in a spoken language. The word “ship” has three phonemes. The two letters sh stand for one sound. Replacing that sound with the first sound in “ten” changes “ship” to “tip.”"
+    },
+    {
+      "id": "morphemes",
+      "title": "Morphemes",
+      "description": "A morpheme is the smallest unit that carries meaning or does a grammatical job. “Ships” has two morphemes. “Ship” names a kind of vessel and the ending “-s” tells us there is more than one."
+    },
+    {
+      "id": "grammar-syntax",
+      "title": "Grammar and syntax",
+      "description": "Grammar is the system of rules a language uses to build words and sentences. Syntax is the part that governs how words fit together. In “the red boat,” the color word comes before the noun, following a familiar pattern of English syntax."
+    },
+    {
+      "id": "semantics",
+      "title": "Semantics",
+      "description": "Semantics concerns the meanings of words and sentences. “The crane fed its chick” and “The crane lifted a steel beam” use different meanings of “crane.” The meanings of the surrounding words help us work out which one fits."
+    },
+    {
+      "id": "generativity",
+      "title": "How language generates new messages",
+      "description": "Language is generative. People use a limited set of symbols and rules to produce and understand endlessly many messages. You can probably picture “A tiny whale knitted a scarf for the moon” even if you have never heard it before."
+    },
+    {
+      "id": "language-growth",
+      "title": "Variation in language development",
+      "description": "Children vary in when and how they communicate. One brief observation tells us little about development over time. Signed languages have their own grammars. A child acquiring a signed language may use a single sign and later combine signs."
+    },
+    {
+      "id": "gestures",
+      "title": "Communicative gestures",
+      "description": "A gesture can help two people focus on the same thing. Ivo often points at a passing dog, looks back at his aunt and points again until she looks. That sequence suggests he is trying to direct her attention."
+    },
+    {
+      "id": "early-sounds",
+      "title": "Cooing and babbling",
+      "description": "Cooing involves vowel-like sounds such as a drawn-out “ooo.” As babies gain control over speech sounds, they often begin babbling, producing syllables such as “ba-ba” or “da-mi” that may have no consistent meaning yet."
+    },
+    {
+      "id": "early-words",
+      "title": "From one word to telegraphic speech",
+      "description": "In the one-word stage, a single word or sign can express a whole idea. Later, telegraphic speech combines key words while often leaving out small words or endings. “Puppy chase ball” can express “The puppy is chasing the ball.”"
+    },
+    {
+      "id": "overgeneralization",
+      "title": "Overgeneralization",
+      "description": "Overgeneralization occurs when a learner extends a rule to exceptions. A child who says “played” may also say “goed” or “eated.” Using the regular past ending across several exceptions suggests a child has learned a pattern they can apply to other verbs."
+    }
+  ],
+  "connections": [
+    {
+      "from": "shared-symbols",
+      "to": "semantics",
+      "explanation": "A child who knows “crane” only as a bird may recognize every sound in a sentence about construction and still misunderstand it."
+    },
+    {
+      "from": "phonemes",
+      "to": "morphemes",
+      "explanation": "“Ships” has four phonemes and two morphemes. Its final sound signals a plural. The same sound at the start of “sun” has no separate meaning."
+    },
+    {
+      "from": "grammar-syntax",
+      "to": "semantics",
+      "explanation": "The same words in a different order can describe different events. In “the fox startled the duck,” English word order helps identify who surprised whom."
+    },
+    {
+      "from": "generativity",
+      "to": "grammar-syntax",
+      "explanation": "A familiar sentence pattern helps listeners work out who made the scarf and who was meant to receive it."
+    },
+    {
+      "from": "gestures",
+      "to": "shared-symbols",
+      "explanation": "Signing “truck” after it leaves illustrates symbolic thinking, the growing ability to represent something absent."
+    },
+    {
+      "from": "early-sounds",
+      "to": "early-words",
+      "explanation": "Lina babbles “ba” in many situations. Later she reliably says it when she sees or asks for a ball. That consistent link suggests a word."
+    },
+    {
+      "from": "language-growth",
+      "to": "gestures",
+      "explanation": "To study pointing, a researcher gets guardian permission, seeks the child’s agreement when possible, protects identities and stops if the child resists."
+    },
+    {
+      "from": "grammar-syntax",
+      "to": "early-words",
+      "explanation": "Comparing a child’s speech with that of fluent speakers of the same dialect helps distinguish a shared rule from an early developmental pattern."
+    },
+    {
+      "from": "gestures",
+      "to": "early-words",
+      "explanation": "Remy first points to request bubbles and later says “more.” If blowing bubbles in response increases future requests with “more,” that illustrates positive reinforcement."
+    },
+    {
+      "from": "morphemes",
+      "to": "overgeneralization",
+      "explanation": "An ending can convey meaning even when overgeneralized. In “two mouses” the ending still signals a plural."
+    },
+    {
+      "from": "overgeneralization",
+      "to": "generativity",
+      "explanation": "Applying a familiar ending to a made-up word offers evidence of generating a new form. Applying it to an exception can produce a revealing error."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.5.A",
+      "title": "Explain how language conveys new ideas",
+      "lessonPurpose": "Reason from the sounds, meaningful parts and arrangement of a message to explain how someone can understand it on first encounter.",
+      "concepts": [
+        "shared-symbols",
+        "phonemes",
+        "morphemes",
+        "grammar-syntax",
+        "semantics",
+        "generativity"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain how a shared convention gives a symbol meaning and how surrounding words help a listener choose among possible meanings.",
+          "support": [
+            "shared-symbols",
+            "semantics"
+          ]
+        },
+        {
+          "meaning": "Break a word into sound units and meaningful parts and explain why the two counts can differ.",
+          "support": [
+            "phonemes",
+            "morphemes"
+          ]
+        },
+        {
+          "meaning": "Use word order and word meanings to explain how a listener can interpret a new sentence and predict the effect of a change.",
+          "support": [
+            "grammar-syntax",
+            "generativity"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A phoneme is a sound unit that can distinguish words, while a morpheme is the smallest unit that carries meaning or performs a grammatical job. The same sound can do a grammatical job in one word and simply help form another.",
+        "example": "Kit changes “cat” to “sat” by replacing its first sound. The new sound changes which word Kit hears. In “cats” that same sound at the end also marks a plural. “Cats” has four phonemes and two morphemes, the word “cat” and its plural ending.",
+        "probe": "The same sound starts “sat” and ends “cats.” Does that sound carry a meaning of its own both times?",
+        "transfer": "At a story festival, Mira hears “A sleepy bat stitched a pocket into the clouds” for the first time and sketches a winged animal holding a needle. How could she work out both which meaning of “bat” fits and who did the stitching?",
+        "solution": "English speakers share several meanings for “bat.” Being sleepy fits an animal better than sports equipment. The word order identifies the bat as the one doing the stitching. Familiar meanings and grammar let Mira picture a new idea."
+      },
+      "reference": {
+        "exampleFocus": "Sound contrasts versus meaningful endings",
+        "variation": "When Kit removes the last sound of “cats,” a phoneme and a morpheme both disappear. Changing the first sound in “cat” to make “sat” keeps both counts the same.",
+        "workedFocus": "Context and syntax in a novel sentence",
+        "situation": "At a story festival, Mira hears “A sleepy bat stitched a pocket into the clouds” for the first time and sketches a winged animal holding a needle.",
+        "boardInterpretation": "In this English sentence, the name before “follows” identifies the person walking behind. Reversing the names reverses the roles. The word order alone would leave the action unspecified."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "In the original stage direction Mina follows Jo. The revised direction reads Jo follows Mina. Mina stays blue and Jo stays orange.",
+        "notes": "The first name identifies the person doing the following. A learner might reverse the names by imitation or infer that the first person named walks last. Replacing “follows” with “leads” distinguishes that shortcut from using the verb’s meaning together with English word order.",
+        "try": "Choose Revised to compare the two stage directions.",
+        "plan": {
+          "mode": "create",
+          "title": "Same words, different directions",
+          "description": "At rehearsal, Mina reads “Mina follows Jo.” The director wants the actors to switch roles. How could the same three words tell them to do that?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "originalLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  49
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Original direction",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalMinaBox",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  35,
+                  86,
+                  195,
+                  174
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalVerbBox",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  215,
+                  86,
+                  385,
+                  174
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalJoBox",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  405,
+                  86,
+                  565,
+                  174
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalMina",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  115,
+                  130
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mina",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalVerb",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "follows",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "originalJo",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  485,
+                  130
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  234
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Revised direction",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedJoBox",
+                "group": "changedDirection",
+                "kind": "box",
+                "xy": [
+                  35,
+                  271,
+                  195,
+                  359
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedVerbBox",
+                "group": "changedDirection",
+                "kind": "box",
+                "xy": [
+                  215,
+                  271,
+                  385,
+                  359
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedMinaBox",
+                "group": "changedDirection",
+                "kind": "box",
+                "xy": [
+                  405,
+                  271,
+                  565,
+                  359
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedJo",
+                "group": "changedDirection",
+                "kind": "text",
+                "xy": [
+                  115,
+                  315
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedVerb",
+                "group": "changedDirection",
+                "kind": "text",
+                "xy": [
+                  300,
+                  315
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "follows",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "changedMina",
+                "group": "changedDirection",
+                "kind": "text",
+                "xy": [
+                  485,
+                  315
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mina",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "group": "waiting",
+                "id": "slot0",
+                "kind": "line",
+                "xy": [
+                  60,
+                  330,
+                  170,
+                  330
+                ],
+                "ink": "primary",
+                "at": [],
+                "label": "",
+                "fill": false
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "group": "waiting",
+                "id": "slot1",
+                "kind": "line",
+                "xy": [
+                  245,
+                  330,
+                  355,
+                  330
+                ],
+                "ink": "primary",
+                "at": [],
+                "label": "",
+                "fill": false
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "group": "waiting",
+                "id": "slot2",
+                "kind": "line",
+                "xy": [
+                  430,
+                  330,
+                  540,
+                  330
+                ],
+                "ink": "primary",
+                "at": [],
+                "label": "",
+                "fill": false
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "script",
+                  "label": "Script",
+                  "options": [
+                    "Original",
+                    "Revised"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "changedDirection",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "script",
+                      "equals": 1
+                    }
+                  ]
+                },
+                {
+                  "target": "waiting",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "script",
+                      "equals": 0
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    },
+    {
+      "code": "3.5.B",
+      "title": "Explain how children develop language",
+      "lessonPurpose": "Use patterns across observations to infer what a child may have learned while accounting for differences in timing and language experience.",
+      "concepts": [
+        "language-growth",
+        "gestures",
+        "early-sounds",
+        "early-words",
+        "overgeneralization"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain what repeated pointing and shifts in gaze suggest about a child’s aim and distinguish cooing from babbling by the sounds produced.",
+          "support": [
+            "gestures",
+            "early-sounds"
+          ]
+        },
+        {
+          "meaning": "Compare single words or signs with early combinations and explain how language experience and timing affect the interpretation.",
+          "support": [
+            "early-words",
+            "language-growth"
+          ]
+        },
+        {
+          "meaning": "Infer a possible rule from a child’s recurring errors and predict how the child might apply it in a new case.",
+          "support": [
+            "overgeneralization"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Cooing sounds vowel-like, while babbling includes syllables such as “na-na.” A syllable becomes stronger evidence of a word when a child repeatedly uses it to convey a particular meaning. Consistent use matters more than adult-like pronunciation.",
+        "example": "At a bakery, Oren produces “na-na” while watching the mixer, kicking his feet and playing with a spoon. Weeks later he reliably says “na” while reaching for a banana or looking in the empty banana basket. The later pattern suggests that “na” has taken on a meaning.",
+        "probe": "Oren babbles “na-na” during many activities. If he says it once while holding a banana, how could you check whether he meant banana?",
+        "transfer": "Tess points at a fountain and looks back and forth between it and her uncle until he turns to watch. Months later she reports “duck eat bread” where adults in her community say “the duck is eating bread.” What does each observation suggest about how Tess communicates?",
+        "solution": "The alternating gaze and pointing suggest an effort to direct the uncle’s attention. Combining key words while leaving out other parts of the adult sentence fits telegraphic speech. The observations alone tell us little about the pace of development."
+      },
+      "reference": {
+        "exampleFocus": "Babbling versus a consistent word meaning",
+        "variation": "Oren says “na” only after someone else says “banana,” never when seeking one on his own. Imitation remains a plausible explanation, so the evidence for an independent request is weaker.",
+        "workedFocus": "Directing attention and combining words",
+        "situation": "Tess points at a fountain and looks back and forth between it and her uncle until he turns to watch. Months later she reports “duck eat bread” where adults in her community say “the duck is eating bread.”",
+        "boardInterpretation": "“Daxed” extends the regular past ending to a new verb. “Runned” overgeneralizes it to an exception, since the usual form is “ran.” One sample leaves open how consistently the child uses the pattern."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "In this fictional sample the child says “jumped” and “runned” for yesterday. Predict shows “dax” with a missing response. Reveal shows the child said “daxed.”",
+        "notes": "The child might have memorized “jumped.” Producing “daxed” without hearing it suggests productive use of a pattern, though analogy with a similar word could help. A useful test would vary how closely new verbs sound like familiar ones. A single error tells us little about development over time.",
+        "try": "Choose Reveal to see how the child described the new action.",
+        "plan": {
+          "mode": "create",
+          "title": "Yesterday in a child’s words",
+          "description": "A child says “jumped” for jump and “runned” for run. We teach them a new action called “dax.” They have only heard the word “dax.” What might they say if the action happened yesterday?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "today",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  155,
+                  40
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Today",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yesterday",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  40
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Yesterday",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "promptLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  155,
+                  76
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Prompt",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "childLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  76
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Child said",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "jumpPrompt",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  155,
+                  148
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "jump",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "jumpArrow",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  272,
+                  148,
+                  328,
+                  148
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "jumpResponse",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  148
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "jumped",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "runPrompt",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  155,
+                  236
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "run",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "runArrow",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  272,
+                  236,
+                  328,
+                  236
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "runResponse",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  236
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "runned",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "daxPrompt",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  155,
+                  324
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "dax",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "daxArrow",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  272,
+                  324,
+                  328,
+                  324
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "daxPrediction",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  324
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "?",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "daxResponse",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  445,
+                  324
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "daxed",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "newVerb",
+                  "label": "New verb",
+                  "options": [
+                    "Predict",
+                    "Reveal"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "daxPrediction",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "newVerb",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "daxResponse",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "newVerb",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    }
+  ]
+}

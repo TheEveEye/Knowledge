@@ -20,7 +20,7 @@ import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tu
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
-const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160) });
+const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160), course: z.literal("ap-psychology").optional() });
 const materialChange = z.union([
   mutationSchema.extend({ edit: materialEdit }),
   mutationSchema.extend({ selection: materialSelection }),
@@ -56,7 +56,7 @@ function stream(reply: FastifyReply) {
   return (event: string, data: unknown) => { if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
 }
 export function registerLibraryRoutes(parent: FastifyInstance, db: Database, pool: pg.Pool, auth: Authentication, config: Config) {
-  const files = new FileStore(), library = new LibraryService(db), queue = new JobQueue(db), ai = new AIService(db, pool), sources = new SourceService(db, files), importer = new ImportService(db, ai, queue), recall = new RecallService(db, ai, queue);
+  const files = new FileStore(), library = new LibraryService(db, files), queue = new JobQueue(db), ai = new AIService(db, pool), sources = new SourceService(db, files), importer = new ImportService(db, ai, queue), recall = new RecallService(db, ai, queue);
   const shutdown = new AbortController();
   const recallVoice = new RecallVoiceService(recall, ai);
   const objectives = new ObjectiveService(db, ai, queue);
@@ -152,7 +152,7 @@ export function registerLibraryRoutes(parent: FastifyInstance, db: Database, poo
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
     });
     app.get("/subjects", async r => { const q = pageSchema.parse(r.query); return library.list(userID(r), q.cursor ? uuid.parse(q.cursor) : undefined, q.limit); });
-    app.post("/subjects", async r => { const b = createSchema.parse(r.body); return library.create(userID(r), b.operationID, b.name); });
+    app.post("/subjects", async r => { const b = createSchema.parse(r.body); return library.create(userID(r), b.operationID, b.name, b.course); });
     app.get("/subjects/:subjectID", r => library.subject(userID(r), parseID(r, "subjectID")));
     app.patch("/subjects/:subjectID", r => { const b = mutationSchema.extend({ name: z.string().min(1).max(160) }).parse(r.body); return library.rename(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion, b.name); });
     app.delete("/subjects/:subjectID", r => { const b = mutationSchema.parse(r.body); return library.delete(userID(r), parseID(r, "subjectID"), b.operationID, b.expectedVersion); });

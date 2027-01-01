@@ -8,6 +8,10 @@ import { z } from "zod";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
 import { evidenceKey, restrictedClaims, withdrawnEvidence } from "./material-evidence.js";
 import { queueSourceFileCleanup } from "./source-lifecycle.js";
+import { authoredConnection, courseID, prepareCourse } from "./course.js";
+import { FileStore } from "./files.js";
+import { objectivePolicy, type ObjectivePart } from "./objectives-design.js";
+import { objectiveGroups } from "./schema.js";
 import { invalidateObjectives } from "./objectives.js";
 
 const subjectDTO = (row: typeof subjects.$inferSelect): Subject => ({ id: row.id, name: row.name, version: row.version, revisionID: row.revisionId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
@@ -103,7 +107,7 @@ export async function validateGraph(tx: Transaction, userId: string, subjectId: 
         if (!quote || !original?.includes(quote)) throw new DomainError("INVALID_EVIDENCE", "An evidence quotation does not match the original source.");
       }
     }
-    if (record.kind === "connection" && (record.fields.fromConceptID === record.fields.toConceptID || jsonArray(record.fields.supportingFactIDs).length === 0)) throw new DomainError("INVALID_CONNECTION", "Connections require different endpoints and supporting facts.");
+    if (record.kind === "connection" && (record.fields.fromConceptID === record.fields.toConceptID || (jsonArray(record.fields.supportingFactIDs).length === 0 && !authoredConnection(record.fields)))) throw new DomainError("INVALID_CONNECTION", "Connections require different endpoints and supporting facts.");
     if (record.kind === "topic") {
       const visited = new Set([record.id]); let cursor = record;
       while (typeof cursor.fields.parentID === "string") {
@@ -185,7 +189,7 @@ export async function writeRevision(tx: Transaction, userId: string, subject: ty
 }
 
 export class LibraryService {
-  constructor(readonly db: Database) {}
+  constructor(readonly db: Database, readonly files = new FileStore()) {}
   async undoSuggestion(userId: string, subjectID: string, entityID: string, sourceID: string, operationID: string, version: number, wordingIndex: number | null) {
     return mutation(this.db, userId, operationID, { action: "undoSavedSuggestion", subjectID, entityID, sourceID, version, wordingIndex }, async tx => {
       const subject = await ownedSubject(tx, userId, subjectID, true); expected(subject.version, version);
@@ -218,15 +222,46 @@ export class LibraryService {
     await ownedSubject(this.db, userId, subjectID);
     return requireValue((await this.db.select().from(entities).where(and(eq(entities.userId, userId), eq(entities.subjectId, subjectID), eq(entities.id, entityID), sql`${entities.kind} <> 'material'`)))[0]).record;
   }
-  async create(userId: string, operationID: string, name: string) {
-    return mutation(this.db, userId, operationID, { action: "createSubject", name }, async tx => {
+  // The caller holds the subject lock. Keep earlier course notes and
+  // progress intact when publishing more of the course in a later revision.
+  async publishCourse(tx: Transaction, subject: typeof subjects.$inferSelect, before: LibraryEntity[]) {
+    const { userId, id } = subject;
+    const { sourceID, records, goals, passages: notes, document } = prepareCourse(id, before);
+    if (!records.length) return;
+    const added = records.filter(r => r.kind === "topic" && r.fields.courseID).map(r => stringValue(r.fields.name));
+    const title = !before.length ? "AP Psychology" : added.length === 1 ? added[0]!
+      : "AP Psychology · Topics " + added.map(name => name.split(" ")[0]).join(", ");
+    const stored = await this.files.put(Buffer.from(document));
+    await tx.insert(sources).values({ id:sourceID, userId, subjectId:id, title:`Knowledge · ${title} course notes`,
+      kind:"markdown", status:"ready", storageKey:stored.key, digest:stored.digest, byteCount:stored.byteCount });
+    await tx.insert(passages).values(notes.map((note,ordinal) => ({...note, ordinal, userId, subjectId:id, sourceId:sourceID})));
+    const revision = await writeRevision(tx,userId,subject,randomUUID(),before,[...before,...records],"baseline","Added " + title);
+    // writeRevision created these groups in this transaction. Publish only
+    // the new concepts, without queuing an import or a model call.
+    for (const record of records.filter(r => r.kind === "concept")) {
+      const objectives = goals.filter(g => g.conceptID === record.id);
+      const signature = hash(objectives);
+      const part: ObjectivePart = {signature, objectives, units:{}, bindings:{}, unresolved:[]};
+      await tx.update(objectiveGroups).set({ signature, status:objectives.length ? "ready" : "empty",
+        data:jsonObject({policy:objectivePolicy, stamp:revision.revisionID, parts:objectives.length ? [part] : []}) })
+        .where(and(eq(objectiveGroups.userId,userId),eq(objectiveGroups.subjectId,id),eq(objectiveGroups.conceptId,record.id)));
+    }
+    return revision;
+  }
+  async create(userId: string, operationID: string, name: string, course?: typeof courseID) {
+    return mutation(this.db, userId, operationID, { action: "createSubject", name, ...(course && { course }) }, async tx => {
       const normalized = normalizeName(name); if (!normalized || name.trim().length > 160) throw new DomainError("INVALID_NAME", "Give this subject a name of at most 160 characters.");
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId + ":subjects"}, 0))`);
       if ((await tx.select().from(subjects).where(and(eq(subjects.userId, userId), eq(subjects.normalizedName, normalized)))).length) throw new DomainError("DUPLICATE_NAME", "A subject with this name already exists.", 409);
       const id = randomUUID(), revisionId = randomUUID();
       const row = requireValue((await tx.insert(subjects).values({ id, userId, name: name.trim(), normalizedName: normalized, revisionId }).returning())[0]);
       await tx.insert(revisions).values({ id: revisionId, userId, subjectId: id, operationId: operationID, origin: "baseline", title: "Created subject", summary: "Created subject", manifest: {}, changes: [] });
-      await invalidate(tx, userId, "subjects", id, 1);
+      if (course === courseID) {
+        const revision = requireValue(await this.publishCourse(tx,row,[]));
+        row.revisionId = revision.revisionID;
+        row.version = revision.version;
+      }
+      await invalidate(tx, userId, "subjects", id, row.version);
       return { subject: subjectDTO(row) as unknown as JSONObject };
     });
   }

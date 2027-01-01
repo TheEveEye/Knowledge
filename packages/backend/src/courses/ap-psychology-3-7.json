@@ -1,0 +1,535 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.7 · Classical Conditioning",
+  "overview": "Classical conditioning links stimuli through experience. A previously neutral cue can come to elicit a learned response.",
+  "concepts": [
+    {
+      "id": "pairing",
+      "title": "Classical conditioning",
+      "description": "Classical conditioning links two stimuli. Food, the unconditioned stimulus (UCS), naturally elicits salivation, the unconditioned response (UCR). A tone initially neutral for salivation can become a conditioned stimulus (CS) through pairing with food. Salivation to the tone is the conditioned response (CR)."
+    },
+    {
+      "id": "measure",
+      "title": "Behaviorism and measurement",
+      "description": "Early behaviorists focused on observable behavior and often set aside mental processes. A researcher could count how many dogs salivate on tone-only tests before and after training and compare them with dogs hearing tones unrelated to mealtimes."
+    },
+    {
+      "id": "acquisition",
+      "title": "Acquisition and timing",
+      "description": "Acquisition is the initial learning of an association. A cue that reliably comes just before the UCS usually works better than one presented afterward. The food arrives regardless of whether the dog salivates."
+    },
+    {
+      "id": "extinction",
+      "title": "Extinction and spontaneous recovery",
+      "description": "During extinction, repeated presentations of the CS without the UCS weaken the CR. If the response returns after a rest without fresh pairings, this is spontaneous recovery. The earlier drop need not mean the association was erased."
+    },
+    {
+      "id": "habituation",
+      "title": "Habituation",
+      "description": "Habituation is a nonassociative decrease in responding to repeated stimulation. A dog gradually stops turning toward a ticking clock but still turns toward a whistle. The clock never predicted a separate event."
+    },
+    {
+      "id": "similarity",
+      "title": "Generalization and discrimination",
+      "description": "Stimulus generalization extends the CR to similar cues, such as nearby pitches. Stimulus discrimination appears when a dog salivates more to the pitch that predicts food than to another that never does."
+    },
+    {
+      "id": "higher",
+      "title": "Higher-order conditioning",
+      "description": "An established CS can help condition a new cue. Suppose a glowing star repeatedly precedes the trained tone without food. If the star alone now elicits salivation, it has become a higher-order conditioned stimulus."
+    },
+    {
+      "id": "emotion",
+      "title": "Emotional learning and counterconditioning",
+      "description": "Mina tenses at a parade flag alone after it repeatedly precedes a startling drumroll. Counterconditioning pairs a learned cue with something that elicits a competing response. Pairing the flag with soothing music illustrates how this principle can be used in therapy."
+    },
+    {
+      "id": "taste",
+      "title": "Taste aversion and biological preparedness",
+      "description": "Biological preparedness is an evolved tendency to learn certain associations more easily. A person who feels sick hours after one taste of pear fizz may develop a lasting aversion to its flavor yet have little reaction to the striped cup. This illustrates one-trial conditioning."
+    }
+  ],
+  "connections": [
+    {
+      "from": "pairing",
+      "to": "measure",
+      "explanation": "Tone-only tests exclude salivation triggered directly by food."
+    },
+    {
+      "from": "measure",
+      "to": "acquisition",
+      "explanation": "Knowing whether the tones predict food matters. If tones and meals occur just as often in both groups, a difference in responding may reflect the pairing."
+    },
+    {
+      "from": "pairing",
+      "to": "extinction",
+      "explanation": "If a dog stops responding to a tone but still salivates when given food, the decline cannot be explained by a general inability to salivate."
+    },
+    {
+      "from": "extinction",
+      "to": "habituation",
+      "explanation": "Both extinction and habituation can look like fading responses. Only extinction requires a previously learned association."
+    },
+    {
+      "from": "measure",
+      "to": "similarity",
+      "explanation": "Comparing responses across pitches reveals how selectively the dogs respond."
+    },
+    {
+      "from": "similarity",
+      "to": "higher",
+      "explanation": "A response to the glowing star could come from pairing with the trained tone. A response to a nearby pitch could come from resemblance alone."
+    },
+    {
+      "from": "extinction",
+      "to": "emotion",
+      "explanation": "For the parade flag, simply omitting the drumroll could produce extinction. Adding a calming stimulus would introduce a new association."
+    },
+    {
+      "from": "acquisition",
+      "to": "taste",
+      "explanation": "Taste aversion shows why the time between events alone cannot tell us whether learning occurred."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.7.A",
+      "title": "Explain how cues trigger learned responses",
+      "lessonPurpose": "Compare stimulus histories and measured responses to infer what an organism learned.",
+      "concepts": [
+        "pairing",
+        "measure",
+        "acquisition",
+        "extinction",
+        "habituation",
+        "similarity",
+        "higher",
+        "emotion",
+        "taste"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain the four conditioning roles in a new example and justify comparing cue-only responses against baseline.",
+          "support": [
+            "pairing",
+            "measure"
+          ]
+        },
+        {
+          "meaning": "Use response counts and pairing history to distinguish extinction from habituation and interpret recovery after rest.",
+          "support": [
+            "measure",
+            "extinction",
+            "habituation"
+          ]
+        },
+        {
+          "meaning": "Explain why cue order usually matters in acquisition and why a taste aversion can develop after one pairing with a long delay.",
+          "support": [
+            "acquisition",
+            "taste"
+          ]
+        },
+        {
+          "meaning": "Use cue similarity and pairing history to distinguish generalization, discrimination and higher-order conditioning.",
+          "support": [
+            "similarity",
+            "higher"
+          ]
+        },
+        {
+          "meaning": "Explain how an emotional response develops and why counterconditioning differs from extinction.",
+          "support": [
+            "emotion",
+            "extinction"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A learned response can spread to a similar cue even if that cue never predicted the original event. This is generalization. Responding differently to the two cues can show discrimination.",
+        "example": "A toaster’s soft chime repeatedly comes just before a loud pop. Eventually Lee flinches at the chime alone. Lee also flinches at a similar oven chime that has never preceded a pop, suggesting generalization.",
+        "probe": "If Lee flinches at the oven chime, does that mean it must once have predicted a loud pop?",
+        "transfer": "Two birds gradually stop turning toward a repeated click. For one bird the click never predicted anything. For the other it used to signal the arrival of food, but food no longer follows. How could two learning histories explain the same change?",
+        "solution": "The first bird’s decline fits habituation to the repeated sound. The second bird’s decline fits extinction because a cue formerly paired with food repeatedly occurs alone."
+      },
+      "reference": {
+        "exampleFocus": "Generalization to an untrained sound",
+        "variation": "If only the toaster chime keeps predicting a pop, Lee may come to flinch more often at that chime than at the oven chime. That would suggest discrimination.",
+        "workedFocus": "Habituation versus extinction",
+        "situation": "Two birds gradually stop turning toward a repeated click. For one bird the click never predicted anything. For the other it used to signal the arrival of food, but food no longer follows.",
+        "boardInterpretation": "The decline from 9 to 1 fits extinction, and the rise to 5 after rest without new pairings fits spontaneous recovery. The rebound challenges the idea that extinction erased all earlier learning. Group counts alone cannot identify which individual dogs resumed salivating."
+      },
+      "visual": {
+        "data": "Each bar counts dogs salivating on one tone-only test out of the same 10. Counts are 0 before training, 9 after repeated tone–food pairings and 1 after many unpaired tones. Next day reveals 5 on the first morning test. No new pairings occurred overnight.",
+        "notes": "A learner might take the drop from 9 to 1 as evidence of complete forgetting or recognize that the response has weakened without assuming the association is gone. What would a return of salivation mean if the dogs had received fresh tone–food pairings overnight?",
+        "plan": {
+          "mode": "create",
+          "title": "What happens after a break?",
+          "description": "Ten dogs hear a tone just before meals during training. When the tone keeps playing without food, fewer dogs salivate. What could tomorrow’s first tone-only test tell us about that drop?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "title",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  29
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Dogs salivating to the tone alone",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "context",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  64
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Same 10 dogs · Fictional study",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "test0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  119,
+                  114
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Before training",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale0",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  93,
+                  516,
+                  135
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "count0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  557,
+                  114
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "test1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  119,
+                  183
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "After pairings",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale1",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  162,
+                  516,
+                  204
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "bar1",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  170,
+                  489,
+                  196
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "count1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  557,
+                  183
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "9",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "test2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  119,
+                  252
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "More tones alone",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale2",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  231,
+                  516,
+                  273
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "bar2",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  239,
+                  273,
+                  265
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "count2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  557,
+                  252
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "1",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "test3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  119,
+                  321
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Next morning",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale3",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  246,
+                  300,
+                  516,
+                  342
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "bar3",
+                "group": "revealed",
+                "kind": "box",
+                "xy": [
+                  246,
+                  308,
+                  381,
+                  334
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "count3",
+                "group": "revealed",
+                "kind": "text",
+                "xy": [
+                  557,
+                  321
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "5",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "question",
+                "group": "forecast",
+                "kind": "text",
+                "xy": [
+                  557,
+                  321
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "?",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "bottom",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  370
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "No new pairings overnight.",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Record",
+                  "options": [
+                    "Today",
+                    "Next day"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "forecast",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "revealed",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Select Next day to reveal the first morning test or Today to hide it."
+      },
+      "visualTargets": [
+        1
+      ]
+    }
+  ]
+}

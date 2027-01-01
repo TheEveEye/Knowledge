@@ -1,0 +1,628 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.6 · Social-Emotional Development Across the Lifespan",
+  "overview": "Two teenagers can choose the same career for different reasons. Throughout life, relationships and social expectations shape the possibilities people imagine, what they try and how they interpret other people’s reactions.",
+  "concepts": [
+    {
+      "id": "identity",
+      "title": "Marcia’s identity statuses",
+      "description": "Marcia distinguished four patterns. Commitment after exploring alternatives indicates identity achievement. Commitment without exploration indicates foreclosure. Active exploration without commitment indicates moratorium. Little of either suggests diffusion. A person’s pattern can vary by domain and change over time."
+    },
+    {
+      "id": "selves",
+      "title": "Possible selves",
+      "description": "Possible selves are ways people hope, expect or fear they might turn out. Picturing herself as an engineer might lead Ari to try drafting. People develop a sense of who they are in relation to work, family, race and ethnicity, faith, gender and sexual orientation."
+    },
+    {
+      "id": "ecology",
+      "title": "Bronfenbrenner’s ecological systems",
+      "description": "Home and school are direct settings (microsystem). Family–teacher contact links them (mesosystem). A parent’s workplace can affect a child’s rides to school indirectly (exosystem). Cultural norms shape the macrosystem. The chronosystem captures the timing of transitions in a person’s life and in history."
+    },
+    {
+      "id": "parenting",
+      "title": "Parenting styles",
+      "description": "Authoritative caregivers combine responsiveness with firm expectations. Authoritarian caregivers set high demands with little responsiveness. Permissive caregivers are responsive but set few limits. How children experience a style and its links to behavior vary across cultures."
+    },
+    {
+      "id": "evidence",
+      "title": "Research designs and causal claims",
+      "description": "A cross-sectional survey might link parental warmth with children’s cooperation. Cooperation could also invite warmer responses. A longitudinal study follows the same families to clarify which changed first, though stress could influence both."
+    },
+    {
+      "id": "attachment",
+      "title": "Attachment and reunion",
+      "description": "In a secure attachment, a child can use a caregiver as a base for exploration and seek comfort when distressed. Insecure patterns include avoidant (little contact on reunion), anxious-resistant (seeking yet resisting comfort) and disorganized (conflicting or interrupted responses, such as freezing mid-approach)."
+    },
+    {
+      "id": "anxiety",
+      "title": "Anxiety and temperament",
+      "description": "A caregiver’s departure can trigger separation anxiety. An unfamiliar person can trigger stranger anxiety. Temperament, such as how strongly a child typically reacts, can shape interactions with caregivers. Cultural routines affect how familiar separations are and how children express attachment."
+    },
+    {
+      "id": "comfort",
+      "title": "Harlow and contact comfort",
+      "description": "Harlow varied which surrogate fed infant rhesus monkeys. Even when the wire surrogate supplied milk, infants clung longer to the soft cloth surrogate, supporting a role for contact comfort."
+    },
+    {
+      "id": "play",
+      "title": "Childhood play",
+      "description": "In parallel play, two children build independently side by side. Treating their blocks as buses adds pretend play. The activities can overlap because the first describes how they play alongside each other and the second describes what they imagine."
+    },
+    {
+      "id": "peers",
+      "title": "Peers and adolescent egocentrism",
+      "description": "Many adolescents rely more on peers for support. Imagining that everyone noticed a stumble (imaginary audience) or believing nobody else could ever understand that embarrassment (personal fable) can reflect adolescent egocentrism."
+    },
+    {
+      "id": "timing",
+      "title": "Social clocks and emerging adulthood",
+      "description": "A social clock reflects cultural expectations about when adulthood begins and when to assume roles such as parenthood. Where circumstances allow, emerging adulthood can provide time from the late teens into the twenties to explore work and relationships."
+    },
+    {
+      "id": "bonds",
+      "title": "Adult relationships and chosen family",
+      "description": "Earlier attachment experiences can shape expectations of support in adult relationships. As adults form families or chosen families, reliable mutual care can reshape those expectations. A friend who repeatedly shows up may make it easier to ask for help."
+    },
+    {
+      "id": "early-conflicts",
+      "title": "Erikson’s childhood conflicts",
+      "description": "Erikson proposed a psychosocial challenge at each life stage. Infants learn whether comfort comes (trust vs. mistrust). Toddlers try dressing themselves (autonomy vs. shame and doubt). Preschoolers invent games (initiative vs. guilt). Schoolchildren assess their skills (industry vs. inferiority)."
+    },
+    {
+      "id": "later-conflicts",
+      "title": "Erikson from adolescence onward",
+      "description": "Teens try roles (identity vs. role confusion). Young adults form close bonds (intimacy vs. isolation). Middle-aged adults may mentor others (generativity vs. stagnation). Older adults reflect on their lives (integrity vs. despair). Timing varies and people can revisit these challenges."
+    },
+    {
+      "id": "adversity",
+      "title": "Adverse childhood experiences",
+      "description": "Adverse childhood experiences (ACEs), such as witnessing violence, can make trusting others harder later. Social and cultural contexts influence what people recognize as adversity and what support is available. Dependable relationships can buffer stress. Outcomes vary."
+    }
+  ],
+  "connections": [
+    {
+      "from": "selves",
+      "to": "identity",
+      "explanation": "Taking a drafting class could help Ari explore engineering or build a skill after choosing it. The reason for enrolling matters."
+    },
+    {
+      "from": "identity",
+      "to": "later-conflicts",
+      "explanation": "Marcia distinguishes different paths through Erikson’s identity conflict."
+    },
+    {
+      "from": "peers",
+      "to": "later-conflicts",
+      "explanation": "Imagined scrutiny from friends may discourage a teenager from trying unfamiliar roles."
+    },
+    {
+      "from": "play",
+      "to": "early-conflicts",
+      "explanation": "Planning a pretend bus route exercises initiative."
+    },
+    {
+      "from": "ecology",
+      "to": "parenting",
+      "explanation": "A family rule about when children may speak in a group can feel respectful or restrictive depending on cultural expectations."
+    },
+    {
+      "from": "parenting",
+      "to": "evidence",
+      "explanation": "A child’s reactions can change how a caregiver sets limits, making the direction of influence hard to establish."
+    },
+    {
+      "from": "evidence",
+      "to": "comfort",
+      "explanation": "Varying which surrogate supplied milk tested whether feeding alone explained clinging."
+    },
+    {
+      "from": "comfort",
+      "to": "attachment",
+      "explanation": "Monkeys’ preference for soft contact suggests asking how human infants use a familiar caregiver for comfort. Human reunion behavior needs its own evidence."
+    },
+    {
+      "from": "anxiety",
+      "to": "attachment",
+      "explanation": "A child who cries intensely on separation may still seek comfort and settle quickly on reunion."
+    },
+    {
+      "from": "attachment",
+      "to": "bonds",
+      "explanation": "Reliable comfort may foster confidence in seeking help later."
+    },
+    {
+      "from": "bonds",
+      "to": "later-conflicts",
+      "explanation": "Chosen family can provide the closeness Erikson called intimacy."
+    },
+    {
+      "from": "adversity",
+      "to": "early-conflicts",
+      "explanation": "Consistent care after disruption may help rebuild trust."
+    },
+    {
+      "from": "later-conflicts",
+      "to": "adversity",
+      "explanation": "Mentoring can express an adult’s wish to help the next generation and give a child a dependable relationship."
+    },
+    {
+      "from": "ecology",
+      "to": "timing",
+      "explanation": "Social clocks express cultural expectations within the macrosystem."
+    },
+    {
+      "from": "timing",
+      "to": "identity",
+      "explanation": "Pressure to enter work early may narrow career exploration."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.6.A",
+      "title": "Explain how social development shapes thought and behavior",
+      "lessonPurpose": "Explain how relationships can shape expectations and choices over time, and decide what would distinguish different paths to the same behavior.",
+      "concepts": [
+        "identity",
+        "selves",
+        "ecology",
+        "parenting",
+        "evidence",
+        "attachment",
+        "anxiety",
+        "comfort",
+        "play",
+        "peers",
+        "timing",
+        "bonds",
+        "early-conflicts",
+        "later-conflicts",
+        "adversity"
+      ],
+      "criteria": [
+        {
+          "meaning": "Use evidence of exploration and commitment to distinguish possible paths to an occupational identity.",
+          "support": [
+            "identity",
+            "selves"
+          ]
+        },
+        {
+          "meaning": "Trace a change in behavior through direct and indirect social influences, including how cultural expectations can affect the meaning of a caregiver’s rules.",
+          "support": [
+            "ecology",
+            "parenting"
+          ]
+        },
+        {
+          "meaning": "Compare observational studies with Harlow’s experiment by identifying rival explanations each design addresses or leaves open.",
+          "support": [
+            "evidence",
+            "parenting",
+            "comfort"
+          ]
+        },
+        {
+          "meaning": "Explain what separation and reunion behavior can suggest about a child’s use of a caregiver for comfort, allowing for temperament and cultural routines.",
+          "support": [
+            "attachment",
+            "anxiety",
+            "comfort"
+          ]
+        },
+        {
+          "meaning": "Use play, peer interactions or adult roles to explain a psychosocial challenge and how social expectations could shape a response.",
+          "support": [
+            "play",
+            "peers",
+            "early-conflicts",
+            "later-conflicts",
+            "timing"
+          ]
+        },
+        {
+          "meaning": "Explain how supportive relationships could lead to different adult expectations following similar childhood adversity.",
+          "support": [
+            "adversity",
+            "attachment",
+            "bonds"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A teenager might choose a relative’s career because it is the only future they have pictured. Another might reach the same decision after trying several roles. Who suggested the career tells us little about what the teenager did with that suggestion.",
+        "example": "A warehouse bans calls during shifts. Nell’s caregiver misses changes to the school bus schedule, so eight-year-old Nell misses reading practice and starts avoiding reading aloud. A workplace policy (exosystem) disrupted home–school coordination (mesosystem). Nell may now doubt her skill, a concern Erikson called industry versus inferiority.",
+        "probe": "If a workplace rule prevented Nell’s caregiver from answering calls from school, what could those missed calls tell us about the caregiver’s warmth?",
+        "transfer": "Ten-month-old Kit cries when a caregiver leaves a familiar playroom. No stranger is present. When the caregiver returns, Kit reaches up, settles in their arms and resumes playing. What does the reunion tell us that the crying alone could not?",
+        "solution": "Crying on separation can occur in several attachment patterns. Seeking comfort, settling and returning to play fits using the caregiver as a secure base. Seeking contact while resisting comfort and remaining distressed could suggest an anxious-resistant pattern. Temperament and routines also matter, so one reunion leaves the broader pattern open."
+      },
+      "reference": {
+        "exampleFocus": "How a work rule can affect a child at school",
+        "variation": "Suppose Nell still reads aloud in a small group but avoids doing so in front of classmates who laughed at a mistake. That gives a reason to consider the audience as well as lost practice.",
+        "workedFocus": "Separation distress and reunion behavior",
+        "situation": "Ten-month-old Kit cries when a caregiver leaves a familiar playroom. No stranger is present. When the caregiver returns, Kit reaches up, settles in their arms and resumes playing.",
+        "boardInterpretation": "Jo weighed other possibilities before choosing, which fits identity achievement. Eli committed without exploring alternatives, which fits foreclosure. A family connection alone leaves either path possible."
+      },
+      "visualTargets": [
+        0
+      ],
+      "visual": {
+        "data": "Two fictional teens, Jo and Eli, are both committed to becoming park rangers. Each has a relative who is a ranger. Earlier choices reveals that Jo tried two internships and weighed both careers. Eli took family advice and considered no other job.",
+        "notes": "What each teen considered matters more than how sure they feel. Advice from a relative could inspire either exploration or an immediate decision. If Jo were still actively weighing both careers without choosing, the evidence would favor moratorium. Even a firm commitment can change.",
+        "try": "Choose Earlier choices to see how each teen reached a decision.",
+        "plan": {
+          "mode": "create",
+          "title": "Jo and Eli choose the same career",
+          "description": "Jo and Eli are both set on becoming park rangers. Each has a relative who does that job. In this fictional case, what would help you tell whether they reached their decisions in the same way?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "earlierHeading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  216,
+                  40
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Earlier",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "todayHeading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  494,
+                  40
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Today",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joName",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  39,
+                  121
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliName",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  39,
+                  248
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Eli",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joUnknown",
+                "group": "unknownPast",
+                "kind": "text",
+                "xy": [
+                  216,
+                  121
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "?",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliUnknown",
+                "group": "unknownPast",
+                "kind": "text",
+                "xy": [
+                  216,
+                  248
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "?",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joInternships",
+                "group": "earlierDecisions",
+                "kind": "text",
+                "xy": [
+                  216,
+                  104
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Tried two internships",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joDecision",
+                "group": "earlierDecisions",
+                "kind": "text",
+                "xy": [
+                  216,
+                  138
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Weighed both careers",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliSuggestion",
+                "group": "earlierDecisions",
+                "kind": "text",
+                "xy": [
+                  216,
+                  231
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Took family advice",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliDecision",
+                "group": "earlierDecisions",
+                "kind": "text",
+                "xy": [
+                  216,
+                  265
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Considered no other job",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joArrow",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  367,
+                  121,
+                  400,
+                  121
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliArrow",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  367,
+                  248,
+                  400,
+                  248
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joEndpoint",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  412,
+                  72,
+                  576,
+                  170
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliEndpoint",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  412,
+                  199,
+                  576,
+                  297
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joFirm",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  494,
+                  104
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Firm choice",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "joCareer",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  494,
+                  138
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Park ranger",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliFirm",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  494,
+                  231
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Firm choice",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eliCareer",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  494,
+                  265
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Park ranger",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "familyLink",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  341
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Each has a relative who is a park ranger.",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictionalNote",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  376
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional example",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "view",
+                  "label": "Career choices",
+                  "options": [
+                    "Today",
+                    "Earlier choices"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "unknownPast",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "view",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "earlierDecisions",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "view",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    }
+  ]
+}

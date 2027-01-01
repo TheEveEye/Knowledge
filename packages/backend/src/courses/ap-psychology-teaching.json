@@ -1,0 +1,20 @@
+{
+  "3.3.A": {
+    "independentUse": "Explain how gender socialization can shape a person's choices and skills over time. Distinguish what someone does from what they privately believe.",
+    "explanation": "Gender socialization is how people learn what others expect of them because of gender. Seeing who gets encouraged, teased or invited can change what feels possible or worth trying. Repeated practice can build skill and confidence, shaping genuine preferences even when someone privately disagrees with a stereotype. Behavior alone cannot tell us their beliefs, gender identity or sexual orientation.",
+    "returnCases": [
+      {
+        "question": "Finn loves dancing at home. At school his friends joke that dancing is for girls. Why might he turn down a place on the dance team even though he loves it?",
+        "criterion": 0
+      },
+      {
+        "question": "After Sam’s voice deepens, a director who expects boys to narrate gives him all the voice-overs. Months later he’s great at comic timing. How might his changing voice have helped him develop that skill?",
+        "criterion": 1
+      }
+    ]
+  },
+  "3.7.A": {
+    "independentUse": "In a new example, explain what a cue came to predict and use that history to explain a change in response. Distinguish a learned response from a natural reaction, even when they look alike.",
+    "explanation": "In classical conditioning, a cue can come to trigger a response because it predicts something that already causes a reaction. A puff of air naturally makes you blink. If a click repeatedly comes just before the puff, the click alone may eventually make you blink. Repeated clicks without the puff can weaken the learned response. This is extinction. If the response briefly returns after a rest, that is spontaneous recovery."
+  }
+}

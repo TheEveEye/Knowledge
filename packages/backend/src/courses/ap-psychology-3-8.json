@@ -1,0 +1,812 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.8 · Operant Conditioning",
+  "overview": "A point can encourage practice or keep an unrelated ritual going. Ask what earns the point, what the player believes earns it and how later actions change.",
+  "concepts": [
+    {
+      "id": "operant",
+      "title": "Operant conditioning",
+      "description": "Operant conditioning links actions to consequences, while classical conditioning links stimuli. The law of effect predicts that satisfying outcomes strengthen preceding actions and unpleasant outcomes can weaken them. Contingency concerns whether a particular action changes the odds of an outcome."
+    },
+    {
+      "id": "effects",
+      "title": "Reinforcement and punishment",
+      "description": "Reinforcement makes behavior more likely. If tapping increases because it adds points, that is positive reinforcement. If it increases because it stops a buzz, that is negative reinforcement. A delay added to reduce tapping is positive punishment if it works. Losing points is negative punishment if it reduces tapping."
+    },
+    {
+      "id": "reinforcers",
+      "title": "Primary and secondary reinforcers",
+      "description": "Food can reinforce a hungry animal’s behavior without prior learning about its value, making it a primary reinforcer. Points exchangeable for snacks can become secondary reinforcers through learned associations."
+    },
+    {
+      "id": "cues",
+      "title": "Stimulus discrimination and generalization",
+      "description": "Pip the dog learns that only a blue pad earns food. Pressing the blue pad much more often than a gray one shows discrimination. Pressing a similar teal pad on first seeing it could reflect generalization."
+    },
+    {
+      "id": "shaping",
+      "title": "Shaping and instinctive drift",
+      "description": "Shaping reinforces successive approximations to a target. A trainer might first reward approaching a pad, then require touching it and finally pressing it. Instinctive drift occurs when species-typical behavior interferes with a trained response."
+    },
+    {
+      "id": "superstition",
+      "title": "Superstitious behavior",
+      "description": "Jo’s game awards an automatic bonus just after Jo spins an avatar. Accidental reinforcement can sustain superstitious spinning even though the spin has no effect on the odds of a bonus."
+    },
+    {
+      "id": "helplessness",
+      "title": "Learned helplessness",
+      "description": "After repeated rounds where nothing stops an irritating buzz, Jo may expect efforts to fail and stop trying even when a new mute button would work. Such reduced attempts after experience with uncontrollable unpleasant events can reflect learned helplessness."
+    },
+    {
+      "id": "schedules",
+      "title": "Reinforcement schedules",
+      "description": "Continuous reinforcement follows every target response. Partial reinforcement follows only some. A cumulative record plots the total number of responses so far against elapsed time. Steeper slopes indicate faster responding. A flat stretch marks a pause."
+    },
+    {
+      "id": "ratio",
+      "title": "Ratio schedules",
+      "description": "A fixed ratio rewards a set response count, often producing rapid runs with pauses after reinforcement. A variable ratio changes the required count unpredictably around an average and typically produces high, steady response rates."
+    },
+    {
+      "id": "interval",
+      "title": "Interval schedules",
+      "description": "The first response after a waiting period earns reinforcement. Fixed intervals often produce scallops in a cumulative record as responses cluster toward the end of each wait. Variable intervals change unpredictably and often produce moderate, steady responding."
+    }
+  ],
+  "connections": [
+    {
+      "from": "operant",
+      "to": "cues",
+      "explanation": "A chime that predicts food can elicit salivation through classical conditioning. Pressing the pad to make food appear is operant behavior."
+    },
+    {
+      "from": "effects",
+      "to": "reinforcers",
+      "explanation": "Positive means adding something. Negative means removing it. A token earned for one action could be taken away after another, with different effects on the two actions."
+    },
+    {
+      "from": "reinforcers",
+      "to": "shaping",
+      "explanation": "Despite food rewards, a trained raccoon may start rubbing tokens instead of depositing them. Its usual way of handling food can interfere with the action needed to earn it."
+    },
+    {
+      "from": "cues",
+      "to": "shaping",
+      "explanation": "Gradually requiring firmer presses shapes strength. Rewarding presses only on blue trains discrimination."
+    },
+    {
+      "from": "operant",
+      "to": "superstition",
+      "explanation": "Compare bonus rates with and without spinning to test Jo’s apparent control."
+    },
+    {
+      "from": "superstition",
+      "to": "helplessness",
+      "explanation": "Jo may assume control of the bonus where none exists or miss the chance to stop the buzz once control becomes possible."
+    },
+    {
+      "from": "superstition",
+      "to": "interval",
+      "explanation": "An automatic bonus arrives even without a response. An interval schedule still requires an action to collect the reward."
+    },
+    {
+      "from": "schedules",
+      "to": "ratio",
+      "explanation": "Switching from every tap to every fifth tap makes reinforcement partial. Occasional unrewarded taps become familiar, so responding may persist longer if points stop entirely."
+    },
+    {
+      "from": "ratio",
+      "to": "interval",
+      "explanation": "A steady slope fits either variable schedule. Check whether counts or elapsed time govern reward availability."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.8.A",
+      "title": "Explain how consequences shape behavior",
+      "lessonPurpose": "Compare actions, outcomes and response patterns to determine what maintains or weakens behavior.",
+      "concepts": [
+        "operant",
+        "effects",
+        "reinforcers",
+        "cues",
+        "shaping",
+        "superstition",
+        "helplessness",
+        "schedules",
+        "ratio",
+        "interval"
+      ],
+      "criteria": [
+        {
+          "meaning": "Contrast an elicited reaction with an action maintained by consequences in one daily routine.",
+          "support": [
+            "operant",
+            "cues"
+          ]
+        },
+        {
+          "meaning": "Identify the target behavior, classify additions or removals by their subsequent effects and explain whether reinforcing value depends on learning.",
+          "support": [
+            "operant",
+            "effects",
+            "reinforcers"
+          ]
+        },
+        {
+          "meaning": "Trace successive approximations and distinguish instinctive drift from responding to a similar cue.",
+          "support": [
+            "shaping",
+            "cues"
+          ]
+        },
+        {
+          "meaning": "Compare actual and expected control to explain needless repetition or giving up.",
+          "support": [
+            "operant",
+            "superstition",
+            "helplessness"
+          ]
+        },
+        {
+          "meaning": "Use cumulative slopes, pauses and scallops to suggest a schedule, then verify it against the reinforcement delivery rule.",
+          "support": [
+            "schedules",
+            "ratio",
+            "interval"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Reinforcement makes an action more frequent, while punishment makes it less frequent. Positive means something is added and negative means something is removed. The effect on later behavior matters more than anyone's intention.",
+        "example": "A driving simulator adds a buzz that stops when the driver buckles up. Prompt fastening rises from three of ten starts before the change to nine of ten afterward. Removing the buzz appears to reinforce fastening, an example of negative reinforcement.",
+        "probe": "Fastening stops a buzz and becomes more frequent. What makes this reinforcement negative?",
+        "transfer": "A game host tries to discourage calling out answers by adding a funny sound after every callout. The same group goes from four callouts per round to twelve in each of the next five rounds of equal length. What effect might the sound be having?",
+        "solution": "The host adds a sound and calling out becomes more frequent. That pattern fits positive reinforcement despite the host’s intention. A comparison with similar rounds without the sound would help test its role."
+      },
+      "reference": {
+        "exampleFocus": "Removal that strengthens an action",
+        "variation": "If fastening adds a cheerful chime and the original buzz has been disabled, increased fastening could reflect positive reinforcement from the added chime.",
+        "workedFocus": "Intended punishment versus observed reinforcement",
+        "situation": "A game host tries to discourage calling out answers by adding a funny sound after every callout. The same group goes from four callouts per round to twelve in each of the next five rounds of equal length.",
+        "boardInterpretation": "Time shows pauses followed by increasingly steep segments, consistent with a fixed-interval rule. Count shows runs of tapping separated by pauses, consistent with a fixed-ratio rule. The curves suggest response patterns but cannot establish the earning rules without the payout conditions."
+      },
+      "visual": {
+        "data": "In two 180-second runs, there are 24 taps and 3 points. Orange dots mark points. Time rewards the first tap at least 60 seconds from the start or last point. Total taps at 15-second intervals from 0 are 0, 0, 1, 3, 8, 8, 9, 11, 16, 16, 17, 19, 24. Points arrive at 60, 120 and 180 seconds. Count awards every eighth tap at 45, 100 and 180 seconds. Pauses run from 45 to 55 and 100 to 135 seconds.",
+        "notes": "A learner might mistake a rising total for acceleration or assume identical scores mean identical tapping patterns. Time makes early taps ineffective, while Count lets every tap advance progress toward a point. If eight taps came in the first 30 seconds, what would each rule award by then?",
+        "plan": {
+          "mode": "create",
+          "title": "Same score, different rhythm",
+          "description": "In a fictional arcade game, a point becomes available after 60 seconds. The first tap then earns it and restarts the wait. The line shows total taps. Why might the line be flatter just after a point?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "timeRule",
+                "group": "timeRuleGroup",
+                "kind": "text",
+                "xy": [
+                  300,
+                  26
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "First tap after a 60-second wait earns a point.",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "countRule",
+                "group": "countRuleGroup",
+                "kind": "text",
+                "xy": [
+                  300,
+                  26
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Every eighth tap earns a point.",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "axisTitle",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  106,
+                  64
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Total taps",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "source",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  310,
+                  64
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Arcade example",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "pointKey",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  463,
+                  64
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "key",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  523,
+                  64
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Point",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "axisV",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  90.0,
+                  100,
+                  90.0,
+                  316
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "axisH",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  90.0,
+                  316,
+                  540.0,
+                  316
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  90.0,
+                  316,
+                  90.0,
+                  323
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "seconds0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  90.0,
+                  345
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick60",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  240.0,
+                  316,
+                  240.0,
+                  323
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "seconds60",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  240.0,
+                  345
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "60",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick120",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  390.0,
+                  316,
+                  390.0,
+                  323
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "seconds120",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  390.0,
+                  345
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "120",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick180",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  540.0,
+                  316,
+                  540.0,
+                  323
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "seconds180",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  540.0,
+                  345
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "180",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  83.0,
+                  316,
+                  90.0,
+                  316
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "taps0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  54,
+                  316
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick8",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  83.0,
+                  244,
+                  90.0,
+                  244
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "taps8",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  54,
+                  244
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "8",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick16",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  83.0,
+                  172,
+                  90.0,
+                  172
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "taps16",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  54,
+                  172
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "16",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick24",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  83.0,
+                  100,
+                  90.0,
+                  100
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "taps24",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  54,
+                  100
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "24",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "seconds",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Seconds",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "timePath",
+                "group": "timeRuleGroup",
+                "kind": "path",
+                "xy": [
+                  90.0,
+                  316,
+                  127.5,
+                  316,
+                  165.0,
+                  307,
+                  202.5,
+                  289,
+                  240.0,
+                  244,
+                  277.5,
+                  244,
+                  315.0,
+                  235,
+                  352.5,
+                  217,
+                  390.0,
+                  172,
+                  427.5,
+                  172,
+                  465.0,
+                  163,
+                  502.5,
+                  145,
+                  540.0,
+                  100
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "timePoint0",
+                "group": "timeRuleGroup",
+                "kind": "point",
+                "xy": [
+                  240.0,
+                  244
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "timePoint1",
+                "group": "timeRuleGroup",
+                "kind": "point",
+                "xy": [
+                  390.0,
+                  172
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "timePoint2",
+                "group": "timeRuleGroup",
+                "kind": "point",
+                "xy": [
+                  540.0,
+                  100
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "countPath",
+                "group": "countRuleGroup",
+                "kind": "path",
+                "xy": [
+                  90.0,
+                  316,
+                  202.5,
+                  244,
+                  227.5,
+                  244,
+                  340.0,
+                  172,
+                  427.5,
+                  172,
+                  540.0,
+                  100
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "countPoint0",
+                "group": "countRuleGroup",
+                "kind": "point",
+                "xy": [
+                  202.5,
+                  244
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "countPoint1",
+                "group": "countRuleGroup",
+                "kind": "point",
+                "xy": [
+                  340.0,
+                  172
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "countPoint2",
+                "group": "countRuleGroup",
+                "kind": "point",
+                "xy": [
+                  540.0,
+                  100
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Rule",
+                  "options": [
+                    "Time",
+                    "Count"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "timeRuleGroup",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "countRuleGroup",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Rule between Time and Count to compare tapping patterns on the same axes."
+      },
+      "visualTargets": [
+        4
+      ]
+    }
+  ]
+}

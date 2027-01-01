@@ -1,0 +1,3133 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.2 · Physical Development Across the Lifespan",
+  "overview": "Physical development changes what people can perceive, do and learn. The timing varies, even when people reach milestones in much the same order. A change in behavior gives us clues about what has developed, and the circumstances can change how that ability shows up.",
+  "concepts": [
+    {
+      "id": "genes-hormones",
+      "title": "Genes and hormones",
+      "description": "A genetic mutation is a change in DNA. Some mutations affect muscle development and can delay walking. Many have little effect. Hormones also guide development. A shortage of thyroid hormone during pregnancy can disrupt brain development and raise the risk of later learning difficulties."
+    },
+    {
+      "id": "teratogens",
+      "title": "Teratogens and maternal illness",
+      "description": "Teratogens are agents that can disrupt prenatal development. Alcohol exposure can affect later attention. Maternal infection with rubella can impair hearing, potentially delaying spoken language. Effects depend on timing, exposure level, and individual susceptibility."
+    },
+    {
+      "id": "prenatal-risk",
+      "title": "Prenatal exposure and risk",
+      "description": "A prenatal exposure can change the odds of an outcome while individuals in both groups still vary. Suppose children exposed to more air pollution before birth walk later on average. If these groups also differed in nutrition during pregnancy, that could affect growth and partly explain the pattern."
+    },
+    {
+      "id": "motor-maturation",
+      "title": "Motor maturation",
+      "description": "Maturation is biologically guided change that enables new abilities. Infants generally sit unsupported before walking independently, but timing varies. Developing muscles and neural control support balance, which practice can refine. Age alone cannot separate maturation from accumulated experience."
+    },
+    {
+      "id": "coordination",
+      "title": "Gross and fine coordination",
+      "description": "Gross motor skills coordinate large muscle groups for actions like climbing stairs. Fine motor skills control precise movements like picking up a pea. Both increase independence in everyday activities."
+    },
+    {
+      "id": "reflexes",
+      "title": "Early reflexes",
+      "description": "A newborn typically turns toward a touch on the cheek and opens the mouth. This automatic rooting reflex helps the infant find a nipple to feed. Its presence is one sign of early nervous system function. It requires no deliberate search or prior practice."
+    },
+    {
+      "id": "visual-cliff",
+      "title": "Depth perception and the visual cliff",
+      "description": "On a visual cliff, glass covers an apparent drop. More frequent crossing on the shallow side suggests discrimination of depth cues. Avoidance alone cannot establish fear, and crossing does not prove an infant failed to perceive depth."
+    },
+    {
+      "id": "learning-windows",
+      "title": "Critical and sensitive periods",
+      "description": "During a critical period, a particular experience is necessary for typical development of a capacity. A sensitive period favors learning while leaving room for later progress. The early advantage in mastering the pronunciation of a language fits a sensitive period."
+    },
+    {
+      "id": "imprinting",
+      "title": "Imprinting",
+      "description": "During a brief window after hatching, goslings can rapidly learn to follow a particular figure. This imprinting usually keeps them near a protective caregiver. Following an artificial figure shows that experience shapes what they follow."
+    },
+    {
+      "id": "puberty",
+      "title": "Puberty and growth",
+      "description": "Puberty is the hormone-driven process through which reproductive capacity develops. The adolescent growth spurt is a rapid increase in growth rate. Classmates may grow the same total amount with spurts at different ages. Changing limb lengths may require a basketball player to adjust a practiced shot."
+    },
+    {
+      "id": "sex-characteristics",
+      "title": "Primary and secondary sex characteristics",
+      "description": "Primary sex characteristics are structures directly involved in reproduction, such as the ovaries and testes, which mature during puberty. Secondary sex characteristics include facial hair and a deepening voice. Although these changes do not directly enable reproduction, how peers react to them can affect self-confidence."
+    },
+    {
+      "id": "pubertal-milestones",
+      "title": "Reproductive milestones",
+      "description": "Menarche is the first menstrual period. Spermarche marks the first release of sperm. These events mark progress in reproductive maturation. Neither tells us how emotionally mature a person is."
+    },
+    {
+      "id": "adult-fertility",
+      "title": "Adult reproductive changes",
+      "description": "Fertility often declines before menopause, the permanent end of menstruation as ovarian function declines. Sperm production may continue into late adulthood, although fertility can also decrease."
+    },
+    {
+      "id": "mobility",
+      "title": "Flexibility and mobility",
+      "description": "Many physical abilities level off in early adulthood before changing at different rates. Flexibility is range of motion at a joint. Mobility is the ability to move around. Strength and balance can help preserve mobility despite declining flexibility."
+    },
+    {
+      "id": "reaction-time",
+      "title": "Reaction time",
+      "description": "Reaction time is the delay from a signal to the start of a response. It tends to increase with age, with wide individual variation. A button-press task also includes detecting the cue and executing the movement, so a slower press could have several explanations."
+    },
+    {
+      "id": "sensory-acuity",
+      "title": "Visual and auditory acuity",
+      "description": "Visual acuity involves resolving fine detail. Auditory acuity involves detecting or distinguishing sounds. With age, small print and high-pitched speech sounds can become harder to distinguish. Someone who misses an instruction may have been listening closely but had trouble hearing it."
+    }
+  ],
+  "connections": [
+    {
+      "from": "prenatal-risk",
+      "to": "genes-hormones",
+      "explanation": "Limited dietary iodine can reduce maternal thyroid hormone production, linking an environmental condition to a hormonal influence on development."
+    },
+    {
+      "from": "teratogens",
+      "to": "learning-windows",
+      "explanation": "Prenatal hearing loss may limit access to speech during a sensitive period, while signed language can provide accessible early language input."
+    },
+    {
+      "from": "motor-maturation",
+      "to": "visual-cliff",
+      "explanation": "Crawling experience may improve judgments about safe crossings even when depth perception is already present."
+    },
+    {
+      "from": "reflexes",
+      "to": "imprinting",
+      "explanation": "Rooting requires no training, whereas imprinting combines an inherited readiness to follow with early learning."
+    },
+    {
+      "from": "puberty",
+      "to": "sex-characteristics",
+      "explanation": "An earlier voice change relative to peers may increase self-consciousness about speaking in class."
+    },
+    {
+      "from": "sensory-acuity",
+      "to": "reaction-time",
+      "explanation": "If a response-time gap narrows when a tone becomes equally audible to everyone, hearing likely contributed to the original difference."
+    },
+    {
+      "to": "coordination",
+      "explanation": "Sitting steadily can free a child’s hands to pinch and place a puzzle piece. Control of the trunk supports fine hand movements.",
+      "from": "motor-maturation"
+    },
+    {
+      "to": "imprinting",
+      "explanation": "The timing of a hatchling’s first encounters affects which moving figure it learns to follow. Later learning would count against a strict cutoff.",
+      "from": "learning-windows"
+    },
+    {
+      "to": "pubertal-milestones",
+      "explanation": "A height chart shows the pace of growth. It cannot date a reproductive milestone for a particular adolescent.",
+      "from": "puberty"
+    },
+    {
+      "to": "sensory-acuity",
+      "explanation": "Hesitating on a dim staircase could reflect difficulty seeing the steps, difficulty moving down them, or both.",
+      "from": "mobility"
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.2.A",
+      "title": "Explain how prenatal influences can affect later behavior",
+      "lessonPurpose": "Help the learner trace how an influence before birth could affect later behavior and distinguish an increased risk from a certain outcome.",
+      "concepts": [
+        "prenatal-risk",
+        "genes-hormones",
+        "teratogens"
+      ],
+      "criteria": [
+        {
+          "meaning": "Trace how a mutation or hormonal disruption could affect a developmental milestone.",
+          "support": [
+            "genes-hormones"
+          ]
+        },
+        {
+          "meaning": "Explain why exposure to the same teratogen need not produce identical outcomes.",
+          "support": [
+            "teratogens"
+          ]
+        },
+        {
+          "meaning": "Use group data to distinguish increased risk from certainty and consider an alternative explanation for the association.",
+          "support": [
+            "prenatal-risk",
+            "teratogens"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "An influence before birth can affect what a child later gets to experience. For example, rubella during pregnancy can lead to hearing loss, which can limit access to spoken language. Early access to a signed language can support language development.",
+        "example": "In a fictional case, two children had prenatal exposure to alcohol, a teratogen that can disrupt development. During a story activity, one repeatedly lost track of the plot while the other followed it closely. Exposure timing, amount and individual susceptibility could differ, and the activity alone cannot establish what caused either child's performance.",
+        "probe": "If one child exposed to alcohol before birth follows a story closely, does that rule out an increased risk of attention difficulties from prenatal alcohol exposure?",
+        "transfer": "In a fictional study, children with greater prenatal air pollution exposure walked later on average. Their families also reported less adequate nutrition during pregnancy. What limits the researchers' ability to explain the delay or predict when one child will walk?",
+        "solution": "Inadequate nutrition can restrict prenatal growth, so it could partly explain the walking difference attributed to pollution. Comparing groups with similar nutrition would test that alternative without proving causation. A group average leaves room for individual children to walk earlier or later."
+      },
+      "reference": {
+        "exampleFocus": "Variation after similar exposures",
+        "variation": "Suppose records show equal amounts of alcohol exposure at different stages of pregnancy. Timing could still matter because different developing structures are vulnerable at different stages.",
+        "workedFocus": "Nutrition as a confound and the limits of group averages",
+        "situation": "In a fictional study, children with greater prenatal air pollution exposure walked later on average. Their families also reported less adequate nutrition during pregnancy.",
+        "boardInterpretation": "Slow responses were more common with higher exposure (6 of 20 versus 2 of 20), yet 14 in that group had no slow response. The association cannot establish the cause or predict a particular child’s response."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "Each circle is one child tested at the same age. In this fictional example, 2 of 20 children with lower exposure to a pollutant before birth and 6 of 20 with higher exposure were slower to turn toward a sound.",
+        "notes": "The higher-exposure group has a larger share of children who were slower to orient to sound, but both groups include children with different responses. Differences in prenatal nutrition could partly explain the pattern if nutrition also differed between groups. Individual susceptibility could also vary. These fictional counts are not real rates or exposure guidelines.",
+        "try": "Choose Both groups to compare the counts.",
+        "plan": {
+          "mode": "create",
+          "title": "Prenatal exposure and responses to sound",
+          "description": "These fictional groups had different levels of exposure to a pollutant before birth. If higher exposure raises the chance of a slower response to sound, what pattern would you expect to see when you reveal both groups?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "heading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  27
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Exposure before birth",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "context",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  366
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional groups · Tested at the same age",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "slowKey",
+                "group": "",
+                "kind": "ellipse",
+                "xy": [
+                  60,
+                  78,
+                  78,
+                  96
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "slowLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  205,
+                  87
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Slower response",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "otherKey",
+                "group": "",
+                "kind": "ellipse",
+                "xy": [
+                  350,
+                  78,
+                  368,
+                  96
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "otherLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  465,
+                  87
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Other children",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lowerLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  142,
+                  131
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Lower exposure",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lowerCount",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  458,
+                  131
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "2 of 20 slower",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low01",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  43,
+                  171,
+                  63,
+                  191
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low02",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  69,
+                  171,
+                  89,
+                  191
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low03",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  95,
+                  171,
+                  115,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low04",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  121,
+                  171,
+                  141,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low05",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  147,
+                  171,
+                  167,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low06",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  173,
+                  171,
+                  193,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low07",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  199,
+                  171,
+                  219,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low08",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  225,
+                  171,
+                  245,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low09",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  251,
+                  171,
+                  271,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low10",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  277,
+                  171,
+                  297,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low11",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  303,
+                  171,
+                  323,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low12",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  329,
+                  171,
+                  349,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low13",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  355,
+                  171,
+                  375,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low14",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  381,
+                  171,
+                  401,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low15",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  407,
+                  171,
+                  427,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low16",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  433,
+                  171,
+                  453,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low17",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  459,
+                  171,
+                  479,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low18",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  485,
+                  171,
+                  505,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low19",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  511,
+                  171,
+                  531,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "low20",
+                "group": "lower",
+                "kind": "ellipse",
+                "xy": [
+                  537,
+                  171,
+                  557,
+                  191
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "higherLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  142,
+                  234
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Higher exposure",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "predictCount",
+                "group": "prediction",
+                "kind": "text",
+                "xy": [
+                  458,
+                  234
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "? of 20 slower",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "higherCount",
+                "group": "higher",
+                "kind": "text",
+                "xy": [
+                  458,
+                  234
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "6 of 20 slower",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high01",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  43,
+                  274,
+                  63,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high02",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  69,
+                  274,
+                  89,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high03",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  95,
+                  274,
+                  115,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high04",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  121,
+                  274,
+                  141,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high05",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  147,
+                  274,
+                  167,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high06",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  173,
+                  274,
+                  193,
+                  294
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high07",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  199,
+                  274,
+                  219,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high08",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  225,
+                  274,
+                  245,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high09",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  251,
+                  274,
+                  271,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high10",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  277,
+                  274,
+                  297,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high11",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  303,
+                  274,
+                  323,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high12",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  329,
+                  274,
+                  349,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high13",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  355,
+                  274,
+                  375,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high14",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  381,
+                  274,
+                  401,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high15",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  407,
+                  274,
+                  427,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high16",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  433,
+                  274,
+                  453,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high17",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  459,
+                  274,
+                  479,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high18",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  485,
+                  274,
+                  505,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high19",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  511,
+                  274,
+                  531,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "high20",
+                "group": "higher",
+                "kind": "ellipse",
+                "xy": [
+                  537,
+                  274,
+                  557,
+                  294
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "unit",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  329
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "One circle per child",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "showGroups",
+                  "label": "Show groups",
+                  "options": [
+                    "Lower only",
+                    "Both groups"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "prediction",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "showGroups",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "higher",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "showGroups",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    },
+    {
+      "code": "3.2.B",
+      "title": "Interpret behavior in infancy and childhood",
+      "lessonPurpose": "Help the learner use an infant’s actions to reason about perception, maturation and experience, including what the behavior alone leaves open.",
+      "concepts": [
+        "visual-cliff",
+        "motor-maturation",
+        "coordination",
+        "reflexes",
+        "learning-windows",
+        "imprinting"
+      ],
+      "criteria": [
+        {
+          "meaning": "Distinguish a feeding reflex from an acquired action and explain how fine and gross coordination support independence.",
+          "support": [
+            "reflexes",
+            "coordination"
+          ]
+        },
+        {
+          "meaning": "Explain how maturation and practice jointly support independence despite differences in milestone timing.",
+          "support": [
+            "motor-maturation",
+            "coordination"
+          ]
+        },
+        {
+          "meaning": "Interpret crossing rates as evidence about depth while explaining why fear remains uncertain.",
+          "support": [
+            "visual-cliff"
+          ]
+        },
+        {
+          "meaning": "Use evidence of later learning to evaluate a proposed critical period for pronunciation.",
+          "support": [
+            "learning-windows"
+          ]
+        },
+        {
+          "meaning": "Explain how inherited readiness and early learning jointly help hatchlings survive.",
+          "support": [
+            "imprinting"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A newborn's turn and open mouth after a cheek stroke show automatic rooting, unlike the precise fine motor coordination needed to pick up a cereal ring. Gross motor milestones such as sitting unsupported generally precede independent walking, but their timing varies. Maturing muscles and neural control support balance, while practice helps infants move around independently.",
+        "example": "Imagine that goslings follow a striped cart they see soon after hatching. Following a moving figure usually keeps them near a caregiver, but the cart shows how experience influences which figure they follow. A strict critical period would mean they could no longer form that bond if their first chance came after the window closed.",
+        "probe": "If younger learners master a new speech sound faster but older beginners eventually pronounce it just as accurately, what rules out a strict critical period for mastering that sound?",
+        "transfer": "A baby turns toward a touch on the cheek. Months later the child can sit steadily, pick up a cereal ring and bring it to the mouth. What makes feeding oneself a different developmental achievement?",
+        "solution": "Rooting is automatic. Sitting steadily requires large muscle groups to coordinate the trunk, freeing the hands for the precise grip needed to pick up the ring. Maturation makes the movement possible and practice helps refine it."
+      },
+      "reference": {
+        "exampleFocus": "Essential early input versus an early learning advantage",
+        "variation": "Older beginners who eventually master a speech sound despite needing more practice than young learners provide evidence for a sensitive period. Learning remained possible after the early advantage passed.",
+        "workedFocus": "What a new action requires",
+        "situation": "A baby turns toward a touch on the cheek. Months later the child can sit steadily, pick up a cereal ring and bring it to the mouth.",
+        "boardInterpretation": "Babies crossed more often on the shallow side, suggesting they noticed the difference in depth. Crossing behavior alone cannot tell us whether they felt afraid."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "In this fictional example, babies crossed toward a toy on 9 of 10 opportunities on the shallow side and 2 of 10 opportunities on the deep side.",
+        "notes": "The difference in crossing rates suggests that babies noticed the apparent difference in depth. Avoiding the deep side could reflect fear, caution or uncertainty about crossing. Babies who crossed may still have noticed the depth. An optional follow-up is to consider what would happen if the pattern on the deep side were raised to match the shallow side.",
+        "try": "Choose Reveal to compare how often babies crossed on each side.",
+        "plan": {
+          "mode": "create",
+          "title": "The visual cliff",
+          "description": "A baby sits on solid glass. A pattern is just below the glass on one side and far below it on the other. In this fictional study a toy is offered on each side in turn. Which side do you think babies would cross more often, and why?",
+          "help": "givens",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowTitle",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  128,
+                  26
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Shallow side",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepTitle",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  472,
+                  26
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Deep side",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "startTitle",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  26
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Start",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftUnknown",
+                "group": "prediction",
+                "kind": "text",
+                "xy": [
+                  128,
+                  61
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "? out of 10",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightUnknown",
+                "group": "prediction",
+                "kind": "text",
+                "xy": [
+                  472,
+                  61
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "? out of 10",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftCount",
+                "group": "results",
+                "kind": "text",
+                "xy": [
+                  128,
+                  61
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "9 of 10 crossed",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightCount",
+                "group": "results",
+                "kind": "text",
+                "xy": [
+                  472,
+                  61
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "2 of 10 crossed",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowBase",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  30,
+                  166,
+                  300,
+                  190
+                ],
+                "ink": "brown",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepBase",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  300,
+                  306,
+                  570,
+                  330
+                ],
+                "ink": "brown",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowStripeA",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  30,
+                  166,
+                  57,
+                  190
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowStripeB",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  84,
+                  166,
+                  111,
+                  190
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowStripeC",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  138,
+                  166,
+                  165,
+                  190
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowStripeD",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  192,
+                  166,
+                  219,
+                  190
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "shallowStripeE",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  246,
+                  166,
+                  273,
+                  190
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepStripeA",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  300,
+                  306,
+                  327,
+                  330
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepStripeB",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  354,
+                  306,
+                  381,
+                  330
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepStripeC",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  408,
+                  306,
+                  435,
+                  330
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepStripeD",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  462,
+                  306,
+                  489,
+                  330
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "deepStripeE",
+                "group": "pattern",
+                "kind": "box",
+                "xy": [
+                  516,
+                  306,
+                  543,
+                  330
+                ],
+                "ink": "brown",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "patternEdge",
+                "group": "pattern",
+                "kind": "line",
+                "xy": [
+                  300,
+                  190,
+                  300,
+                  306
+                ],
+                "ink": "brown",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "glass",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  24,
+                  144,
+                  576,
+                  156
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "glassTop",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  24,
+                  144,
+                  576,
+                  144
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "glassLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  427,
+                  202
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Solid glass",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "glassPointer",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  494,
+                  192,
+                  520,
+                  158
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "nearLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  158,
+                  234
+                ],
+                "ink": "brown",
+                "fill": false,
+                "label": "Pattern close below",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "farLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  437,
+                  264
+                ],
+                "ink": "brown",
+                "fill": false,
+                "label": "Pattern far below",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyHead",
+                "group": "baby",
+                "kind": "ellipse",
+                "xy": [
+                  281,
+                  61,
+                  319,
+                  99
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyHair",
+                "group": "baby",
+                "kind": "curve",
+                "xy": [
+                  295,
+                  62,
+                  286,
+                  51,
+                  308,
+                  49,
+                  303,
+                  60
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyEyeLeft",
+                "group": "baby",
+                "kind": "point",
+                "xy": [
+                  293,
+                  79
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyEyeRight",
+                "group": "baby",
+                "kind": "point",
+                "xy": [
+                  307,
+                  79
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyMouth",
+                "group": "baby",
+                "kind": "line",
+                "xy": [
+                  296,
+                  89,
+                  304,
+                  89
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyBody",
+                "group": "baby",
+                "kind": "polygon",
+                "xy": [
+                  289,
+                  100,
+                  311,
+                  100,
+                  320,
+                  132,
+                  280,
+                  132
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyArmLeft",
+                "group": "baby",
+                "kind": "path",
+                "xy": [
+                  289,
+                  103,
+                  277,
+                  115,
+                  270,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyArmRight",
+                "group": "baby",
+                "kind": "path",
+                "xy": [
+                  311,
+                  103,
+                  323,
+                  115,
+                  330,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyLegLeft",
+                "group": "baby",
+                "kind": "ellipse",
+                "xy": [
+                  269,
+                  130,
+                  300,
+                  143
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "babyLegRight",
+                "group": "baby",
+                "kind": "ellipse",
+                "xy": [
+                  300,
+                  130,
+                  331,
+                  143
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftToy",
+                "group": "toys",
+                "kind": "ellipse",
+                "xy": [
+                  48,
+                  108,
+                  84,
+                  144
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftToySeam",
+                "group": "toys",
+                "kind": "curve",
+                "xy": [
+                  55,
+                  112,
+                  75,
+                  118,
+                  75,
+                  134,
+                  55,
+                  140
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightToy",
+                "group": "toys",
+                "kind": "ellipse",
+                "xy": [
+                  516,
+                  108,
+                  552,
+                  144
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightToySeam",
+                "group": "toys",
+                "kind": "curve",
+                "xy": [
+                  523,
+                  112,
+                  543,
+                  118,
+                  543,
+                  134,
+                  523,
+                  140
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftDirection",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  237,
+                  114,
+                  110,
+                  114
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightDirection",
+                "group": "",
+                "kind": "arrow",
+                "xy": [
+                  363,
+                  114,
+                  490,
+                  114
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictionalNote",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  372
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional data · 10 trials per side",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "crossings",
+                  "label": "Crossing counts",
+                  "options": [
+                    "Predict",
+                    "Reveal"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "prediction",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "crossings",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "results",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "crossings",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "3.2.C",
+      "title": "Explain physical changes during adolescence",
+      "lessonPurpose": "Help the learner reason about the timing of adolescent changes and how a physical change could affect a skill, self-image or participation.",
+      "concepts": [
+        "puberty",
+        "sex-characteristics",
+        "pubertal-milestones"
+      ],
+      "criteria": [
+        {
+          "meaning": "Distinguish primary from secondary characteristics by reproductive function rather than visibility.",
+          "support": [
+            "sex-characteristics"
+          ]
+        },
+        {
+          "meaning": "Contrast a first reproductive event with a structure that matures over time.",
+          "support": [
+            "pubertal-milestones",
+            "sex-characteristics"
+          ]
+        },
+        {
+          "meaning": "Interpret differences in the timing of growth and explain how a physical change could affect coordination or self-consciousness.",
+          "support": [
+            "puberty",
+            "sex-characteristics"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A growth spurt, a deepening voice and the maturation of reproductive organs can all occur during puberty. They need not begin together. The reproductive function of a structure distinguishes primary from secondary sex characteristics.",
+        "example": "Dev's voice deepens earlier than most classmates' voices, and Dev stops volunteering to read after classmates imitate the change. The deeper voice is a secondary sex characteristic, while the teasing makes self-consciousness a plausible explanation for the change in participation. Silence alone does not reveal what Dev feels.",
+        "probe": "If Dev stops volunteering to read after classmates imitate Dev's newly deepened voice, does the timing prove that puberty itself made Dev reluctant to speak?",
+        "transfer": "After growing rapidly, a dancer starts overshooting familiar turns. The teacher suspects the dancer has stopped paying attention. How else could you explain the change?",
+        "solution": "Longer limbs can change how a turn feels and how the dancer needs to time it. Better control after adjusting the movement would support this account. Missed turns alone give little evidence about attention."
+      },
+      "reference": {
+        "exampleFocus": "Physical change versus the social response to it",
+        "variation": "Suppose Dev still volunteers in a drama group where peers never imitate the voice change. Participation across the two settings would strengthen the case for a social influence.",
+        "workedFocus": "Adjusting a familiar movement during growth",
+        "situation": "After growing rapidly, a dancer starts overshooting familiar turns. The teacher suspects the dancer has stopped paying attention.",
+        "boardInterpretation": "Kai and Jo both gain 6 cm from 12 to 13, but Kai’s largest gain comes earlier and Jo’s comes later. One year alone cannot show the timing of their growth spurts."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "Fictional yearly height gains for ages 11–12, 12–13 and 13–14 are 9 cm, 6 cm and 4 cm for Kai and 4 cm, 6 cm and 9 cm for Jo, respectively.",
+        "notes": "The middle year shows equal gains, which could fit either similar or different growth patterns. Across all three years, Kai’s gains decrease while Jo’s increase. Both gain 19 cm overall, but their largest gains occur in different years. These fictional measurements cannot establish the exact timing of a growth spurt or emotional readiness. A change in limb length could mean adjusting a familiar basketball shot.",
+        "try": "Change Years shown from One year to All three years to compare the growth patterns.",
+        "plan": {
+          "mode": "create",
+          "title": "Two classmates, three years",
+          "description": "Kai and Jo each grew 6 cm between ages 12 and 13. From that year alone, can you tell whether their fastest growth came at the same age? Explore the fictional data for all three years.",
+          "help": "givens",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "heading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  25
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Yearly height gain (cm)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictional",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  57
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional classmates · Illustrative data",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyAge",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  70,
+                  120
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "11–12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyKaiName",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  137,
+                  103
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Kai",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyJoName",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  137,
+                  137
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyKaiBar",
+                "group": "outerYears",
+                "kind": "box",
+                "xy": [
+                  170,
+                  92,
+                  512,
+                  114
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyJoBar",
+                "group": "outerYears",
+                "kind": "box",
+                "xy": [
+                  170,
+                  126,
+                  322,
+                  148
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyKaiValue",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  548,
+                  103
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "9 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlyJoValue",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  358,
+                  137
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "4 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleAge",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  70,
+                  220
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "12–13",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleKaiName",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  137,
+                  203
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Kai",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleJoName",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  137,
+                  237
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleKaiBar",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  170,
+                  192,
+                  398,
+                  214
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleJoBar",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  170,
+                  226,
+                  398,
+                  248
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleKaiValue",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  434,
+                  203
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "6 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "middleJoValue",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  434,
+                  237
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "6 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateAge",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  70,
+                  320
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "13–14",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateKaiName",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  137,
+                  303
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Kai",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateJoName",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  137,
+                  337
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Jo",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateKaiBar",
+                "group": "outerYears",
+                "kind": "box",
+                "xy": [
+                  170,
+                  292,
+                  322,
+                  314
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateJoBar",
+                "group": "outerYears",
+                "kind": "box",
+                "xy": [
+                  170,
+                  326,
+                  512,
+                  348
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateKaiValue",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  358,
+                  303
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "4 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lateJoValue",
+                "group": "outerYears",
+                "kind": "text",
+                "xy": [
+                  548,
+                  337
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "9 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "ageLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  70,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Age (years)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gainLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  350,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Height gained that year (cm)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "earlierPlaceholder",
+                "group": "snapshot",
+                "kind": "text",
+                "xy": [
+                  300,
+                  120
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Ages 11–12  ·  ?",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "laterPlaceholder",
+                "group": "snapshot",
+                "kind": "text",
+                "xy": [
+                  300,
+                  320
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Ages 13–14  ·  ?",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "years",
+                  "label": "Years shown",
+                  "options": [
+                    "One year",
+                    "All three years"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "snapshot",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "years",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "outerYears",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "years",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "code": "3.2.D",
+      "title": "Explain changes in adult abilities and performance",
+      "lessonPurpose": "Help the learner explain an adult’s performance by considering what the task demands and how different abilities change over time.",
+      "concepts": [
+        "reaction-time",
+        "adult-fertility",
+        "mobility",
+        "sensory-acuity"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain how gradual reproductive changes coexist with a distinct transition such as menopause.",
+          "support": [
+            "adult-fertility"
+          ]
+        },
+        {
+          "meaning": "Explain how reduced flexibility can coexist with independent mobility.",
+          "support": [
+            "mobility"
+          ]
+        },
+        {
+          "meaning": "Use response-time comparisons under different sensory conditions to evaluate competing explanations without diagnosing an individual.",
+          "support": [
+            "reaction-time",
+            "sensory-acuity"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Adult physical abilities often level off in early adulthood and then change at different rates. Fertility may decline gradually before menopause, the permanent end of menstruation as ovarian function declines. Sperm production can continue into late adulthood even as fertility decreases.",
+        "example": "While grocery shopping, Lee now bends less at the ankles to reach a low shelf but still walks every aisle and climbs the steps home independently. Reduced joint range suggests less flexibility, while getting around independently shows preserved mobility. Strength and balance could help Lee manage the steps.",
+        "probe": "If Lee has less ankle range of motion but still walks every grocery aisle and climbs the steps home independently, does reduced flexibility establish a loss of independent mobility?",
+        "transfer": "In a fictional game older players start moving later on average than younger players when a tiny symbol appears. With a larger symbol, the gap almost disappears. What could explain the smaller gap?",
+        "solution": "Both groups need to see the symbol before they can react. The larger symbol might be easier to detect, especially for players who have difficulty resolving fine detail. The averages leave individual abilities open."
+      },
+      "reference": {
+        "exampleFocus": "How mobility can be preserved as flexibility changes",
+        "variation": "If Lee has to move closer to read a price tag, the size of the print could be the obstacle even when reaching the shelf is easy.",
+        "workedFocus": "Detecting the cue and acting on it",
+        "situation": "In a fictional game older players start moving later on average than younger players when a tiny symbol appears. With a larger symbol, the gap almost disappears.",
+        "boardInterpretation": "The gap falls from 120 ms to 20 ms with a louder signal. Difficulty detecting the quiet tone could contribute to the initial gap. The averages cannot tell us how well any individual hears."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "Fictional mean times to press a button. Younger and older groups respectively took 300 and 420 ms with a quiet tone and 280 and 300 ms with a louder tone. Half of each group tried each volume first.",
+        "notes": "The gap falls from 120 ms to 20 ms when the signal becomes easier to hear. The younger group improves by 20 ms and the older group by 120 ms. Time to press includes detecting the signal as well as starting a response. Differences in signal detection could help explain the original gap, although alertness or response speed could also contribute. Balancing the order helps limit practice effects. Group averages cannot establish any individual's hearing ability. A visible flash could offer a further comparison if both groups can see it equally well.",
+        "try": "Switch Signal volume from Quiet to Louder to compare the same groups' average button-press times.",
+        "plan": {
+          "mode": "create",
+          "title": "Responding to a sound",
+          "description": "In a fictional study, younger and older adults press a button when they hear a tone. Everyone tries both volumes, half starting with each. How might a louder tone change the gap between the groups’ times?",
+          "help": "givens",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "heading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Average time to press the button",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "quietTitle",
+                "group": "quiet",
+                "kind": "text",
+                "xy": [
+                  300,
+                  68
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Quiet signal",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "louderTitle",
+                "group": "louder",
+                "kind": "text",
+                "xy": [
+                  300,
+                  68
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Louder, clearer signal",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "youngerLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  81,
+                  135
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Younger",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "olderLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  81,
+                  225
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Older",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "zeroLine",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  160,
+                  100,
+                  160,
+                  282
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "timeAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  160,
+                  282,
+                  520,
+                  282
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickZero",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  160,
+                  282,
+                  160,
+                  290
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tick100",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  240,
+                  282,
+                  240,
+                  290
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tick200",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  320,
+                  282,
+                  320,
+                  290
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tick300",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  400,
+                  282,
+                  400,
+                  290
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tick400",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  480,
+                  282,
+                  480,
+                  290
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scaleZero",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  160,
+                  311
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale100",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  240,
+                  311
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "100",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale200",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  320,
+                  311
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "200",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale300",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  400,
+                  311
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "300",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale400",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  480,
+                  311
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "400",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "axisLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  340,
+                  344
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Time in milliseconds (ms)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictionalNote",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional data · Same adults at both volumes",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "quietYoungerBar",
+                "group": "quiet",
+                "kind": "box",
+                "xy": [
+                  160,
+                  116,
+                  400,
+                  154
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "quietOlderBar",
+                "group": "quiet",
+                "kind": "box",
+                "xy": [
+                  160,
+                  206,
+                  496,
+                  244
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "quietYoungerTime",
+                "group": "quiet",
+                "kind": "text",
+                "xy": [
+                  443,
+                  135
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "300 ms",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "quietOlderTime",
+                "group": "quiet",
+                "kind": "text",
+                "xy": [
+                  539,
+                  225
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "420 ms",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "louderYoungerBar",
+                "group": "louder",
+                "kind": "box",
+                "xy": [
+                  160,
+                  116,
+                  384,
+                  154
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "louderOlderBar",
+                "group": "louder",
+                "kind": "box",
+                "xy": [
+                  160,
+                  206,
+                  400,
+                  244
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "louderYoungerTime",
+                "group": "louder",
+                "kind": "text",
+                "xy": [
+                  427,
+                  135
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "280 ms",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "louderOlderTime",
+                "group": "louder",
+                "kind": "text",
+                "xy": [
+                  443,
+                  225
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "300 ms",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "volume",
+                  "label": "Signal volume",
+                  "options": [
+                    "Quiet",
+                    "Louder"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "quiet",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "volume",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "louder",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "volume",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

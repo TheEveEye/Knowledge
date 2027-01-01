@@ -1,0 +1,227 @@
+{
+  "3.1.A": {
+    "investigation": "A learner who calls the order stable may track who leads or assume everyone gained equally. If needed, compare Leo’s lead over Sam at each age. The lead widens without a change of places.",
+    "afterHelp": "Two children read 25 and 30 words a minute, then 45 and 40. In what sense has their relative performance changed?",
+    "extend": "Let the learner explain how practice could produce the pattern they noticed and identify practice records that would weaken their explanation.",
+    "returnCases": [
+      {
+        "question": "Two young climbers race up the same wall each birthday. Over three years both halve their times, but the same one always wins. How fair is it to describe their performance as stable?",
+        "criterion": 1
+      },
+      {
+        "question": "At six, two children each took five minutes to calm down after losing a game. At eight, one takes two minutes and the other eight. Is their unchanged average a fair picture of how each child has developed?",
+        "criterion": 1
+      }
+    ]
+  },
+  "3.1.B": {
+    "investigation": "A one-word gain for Maya could mean the learner followed her or borrowed Nora’s nine. Both scored nine at seventy. If needed, match each nine to a name and year to find Maya’s later score.",
+    "afterHelp": "A different group of ten-year-olds now reads faster than last year’s group. What record would tell you whether one child improved?",
+    "extend": "Have the learner invent a different pair of scores at seventy that preserves the average but reverses their conclusion about Maya’s change.",
+    "returnCases": [
+      {
+        "question": "At this year’s knot-tying contest, twelve-year-olds beat nine-year-olds by five seconds on average. What record would settle whether the twelve-year-old winner has gotten faster since age nine?",
+        "criterion": 1
+      },
+      {
+        "question": "Two birdwatchers take the same birdsong quiz at ages fifty and sixty. Their average drops by one point, but one birdwatcher gains two points. What must have happened to the other birdwatcher’s score?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.2.A": {
+    "investigation": "Predicting more slow turns could reflect thinking in chances or believing higher exposure guarantees a delay. If needed, count the fourteen children without slow turns. Their responses challenge certainty without erasing the group difference.",
+    "afterHelp": "After prenatal exposure, 6 in 20 infants show a delay, versus 2 in 20 without exposure. What can you predict for one exposed infant?",
+    "extend": "Let the learner trace a possible effect through hearing or movement and predict how responses to light would test their explanation.",
+    "returnCases": [
+      {
+        "question": "Two children were exposed to rubella at different stages before birth. One easily hears a bike bell and the other often misses it. Does that difference rule out a possible effect of rubella on hearing?",
+        "criterion": 1
+      },
+      {
+        "question": "In a balance game, 7 of 20 children with higher lead exposure before birth stumbled, versus 2 of 20 with less. The first group also had less practice. How strong is the case that lead caused any one stumble?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.2.B": {
+    "investigation": "A learner might take fewer deep crossings as evidence that babies notice depth or as proof of fear. If needed, imagine a calm baby choosing the easier-looking route. Both accounts predict the same preference.",
+    "afterHelp": "A crawling baby pauses at a noisy toy. What could you compare to distinguish curiosity about the sound from fear?",
+    "extend": "Let the learner choose another behavior to compare across sides and predict how their explanation and a rival would differ.",
+    "returnCases": [
+      {
+        "question": "Babies cross a glass bridge less often when the ground looks far below. With a favorite puppet waiting, they cross equally often at both apparent depths. Does the puppet result erase the evidence that they noticed depth?",
+        "criterion": 2
+      },
+      {
+        "question": "Two toddlers walk steadily indoors. Only the one who often plays on grass crosses a bumpy lawn to chase bubbles. Does the other toddler’s hesitation show that balance has matured more slowly?",
+        "criterion": 1
+      }
+    ]
+  },
+  "3.2.C": {
+    "investigation": "A learner might judge shooting accuracy at fourteen by total growth or time to adjust. If needed, compare basketball seasons since each player’s fastest year. Equal growth totals hide Kai’s extra time to practice.",
+    "afterHelp": "Two swimmers have grown equally, but only one has practiced since the growth spurt. How might you tell adjustment from a lasting skill difference?",
+    "extend": "If the player they expect to struggle shoots better, let the learner refine their explanation and identify practice records that would support it.",
+    "returnCases": [
+      {
+        "question": "Two teen hurdlers grew the same amount over two years, one mostly last year and one this spring. Whose usual stride between hurdles might need more adjustment at this spring’s meet, and why?",
+        "criterion": 2
+      },
+      {
+        "question": "One dancer grows taller long before the rest of the group. After jokes about height, the dancer avoids the front row but still leads at another studio. Which fits better, a change in coordination or self-consciousness?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.2.D": {
+    "investigation": "To the learner, a slower press could mean noticing the tone later or moving more slowly. If needed, split the task into listening and pressing. A fixed movement delay should persist at both volumes.",
+    "afterHelp": "Older players react later to small print. Which change could help you distinguish trouble seeing the cue from slower finger movement?",
+    "extend": "Let the learner invent two older listeners whose average times match the results but who benefit differently from the louder tone.",
+    "returnCases": [
+      {
+        "question": "In a racing game, older adults hit the gas later on average than younger adults when a tiny flag drops. With a larger flag, the gap nearly vanishes. How well does slower foot movement alone explain both results?",
+        "criterion": 2
+      },
+      {
+        "question": "A dance class times how soon people start a step. Older adults start later on average than younger adults after a drumbeat. A bright flash produces the same gap. How well does hearing alone explain the pattern?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.3.A": {
+    "investigation": "Greater interest and greater access could both explain the counts. If needed, compare 12 of 16 with 6 of 8. Even with equal participation rates among invitees, how might gender expectations have influenced earlier invitations, practice, confidence and willingness to volunteer?",
+    "afterHelp": "At drone camp, girls land more accurately after a month. What records could help distinguish extra practice from a difference in skill on arrival?",
+    "extend": "If everyone got an invitation next term, what might persist from earlier experience and what would make the learner reconsider their explanation?",
+    "returnCases": [
+      {
+        "question": "Ari’s voice deepens during puberty. A director who expects boys to voice dragons gives Ari extra rehearsals. Which change better shows what practice added, lower pitch or sharper comic timing?",
+        "criterion": 1
+      },
+      {
+        "question": "At 67, Lee recalls hearing that drumming is for men. Lee watches women lead a drum circle, earns praise for keeping time and plays more often. What would point to growing confidence rather than more invitations?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.4.A": {
+    "investigation": "“It’s longer” could describe Nia’s thinking or the learner’s own test for number. Would pairing leave any buttons over? If needed, trace the pairs as gaps widen. How could Nia check by mentally undoing the change?",
+    "afterHelp": "Two glasses hold equal amounts of juice. One serving is poured into a narrower glass. Lou says the amounts are still equal. What explanation would distinguish understanding from guessing?",
+    "extend": "Suppose Nia answers “same” after recounting but predicts “more” each time a row spreads. How would the student revise their explanation of Nia’s reasoning?",
+    "returnCases": [
+      {
+        "question": "Bea used to call every tiny crawler an insect. After learning about spiders, Bea checks new creatures for six or eight legs. What suggests a change in thinking beyond remembering one spider?",
+        "criterion": 0
+      },
+      {
+        "question": "Finn gets stuck folding a paper dragon alone. A classmate demonstrates every fold. On the next dragon, Finn finishes with one hint. What does the changing amount of help suggest about Finn’s progress?",
+        "criterion": 4
+      }
+    ]
+  },
+  "3.5.A": {
+    "investigation": "Swapping names might reflect a visual guess or an understanding of word order. Try “A mitten tickles a robot” aloud. Explaining who gets tickled tests the rule without boxes. If needed, act out both orders to show how the roles change.",
+    "afterHelp": "On a radio show, Quinn hears “The tiny wagon pulls the enormous horse” for the first time. How does word order tell Quinn which one does the pulling?",
+    "extend": "How could the learner’s explanation account for both “A mitten tickles a robot” and “A robot is tickled by a mitten”?",
+    "returnCases": [
+      {
+        "question": "In a space game, one pet is a “zib” and two are “zibs.” Listen to the matching sounds at the start and end of “zibs.” Which one adds meaning on its own, and how can you tell?",
+        "criterion": 1
+      },
+      {
+        "question": "Cal has heard “The pirate rescues the cook” and “The parrot wakes the pirate.” How could Cal tell who needs saving on first hearing “The cook rescues the parrot”?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.5.B": {
+    "investigation": "“Daxed” could be a guess from the example above or a prediction about past tense. Contrast “Yesterday we…” with “Every day we…” to see whether time guides the choice. If needed, link the ending to yesterday. Why is “runned” especially informative?",
+    "afterHelp": "During playground games, Bo often says “throwed” and “catched.” Bo hears “glip” only in “Watch me glip.” How might Bo describe doing that new move yesterday, and why?",
+    "extend": "Suppose the child alternates between “ran” and “runned” during pretend races. How might the student refine their explanation to make sense of both forms?",
+    "returnCases": [
+      {
+        "question": "At craft time, Ash used to sign “help” whenever stuck. Now Ash regularly signs “help cut” for paper and “help tie” for ribbons. What new ability do these different requests suggest?",
+        "criterion": 1
+      },
+      {
+        "question": "Kit often says “foots” for feet and “tooths” for teeth. A guide points out a goose on the lake. What might Kit call two of them if the same pattern holds?",
+        "criterion": 2
+      }
+    ]
+  },
+  "3.6.A": {
+    "investigation": "Does a ranger in the family mean someone skipped exploring other careers? Advice could have inspired either path. If needed, contrast what Jo and Eli considered before committing. How might seeing a friend try a different job change the futures Eli can imagine?",
+    "afterHelp": "Rae is undecided about work but helps a friend make podcasts. What would distinguish exploring a career from enjoying time with a friend?",
+    "extend": "Let the learner vary who encouraged the choice while keeping the exploration the same. Would that change their interpretation?",
+    "returnCases": [
+      {
+        "question": "Quinn, 15, stops volunteering after mispronouncing a word in class. Two classmates whispered. What could help tell whether Quinn imagined everyone was watching or heard classmates criticize the mistake?",
+        "criterion": 4
+      },
+      {
+        "question": "At 60, Morgan teaches a younger neighbor to build guitars. They talk long after putting the tools away. What would help tell whether Morgan values passing on a craft, finding a close friend or both?",
+        "criterion": 4
+      }
+    ]
+  },
+  "3.7.A": {
+    "investigation": "A rebound might reflect the earlier pairing or a change in hunger overnight. A second sound equally familiar but unrelated to food could help distinguish these accounts. Let the learner choose the comparison and predict what each explanation would lead them to expect.",
+    "afterHelp": "A horn used to predict fish. A drum never did. Seals gradually stop turning toward both sounds when no fish follow. Why might their responses fade?",
+    "extend": "Which individual dogs would have to respond on each test for the same group totals to support your explanation most strongly?",
+    "returnCases": [
+      {
+        "question": "Kit's first taste of plum soda comes in a new striped cup on a ferry. Hours later, Kit feels seasick. Which is Kit more likely to avoid on land, the flavor or the cup, and why?",
+        "criterion": 2
+      },
+      {
+        "question": "Pip salivates at a dinner bell. Now a star flashes before each ring without food. A moon flashes equally often at unrelated times. Which shape alone might make Pip salivate, and why?",
+        "criterion": 3
+      }
+    ]
+  },
+  "3.8.A": {
+    "investigation": "Players might wait out the minute or rest after eight taps. If needed, explain that early taps count toward eight but cannot shorten the minute. Even after a correct reading, invite a test in this game or theirs and predictions about later tapping.",
+    "afterHelp": "A game gives a bonus every fifth jump or for the first jump after ten seconds. What pattern of jumps would reveal the rule?",
+    "extend": "Suppose your test earns a point exactly as predicted, but tapping slows across rounds. Which part of your explanation would you keep, and why?",
+    "returnCases": [
+      {
+        "question": "In a space game, Alma twirls just before a meteor shower on three separate nights. Now she twirls constantly to summon meteors. What comparison could show whether twirling helps or the timing was luck?",
+        "criterion": 3
+      },
+      {
+        "question": "A hungry parrot learned to trade beads for seeds. It pulls one cord for beads and another for seeds. If trades end but both cords still work, which cord will it pull less often over time, and why?",
+        "criterion": 1
+      }
+    ]
+  },
+  "3.9.A": {
+    "investigation": "“More learned” could mean seeing a win helped memory or that knowing guarantees copying. Consider a player who remembers the taps but chooses differently. What could explain the two new groups’ results? Let the learner devise a way to test perceived similarity using the same recording of a player.",
+    "afterHelp": "Sam watches a magician’s trick flop and leaves it out of a show. How could you check whether Sam learned the trick anyway?",
+    "extend": "Suppose asking players to copy without a prize also yielded eleven of twelve in each group. What would that suggest?",
+    "returnCases": [
+      {
+        "question": "Two new drummers watch a stick flip. Luz thinks the drummer just started too. Cam thinks he’s a pro. Neither tries it. Who might remember the grip better, and why?",
+        "criterion": 1
+      },
+      {
+        "question": "Vera and Finn watch a puppeteer make a dragon sneeze. Only Vera hears the children laugh. Both can do the trick. Who might be more likely to use it at a kids’ party, and why?",
+        "criterion": 0
+      }
+    ]
+  },
+  "3.9.B": {
+    "investigation": "“Jo knew it” might mean remembering a whole route or suddenly connecting familiar paths. What might Jo have learned before the ticket offer? If needed, contrast a sketch from last week showing the complete detour with sketches of separate walks. How would each affect a claim of insight?",
+    "afterHelp": "Mira knows magnets hold notes. She suddenly uses one to lift a steel bead from a crack. What earlier experience would most strongly suggest she remembered the solution?",
+    "extend": "How would you test your explanation if Jo could draw every corridor from memory but couldn’t say when the route first came to mind?",
+    "returnCases": [
+      {
+        "question": "Nell can make giant hand shadows. Her shadow play needs a huge dark disk for an eclipse. Without help or a trial run, she suddenly holds a coin near the lamp. What did she see differently?",
+        "criterion": 0
+      },
+      {
+        "question": "Eli often wanders past labeled dinosaur models for fun. Today a guide hides the labels and offers a badge for naming all ten. Eli succeeds on his first try. What did the offer most likely change, and why?",
+        "criterion": 2
+      }
+    ]
+  }
+}

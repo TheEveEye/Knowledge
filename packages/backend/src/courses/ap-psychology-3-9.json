@@ -1,0 +1,1251 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.9 · Social, Cognitive, and Neurological Factors in Learning",
+  "overview": "June can learn a trick by watching a street performer, work out a solution in a flash or pick up the layout of the fair long before she needs directions. A change in what she does raises two questions. What did she learn, and what prompted her to show it?",
+  "concepts": [
+    {
+      "id": "observation",
+      "title": "Observational learning",
+      "description": "Social learning theory explains how people can learn by observing others. At a street fair, June watches a balloon artist pinch two loops and twist them into a dog’s ears. The artist is her model. She can learn the movements even if she leaves before the customer reacts."
+    },
+    {
+      "id": "imitation",
+      "title": "Imitating a model",
+      "description": "Imitation means copying a model’s behavior. June might learn the ear twist today and first copy it next Saturday. Seeing her produce the same shape would leave open how she learned it. She might already have practiced it from a book."
+    },
+    {
+      "id": "similarity",
+      "title": "Perceived similarity",
+      "description": "June might watch the tricky steps more closely if she sees the artist as a fellow beginner and thinks the skill is within reach. Perceived similarity can increase the chance of learning. Even two people who feel equally similar to the artist might make different choices."
+    },
+    {
+      "id": "vicarious",
+      "title": "Vicarious conditioning",
+      "description": "Vicarious conditioning occurs when seeing what happens to someone else changes what an observer expects or does. Seeing a customer tip the artist for a balloon dog might lead June to expect a tip and choose a dog over a flower. Seeing a customer complain could discourage her."
+    },
+    {
+      "id": "direct-reinforcement",
+      "title": "Who received the consequence?",
+      "description": "The artist received the tip. June only watched. If customers later tip June for making balloon dogs and those tips lead her to make dogs more often, that would be direct reinforcement of her behavior."
+    },
+    {
+      "id": "insight",
+      "title": "Problem solving by insight",
+      "description": "Insight learning involves a sudden solution after seeing a problem differently. Six volunteers drawing names for partners risk picking themselves. June suddenly thinks of dealing three pairs of matching cards. The solution emerges without a demonstration, a payoff for a try or conditioning a new association."
+    },
+    {
+      "id": "latent",
+      "title": "Latent learning",
+      "description": "Latent learning occurs without reinforcement and becomes evident later. June hears the ring toss pitch all week. Her knowledge first shows when the attendant offers a free turn to anyone who can recite it. She rattles it off word for word before playing."
+    },
+    {
+      "id": "maps",
+      "title": "Cognitive maps",
+      "description": "A cognitive map is a mental representation of how places fit together. A fence blocks June’s usual route to the stage. She plans a new way through the picnic area because she knows where it sits relative to the stage. Repeating familiar turns could reflect habit alone."
+    },
+    {
+      "id": "performance",
+      "title": "Learning and performance",
+      "description": "Learning can precede performance. A first public success might reflect something learned long ago. If June remembers seeing a counselor use matching cards at camp, her sudden suggestion at the fair provides weaker evidence of a new insight."
+    }
+  ],
+  "connections": [
+    {
+      "from": "similarity",
+      "to": "observation",
+      "explanation": "What matters for June's attention is how experienced she thinks the artist is, even if her guess is wrong."
+    },
+    {
+      "from": "observation",
+      "to": "imitation",
+      "explanation": "Accurately describing the twist before touching a balloon would suggest June learned something before she copied it."
+    },
+    {
+      "from": "observation",
+      "to": "vicarious",
+      "explanation": "Watching the artist's hands shows June how to make the ears. Seeing the tip gives her a reason to expect a payoff."
+    },
+    {
+      "from": "vicarious",
+      "to": "direct-reinforcement",
+      "explanation": "To tell these explanations apart, track who received the tip and whose later choices changed."
+    },
+    {
+      "from": "imitation",
+      "to": "performance",
+      "explanation": "A week without access to balloons could delay imitation even if June remembered every step."
+    },
+    {
+      "from": "performance",
+      "to": "insight",
+      "explanation": "Evidence that June had seen the card trick before matters more than how quickly she gave her answer."
+    },
+    {
+      "from": "latent",
+      "to": "performance",
+      "explanation": "The offer of a free turn could explain why June volunteered that day. Earlier exposure could explain how she knew the words."
+    },
+    {
+      "from": "latent",
+      "to": "maps",
+      "explanation": "The cognitive map captures what June knows about the layout. Learning it on unrewarded walks and first showing that knowledge during a race illustrates latent learning."
+    },
+    {
+      "from": "maps",
+      "to": "insight",
+      "explanation": "June could know the grounds for days before suddenly seeing how two familiar paths could form a parade loop."
+    },
+    {
+      "from": "observation",
+      "to": "maps",
+      "explanation": "Following another volunteer on a detour leaves it unclear whether June could have planned that route herself."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.9.A",
+      "title": "Explain how people learn from others",
+      "lessonPurpose": "Explain what an observer could learn from a model and what might change their decision to copy a behavior.",
+      "concepts": [
+        "observation",
+        "imitation",
+        "similarity",
+        "vicarious",
+        "direct-reinforcement",
+        "performance"
+      ],
+      "criteria": [
+        {
+          "meaning": "Distinguish learning how to perform an action from learning what might follow it.",
+          "support": [
+            "observation",
+            "vicarious"
+          ]
+        },
+        {
+          "meaning": "Explain how perceived similarity could affect learning without assuming everyone will imitate the model.",
+          "support": [
+            "similarity",
+            "imitation"
+          ]
+        },
+        {
+          "meaning": "Connect a model’s reward to an observer’s expectation and choice. Describe what would directly reinforce that choice.",
+          "support": [
+            "vicarious",
+            "direct-reinforcement"
+          ]
+        },
+        {
+          "meaning": "Use evidence to distinguish knowing how to imitate a move from choosing to do it.",
+          "support": [
+            "imitation",
+            "performance"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A person can learn a move by watching. Watching its consequences can change what they expect from trying it. Whether they ever perform the move is another question.",
+        "example": "At a pottery studio, Lina watches someone she takes for a fellow beginner rock a fork sideways to stamp fish scales in clay. She leaves before seeing anyone react and copies the motion a week later. Thinking the technique was within reach may have drawn her attention to the wrist movement.",
+        "probe": "Lina saw the fork trick on Monday but first tried it on Saturday. What could reveal whether she learned it on Monday?",
+        "transfer": "Omar usually opens his podcast with a greeting. A producer praises another host for opening with a mystery sound. How could that change Omar’s next opening?",
+        "solution": "Omar might expect similar praise and try a mystery sound. The other host received the praise. If Omar earns praise for his own opening and consequently uses it more often, that would be direct reinforcement."
+      },
+      "reference": {
+        "exampleFocus": "A fellow beginner at the pottery studio",
+        "variation": "Suppose Lina’s sketchbook shows she practiced the same motion last month. Her later stamping could reflect prior practice.",
+        "workedFocus": "Who received the praise?",
+        "situation": "Omar usually opens his podcast with a greeting. A producer praises another host for opening with a mystery sound.",
+        "boardInterpretation": "Even without seeing the peer win, many players could reproduce the move when asked and offered a star. That makes willingness to copy a plausible explanation for the free-play gap. Asking and offering a prize changed together, and the groups contain different players."
+      },
+      "visualTargets": [
+        0,
+        3
+      ],
+      "visual": {
+        "data": "In a fictional arcade, 48 new players are randomly assigned to four groups of 12. All see the same peer tap yellow twice, then red. Some see the peer win a star for it. Others see no prize. In free play, 9 of 12 who saw a win copy the move, compared with 3 of 12 who saw no prize. In two separate groups offered a star to copy it, 11 of 12 in each copy it. Each player tries alone once with no second demonstration or feedback before the attempt ends.",
+        "notes": "The outcome could affect what players expect to earn, their attention to the move or both. The later view shows different players. It cannot reveal what a specific free player knew. An offer before the first attempt is an incentive. Direct reinforcement would require an outcome after their own action that increased future copying. A third condition could ask players to copy without a prize.",
+        "try": "Predict what might change, then choose Offer a star to see two new groups asked to copy for a prize.",
+        "plan": {
+          "mode": "create",
+          "title": "Who copied the arcade move?",
+          "description": "Players watch a peer tap yellow twice, then red. They play alone once. Nine of twelve copy the move after seeing the peer win a star, compared with three of twelve after no prize. Does this show that seeing a win helped more players learn the move?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "setup",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  29
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional arcade · 12 players per group",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "move",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Peer taps yellow twice, then red",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "freeTitle",
+                "group": "free",
+                "kind": "text",
+                "xy": [
+                  300,
+                  115
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Free play · No request to copy",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "offerTitle",
+                "group": "offer",
+                "kind": "text",
+                "xy": [
+                  300,
+                  115
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "New groups · Offered a star to copy",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "peerHeader",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  82,
+                  162
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Peer got",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "playersHeader",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  298,
+                  162
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Players who copied",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "groupHeader",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  518,
+                  162
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Count",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "wonLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  82,
+                  208
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "A star",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "noWinLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  82,
+                  268
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "No prize",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "freeWonBar",
+                "group": "free",
+                "kind": "box",
+                "xy": [
+                  160,
+                  194,
+                  367,
+                  222
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "freeNoWinBar",
+                "group": "free",
+                "kind": "box",
+                "xy": [
+                  160,
+                  254,
+                  229,
+                  282
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "freeWonCount",
+                "group": "free",
+                "kind": "text",
+                "xy": [
+                  518,
+                  208
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "9 of 12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "freeNoWinCount",
+                "group": "free",
+                "kind": "text",
+                "xy": [
+                  518,
+                  268
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "3 of 12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "offerWonBar",
+                "group": "offer",
+                "kind": "box",
+                "xy": [
+                  160,
+                  194,
+                  413,
+                  222
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "offerNoWinBar",
+                "group": "offer",
+                "kind": "box",
+                "xy": [
+                  160,
+                  254,
+                  413,
+                  282
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "offerWonCount",
+                "group": "offer",
+                "kind": "text",
+                "xy": [
+                  518,
+                  208
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "11 of 12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "offerNoWinCount",
+                "group": "offer",
+                "kind": "text",
+                "xy": [
+                  518,
+                  268
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "11 of 12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scale",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  160,
+                  314,
+                  436,
+                  314
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickZero",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  160,
+                  309,
+                  160,
+                  319
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickThree",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  229,
+                  309,
+                  229,
+                  319
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickSix",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  298,
+                  309,
+                  298,
+                  319
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickNine",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  367,
+                  309,
+                  367,
+                  319
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tickTwelve",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  436,
+                  309,
+                  436,
+                  319
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "zero",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  160,
+                  350
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "three",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  229,
+                  350
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "3",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "six",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  298,
+                  350
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "6",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "nine",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  367,
+                  350
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "9",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "twelve",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  436,
+                  350
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "12",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "firstTry",
+                  "label": "First try",
+                  "options": [
+                    "Free play",
+                    "Offer a star"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "free",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "firstTry",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "offer",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "firstTry",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    },
+    {
+      "code": "3.9.B",
+      "title": "Explain when learning first becomes visible",
+      "lessonPurpose": "Use the timing of experience, incentives and a solution to weigh evidence for latent learning, a cognitive map or insight.",
+      "concepts": [
+        "insight",
+        "latent",
+        "maps",
+        "performance"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain how a change in perspective could yield a sudden solution without a demonstration, payoff or newly conditioned association.",
+          "support": [
+            "insight"
+          ]
+        },
+        {
+          "meaning": "Use evidence of earlier experience to evaluate a claim of insight.",
+          "support": [
+            "insight",
+            "performance"
+          ]
+        },
+        {
+          "meaning": "Explain how an incentive could reveal knowledge gained earlier without reinforcement.",
+          "support": [
+            "latent",
+            "performance"
+          ]
+        },
+        {
+          "meaning": "Explain why planning a new detour supports a cognitive map and when learning the layout would also qualify as latent learning.",
+          "support": [
+            "maps",
+            "latent"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Latent learning can supply the pieces of a solution before anyone sees evidence of that knowledge. Insight can come later when the pieces suddenly fit together in a new way.",
+        "example": "Bea’s taco shells keep tipping over. She suddenly sees the gaps between muffin cups as holders, flips the tin over and stands the shells between the cups. This change in perspective suggests insight. Nobody demonstrated the idea or rewarded attempts that led up to it.",
+        "probe": "If Bea instantly uses an upside-down muffin tin as a taco rack but saw a cook do that yesterday, what else could explain her solution?",
+        "transfer": "Kit hears the same irregular pattern of chimes at the theater every day. Weeks later the crew offers a backstage pass for reproducing it. Kit plays it correctly on the first attempt. What did the offer likely change?",
+        "solution": "Kit could have learned the pattern through repeated exposure without reinforcement. The offer gave Kit a reason to perform it. The pass came too late to teach the sequence through feedback on that first attempt."
+      },
+      "reference": {
+        "exampleFocus": "A new use for the gaps between muffin cups",
+        "variation": "If Bea saw a cook use a muffin tin as a taco rack yesterday, recalling and imitating that arrangement could explain her solution.",
+        "workedFocus": "Learning the pattern before the offer",
+        "situation": "Kit hears the same irregular pattern of chimes at the theater every day. Weeks later the crew offers a backstage pass for reproducing it. Kit plays it correctly on the first attempt.",
+        "boardInterpretation": "The ticket may reveal spatial knowledge Jo gained earlier without reinforcement. Planning a detour in advance supports a cognitive map more strongly than following familiar turns. The timing alone cannot establish a sudden insight."
+      },
+      "visualTargets": [
+        2,
+        3
+      ],
+      "visual": {
+        "data": "Jo explored each corridor separately over several days without rewards. Jo never traveled from the Atrium to the Café. Later a ticket is offered for reaching the Café. Jo plans the route before moving, with no signs, map or guide. Our diagram shows four corridors forming a rectangle. Jo plans to go by the Studio. In the alternate case, Jo learns the Atrium–Studio corridor is closed and plans a route through the Garden instead.",
+        "notes": "A novel route supports flexible use of spatial knowledge. Jo could also have remembered pairs of connected places without a detailed map. The ticket gives a reason to use earlier knowledge. A sudden plan could reflect insight if Jo suddenly saw how the pieces fit together. Ask what could distinguish that from recalling a plan Jo had already imagined.",
+        "try": "Predict Jo’s plan if the upper corridor closes. Select Closed to see the alternative route.",
+        "plan": {
+          "mode": "create",
+          "title": "Jo’s route to the Café",
+          "description": "Jo explored these corridors without rewards but never walked from the Atrium to the Café. Offered a ticket for reaching the Café, Jo planned the trip before moving, without signs or a map. When might Jo have learned the layout?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "upper",
+                "group": "corridors",
+                "kind": "line",
+                "xy": [
+                  115,
+                  95,
+                  485,
+                  95
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "right",
+                "group": "corridors",
+                "kind": "line",
+                "xy": [
+                  485,
+                  95,
+                  485,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "lower",
+                "group": "corridors",
+                "kind": "line",
+                "xy": [
+                  115,
+                  285,
+                  485,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "left",
+                "group": "corridors",
+                "kind": "line",
+                "xy": [
+                  115,
+                  95,
+                  115,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "studioPlan",
+                "group": "",
+                "kind": "path",
+                "xy": [
+                  115,
+                  95,
+                  485,
+                  95,
+                  485,
+                  285
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gardenPlan",
+                "group": "",
+                "kind": "path",
+                "xy": [
+                  115,
+                  95,
+                  115,
+                  285,
+                  485,
+                  285
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "eastArrow",
+                "group": "studioDirection",
+                "kind": "arrow",
+                "xy": [
+                  270,
+                  95,
+                  330,
+                  95
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "southArrow",
+                "group": "studioDirection",
+                "kind": "arrow",
+                "xy": [
+                  485,
+                  165,
+                  485,
+                  215
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gardenSouth",
+                "group": "gardenDirection",
+                "kind": "arrow",
+                "xy": [
+                  115,
+                  165,
+                  115,
+                  215
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gardenEast",
+                "group": "gardenDirection",
+                "kind": "arrow",
+                "xy": [
+                  270,
+                  285,
+                  330,
+                  285
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "crossA",
+                "group": "closure",
+                "kind": "line",
+                "xy": [
+                  285,
+                  80,
+                  315,
+                  110
+                ],
+                "ink": "red",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "crossB",
+                "group": "closure",
+                "kind": "line",
+                "xy": [
+                  285,
+                  110,
+                  315,
+                  80
+                ],
+                "ink": "red",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "closedLabel",
+                "group": "closure",
+                "kind": "text",
+                "xy": [
+                  300,
+                  49
+                ],
+                "ink": "red",
+                "fill": false,
+                "label": "Closed",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "atriumPoint",
+                "group": "locations",
+                "kind": "point",
+                "xy": [
+                  115,
+                  95
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "studioPoint",
+                "group": "locations",
+                "kind": "point",
+                "xy": [
+                  485,
+                  95
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gardenPoint",
+                "group": "locations",
+                "kind": "point",
+                "xy": [
+                  115,
+                  285
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "cafePoint",
+                "group": "locations",
+                "kind": "point",
+                "xy": [
+                  485,
+                  285
+                ],
+                "ink": "primary",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "atriumLabel",
+                "group": "placeNames",
+                "kind": "text",
+                "xy": [
+                  115,
+                  49
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Atrium · Start",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "studioLabel",
+                "group": "placeNames",
+                "kind": "text",
+                "xy": [
+                  485,
+                  49
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Studio",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "gardenLabel",
+                "group": "placeNames",
+                "kind": "text",
+                "xy": [
+                  115,
+                  329
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Garden",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "cafeLabel",
+                "group": "placeNames",
+                "kind": "text",
+                "xy": [
+                  485,
+                  329
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Café · Goal",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "planKey",
+                "group": "legend",
+                "kind": "text",
+                "xy": [
+                  300,
+                  159
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Arrows show Jo’s plan",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "planningTime",
+                "group": "legend",
+                "kind": "text",
+                "xy": [
+                  300,
+                  193
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Planned before moving",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "ticketOffer",
+                "group": "legend",
+                "kind": "text",
+                "xy": [
+                  300,
+                  227
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Ticket for reaching Café",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictionalNote",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  373
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional case · Jo had no map",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "upperCorridor",
+                  "label": "Upper corridor",
+                  "options": [
+                    "Open",
+                    "Closed"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "studioPlan",
+                  "trace": true,
+                  "when": [
+                    {
+                      "control": "upperCorridor",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "studioDirection",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "upperCorridor",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "gardenPlan",
+                  "trace": true,
+                  "when": [
+                    {
+                      "control": "upperCorridor",
+                      "equals": 1
+                    }
+                  ]
+                },
+                {
+                  "target": "gardenDirection",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "upperCorridor",
+                      "equals": 1
+                    }
+                  ]
+                },
+                {
+                  "target": "closure",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "upperCorridor",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    }
+  ]
+}

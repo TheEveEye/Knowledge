@@ -1,0 +1,588 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.4 · Cognitive Development Across the Lifespan",
+  "overview": "Two children can give the same answer for different reasons. One may remember an adult’s words while the other mentally works through the problem. Their explanations and what they do when the task or the available help changes offer clues to how they think.",
+  "concepts": [
+    {
+      "id": "piaget",
+      "title": "Piaget’s account of cognitive development",
+      "description": "Piaget proposed continuous changes as children adjust their understanding through experience. He also proposed four stages marked by qualitative shifts in reasoning. Their ages are approximate. A single answer cannot place a child in a stage."
+    },
+    {
+      "id": "schemas",
+      "title": "Schemas, assimilation, and accommodation",
+      "description": "A schema is a mental framework for organizing experience. Eli thinks all boats have sails. Fitting a new sailboat into that schema is assimilation. Revising the schema to include tugboats without sails is accommodation."
+    },
+    {
+      "id": "sensorimotor",
+      "title": "Sensorimotor exploration and object permanence",
+      "description": "In the sensorimotor stage, from birth to about age two, infants learn by sensing and acting. Repeatedly lifting the correct cloth to find a hidden rattle suggests object permanence, the understanding that things continue to exist out of sight."
+    },
+    {
+      "id": "preoperational",
+      "title": "Preoperational thought and pretend play",
+      "description": "In the preoperational years, roughly ages two to seven, children use symbols but often struggle to mentally reverse changes. Using a spoon as a pretend rocket shows symbolic thought. Genuinely believing a puddle feels lonely illustrates animism."
+    },
+    {
+      "id": "perspective",
+      "title": "Egocentrism and emerging theory of mind",
+      "description": "Egocentrism makes it hard to set aside one’s own view. During the preoperational years, children begin developing a theory of mind. They can come to understand, for instance, that Ben may still believe a key is where he left it after Ana moves it in his absence."
+    },
+    {
+      "id": "conservation",
+      "title": "Conservation and reversibility",
+      "description": "Kim flattens one of two equal clay balls. A child focused on width may say it now has more clay. Conservation means understanding that the amount stays the same despite the new shape. Mentally rolling it back into a ball shows reversibility."
+    },
+    {
+      "id": "concrete",
+      "title": "Concrete operational reasoning",
+      "description": "During the concrete operational period, roughly ages seven to eleven, children reason logically about tangible objects and events. Jo can infer which stick is longest from two length comparisons yet struggle with the same relationships expressed only as letters."
+    },
+    {
+      "id": "formal",
+      "title": "Formal operational reasoning",
+      "description": "From late childhood into adulthood, people may use abstract reasoning to test hypotheses systematically. To test how light affects seedlings, Tia varies hours of light, holds water and soil constant and measures growth. Formal operational reasoning varies across people and tasks."
+    },
+    {
+      "id": "culture",
+      "title": "Vygotsky’s social and cultural account",
+      "description": "Vygotsky proposed that children develop ways of thinking through shared activities and cultural tools such as language and counting systems. At a family market stall, Sol learns to group fruit in dozens and later uses that grouping to count silently."
+    },
+    {
+      "id": "learning-zone",
+      "title": "Zone of proximal development",
+      "description": "The zone of proximal development covers tasks a learner can accomplish with guidance but cannot yet manage alone. Sol can count coins independently and can make change with a cousin’s prompts. Making change appears to be within Sol’s current zone."
+    },
+    {
+      "id": "scaffolding",
+      "title": "Scaffolding",
+      "description": "Scaffolding is temporary support adjusted to a learner’s growing skill. Sol’s cousin first models counting up from the price to the amount paid, then offers only a starting hint. Eventually Sol handles new purchases independently."
+    },
+    {
+      "id": "crystallized",
+      "title": "Crystallized intelligence",
+      "description": "Crystallized intelligence is the ability to draw on accumulated knowledge and experience. A carpenter uses it to interpret specialized terms and recall properties of different woods. It often remains relatively stable through adulthood and can grow with experience."
+    },
+    {
+      "id": "fluid",
+      "title": "Fluid intelligence",
+      "description": "Fluid intelligence is the ability to reason through unfamiliar problems, such as discovering the rule behind a new sequence of tile patterns. Average performance on many such tasks tends to decline across adulthood, though individual paths vary."
+    },
+    {
+      "id": "dementia",
+      "title": "Dementia and typical aging",
+      "description": "Dementia describes a decline in cognitive abilities that interferes with everyday functioning. It goes beyond typical aging. A single missed payment gives too little evidence to establish a pattern of decline or explain its cause."
+    }
+  ],
+  "connections": [
+    {
+      "from": "schemas",
+      "to": "piaget",
+      "explanation": "The same processes of adjusting schemas can operate across different stages of reasoning."
+    },
+    {
+      "from": "piaget",
+      "to": "sensorimotor",
+      "explanation": "Looking for a toy can reveal what an infant understands before the infant can explain it in words."
+    },
+    {
+      "from": "sensorimotor",
+      "to": "preoperational",
+      "explanation": "Remembering a hidden rattle and pretending that a spoon is a rocket both draw on mental representations."
+    },
+    {
+      "from": "preoperational",
+      "to": "perspective",
+      "explanation": "A child may invent a pretend adventure yet assume a playmate knows the story without hearing it."
+    },
+    {
+      "from": "preoperational",
+      "to": "conservation",
+      "explanation": "A child who focuses on the width of flattened clay may overlook how thin it has become."
+    },
+    {
+      "from": "conservation",
+      "to": "concrete",
+      "explanation": "Explaining how to reverse the change gives stronger evidence of concrete operations than a correct guess."
+    },
+    {
+      "from": "concrete",
+      "to": "formal",
+      "explanation": "Ordering seedlings by height involves concrete comparisons. Testing possible causes of the height differences calls for reasoning about possibilities."
+    },
+    {
+      "from": "culture",
+      "to": "piaget",
+      "explanation": "A child who groups fruit at a market may find the same problem harder with unfamiliar symbols. Familiarity can affect an estimate of reasoning ability."
+    },
+    {
+      "from": "culture",
+      "to": "learning-zone",
+      "explanation": "Working with an experienced seller reveals which parts of a familiar activity Sol can handle with help."
+    },
+    {
+      "from": "learning-zone",
+      "to": "scaffolding",
+      "explanation": "Support can target the gap between what Sol manages independently and with guidance."
+    },
+    {
+      "from": "scaffolding",
+      "to": "culture",
+      "explanation": "A cousin’s demonstration models a skill. Which skill they model reflects the practices valued at the stall."
+    },
+    {
+      "from": "formal",
+      "to": "fluid",
+      "explanation": "Designing a test for an unfamiliar claim can draw on fluid intelligence."
+    },
+    {
+      "from": "fluid",
+      "to": "crystallized",
+      "explanation": "An experienced carpenter might struggle with a new tile rule while continuing to make excellent judgments about wood."
+    },
+    {
+      "from": "fluid",
+      "to": "dementia",
+      "explanation": "Slower puzzle solving alone gives little evidence of dementia. Even difficulty seeing the pieces can affect speed."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.4.A",
+      "title": "Explain how thinking changes across the lifespan",
+      "lessonPurpose": "Use what a person does, explains and manages with help to distinguish possible accounts of their thinking.",
+      "concepts": [
+        "piaget",
+        "schemas",
+        "sensorimotor",
+        "preoperational",
+        "perspective",
+        "conservation",
+        "concrete",
+        "formal",
+        "culture",
+        "learning-zone",
+        "scaffolding",
+        "crystallized",
+        "fluid",
+        "dementia"
+      ],
+      "criteria": [
+        {
+          "meaning": "Distinguish assimilation from accommodation and connect gradual schema change to Piaget’s proposed stages.",
+          "support": [
+            "schemas",
+            "piaget"
+          ]
+        },
+        {
+          "meaning": "Infer what a child can represent mentally from a search, a pretend game or a prediction about someone else’s belief.",
+          "support": [
+            "sensorimotor",
+            "preoperational",
+            "perspective"
+          ]
+        },
+        {
+          "meaning": "Use a child’s explanation of a change in appearance to evaluate evidence for conservation and reversibility.",
+          "support": [
+            "conservation",
+            "concrete"
+          ]
+        },
+        {
+          "meaning": "Distinguish concrete comparisons from systematic tests of a hypothesis.",
+          "support": [
+            "formal",
+            "concrete"
+          ]
+        },
+        {
+          "meaning": "Use independent and assisted attempts to identify the zone of proximal development and explain how culturally familiar support can fade.",
+          "support": [
+            "learning-zone",
+            "scaffolding",
+            "culture"
+          ]
+        },
+        {
+          "meaning": "Explain patterns of adult performance using fluid and crystallized intelligence and evaluate what a single lapse can tell us.",
+          "support": [
+            "fluid",
+            "crystallized",
+            "dementia"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A learner’s zone of proximal development includes tasks they can do with guidance but cannot yet do alone. Scaffolding changes with the learner’s needs. A new task without hints can reveal what the learner has taken over.",
+        "example": "Pilar loses track of where to reverse a zigzag while weaving. An older child demonstrates a counting chant used by the weaving club, then gives only the first beat when Pilar hesitates. Pilar finishes with that cue. The chant may help organize the steps, while independent mastery remains uncertain.",
+        "probe": "Pilar lost her place when weaving alone but finished once a friend started the counting chant. What would let you see which part she can do on her own?",
+        "transfer": "A veteran theater technician immediately identifies the right lighting filters from their trade names but needs several attempts to discover the rule behind an unfamiliar sequence of flashing lights. How might the two tasks draw on different intellectual abilities?",
+        "solution": "Recognizing trade names draws on crystallized intelligence. Discovering an unfamiliar rule draws more on fluid intelligence. To show a change over time we would need comparable observations of the same technician earlier."
+      },
+      "reference": {
+        "exampleFocus": "Scaffolding and independent mastery",
+        "variation": "On a fresh strip Pilar starts the chant herself and reverses the pattern without help. This is stronger evidence she can now use the strategy independently.",
+        "workedFocus": "Accumulated knowledge versus novel reasoning",
+        "situation": "A veteran theater technician immediately identifies the right lighting filters from their trade names but needs several attempts to discover the rule behind an unfamiliar sequence of flashing lights.",
+        "boardInterpretation": "The bottom row gets longer while its count stays the same. Asking what Nia meant by “more” can distinguish a judgment about number from one about space."
+      },
+      "visualTargets": [
+        2
+      ],
+      "visual": {
+        "data": "Each row holds five buttons. Aligned pairs each teal button on top with a blue one below. Spread moves the same five blue buttons farther apart.",
+        "notes": "Nia might focus on length, understand “more” to mean more space or assume the adult expects a new answer. Imagining the buttons back in pairs demonstrates reversibility. Counting may establish equality without revealing whether she expected the number to stay the same.",
+        "try": "Switch Spacing from Aligned to Spread to move the bottom buttons farther apart.",
+        "plan": {
+          "mode": "create",
+          "title": "Nia’s two rows of buttons",
+          "description": "Nia agrees that the two rows have the same number of buttons. Choose Spread to see what happens next. Why might Nia now say the bottom row has more?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "topLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  76
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Top row",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "topA",
+                "group": "top",
+                "kind": "ellipse",
+                "xy": [
+                  151,
+                  122,
+                  189,
+                  160
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "topB",
+                "group": "top",
+                "kind": "ellipse",
+                "xy": [
+                  216,
+                  122,
+                  254,
+                  160
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "topC",
+                "group": "top",
+                "kind": "ellipse",
+                "xy": [
+                  281,
+                  122,
+                  319,
+                  160
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "topD",
+                "group": "top",
+                "kind": "ellipse",
+                "xy": [
+                  346,
+                  122,
+                  384,
+                  160
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "topE",
+                "group": "top",
+                "kind": "ellipse",
+                "xy": [
+                  411,
+                  122,
+                  449,
+                  160
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "bottomLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  244
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Bottom row",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "alignedA",
+                "group": "bottomAligned",
+                "kind": "ellipse",
+                "xy": [
+                  151,
+                  290,
+                  189,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "alignedB",
+                "group": "bottomAligned",
+                "kind": "ellipse",
+                "xy": [
+                  216,
+                  290,
+                  254,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "alignedC",
+                "group": "bottomAligned",
+                "kind": "ellipse",
+                "xy": [
+                  281,
+                  290,
+                  319,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "alignedD",
+                "group": "bottomAligned",
+                "kind": "ellipse",
+                "xy": [
+                  346,
+                  290,
+                  384,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "alignedE",
+                "group": "bottomAligned",
+                "kind": "ellipse",
+                "xy": [
+                  411,
+                  290,
+                  449,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "spreadA",
+                "group": "bottomSpread",
+                "kind": "ellipse",
+                "xy": [
+                  61,
+                  290,
+                  99,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "spreadB",
+                "group": "bottomSpread",
+                "kind": "ellipse",
+                "xy": [
+                  171,
+                  290,
+                  209,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "spreadC",
+                "group": "bottomSpread",
+                "kind": "ellipse",
+                "xy": [
+                  281,
+                  290,
+                  319,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "spreadD",
+                "group": "bottomSpread",
+                "kind": "ellipse",
+                "xy": [
+                  391,
+                  290,
+                  429,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "spreadE",
+                "group": "bottomSpread",
+                "kind": "ellipse",
+                "xy": [
+                  501,
+                  290,
+                  539,
+                  328
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "spacing",
+                  "label": "Spacing",
+                  "options": [
+                    "Aligned",
+                    "Spread"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "bottomAligned",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "spacing",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "bottomSpread",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "spacing",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    }
+  ]
+}

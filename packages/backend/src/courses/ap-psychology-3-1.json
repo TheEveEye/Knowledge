@@ -1,0 +1,1182 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.1 · Themes and Methods in Developmental Psychology",
+  "overview": "Developmental psychology examines behavior and mental processes across the lifespan. Enduring themes guide questions about what persists, what changes, how change unfolds, and which influences contribute to it. Research designs determine whether evidence describes differences between age groups or changes within individuals over time.",
+  "concepts": [
+    {
+      "id": "chronological",
+      "title": "Chronological approach",
+      "description": "A chronological account organizes development by age, from the prenatal period through late adulthood. It brings together physical, cognitive, and social developments within each period. For example, learning to walk creates new opportunities for toddlers to explore their surroundings and interact with others."
+    },
+    {
+      "id": "thematic",
+      "title": "Thematic approach",
+      "description": "A thematic investigation follows a particular issue across the lifespan. Studying emotion regulation connects an infant seeking comfort, a child using distraction, and an adult reconsidering a setback. Different behaviors may serve the same psychological function at different ages."
+    },
+    {
+      "id": "stability-change",
+      "title": "Stability and change",
+      "description": "Developmental psychologists examine which characteristics persist and which change. Children might all become better at managing frustration while those who recovered fastest initially remain the quickest to recover. Their abilities improve while their relative standing remains stable. A stable group average can also conceal individual changes."
+    },
+    {
+      "id": "nature-nurture",
+      "title": "Nature and nurture",
+      "description": "Nature includes biological influences such as inherited dispositions and maturation. Nurture includes environmental conditions and experiences. A child's temperament may influence how caregivers respond, and those responses may shape later behavior. Family resemblance alone cannot distinguish inherited influences from shared experiences."
+    },
+    {
+      "id": "continuity",
+      "title": "Continuous and discontinuous development",
+      "description": "Continuous development involves gradual changes in degree. Discontinuous development involves transitions to qualitatively different ways of thinking or behaving. Children may gradually count faster yet eventually adopt a new strategy for grouping objects. Observing their strategies provides stronger evidence of a qualitative shift than a sudden increase in scores alone."
+    },
+    {
+      "id": "cross-sectional",
+      "title": "Cross-sectional design",
+      "description": "Researchers compare different age groups at approximately the same time. If 70-year-olds recall fewer words than 60-year-olds, the finding establishes a difference between the sampled groups. It cannot establish how any participant's memory changed over the preceding decade."
+    },
+    {
+      "id": "longitudinal",
+      "title": "Longitudinal design",
+      "description": "Researchers assess the same participants repeatedly over time. Following adults from age 60 to 70 reveals whose recall improves, declines, or remains stable. Repeated observations can establish the sequence of changes, although that sequence alone cannot establish their causes. A stable group average can hide gains and losses that offset each other."
+    },
+    {
+      "id": "study-limits",
+      "title": "Cohort and practice effects",
+      "description": "Generations may differ in educational experiences, producing a cohort effect that complicates cross-sectional comparisons. In longitudinal research, familiarity with a memory test could conceal declining recall. Comparing returning participants with similar first-time test takers of the same age helps assess this practice effect."
+    }
+  ],
+  "connections": [
+    {
+      "from": "chronological",
+      "to": "thematic",
+      "explanation": "Evidence about adolescent emotion regulation can inform both an account of adolescence and a lifespan investigation of emotion regulation."
+    },
+    {
+      "from": "nature-nurture",
+      "to": "stability-change",
+      "explanation": "Consistent environments can sustain a characteristic, while biological maturation can contribute to change."
+    },
+    {
+      "from": "stability-change",
+      "to": "continuity",
+      "explanation": "Identifying what changes leaves open whether that change occurs gradually or through qualitative transitions."
+    },
+    {
+      "from": "cross-sectional",
+      "to": "longitudinal",
+      "explanation": "Following individuals across the relevant ages can reveal whether a difference between age groups also appears within individuals."
+    },
+    {
+      "from": "longitudinal",
+      "to": "study-limits",
+      "explanation": "Repeated testing makes individual change observable while introducing opportunities for practice to influence performance."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.1.A",
+      "lessonPurpose": "Help the learner use developmental themes to explain a new example of how people change or stay the same over time, and reason about what could account for the pattern.",
+      "reference": {
+        "exampleFocus": "Describing a pattern versus explaining its cause",
+        "variation": "Mira resembles her patient father. Shared experiences and inherited traits could both explain that resemblance.",
+        "workedFocus": "Changing speed versus changing strategy",
+        "situation": "Over several weeks Finn counts individual beads faster, then starts counting groups of five.",
+        "boardInterpretation": "All three improve while retaining their relative positions. Sam would need seven words at age nine to pass Leo's six. The scores alone cannot separate maturation, experience and test familiarity."
+      },
+      "title": "Explain how enduring themes guide developmental research",
+      "concepts": [
+        "chronological",
+        "thematic",
+        "stability-change",
+        "nature-nurture",
+        "continuity"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain how organizing observations by age or by theme changes the focus of an investigation.",
+          "support": [
+            "chronological",
+            "thematic"
+          ]
+        },
+        {
+          "meaning": "Use a scenario to explain how stability and change can coexist.",
+          "support": [
+            "stability-change"
+          ]
+        },
+        {
+          "meaning": "Explain how biological influences and experiences could jointly shape a particular behavior.",
+          "support": [
+            "nature-nurture"
+          ]
+        },
+        {
+          "meaning": "Identify evidence that favors gradual improvement or a qualitative transition in a developing ability.",
+          "support": [
+            "continuity"
+          ]
+        }
+      ],
+      "visualTargets": [
+        1
+      ],
+      "resource": {
+        "explanation": "A chronological approach groups physical, cognitive, and social developments by age, while a thematic approach follows one issue, such as cooperation, across the lifespan. Researchers ask what persists, what changes, and how biology and experience interact. They also investigate whether abilities improve gradually or shift to qualitatively different strategies.",
+        "example": "At ages four and six, Mira waits longer for her turn than Leo does, although both children wait twice as long at six. Their relative standing stays stable while their waiting ability improves. Mira's inherited temperament might encourage adults to give her more opportunities to practice waiting, which could further strengthen her patience.",
+        "probe": "Does Mira's resemblance to her patient father prove that she inherited her patience?",
+        "transfer": "During weekly bead-counting tasks, Finn gradually counts individual beads faster, then starts counting groups of five. Which observations support continuous and discontinuous development?",
+        "solution": "Increasing speed with the same strategy supports continuous improvement in degree. Grouping beads supports a qualitative transition because Finn now organizes the task differently. A sudden speed increase alone would leave the strategy uncertain."
+      },
+      "visual": {
+        "notes": "All three recalled more words, but their order stayed the same. Individual improvement can coexist with stable relative standing. Maturation, experience or familiarity with the task could contribute to the gains. The scores alone cannot tell us why they improved. Follow up by asking how many words Sam would need to recall at age 9 to move ahead of Leo.",
+        "try": "Switch from Words recalled to Place in group to check your prediction.",
+        "plan": {
+          "mode": "create",
+          "title": "The same three children, two ages",
+          "description": "In this fictional example, Mia, Leo and Sam each tried to recall 10 words at ages 7 and 9. Each line follows one child. What changed for all three children? Switch views to compare their order.",
+          "help": "givens",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "ageSeven",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  175,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Age 7",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "ageNine",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  425,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Age 9",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftGuide",
+                "group": "",
+                "kind": "dashed",
+                "xy": [
+                  175,
+                  58,
+                  175,
+                  326
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightGuide",
+                "group": "",
+                "kind": "dashed",
+                "xy": [
+                  425,
+                  58,
+                  425,
+                  326
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictional",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  375
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional scores · words out of 10",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scoreMia",
+                "group": "scores",
+                "kind": "line",
+                "xy": [
+                  175,
+                  190,
+                  425,
+                  88
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scoreLeo",
+                "group": "scores",
+                "kind": "line",
+                "xy": [
+                  175,
+                  258,
+                  425,
+                  156
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scoreSam",
+                "group": "scores",
+                "kind": "line",
+                "xy": [
+                  175,
+                  292,
+                  425,
+                  224
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaSeven",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  175,
+                  190
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaNine",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  425,
+                  88
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoSeven",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  175,
+                  258
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoNine",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  425,
+                  156
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samSeven",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  175,
+                  292
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samNine",
+                "group": "scores",
+                "kind": "point",
+                "xy": [
+                  425,
+                  224
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaScoreLeft",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  92,
+                  190
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mia · 5",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaScoreRight",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  508,
+                  88
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mia · 8",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoScoreLeft",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  92,
+                  258
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Leo · 3",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoScoreRight",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  508,
+                  156
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Leo · 6",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samScoreLeft",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  92,
+                  292
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Sam · 2",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samScoreRight",
+                "group": "scores",
+                "kind": "text",
+                "xy": [
+                  508,
+                  224
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Sam · 4",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "placeMia",
+                "group": "places",
+                "kind": "line",
+                "xy": [
+                  175,
+                  94,
+                  425,
+                  94
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "placeLeo",
+                "group": "places",
+                "kind": "line",
+                "xy": [
+                  175,
+                  190,
+                  425,
+                  190
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "placeSam",
+                "group": "places",
+                "kind": "line",
+                "xy": [
+                  175,
+                  286,
+                  425,
+                  286
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaPlaceSeven",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  175,
+                  94
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaPlaceNine",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  425,
+                  94
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoPlaceSeven",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  175,
+                  190
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoPlaceNine",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  425,
+                  190
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samPlaceSeven",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  175,
+                  286
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samPlaceNine",
+                "group": "places",
+                "kind": "point",
+                "xy": [
+                  425,
+                  286
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaPlaceLeft",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  92,
+                  94
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mia · 1st",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "miaPlaceRight",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  508,
+                  94
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Mia · 1st",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoPlaceLeft",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  92,
+                  190
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Leo · 2nd",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoPlaceRight",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  508,
+                  190
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Leo · 2nd",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samPlaceLeft",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  92,
+                  286
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Sam · 3rd",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "samPlaceRight",
+                "group": "places",
+                "kind": "text",
+                "xy": [
+                  508,
+                  286
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Sam · 3rd",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "view",
+                  "label": "Compare by",
+                  "options": [
+                    "Words recalled",
+                    "Place in group"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "scores",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "view",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "places",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "view",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ]
+        },
+        "data": "Words recalled out of 10 at age 7 then age 9: Mia 5 to 8, Leo 3 to 6, Sam 2 to 4."
+      }
+    },
+    {
+      "code": "3.1.B",
+      "lessonPurpose": "Help the learner reason through unfamiliar studies of developmental change, identify limitations and explain which conclusions the evidence supports.",
+      "reference": {
+        "exampleFocus": "Age differences versus change within a person",
+        "variation": "Even if a group average stays constant for a decade, individuals may have changed.",
+        "workedFocus": "A change in measured performance versus a change in memory",
+        "situation": "On the same recall test at ages 60 and 70, Nia goes from five to nine names and Sol from nine to five.",
+        "boardInterpretation": "Both views show a mean drop from ten to eight. Only the repeated measurements show Maya gaining one and Leo losing five. Cohort differences such as education could affect the first comparison. Comparing the returning participants to similar first-time test takers aged 70 in 2025 could help assess practice effects. Neither design establishes causation."
+      },
+      "title": "Interpret evidence from developmental research designs",
+      "concepts": [
+        "cross-sectional",
+        "longitudinal",
+        "study-limits"
+      ],
+      "criteria": [
+        {
+          "meaning": "Identify a research design from who participated and when measurements occurred.",
+          "support": [
+            "cross-sectional",
+            "longitudinal"
+          ]
+        },
+        {
+          "meaning": "Describe the age difference a cross-sectional finding supports and explain why individual change remains uncertain.",
+          "support": [
+            "cross-sectional",
+            "study-limits"
+          ]
+        },
+        {
+          "meaning": "Use longitudinal observations to describe individual patterns of change that a group average could conceal.",
+          "support": [
+            "longitudinal"
+          ]
+        },
+        {
+          "meaning": "Distinguish an observed developmental pattern from a claim about its cause.",
+          "support": [
+            "longitudinal",
+            "study-limits"
+          ]
+        }
+      ],
+      "visualTargets": [
+        0,
+        1,
+        2
+      ],
+      "resource": {
+        "explanation": "Cross-sectional research compares different age groups at roughly the same time, while longitudinal research measures the same individuals repeatedly. The first reveals age-group differences, and the second reveals individual changes and their sequence. Neither design alone establishes what caused an observed pattern.",
+        "example": "In one spring, researchers find that 45-year-olds recall eight fictional shop names on average and 65-year-olds recall six. This cross-sectional comparison establishes a two-name difference between the sampled groups, but nobody was measured at both ages. Different educational experiences across generations could contribute to this cohort difference.",
+        "probe": "If a group's average recall stays constant for ten years, must every participant's recall have stayed constant?",
+        "transfer": "At ages 60 and 70, Nia recalls five then nine names, while Sol recalls nine then five on the same test. What does this study reveal about memory change?",
+        "solution": "The study is longitudinal because researchers tested the same people twice, and the unchanged average of seven conceals Nia's four-name gain and Sol's four-name decline. Test familiarity might have boosted later scores and concealed some decline, so aging alone cannot explain the results with certainty. Comparing returning participants with similar 70-year-olds taking the test for the first time could help assess practice effects."
+      },
+      "visual": {
+        "notes": "The initial cross-sectional comparison shows a difference between groups, from 10 to 8 words on average. It tells us nothing about either person's individual change. The longitudinal view keeps those averages identical, yet Maya gains 1 word and Leo loses 5. Different educational experiences across cohorts could explain part of the initial gap. Familiarity with the test could affect follow-up scores. Neither design establishes that aging caused the difference. Ask how testing first-time participants aged 70 in 2025 could help assess practice effects.",
+        "try": "Switch the age-70 participants from Different people to Same people.",
+        "plan": {
+          "mode": "create",
+          "title": "Whose memory changed?",
+          "description": "In this fictional study, each person tried to recall 15 words. Can we tell whether Maya’s memory declined? Switch who was tested at age 70 to investigate.",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "heading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Words recalled out of 15",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftAge",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  136,
+                  78
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Age 60",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "rightAge",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  464,
+                  78
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Age 70",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leftYear",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  136,
+                  112
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2015",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "snapshotYear",
+                "group": "different",
+                "kind": "text",
+                "xy": [
+                  464,
+                  112
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2015",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "followYear",
+                "group": "same",
+                "kind": "text",
+                "xy": [
+                  464,
+                  112
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2025",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "mayaCard",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  28,
+                  145,
+                  244,
+                  221
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoCard",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  28,
+                  247,
+                  244,
+                  323
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "olderCardOne",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  356,
+                  145,
+                  572,
+                  221
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "olderCardTwo",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  356,
+                  247,
+                  572,
+                  323
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "mayaStart",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  136,
+                  183
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Maya · 8 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoStart",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  136,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Leo · 12 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "otherOne",
+                "group": "different",
+                "kind": "text",
+                "xy": [
+                  464,
+                  183
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Nora · 9 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "otherTwo",
+                "group": "different",
+                "kind": "text",
+                "xy": [
+                  464,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Sam · 7 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "mayaEnd",
+                "group": "same",
+                "kind": "text",
+                "xy": [
+                  464,
+                  183
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Maya · 9 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoEnd",
+                "group": "same",
+                "kind": "text",
+                "xy": [
+                  464,
+                  285
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Leo · 7 words",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "mayaLink",
+                "group": "same",
+                "kind": "arrow",
+                "xy": [
+                  254,
+                  183,
+                  346,
+                  183
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "leoLink",
+                "group": "same",
+                "kind": "arrow",
+                "xy": [
+                  254,
+                  285,
+                  346,
+                  285
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fiction",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  370
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional people and illustrative scores",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "participants",
+                  "label": "Who was tested at age 70?",
+                  "options": [
+                    "Different people",
+                    "Same people"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "different",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "participants",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "same",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "participants",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "data": "Words recalled out of 15. In 2015 at age 60 Maya scored 8 and Leo 12. Age 70 compares Nora 9 and Sam 7 in 2015 or Maya 9 and Leo 7 in 2025."
+      }
+    }
+  ]
+}

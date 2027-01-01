@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { JSONObject, LearningObjective } from "@knowledge/contracts";
 import { DomainError, hash, jsonArray, normalizeName, ownedSubject, requireValue } from "./core.js";
 import type { Database, Transaction } from "./database.js";
+import { currentCourseGoal } from "./course.js";
 import { objectiveCatalog } from "./objectives.js";
 import { objectiveInputs, objectiveText, visibleObjectives, type ObjectiveHistory } from "./objectives-design.js";
 import { objectiveMaterial, objectiveTopicConcepts } from "./objectives-worker.js";
@@ -162,7 +163,11 @@ export async function tutorCatalog(db: Database | Transaction, userID: string, s
       || a.goal.title.localeCompare(b.goal.title) || a.goal.id.localeCompare(b.goal.id));
     pending.sort((a,b) => labels.get(b)! - labels.get(a)! || a.localeCompare(b));
 
-    const limit = mode === "selected" ? 1 : mode === "start" && !scope.visitedConcepts ? 8 : 24;
+    // A prepared unit can have more than eight objectives. Let the lesson
+    // planner rank all verified candidates before picking a starting point.
+    const preparedUnit = scope.topicID && !scope.conceptID && !scope.query && !scope.sourceIDs.length &&
+      candidates.every(c => c.goal.courseKey);
+    const limit = mode === "selected" ? 1 : mode === "start" && !scope.visitedConcepts && !preparedUnit ? 8 : 24;
     const blocked = mode === "catalog" ? candidates.filter(c => c.gapOrder !== undefined).sort((a,b) => a.gapOrder! - b.gapOrder!) : [];
     const checkedGaps: LearningObjective[] = [];
     const included = new Set<string>();
@@ -176,7 +181,8 @@ export async function tutorCatalog(db: Database | Transaction, userID: string, s
       i += goals.length;
       j += missing.length;
       k += gaps.length;
-      const ids = [...new Set([...goals, ...gaps].map(({ goal }) => goal.conceptID).concat(missing))];
+      const batch = [...goals, ...gaps];
+      const ids = [...new Set(batch.flatMap(({ goal }) => goal.courseKey ? goal.conceptIDs : [goal.conceptID]).concat(missing))];
       const { records, originals } = await objectiveMaterial(tx, { userId: userID, subjectId: subjectID }, ids, { sourceIDs: [...permitted] });
       // objectiveMaterial has already checked each cited concept witness
       // against its approved reading. An uncited group label is usable only
@@ -184,6 +190,10 @@ export async function tutorCatalog(db: Database | Transaction, userID: string, s
       const supported = new Set(records.filter(r => r.kind === "concept" &&
         (!selected.size || jsonArray(r.fields.evidence).length)).map(r => r.id));
       const approved = new Set<string>(), preparable = new Set<string>();
+      const concepts = new Map(records.filter(r => supported.has(r.id)).map(r => [r.id,r]));
+      for (const { goal } of batch) {
+        if (goal.courseKey && currentCourseGoal(goal,subjectID,concepts)) approved.add(hash(goal));
+      }
       for (const group of objectiveInputs(ids, records, originals, history)) {
         const hidden = history.get(group.conceptID)?.hidden ?? {};
         for (const goal of visibleObjectives(group.accepted, hidden)) {

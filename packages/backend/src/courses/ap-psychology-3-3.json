@@ -1,0 +1,481 @@
+{
+  "unit": "Unit 3 · Development and Learning",
+  "topic": "3.3 · Gender and Sexual Orientation",
+  "overview": "Physical changes can affect what someone can do. Expectations about gender can also influence who gets encouragement or practice. Over time, the two influences can combine to shape skills, ideas about oneself and relationships.",
+  "concepts": [
+    {
+      "id": "distinctions",
+      "title": "Sex, gender and orientation",
+      "description": "Sex involves biological traits such as anatomy and hormone patterns. Gender includes social expectations, identity (one’s sense of gender) and expression (how one presents it). Sexual orientation involves patterns of romantic or sexual attraction, including little or none. A hobby tells us neither someone’s identity nor their orientation."
+    },
+    {
+      "id": "socialization",
+      "title": "Gender socialization",
+      "description": "Gender socialization is how people learn expectations about gender. A child who repeatedly sees a coach ask only children of one gender to plan climbing routes may learn a gender role, a belief about who is expected to lead. Children can accept, question or reject that expectation."
+    },
+    {
+      "id": "growth",
+      "title": "Physical development",
+      "description": "Sex hormones contribute to growth during puberty. The timing varies. A longer reach may help a climber grasp a hold. If a coach interprets that advantage as talent and offers more turns, a temporary physical difference can change later opportunities."
+    },
+    {
+      "id": "practice",
+      "title": "Practice and confidence",
+      "description": "Planning and trying routes can help climbers visualize moves and improve balance. Success can build confidence, encouraging them to volunteer and practice more. A preference for leading can grow from earlier opportunities."
+    },
+    {
+      "id": "change",
+      "title": "Changing expectations",
+      "description": "An older adult who learned that leadership was for another gender might reconsider that belief after successfully leading a group at a club that rotates responsibilities."
+    },
+    {
+      "id": "observation",
+      "title": "Evaluating observational evidence",
+      "description": "Recording who was offered a turn as well as who took one helps separate opportunity from participation. Observers can compare people with similar prior experience. Unmeasured differences may still matter. A group pattern establishes neither its cause nor what any one person wants."
+    }
+  ],
+  "connections": [
+    {
+      "from": "distinctions",
+      "to": "socialization",
+      "explanation": "Observers can document who gets a role. Inferring a person’s identity or orientation from it goes beyond that evidence."
+    },
+    {
+      "from": "socialization",
+      "to": "practice",
+      "explanation": "Seeing who is invited to lead can shape a child’s sense of belonging and willingness to volunteer, affecting how often they practice."
+    },
+    {
+      "from": "growth",
+      "to": "practice",
+      "explanation": "Extra practice can improve balance even after peers catch up in height."
+    },
+    {
+      "from": "practice",
+      "to": "change",
+      "explanation": "Taking on a role later in life can change a belief about what people of one’s gender can learn."
+    },
+    {
+      "from": "observation",
+      "to": "socialization",
+      "explanation": "A coach might invite experienced climbers more often. Records of earlier turns could help explain how they gained that experience."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "3.3.A",
+      "title": "Explain how sex and gender shape development",
+      "lessonPurpose": "Trace how physical changes and social expectations influence learning while distinguishing plausible explanations from observed patterns.",
+      "concepts": [
+        "socialization",
+        "distinctions",
+        "growth",
+        "practice",
+        "change",
+        "observation"
+      ],
+      "criteria": [
+        {
+          "meaning": "Distinguish a gender expectation from personal choice without inferring identity or orientation.",
+          "support": [
+            "distinctions",
+            "socialization"
+          ]
+        },
+        {
+          "meaning": "Explain how responses to physical growth can affect opportunities to develop cognitive and physical skills.",
+          "support": [
+            "growth",
+            "practice"
+          ]
+        },
+        {
+          "meaning": "Trace how practice and confidence reinforce each other or change earlier beliefs.",
+          "support": [
+            "practice",
+            "change"
+          ]
+        },
+        {
+          "meaning": "Choose what to record in an observational study and explain which claims about gender, opportunity and individual preferences the evidence can support.",
+          "support": [
+            "observation"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Someone can come to enjoy a role after being encouraged to practice it. Even a genuine preference today leaves open how earlier expectations shaped the opportunities that helped it develop.",
+        "example": "After a growth spurt Kit can reach the overhead levers for a theater puppet. The director usually gives this role to girls and offers Kit extra rehearsals. Six weeks later, Kit anticipates cues more accurately. Reach made the task possible, while the director’s expectations may have influenced who got to practice.",
+        "probe": "If Kit could reach the puppet levers and was assigned extra rehearsals, what would help us tell whether Kit wanted the role?",
+        "transfer": "At 68, Ren sees dancers of several genders lead a dance, challenging a childhood belief about who should lead. After a few successful turns Ren volunteers more often. How could that experience change what Ren learns next?",
+        "solution": "Seeing a wider range of leaders could change what Ren believes is possible. Success may increase confidence, leading to more practice and better timing. A count of turns alone could also reflect more invitations. Tracking who volunteers before being asked would help distinguish those explanations."
+      },
+      "reference": {
+        "exampleFocus": "Reach, expectations and rehearsal time",
+        "variation": "If Kit had requested the role before the director made assignments, that would support an existing interest. It would leave the origins of that interest open.",
+        "workedFocus": "Modeling, confidence and later participation",
+        "situation": "At 68, Ren sees dancers of several genders lead a dance, challenging a childhood belief about who should lead. After a few successful turns Ren volunteers more often.",
+        "boardInterpretation": "Of those invited, 12 of 16 girls and 6 of 8 boys took a turn, both 75%. The opportunity to participate differed. Interest among those never invited and the reasons for the invitations remain unknown."
+      },
+      "visualTargets": [
+        3
+      ],
+      "visual": {
+        "data": "This term the fictional radio club had 20 students who described themselves as girls and 20 as boys. Only invited students could run the sound desk. The blue bars show distinct students who took a turn, 12 girls and 6 boys. With invitations reveals the orange outlines for invitations, 16 girls and 8 boys. Each full bar spans 20 people.",
+        "notes": "The proportion taking a turn was twice as high among all girls as among all boys, but it was three quarters in both invited groups. The club may have invited students who already expressed interest or had experience. Access to practice could also help develop interest, confidence and skill. A useful comparison would follow students with similar prior experience and interest who received different numbers of invitations.",
+        "try": "Choose With invitations to see how many people in each group were invited.",
+        "plan": {
+          "mode": "create",
+          "title": "Who ran the sound desk?",
+          "description": "At a fictional school radio club, only invited students could run the sound desk. There were 20 girls and 20 boys. More girls took a turn. Does that tell us who was more interested?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "heading",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "School radio club",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "unit",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  67
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "20 students in each group",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "scaleLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  246,
+                  115
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Students",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "ranHeader",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  441,
+                  115
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Ran desk",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "invitedHeader",
+                "group": "invitations",
+                "kind": "text",
+                "xy": [
+                  546,
+                  115
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Invited",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  52,
+                  179
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Girls",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  52,
+                  267
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Boys",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsScale",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  96,
+                  153,
+                  396,
+                  205
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysScale",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  96,
+                  241,
+                  396,
+                  293
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsRan",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  96,
+                  165,
+                  276,
+                  193
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysRan",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  96,
+                  253,
+                  186,
+                  281
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsRanCount",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  441,
+                  179
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "12",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysRanCount",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  441,
+                  267
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "6",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsInvited",
+                "group": "invitations",
+                "kind": "box",
+                "xy": [
+                  96,
+                  159,
+                  336,
+                  199
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysInvited",
+                "group": "invitations",
+                "kind": "box",
+                "xy": [
+                  96,
+                  247,
+                  216,
+                  287
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "girlsInvitedCount",
+                "group": "invitations",
+                "kind": "text",
+                "xy": [
+                  546,
+                  179
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "16",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boysInvitedCount",
+                "group": "invitations",
+                "kind": "text",
+                "xy": [
+                  546,
+                  267
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "8",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "accessRule",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Only invited students could take a turn.",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fictionalNote",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  374
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fictional club · One term",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "access",
+                  "label": "View",
+                  "options": [
+                    "Participation",
+                    "With invitations"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "invitations",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "access",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        }
+      }
+    }
+  ]
+}
