@@ -378,6 +378,7 @@ nonisolated struct TutorSession: Decodable, Sendable, Identifiable {
     var graphInk: CloudJSON?
     let pendingTransitionID: String?
     let canResolveTransition: Bool?
+    let liveAdviser: Bool?
     let liveIllustrations: Bool?
     let reuseOpeningPlan: Bool?
     let liveBrief: String?
@@ -584,6 +585,9 @@ nonisolated enum TutorAction: String, Sendable {
 
 extension TutorBoardWork {
     nonisolated func fits(_ board: TutorBoard) -> Bool {
+        if let program = board.sketch?.scene?.program {
+            guard let canvas, program.accepts(canvas) else { return false }
+        } else if canvas != nil { return false }
         if board.sketch != nil {
             guard board.kind == "diagram", board.edges.isEmpty, board.pointer == nil, selected.isEmpty,
                   board.axes == nil, board.points.isEmpty, board.rows.isEmpty, board.columns.isEmpty else { return false }
@@ -640,11 +644,13 @@ extension TutorBoardWork {
         if let links {
             fields["links"] = .array(links.map { .object(["from": .number($0.from), "to": .number($0.to)]) })
         }
+        if let canvas { fields["canvas"] = .array(canvas.map { .number($0) }) }
         if let activity { fields["activity"] = activity.wire }
         return .object(fields)
     }
 
     nonisolated func changed(on board: TutorBoard) -> Bool {
+        if canvas != board.sketch?.scene?.program?.initial { return true }
         if !selected.isEmpty || links?.isEmpty == false || points != TutorBoardWork(board: board).points ||
             activity != board.ui?.empty { return true }
         return !cells.elementsEqual(board.rows) { row, original in

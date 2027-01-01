@@ -1,6 +1,14 @@
 import Foundation
 
 nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
+    case v060 = "0.6.0"
+    case v053 = "0.5.3"
+    case v052 = "0.5.2"
+    case v051 = "0.5.1"
+    case v050 = "0.5.0"
+    case v042 = "0.4.2"
+    case v041 = "0.4.1"
+    case v040 = "0.4.0"
     case v023 = "0.2.3"
     case v030 = "0.3.0"
     case v022 = "0.2.2"
@@ -9,7 +17,10 @@ nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
     case c21, baseline, experimental, c30
 
     // The teacher can change independently of the voice and handoff protocol.
-    var uses022Teaching: Bool { self == .v022 || self == .v023 || self == .v030 }
+    var advisesOnHandoff: Bool { self == .v060 || self == .v053 }
+    var usesLiveAdviser: Bool { advisesOnHandoff || self == .v052 }
+    var usesCoursePlanning: Bool { usesLiveAdviser || self == .v051 || self == .v050 }
+    var uses022Teaching: Bool { usesCoursePlanning || self == .v042 || self == .v041 || self == .v040 || self == .v022 || self == .v023 || self == .v030 }
 
     static func teachingPolicy(_ revision: String?, fallback: Self?) -> Self? {
         revision.flatMap(Self.init(rawValue:)) ?? fallback
@@ -25,14 +36,14 @@ nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
 
     var usesLiveTeacher: Bool {
         switch self {
-        case .v030, .v023, .v022, .v021, .v020: true
+        case .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: true
         case .c21, .baseline, .experimental, .c30: false
         }
     }
 
     var title: String {
         switch self {
-        case .v030, .v023, .v022, .v021, .v020: "Tutor \(rawValue)"
+        case .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: "Tutor \(rawValue)"
         case .c21: "C21 (baseline)"
         case .baseline: "Legacy baseline"
         case .experimental: "Experimental"
@@ -194,11 +205,22 @@ nonisolated struct TutorStartCatalog: Decodable, Sendable {
     let missingSources: Bool?
     let voiceVersions: [String]?
     let temporaryAudioReview: Bool?
+    let diagnosticAudioReview: Bool?
     let readingPreview: ReadingPreview?
     let sessions: [Session]
     let gaps: [Gap]
     // Omitted by servers that predate cross-session evidence.
     let proficiency: [TutorProficiency]?
+
+    var recordingNotice: String {
+        if diagnosticAudioReview == true {
+            return "Both voices go to OpenAI for review. Knowledge keeps the recording encrypted on the server for diagnostics until you delete it."
+        }
+        if temporaryAudioReview == true {
+            return "Both voices go to OpenAI for review. Knowledge keeps the audio in memory only until review ends. No playback or retry."
+        }
+        return "Both voices go to OpenAI for review."
+    }
 
     struct Practice: Sendable {
         let label: String

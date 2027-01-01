@@ -28,7 +28,7 @@ import UniformTypeIdentifiers
 
     static func availableID(for lesson: TutorSession) -> UUID? {
         guard !lesson.finished, !lesson.outdated, !lesson.restricted, let review = lesson.audioReview,
-              review.retainsAudio == false, review.notebookReview == true, !review.problem else { return nil }
+              review.notebookReview == true, !review.problem else { return nil }
         return review.recordingID
     }
 
@@ -56,7 +56,7 @@ import UniformTypeIdentifiers
               !lesson.exerciseRetired, lesson.notebookPage?.setup == nil,
               lesson.liveTaskPending != true, lesson.pendingTransitionID == nil,
               let question = lesson.liveQuestion?.version ?? lesson.current?.version, question > 0,
-              let elapsedMs, (0...1_200_000).contains(elapsedMs) else { return }
+              let elapsedMs, (0...43_200_000).contains(elapsedMs) else { return }
         let sessionID = lesson.id
         encoding = Task { [weak self] in
             guard let data = await Self.compress(image), !Task.isCancelled,
@@ -96,8 +96,8 @@ import UniformTypeIdentifiers
         return nil
     }
 
-    // Never use the mutation/outbox path for images. Stage once in the same
-    // temporary capture as the audio. Unavailable or slow uploads are optional.
+    // Never queue images for a later review. Even with retained audio, the
+    // pages are temporary and can only accompany this Finish operation.
     func finish(client: CloudClient, lesson: TutorSession, operationID: UUID) async {
         guard let id = Self.availableID(for: lesson), isEnabled(for: id), !pages.isEmpty,
               !Task.isCancelled else { clear(); return }

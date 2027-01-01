@@ -92,6 +92,7 @@ struct TutorFigureWorkspace<Controls: View>: View {
     let send: (TutorBoardAction) -> Void
     let display: ((Bool) -> Void)?
     let onSizeChange: (CGSize) -> Void
+    let selector: TutorCanvasControls?
     @ViewBuilder let controls: () -> Controls
 
     @Environment(\.verticalSizeClass) private var vertical
@@ -133,6 +134,7 @@ struct TutorFigureWorkspace<Controls: View>: View {
                         .padding(.top, compact ? 8 : 0)
                 }
                 toolbar
+                selector
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             TutorFigurePaper(sketch: figure.sketch, strokes: strokes, drawing: drawing, send: send, display: display)

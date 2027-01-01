@@ -446,9 +446,7 @@ struct TutorStartView: View {
             if voiceAvailable {
                 Text("Voice uses the server API allowance.")
                 if launch.audioReview {
-                    Text(catalog.temporaryAudioReview == true
-                         ? "Both voices go to OpenAI for review. Audio is held in memory until review ends."
-                         : "Both voices go to OpenAI for review.")
+                    Text(catalog.recordingNotice)
                 }
             }
         }
@@ -507,7 +505,16 @@ struct TutorStartView: View {
     }
 
     @ViewBuilder private var recommendations: some View {
-        if let currentChoices, !currentChoices.items.isEmpty {
+        // The whole-subject carousel can suggest a different starting
+        // point when the learner has already chosen a prepared topic.
+        if let topicID = draft.focus.topicID,
+           let topic = library.entries.first(where: { $0.id == topicID && !$0.text("courseID").isEmpty }) {
+            Text(topic.title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.top, 8)
+        } else if let currentChoices, !currentChoices.items.isEmpty {
             TutorStartRecommendations(choices: currentChoices.items, selected: draft.focus.conceptID,
                                       active: !filtering && sheet == nil && launch.action == nil && launch.destination == nil) { item in
                 selectTopic(.init(conceptID: item.id), objectiveID: item.objectiveID)
@@ -637,6 +644,13 @@ struct TutorStartView: View {
                 ActionProgressLabel(title: "Loading lesson…", isBusy: true)
                     .frame(minHeight: 52)
             }
+            if voiceAvailable, launch.audioReview, let catalog, catalog.diagnosticAudioReview == true,
+               launch.catalogError == nil, startDraft.canStart(catalog) {
+                Text("When voice is on, both voices are saved for diagnostics until you delete the recording.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .frame(maxWidth: 560)
         .padding(.horizontal)
@@ -728,7 +742,7 @@ struct TutorStartView: View {
         switch page {
         case .options:
             TutorStartOptions(draft: $draft, diagnostics: $launch.diagnostics, audioReview: $launch.audioReview,
-                              temporaryAudioReview: catalog?.temporaryAudioReview == true) {
+                              recordingNotice: catalog?.recordingNotice ?? "Both voices go to OpenAI for review.") {
                 if !draft.fromMaterial, draft.mode == .topic, let catalog, !catalog.objectives.isEmpty { launchGoal(catalog) }
             } preparation: {
                 if let error = launch.catalogError {

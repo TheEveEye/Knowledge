@@ -31,13 +31,10 @@ struct PadLibraryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .accessibilityHidden(library.subjects.isEmpty)
             .overlay {
                 if library.subjects.isEmpty {
-                    ContentUnavailableView {
-                        Label("No subjects", systemImage: "books.vertical")
-                    } actions: {
-                        LibraryEmptyAction(title: "Create a subject", systemImage: "plus") { newSubject = true }
-                    }
+                    EmptySubjectLibrary { newSubject = true }
                 }
             }
             .navigationTitle("Subjects")

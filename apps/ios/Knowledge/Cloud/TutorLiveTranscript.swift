@@ -88,6 +88,7 @@ final class TutorLiveTranscript {
         var briefOverlap: Bool { confirmationID != nil }
         var reportedOverlap = false
         var publishedVisualRequest = false
+        var delegatedDrawing = false
 
         // The first word on the other channel can precede the end of a
         // sentence. Preserve that word, but do not turn it into a question
@@ -591,6 +592,7 @@ final class TutorLiveTranscript {
         if continuing || interrupted {
             candidate = position - 2
         } else if position > 0, drafts[position - 1].role == role, lower - drafts[position - 1].end < gap,
+                  !drafts[position - 1].delegatedDrawing || lower < drafts[position - 1].end,
                   position < 2 || drafts[position - 2].crossed != drafts[position - 1].id ||
                     (drafts[position - 1].listenerAcknowledgment && lower - drafts[position - 1].end <= 400) {
             // A speaker returning after the other person has continued
@@ -822,6 +824,15 @@ final class TutorLiveTranscript {
         guard let last = drafts.last, last.role == "tutor", !last.ambiguous, !last.reordered,
               last.overlapThrough == nil, possibleMarkers.isEmpty else { return }
         publish(includeLast: true, settled: true)
+    }
+
+    // The creation request is bound to this exact published caption. Even
+    // within the usual three-second gap, new speech after returning control
+    // is a separate explanation. Overlapping corrections can still revise it.
+    func separateDrawingContinuation(after phrase: Phrase) {
+        guard phrase.streamID == streamID, phrase.role == "tutor", let last = drafts.last,
+              last.id == phrase.id, last.revision == phrase.revision, !last.dirty else { return }
+        drafts[drafts.count - 1].delegatedDrawing = true
     }
 
     func boundary(through offset: Double) {

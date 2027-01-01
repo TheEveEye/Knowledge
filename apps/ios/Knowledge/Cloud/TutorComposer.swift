@@ -116,9 +116,9 @@ struct TutorComposer: View {
         if model.illustration != nil {
             return model.canCheckVisibleWork && !model.hasText && model.action == nil
         }
-        // Moving an exploratory point is context for an explanation.
-        // There is no construction to submit on its own.
-        if model.lesson.board.drawing?.track != nil { return false }
+        // Exploring a graph gives Tutor context without submitting an answer.
+        let board = model.lesson.board
+        if board.drawing?.track != nil || board.sketch?.scene?.program?.isSingleChoice == true { return false }
         if model.work.strokes.isEmpty, model.work.points == model.lesson.checkedPoints { return false }
         return model.lesson.awaitingProblem != true && !model.hasText && model.action?.submitsText != true && model.canCheckVisibleWork
     }

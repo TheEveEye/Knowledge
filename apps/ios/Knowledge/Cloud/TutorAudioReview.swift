@@ -6,10 +6,17 @@ nonisolated struct TutorAudioReviewSummary: Decodable, Sendable {
     let expiresAt: String
     let problem: Bool
     let retainsAudio: Bool?
+    let diagnosticAudioReview: Bool?
     let notebookReview: Bool?
 
+    // A diagnostic recording is retained until deletion. Never schedule
+    // a local expiration timer for the server's placeholder timestamp.
+    var expiry: Date? { diagnosticAudioReview == true ? nil : CloudDates.date(expiresAt) }
+
     var recordingID: UUID? {
-        guard status == "collecting", let expiry = CloudDates.date(expiresAt), expiry > .now else { return nil }
+        guard status == "collecting" else { return nil }
+        if diagnosticAudioReview == true { return id }
+        guard let expiry, expiry > .now else { return nil }
         return id
     }
 }
@@ -97,6 +104,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
         let policy: String
         let inputDigest: String?
         let dispatched: Bool?
+        let sections: Int?
         let issue: String?
         let observations: [Observation]?
         let withheld: Int?
@@ -195,6 +203,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
 
     let available: Bool
     private(set) var retainsAudio: Bool?
+    let diagnosticAudioReview: Bool?
     let id: UUID?
     let status: String?
     let revision: Int?
@@ -204,9 +213,11 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
     let runs: [Run]?
     let context: Context?
 
+    var expiry: Date? { diagnosticAudioReview == true ? nil : expiresAt.flatMap(CloudDates.date) }
     var pending: Bool { ["collecting", "queued", "preparing", "assessing"].contains(status ?? "") }
     // Older reviews predate the retention flag and still have playable streams.
     var allowsPlayback: Bool { retainsAudio != false }
+    var hasRecording: Bool { available && allowsPlayback && streams?.contains(where: { $0.playable }) == true }
     var canReplay: Bool { allowsPlayback && (status == "complete" || status == "failed") }
 
     // A previous run can still be inspected during a retry. Only preview
@@ -233,7 +244,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
         case "assessing": "Listening to the lesson"
         case "complete": "Review complete"
         case "incomplete": "Incomplete recording"
-        case "oversize": "Lesson too long for one review"
+        case "oversize": "Review limit reached"
         case "failed": "Review failed"
         default: "Review unavailable"
         }
@@ -248,7 +259,7 @@ nonisolated struct TutorAudioReview: Decodable, Sendable {
         case "noAudio", "noCall": "No audio was recorded."
         case "missingTrack": "A call is missing one or both audio tracks."
         case "storage", "unreadable", "invalidAudio": "Part of the recording could not be processed."
-        case "oversize": "The full lesson exceeds the input limit. No partial review was requested."
+        case "oversize": "The lesson exceeds the audio review limit."
         case "allowance": "The server API allowance is unavailable."
         case "authorization": "The server could not authorize this audio request."
         case "providerInput": "The audio request was rejected."

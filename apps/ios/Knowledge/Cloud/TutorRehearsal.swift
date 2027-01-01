@@ -1,6 +1,7 @@
 #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
 import SwiftUI
 import PencilKit
+import Combine
 @preconcurrency import WebRTC
 
 /// A loopback-only event channel for transcript and screenshot tests. The
@@ -167,7 +168,8 @@ struct TutorRehearsalView: View {
     }
 }
 
-@MainActor private struct RehearsalInk: Decodable {
+@MainActor struct RehearsalInk: Decodable {
+    static let phone = PassthroughSubject<(id: String, command: RehearsalInk), Never>()
     static let request = FileManager.default.temporaryDirectory.appendingPathComponent("ink.json")
     let id: UUID
     let action: String
@@ -184,7 +186,12 @@ struct TutorRehearsalView: View {
             try? FileManager.default.removeItem(at: request)
             try? JSONSerialization.data(withJSONObject: result).write(to: url, options: .atomic)
         }
-        guard model.usesNotebook, model.canShareBoard, model.canDraw else { return }
+        guard model.canShareBoard, model.canDraw else { return }
+        if !TutorNotebook.enabled {
+            if let reply = await command.phoneReceipt(model) { result = reply }
+            return
+        }
+        guard model.usesNotebook else { return }
         let surface = model.surfaceID
         let page = model.notebook.page(for: model.notebookKey)
         guard !page.writing, let canvas = page.rehearsalCanvas, canvas.window != nil,
@@ -221,6 +228,42 @@ struct TutorRehearsalView: View {
                 try await Task.sleep(for: .milliseconds(50))
             }
         } catch { return }
+    }
+
+    // On a phone the gesture and undo stack belong to the figure's SwiftUI
+    // workspace. Let that view handle the same action as a finger stroke.
+    private func phoneReceipt(_ model: TutorSessionController) async -> [String: Any]? {
+        guard let figure = model.illustration, figure.board.sketch != nil else { return nil }
+        let surface = model.surfaceID
+        let before = figure.work.strokes.count
+        let sharing = model.voice.sharingSurface == surface && !model.voice.boardIdle
+        let frame = TutorRehearsalEvents.pageURL
+        switch action {
+        case "share":
+            if !sharing { model.updateBoardSharing(manual: true) }
+        case "unshare":
+            if sharing { model.voice.stopSharing() }
+        case "ink", "undo", "redo":
+            if sharing { try? FileManager.default.removeItem(at: frame) }
+            Self.phone.send((figure.board.id, self))
+        default: return nil
+        }
+        let expected = action == "share" || (sharing && action != "unshare")
+        for _ in 0..<60 {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+            guard model.surfaceID == surface, let active = model.illustration,
+                  active.board.id == figure.board.id else { return nil }
+            let after = active.work.strokes.count
+            if (action == "share" || action == "unshare" || before != after),
+               expected == (model.voice.sharingSurface == surface && !model.voice.boardIdle),
+               expected == FileManager.default.fileExists(atPath: frame.path),
+               !expected || model.voice.boardTransmitting {
+                let size = TutorFigurePaper.size
+                return ["id": id.uuidString.lowercased(), "before": before, "after": after,
+                        "width": size.width, "height": size.height, "sharing": expected]
+            }
+        }
+        return nil
     }
 
     private func edit(_ page: TutorInkPage, size: CGSize) -> Bool {

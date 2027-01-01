@@ -4,7 +4,7 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
     @Binding var draft: TutorStartDraft
     @Binding var diagnostics: Bool
     @Binding var audioReview: Bool
-    let temporaryAudioReview: Bool
+    let recordingNotice: String
     @ViewBuilder let goals: () -> Goals
     @ViewBuilder let preparation: () -> Preparation
     @Environment(CloudLibraryStore.self) private var library
@@ -42,6 +42,15 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                         let chosen = TutorTeachingSettings(scope: draft.scope, practice: draft.practice, feedback: draft.feedback)
                         LabeledContent("Teaching style", value: defaults.label(for: chosen))
                     }
+                } footer: {
+                    if draft.mode == .topic, !draft.restricted,
+                       library.tutorVoiceVersion.usesCoursePlanning,
+                       library.entries.contains(where: { $0.text("courseID") == "ap-psychology" }) {
+                        if library.tutorVoiceVersion.usesLiveAdviser {
+                            Text("During voice lessons, Astra can use live captions through your ChatGPT connection to suggest follow-up questions privately to Tutor.")
+                        }
+                        Text("With ChatGPT connected, Knowledge saves written assessment notes with your lessons to plan future topics. With recording off, Astra assesses the saved conversation.")
+                    }
                 }
                 if !draft.restricted {
                     Section {
@@ -58,11 +67,7 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                         if library.apiEnabled {
                             Toggle(isOn: $audioReview) {
                                 Text("Record for audio review")
-                                if temporaryAudioReview {
-                                    Text("Both voices go to OpenAI for review. Knowledge keeps the audio in memory only until review ends. No playback or retry.")
-                                } else {
-                                    Text("Both voices go to OpenAI for review.")
-                                }
+                                Text(recordingNotice)
                             }
                         }
                     }
@@ -100,8 +105,16 @@ private struct TutorDeveloperSettings: View {
         @Bindable var library = library
         Form {
             if !restricted {
-                Picker("Tutor version", selection: $library.tutorVoiceVersion) {
-                    ForEach(TutorVoiceVersion.allCases, id: \.self) { Text($0.title).tag($0) }
+                Section {
+                    Picker("Tutor version", selection: $library.tutorVoiceVersion) {
+                        ForEach(TutorVoiceVersion.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } footer: {
+                    if library.tutorVoiceVersion.usesLiveAdviser {
+                        Text("For AP Psychology topics, Astra 6.3 Low advises Tutor through the selected ChatGPT connection. Voice continues if advice is unavailable.")
+                    } else if library.tutorVoiceVersion.usesCoursePlanning {
+                        Text("For AP Psychology topics, Astra 6.3 uses written lesson observations through your ChatGPT connection to plan future lessons.")
+                    }
                 }
             }
             TutorDiagnosticsOptIn(enabled: $diagnostics)

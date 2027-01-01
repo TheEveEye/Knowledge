@@ -15,6 +15,12 @@ struct KnowledgeApp: App {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
             TutorRehearsalView(account: account)
+            #elseif DEBUG && targetEnvironment(simulator)
+            if let examples = ProcessInfo.processInfo.environment["CANVAS_REHEARSAL"] {
+                TutorCanvasRehearsal(examples)
+            } else {
+                CloudAuthenticationRootView().environment(account)
+            }
             #else
             CloudAuthenticationRootView().environment(account)
             #endif

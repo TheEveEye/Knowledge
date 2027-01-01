@@ -91,6 +91,20 @@ struct LibraryEmptyAction: View {
     }
 }
 
+struct EmptySubjectLibrary: View {
+    let create: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Build your knowledge", systemImage: "books.vertical")
+        } description: {
+            Text("Start with a prepared course or create a subject for your own notes.")
+        } actions: {
+            LibraryEmptyAction(title: "Create a subject", systemImage: "plus", action: create)
+        }
+    }
+}
+
 struct CloudLibraryView: View {
     @Environment(CloudLibraryStore.self) private var library
     @State private var newSubject = false
@@ -162,19 +176,18 @@ struct CloudLibraryView: View {
         .errorAlert("Knowledge", message: $library.message)
     }
 
+    private var emptyLibrary: Bool { library.subjects.isEmpty && library.allDrafts.isEmpty }
+
     private var sidebarLibrary: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             List(selection: $selection) {
                 if !library.subjects.isEmpty {
                     CloudDailyStudyView(open: openStudy)
-                }
-                Section("Subjects") {
-                    if library.subjects.isEmpty {
-                        LibraryEmptyAction(title: "Create a subject", systemImage: "plus") { newSubject = true }
-                    }
-                    ForEach(library.subjects) { subject in
-                        NavigationLink(value: Selection.subject(subject.id)) {
-                            Label(subject.name, systemImage: "book.closed")
+                    Section("Subjects") {
+                        ForEach(library.subjects) { subject in
+                            NavigationLink(value: Selection.subject(subject.id)) {
+                                Label(subject.name, systemImage: "book.closed")
+                            }
                         }
                     }
                 }
@@ -191,6 +204,12 @@ struct CloudLibraryView: View {
                     }
                 }
             }
+            .accessibilityHidden(emptyLibrary)
+            .overlay {
+                if emptyLibrary {
+                    EmptySubjectLibrary { newSubject = true }
+                }
+            }
             .navigationTitle("Knowledge")
             // Push from the library on a phone so each Back pops just one
             // topic or session without changing the split view's selection.
@@ -201,7 +220,9 @@ struct CloudLibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Sessions", systemImage: "clock.arrow.circlepath") { openStudy(.sessions) }
                 }
-                ToolbarItem(placement: .primaryAction) { Button("New subject", systemImage: "plus") { newSubject = true } }
+                if !emptyLibrary {
+                    ToolbarItem(placement: .primaryAction) { Button("New subject", systemImage: "plus") { newSubject = true } }
+                }
             }
         } detail: {
             Group {
@@ -406,14 +427,15 @@ struct CloudSubjectView: View {
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
         .scrollDismissesKeyboard(.interactively)
+        .accessibilityHidden(!isLoaded || isEmpty)
         .overlay {
             if !isLoaded {
                 ProgressView("Loading subject…")
             } else if isEmpty {
                 ContentUnavailableView {
-                    Label("Add your first material", systemImage: "books.vertical")
+                    Label("Add your first notes", systemImage: "doc.badge.plus")
                 } description: {
-                    Text("Bring a PDF, a photo or a few lines of notes. Review the reading, then choose where to start with Tutor.")
+                    Text("Add a PDF, a photo or a few lines of text to get started.")
                 } actions: {
                     LibraryEmptyAction(title: "Add material", systemImage: "plus") { importing = true }
                         .accessibilityIdentifier("subject.import")
@@ -423,12 +445,6 @@ struct CloudSubjectView: View {
     }
 
     @ToolbarContentBuilder private var subjectToolbar: some ToolbarContent {
-        if usesInspector && isLoaded && !library.conceptIndex.concepts.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                Button { push(Destination.map(nil)) } label: { CloudConceptMapLabel() }
-                    .labelStyle(.iconOnly)
-            }
-        }
         if usesInspector && isLoaded && !isEmpty {
             ToolbarItem(placement: .primaryAction) {
                 Button("Ask about this subject", systemImage: "bubble.left") {
@@ -553,6 +569,21 @@ struct CloudSubjectView: View {
                     }
                 }
             }
+            let prepared = library.entries.filter { !$0.isRetired && $0.kind == "topic" && !$0.text("courseID").isEmpty }
+            if !prepared.isEmpty {
+                Section("Learn with Tutor") {
+                    ForEach(prepared) { topic in
+                        Button {
+                            push(StudyRoute.tool(.tutor, .init(subjectID: subjectID, topicID: topic.id)))
+                        } label: {
+                            StudyLabel("Tutor", topic.title, icon: StudyTool.tutor.icon)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
             let suggestion = items.suggestedReading
             if !inspectingMaterial, let sourceID = suggestion?.guideSource ?? items.last?.guideSource {
                 let name = sources.first { $0.cloudID == sourceID }?.readingName ?? ""
@@ -598,11 +629,6 @@ struct CloudSubjectView: View {
             }
             if !concepts.isEmpty {
                 CloudDailyStudyView(subjectID: subjectID, subjectActivity: studyActivity) { push($0) }
-                if !usesInspector {
-                    Section {
-                        NavigationLink(value: Destination.map(nil)) { CloudConceptMapLabel() }
-                    }
-                }
             }
         }
         if !drafts.isEmpty && query.isEmpty {

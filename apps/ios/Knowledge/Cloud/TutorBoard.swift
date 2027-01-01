@@ -29,6 +29,12 @@ nonisolated struct TutorBoard: Codable, Equatable, Sendable, Identifiable {
     // A scaled drawing can accompany a diagram. Its text items describe
     // the figure for older clients and never imply a sequence of steps.
     private(set) var sketch: TutorSketch? = nil
+
+    func presenting(_ work: TutorBoardWork) -> Self {
+        var copy = self
+        copy.sketch = sketch?.presenting(work.canvas)
+        return copy
+    }
     // A one-row table can carry a server-verified atom inventory. Learner
     // work contains only the coefficients, never editable formulas.
     private(set) var reaction: Reaction? = nil
@@ -232,6 +238,7 @@ nonisolated struct TutorBoardWork: Codable, Equatable, Sendable {
     // Only a construction task has learner-authored arrows. A supplied
     // diagram keeps its original links even when every item is highlighted.
     var links: [TutorBoard.Edge]?
+    var canvas: [Int]?
     var activity: TutorActivity.State?
 
     static let maxStrokes = 80
@@ -245,6 +252,7 @@ nonisolated struct TutorBoardWork: Codable, Equatable, Sendable {
         selected = []
         strokes = []
         links = board.connectsIdeas ? [] : nil
+        canvas = board.sketch?.scene?.program?.initial
         activity = board.ui?.empty
     }
 

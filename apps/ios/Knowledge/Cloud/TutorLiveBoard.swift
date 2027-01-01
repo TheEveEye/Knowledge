@@ -87,6 +87,7 @@ nonisolated struct TutorLiveBoard {
     let selected: [Int]
     let links: [TutorBoard.Edge]?
     let activity: TutorActivity.State?
+    let canvas: [Int]?
     let strokeCount: Int
     private let pointer: TutorBoard.Pointer?
     private let instructionActive: Bool
@@ -102,6 +103,7 @@ nonisolated struct TutorLiveBoard {
         selected = work.selected
         links = work.links
         activity = work.activity
+        canvas = work.canvas
         strokeCount = work.strokes.count
         pointer = board.pointer
         progression = board.progression
@@ -121,6 +123,9 @@ nonisolated struct TutorLiveBoard {
             }
             return "\(kind) \(index + 1) “\(board.items[index].label)”"
         }
+        if let program = board.sketch?.scene?.program, let canvas, canvas != prior?.canvas {
+            lines.append("Drawing controls · " + program.summary(canvas))
+        }
         if prior == nil {
             lines.append("\(board.kind) · \(board.title)")
             if progression == nil {
@@ -128,7 +133,7 @@ nonisolated struct TutorLiveBoard {
                 // predate several spoken variations. Live already knows
                 // its own questions, so a change alone emits no edit.
                 if instructionActive { lines.append(currentTask ?? board.instructions) }
-                if let sketch = board.sketch {
+                if let sketch = board.sketch?.presenting(canvas) {
                     lines.append("Tutor drawing · \(sketch.summary)")
                 } else {
                     for (index, item) in board.items.enumerated() {

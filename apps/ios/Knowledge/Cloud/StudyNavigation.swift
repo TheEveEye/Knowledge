@@ -14,6 +14,7 @@ nonisolated enum StudyTool: String, Hashable, Decodable, CaseIterable {
 
 nonisolated enum StudyRoute: Hashable {
     case choose(StudyTool)
+    case conceptMap(UUID?)
     case sessions
     case tool(StudyTool, PracticeScope, objective: String? = nil, gap: String? = nil)
     case session(StudyTool, UUID, UUID, voice: Bool = false, history: Bool = false)
@@ -21,6 +22,7 @@ nonisolated enum StudyRoute: Hashable {
     var subjectID: UUID? {
         switch self {
         case .choose, .sessions: nil
+        case .conceptMap(let id): id
         case let .tool(_, scope, _, _): scope.subjectID
         case let .session(_, subjectID, _, _, _): subjectID
         }
@@ -123,6 +125,8 @@ struct StudyDestinationView: View {
     @ViewBuilder private var destination: some View {
         switch route {
         case .choose(let tool): StudySubjectPicker(tool: tool)
+        case .conceptMap(nil): StudySubjectPicker(tool: nil)
+        case .conceptMap(let id?): CloudConceptMapView(subjectID: id)
         case .sessions: StudySessions()
         case let .tool(tool, scope, objective, gap):
             switch tool {
@@ -148,14 +152,15 @@ struct StudyDestinationView: View {
 }
 
 private struct StudySubjectPicker: View {
-    let tool: StudyTool
+    let tool: StudyTool?
     @Environment(CloudLibraryStore.self) private var library
     @State private var recent: [UUID: String] = [:]
     var body: some View {
         List {
             Section("Choose a subject") {
                 ForEach(library.subjects.sorted { (recent[$0.id] ?? "") > (recent[$1.id] ?? "") }) { subject in
-                    NavigationLink(value: StudyRoute.tool(tool, .init(subjectID: subject.id))) {
+                    let destination = tool.map { StudyRoute.tool($0, .init(subjectID: subject.id)) } ?? .conceptMap(subject.id)
+                    NavigationLink(value: destination) {
                         LabeledContent {
                             if tool == .recall {
                                 if let session = library.study?.sessions.first(where: { $0.subjectID == subject.id }) {
@@ -169,7 +174,7 @@ private struct StudySubjectPicker: View {
                 }
             }
         }
-        .navigationTitle(tool.name)
+        .navigationTitle(tool?.name ?? "Concept map")
         .task {
             if let data = try? await library.activity() {
                 recent = Dictionary(data.sessions.map { ($0.subjectID, $0.updatedAt) }, uniquingKeysWith: max)

@@ -216,7 +216,8 @@ final class TutorLiveJournal {
     func choice(for phrase: Phrase, lesson: TutorSession) -> TutorSession.NextGoal? {
         guard phrase.role == "student", !phrase.uncertain, let next = lesson.liveGoal,
               lesson.detour == nil, lesson.suggestion == nil, lesson.settings.mode == "topic" else { return nil }
-        if TutorSpeechRouting.skipsGoal(phrase.text) { return next }
+        let needsInvitation = lesson.guidedTopic != nil && next.automatic == false
+        if !needsInvitation && TutorSpeechRouting.skipsGoal(phrase.text) { return next }
         guard lesson.liveFocus == nil else { return nil }
         let invitation = phrase.id == previous?.id ? precedingTutor : previous
         guard let invitation, invitation.role == "tutor", !invitation.uncertain,

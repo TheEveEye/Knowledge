@@ -33,8 +33,12 @@ final class TutorSessionController {
             if oldValue.audioReview?.recordingID != lesson.audioReview?.recordingID || lesson.finished || lesson.outdated {
                 notebookReview.clear()
             }
-            if oldValue.id != lesson.id || oldValue.board.id != lesson.board.id ||
-                oldValue.current?.version != lesson.current?.version || lesson.finished || lesson.outdated {
+            let taskChanged = oldValue.id != lesson.id || oldValue.board.id != lesson.board.id ||
+                oldValue.current?.version != lesson.current?.version || lesson.finished || lesson.outdated
+            if voice.active, taskChanged || oldValue.liveAdviser != lesson.liveAdviser {
+                voice.configureAdviser(for: lesson, client: library.client, path: path)
+            }
+            if taskChanged {
                 heldPaper = nil
                 voiceReference = nil
                 resetIllustrations()
@@ -515,6 +519,7 @@ final class TutorSessionController {
                     illustrations: lesson.liveIllustrations == true, focusedPlan: lesson.livePlan != nil, signoff: lesson.liveSignoff,
                     preparation: pending) { [weak self] in
             guard let self else { return }
+            voice.configureAdviser(for: lesson, client: library.client, path: path)
             if !TutorNotebook.enabled { voiceReference = nil }
             shareWork()
             confirmVisibleSurface()
@@ -1751,8 +1756,8 @@ extension TutorSessionController {
 
     var notebookFigure: TutorBoard? {
         guard usesNotebook else { return nil }
-        if let sheet = illustration { return sheet.board.sketch == nil ? nil : sheet.board }
-        if let voiceReference, voiceReference.board.sketch != nil { return voiceReference.board }
+        if let sheet = illustration { return sheet.board.sketch == nil ? nil : sheet.board.presenting(sheet.work) }
+        if let voiceReference, voiceReference.board.sketch != nil { return voiceReference.board.presenting(voiceReference.work) }
         guard notebookLesson.board.kind == "prompt", work.strokes.isEmpty,
               let figure = notebookLesson.notebookPage?.figure, figure.sketch != nil,
               TutorBoardWork(board: figure).fits(figure) else { return nil }
@@ -1934,6 +1939,10 @@ extension TutorSessionController {
             afterPen = nil
         }
         if let pending = visualRequest {
+            if preparingIllustration, pending.entry.phrase.streamID == voice.streamID {
+                voice.sendGuidance("The pending drawing was canceled before it appeared. If asked, say so. Follow the learner’s latest words without retrying.",
+                                   label: "Withdrew the pending drawing.")
+            }
             settleVisual(pending.entry, .cancelled)
             diagnostics.record("discarded", "Canceled a pending visual after a change of turn or workspace.",
                                stream: pending.entry.phrase.streamID)
@@ -1982,7 +1991,7 @@ extension TutorSessionController {
               library.activeSubjectID == lesson.subjectID, entry.sessionID == lesson.id,
               entry.boardID == lesson.board.id, entry.promptVersion == lesson.current?.version,
               entry.sourcePage == TutorIllustration.Page(lesson),
-              entry.phrase.streamID == voice.streamID, entry.stamp == voice.stamp,
+              entry.phrase.streamID == voice.streamID, voice.matchesVisualTurn(entry.stamp),
               !entry.visual, !entry.handoff, !entry.phrase.uncertain || entry.displayOnly, draft.isEmpty,
               !unsaved, !saving, leaving == nil, !needsReload,
               voice.media.source == nil, !isClosing,
@@ -2119,8 +2128,7 @@ extension TutorSessionController {
         diagnostics.record("cue", entry.delegated ? "Tutor delegated a notebook action." : "Accepted notebook action.",
                            stream: entry.phrase.streamID)
         preparingIllustration = false
-        voice.preparingIllustration(stamp: entry.stamp, prepared: intent != .illustrate || ready != nil,
-                                    pageDelegation: entry.pageDelegation)
+        voice.preparingIllustration(stamp: entry.stamp, pageDelegation: entry.pageDelegation)
         if usesNotebook, let drawing = notebookFigure?.sketch {
             let page = notebook.page(for: notebookKey)
             if intent == .clear {
@@ -2182,6 +2190,8 @@ extension TutorSessionController {
             // The layout deadline starts only once a sheet is installed.
             // Bound the earlier provider wait separately, with no paid retry.
             if !included {
+                voice.generatingIllustration(for: entry.phrase, stamp: entry.stamp,
+                    delegatedSetup: entry.delegated && lesson.board.kind == "prompt" && parent == nil && resumed == nil)
                 illustrationTimeout = Task { [weak self] in
                     #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
                     // A human or Codex can be authoring the local file response.
@@ -2781,6 +2791,8 @@ private extension TutorSessionController {
         action = .restore
         let sessionID = lesson.id
         voice.resetTranscript()
+        // Discard any advice based on the withdrawn caption, including in-flight work.
+        voice.configureAdviser(for: lesson, client: library.client, path: path)
         journal.resetContext()
         Task {
             defer { finishJournalAction() }

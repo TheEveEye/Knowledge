@@ -18,10 +18,11 @@ struct TutorSessionRecap: View {
     @State private var earlierShown = false
 
     // Keep only the first observation here. The detail sheet resolves all
-    // citations, warnings, historical runs and any legacy playback itself.
+    // citations, warnings, historical runs and recordings itself.
     private struct Preview {
         let id: UUID
         let pending: Bool
+        let hasRecording: Bool
         let status: String
         let observation: TutorAudioReview.Observation?
         let count: Int
@@ -29,6 +30,7 @@ struct TutorSessionRecap: View {
         init(_ value: TutorAudioReview, id: UUID) {
             self.id = id
             pending = value.pending
+            hasRecording = value.hasRecording
             let observations = value.currentObservations
             observation = observations.first
             count = observations.count
@@ -78,7 +80,7 @@ struct TutorSessionRecap: View {
                         await follow(summary)
                     }
                     .task(id: summary.expiresAt) {
-                        guard let expiry = CloudDates.date(summary.expiresAt) else { return }
+                        guard let expiry = summary.expiry else { return }
                         if expiry > .now { try? await Task.sleep(for: .seconds(expiry.timeIntervalSinceNow)) }
                         if !Task.isCancelled { removed(summary.id) }
                     }
@@ -109,6 +111,9 @@ struct TutorSessionRecap: View {
         if failed { return "Couldn’t load the review. Open to retry." }
         guard let current else { return "Checking audio review…" }
         if current.pending { return current.status }
+        if current.hasRecording {
+            return current.count == 0 ? "Listen to recording" : "Recording and observations"
+        }
         if current.count > 1 { return "View all observations" }
         return "Review details"
     }

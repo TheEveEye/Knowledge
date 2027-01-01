@@ -53,9 +53,13 @@ final class TutorStartController {
     @ObservationIgnored private var operation: Task<Void, Never>?
     var destination: Destination?
     var diagnostics = !TutorNotebook.enabled
-    // New iPad lessons opt in to capture. Other devices keep their existing defaults.
-    private static let defaultAudioReview = !TutorNotebook.enabled
-    var audioReview = TutorStartController.defaultAudioReview
+    // Keep an explicit choice through topic changes and catalog refreshes.
+    // Both devices default to recording for the development account.
+    private var recordingChoice: Bool?
+    var audioReview: Bool {
+        get { recordingChoice ?? (loaded?.catalog.diagnosticAudioReview == true || !TutorNotebook.enabled) }
+        set { recordingChoice = newValue }
+    }
     var loading: Bool { loadingID != nil }
 
     static func available(_ library: CloudLibraryStore, subjectID: UUID) -> Bool {
@@ -235,7 +239,12 @@ final class TutorStartController {
                     fields["activityControls"] = .bool(true)
                     if library.supportsPractice { fields["workspaceControls"] = .bool(true) }
                     fields["diagnostics"] = .bool(diagnostics)
-                    if kind.startsVoice && !start.restricted && audioReview { fields["audioReview"] = .bool(true) }
+                    if !start.restricted && audioReview {
+                        if kind.startsVoice { fields["audioReview"] = .bool(true) }
+                        else if library.apiEnabled && catalog.diagnosticAudioReview == true {
+                            fields["audioReview"] = .string("onVoice")
+                        }
+                    }
                     if !start.restricted {
                         let explicit = library.hasSavedTutorVersion
                         if let version = library.tutorVoiceVersion.negotiated(with: catalog.voiceVersions, explicit: explicit) {
@@ -276,7 +285,7 @@ final class TutorStartController {
                 voicePreparation = preparation
                 handedOff = true
                 diagnostics = !TutorNotebook.enabled
-                audioReview = Self.defaultAudioReview
+                recordingChoice = nil
                 destination = Destination(sessionID: id, startVoice: kind.startsVoice)
             } catch {
                 guard !Task.isCancelled, Self.available(library, subjectID: subjectID) else { return }

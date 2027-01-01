@@ -73,15 +73,37 @@ nonisolated struct TutorCanvasScene: Codable, Hashable, Sendable {
     static let page = CGRect(x: 0, y: 0, width: 600, height: 400)
     let id: String
     let revision: Int
-    let shapes: [Shape]
-    let labels: [Label]
-    let emphasis: [Emphasis]
+    var shapes: [Shape]
+    var labels: [Label]
+    var emphasis: [Emphasis]
+    let program: TutorCanvasProgram?
+    // Derived presentation state never replaces the authored defaults on the wire.
+    private(set) var displayed: [Int]?
+    enum CodingKeys: String, CodingKey {
+        case id, revision, shapes, labels, emphasis, program, help
+    }
+
+    func presenting(_ input: [Int]?) -> Self {
+        guard let program, displayed == nil else { return self }
+        let state = input.flatMap { program.accepts($0) ? $0 : nil } ?? program.initial
+        let active = program.layers.filter { $0.matches(state) }
+        let shown = Set(active.flatMap(\.ids))
+        let hidden = Set(program.layers.flatMap(\.ids)).subtracting(shown)
+        var page = self
+        page.displayed = state
+        page.shapes.removeAll { hidden.contains($0.id) }
+        page.labels.removeAll { hidden.contains($0.id) }
+        let invisibleGroups = Set(program.layers.map(\.target)).subtracting(active.map(\.target))
+        page.emphasis.removeAll { hidden.contains($0.id) || invisibleGroups.contains($0.id) }
+        return page
+    }
     let help: String
     var needsImage: Bool { shapes.contains { $0.kind == .reference } }
 
     var valid: Bool {
         !id.isEmpty && revision > 0 && shapes.count <= 128 && labels.count <= 54 && emphasis.count <= 6 &&
-        (!shapes.isEmpty || !labels.isEmpty) && shapes.allSatisfy(\.valid) && labels.allSatisfy(\.valid) &&
+        (program?.valid(in: self) ?? true) && (!shapes.isEmpty || !labels.isEmpty || program?.comparison != nil) &&
+        shapes.allSatisfy(\.valid) && labels.allSatisfy(\.valid) &&
         shapes.filter({ $0.kind == .reference }).count <= 1 &&
         emphasis.allSatisfy { $0.width >= 0 && $0.height >= 0 && Self.page.contains($0.rect) }
     }
@@ -140,6 +162,9 @@ nonisolated struct TutorCanvasScene: Codable, Hashable, Sendable {
 /// sharing frame. All positions are in page space, even after a resize.
 extension TutorSketchView {
     func paint(_ scene: TutorCanvasScene, image: CGImage?, in context: inout GraphicsContext) {
+        if let program = scene.program, let chart = program.comparison {
+            paintComparison(chart, values: scene.displayed ?? program.initial, in: &context)
+        }
         for shape in scene.shapes where shape.kind == .reference {
             guard let image else { continue }
             let a = shape.point(0), b = shape.point(1)

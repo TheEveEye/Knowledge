@@ -59,16 +59,16 @@ struct TutorAudioReviewView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 if temporary {
-                    Text("This stops any recording and deletes the review and any remaining audio from Knowledge. The lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
+                    Text("This stops recording and deletes the review, any remaining audio and its notes for future planning. The lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
                 } else {
-                    Text("This stops recording for this lesson and deletes its audio and reviews from Knowledge. The ordinary lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
+                    Text("This stops recording for this lesson and deletes its audio, reviews and notes for future planning from Knowledge. The ordinary lesson and diagnostics stay unchanged. A request already sent to OpenAI cannot be recalled.")
                 }
             }
             .alert("Run another audio review?", isPresented: confirming(.replay)) {
                 Button("Run review") { perform(.replay) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This sends the saved lesson and audio to OpenAI again using the server API allowance. Previous reviews stay available until expiry.")
+                Text("This sends the saved audio and lesson context to OpenAI again. Each part uses one paid API request. Shared notebook images are omitted. Previous reviews stay available.")
             }
         }
         .interactiveDismissDisabled(busy != nil)
@@ -82,7 +82,7 @@ struct TutorAudioReviewView: View {
             } while !Task.isCancelled
         }
         .task(id: review?.expiresAt) {
-            guard let expires = review?.expiresAt.flatMap(CloudDates.date) else { return }
+            guard let expires = review?.expiry else { return }
             if expires > .now { try? await Task.sleep(for: .seconds(expires.timeIntervalSinceNow)) }
             guard !Task.isCancelled, let recordingID else { return }
             model.removedAudioReview(recordingID)
@@ -106,11 +106,15 @@ struct TutorAudioReviewView: View {
             } else {
                 LabeledContent("Status", value: collecting && inCall && !model.voice.recordingProblem ? "Recording" : review.title)
             }
-            if let expires = review.expiresAt.flatMap(CloudDates.date) {
+            if let expires = review.expiry {
                 LabeledContent("Review expires", value: expires.formatted(date: .abbreviated, time: .shortened))
             }
             if temporary {
                 LabeledContent("Audio", value: review.pending ? "Temporary · No playback" : "Not retained")
+            } else if review.diagnosticAudioReview == true {
+                Text("Knowledge keeps recorded audio encrypted on the server for diagnostics until you delete it, even if the review fails.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
             if let issue = review.issue {
                 Text(TutorAudioReview.problem(issue))
@@ -223,6 +227,7 @@ private struct AudioRunDetails: View {
                     LabeledContent("Started", value: date.formatted(date: .abbreviated, time: .standard))
                 }
                 LabeledContent("Elapsed", value: (Double(run.elapsedMs) / 1000).formatted(.number.precision(.fractionLength(1))) + " s")
+                if let sections = run.sections { LabeledContent("Audio parts", value: sections.formatted()) }
                 if run.dispatched == false { Text("No audio request was sent.") }
                 LabeledContent("Model", value: run.model)
                 LabeledContent("Reasoning", value: run.effort)

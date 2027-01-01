@@ -1,16 +1,5 @@
 import SwiftUI
 
-struct CloudConceptMapLabel: View {
-    @Environment(CloudLibraryStore.self) private var library
-
-    var body: some View {
-        let status = library.currentJob(kind: "prepareObjectives")?.text("status")
-        ActionProgressLabel(title: "Concept map", systemImage: "point.3.connected.trianglepath.dotted",
-                            isBusy: status == "running")
-            .accessibilityValue(status.map { "Learning objectives · " + $0 } ?? "")
-    }
-}
-
 struct CloudConceptMapView: View {
     let subjectID: UUID
     private let returnSessionID: UUID?

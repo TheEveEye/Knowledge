@@ -100,7 +100,12 @@ nonisolated struct TutorSketch: Codable, Hashable, Sendable {
 
     let marks: [Mark]
     let baseID: String?
-    let scene: TutorCanvasScene?
+    private(set) var scene: TutorCanvasScene?
+    func presenting(_ input: [Int]?) -> Self {
+        var copy = self
+        copy.scene = scene?.presenting(input)
+        return copy
+    }
     let referenceImage: Data?
     // Decoded once for all display sizes, video, and page thumbnails.
     let raster: CGImage?
@@ -158,6 +163,12 @@ struct TutorSketchView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.tutorFigureDescription) private var description
 
+    private var accessibleDescription: String {
+        let title = description.isEmpty ? sketch.summary : description
+        guard let scene = sketch.scene, let program = scene.program else { return title }
+        return title + ". " + program.summary(scene.displayed ?? program.initial)
+    }
+
     var body: some View {
         // The centre of an endpoint may be exactly on the page boundary.
         // Give the Canvas room for its stroke without moving the coordinate
@@ -169,18 +180,25 @@ struct TutorSketchView: View {
                 guard plane.scale > 0 else { return }
                 context.translateBy(x: plane.origin.x + bleed, y: plane.origin.y + bleed)
                 context.scaleBy(x: plane.scale, y: plane.scale)
-                if let scene = sketch.scene { paint(scene, image: sketch.raster, in: &context) }
+                if let scene = sketch.scene { paint(scene.presenting(nil), image: sketch.raster, in: &context) }
                 for mark in sketch.marks { draw(mark, in: &context) }
                 for mark in sketch.marks where !mark.label.isEmpty { label(mark, in: &context) }
             }
             .padding(-bleed)
+            if let scene = sketch.scene, let program = scene.program {
+                let active = program.layers.filter { $0.trace && $0.matches(scene.displayed ?? program.initial) }
+                let traces = Set(active.flatMap(\.ids))
+                ForEach(scene.shapes.filter { traces.contains($0.id) }, id: \.id) { shape in
+                    TutorCanvasTrace(shape: shape)
+                }
+            }
         }
         .aspectRatio(TutorSketch.Plane.size, contentMode: .fit)
         .environment(\.layoutDirection, .leftToRight)
         .contentShape(.accessibility, .rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Diagram")
-        .accessibilityValue(Text(verbatim: FormulaSpeech.readable(description.isEmpty ? sketch.summary : description)))
+        .accessibilityValue(Text(verbatim: FormulaSpeech.readable(accessibleDescription)))
         .accessibilityAddTraits(.isImage)
         .allowsHitTesting(false)
     }

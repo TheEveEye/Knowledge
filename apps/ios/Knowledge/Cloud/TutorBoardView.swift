@@ -16,11 +16,14 @@ struct TutorBoardView: View {
     var onSurfaceVisibility: ((Bool) -> Void)? = nil
 
     var body: some View {
-        TutorBoardWorkspace(board: board, work: $work, editable: editable, sharing: sharing,
+        TutorBoardWorkspace(board: board.presenting(work), work: $work, editable: editable, sharing: sharing,
                             onFrame: onFrame, showInstructions: showInstructions,
                             allowsComparison: allowsComparison, figure: figure, diagramPaper: diagramPaper,
                             onInteractionChange: onInteractionChange, onSurfaceVisibility: onSurfaceVisibility)
             .id(board.id)
+        if let program = board.sketch?.scene?.program, !program.isSingleChoice, editable {
+            TutorCanvasControls(program: program, work: $work).id(board.id + "-controls")
+        }
     }
 }
 
@@ -120,6 +123,15 @@ private struct TutorBoardWorkspace: View {
 
     private var drawing: Bool { notebook == nil && editable && (drawingMode ?? (board.kind == "canvas")) }
 
+    private var selector: TutorCanvasControls? {
+        guard editable, let program = board.sketch?.scene?.program, program.isSingleChoice else { return nil }
+        return TutorCanvasControls(program: program, work: $work)
+    }
+
+    private var hasInlineTools: Bool {
+        drawing || (notebook == nil && board.kind == "canvas") || edits.canUndo || edits.canRedo
+    }
+
     // Keep motion local. The binding gets one change per completed action, even while sharing video.
     private var preview: TutorBoardWork {
         var result = work
@@ -155,14 +167,22 @@ private struct TutorBoardWorkspace: View {
             if let figure {
                 TutorFigureWorkspace(board: board, figure: figure,
                                      strokes: visibleWork.strokes, drawing: drawing, send: interact,
-                                     display: onSurfaceVisibility, onSizeChange: { paperSize = $0 }) {
-                    if editable {
+                                     display: onSurfaceVisibility, onSizeChange: { paperSize = $0 },
+                                     selector: selector) {
+                    if editable && notebook == nil {
                         if drawing {
                             tools.tint(.primary)
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         } else {
-                            tools.labelStyle(.iconOnly).tint(.primary)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            Button(action: toggleDrawing) {
+                                Label("Annotate", systemImage: "pencil.and.scribble")
+                                    .labelStyle(.iconOnly)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.primary)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .disabled(reportedInteraction)
                         }
                     }
                 }
@@ -171,7 +191,8 @@ private struct TutorBoardWorkspace: View {
                                 showInstructions: showInstructions, drawing: drawing, sourceIndex: sourceIndex,
                                 send: interact, onSurfaceVisibility: onSurfaceVisibility,
                                 diagramPaper: marked, measureDiagram: diagramPaper == nil ? nil : { diagramSize = $0 }) {
-                    if diagramPaper != nil {
+                    selector
+                    if diagramPaper != nil && hasInlineTools {
                         tools.tint(.primary).disabled(!editable)
                     }
                 }
@@ -182,10 +203,26 @@ private struct TutorBoardWorkspace: View {
                     .frame(maxWidth: diagramPaper == nil ? nil : 400)
                     .frame(maxWidth: diagramPaper == nil ? nil : .infinity)
             }
-            if figure == nil && diagramPaper == nil && editable && (notebook == nil || edits.canUndo || edits.canRedo) &&
+            if figure == nil && diagramPaper == nil && editable && hasInlineTools &&
                 (board.kind != "prompt" || drawing || !work.strokes.isEmpty) {
                 if showPaper { Divider() }
                 tools
+            }
+        }
+        .toolbar {
+            if editable && notebook == nil && figure == nil && board.kind != "canvas" &&
+                (board.kind != "prompt" || drawing || !work.strokes.isEmpty) {
+                ToolbarItem(placement: .bottomBar) {
+                    Button(action: toggleDrawing) {
+                        if drawing {
+                            Label("Done drawing", systemImage: "checkmark")
+                        } else {
+                            Label("Annotate", systemImage: "pencil.and.scribble")
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(reportedInteraction)
+                }
             }
         }
         .sheet(item: $editing, onDismiss: updateInteraction) { target in
@@ -195,6 +232,30 @@ private struct TutorBoardWorkspace: View {
                     .presentationSizing(.form)
             }
         }
+        #if DEBUG && targetEnvironment(simulator) && TUTOR_REHEARSAL
+        .onReceive(RehearsalInk.phone) { event in
+            guard figure != nil, event.id == board.id, editable, !reportedInteraction else { return }
+            switch event.command.action {
+            case "ink":
+                guard let paths = event.command.strokes, (1...32).contains(paths.count),
+                      paths.allSatisfy({ path in
+                          (2...128).contains(path.count) && path.allSatisfy { p in
+                              p.count == 2 && p.allSatisfy { (0...1000).contains($0) }
+                          }
+                      }) else { return }
+                if !drawing { toggleDrawing() }
+                for path in paths {
+                    for (i,p) in path.enumerated() {
+                        let point = TutorBoardWork.Position(x: Double(p[0])/1000, y: Double(p[1])/1000)
+                        interact(.draw(point, finished: i == path.count - 1))
+                    }
+                }
+            case "undo": if drawing { undoStroke() }
+            case "redo": if drawing { redoStroke() }
+            default: break
+            }
+        }
+        #endif
         .onChange(of: clearing) { updateInteraction() }
         .onChange(of: work.withoutInk) { _, value in
             if originalWorkspace == nil { edits.invalidateIfReplaced(by: value) }
@@ -305,26 +366,30 @@ private struct TutorBoardWorkspace: View {
         drawingTools
     }
 
+    private func undoStroke() {
+        guard let last = work.strokes.last else { return }
+        if work.strokes != redoBase { undoneStrokes.removeAll() }
+        undoneStrokes.append(last)
+        work.strokes.removeLast()
+        redoBase = work.strokes
+    }
+
+    private func redoStroke() {
+        guard work.strokes == redoBase, work.strokes.count < TutorBoardWork.maxStrokes,
+              let restored = undoneStrokes.popLast() else { return }
+        work.strokes.append(restored)
+        redoBase = work.strokes
+    }
+
     private var drawingTools: some View {
         HStack {
             if drawing {
-                Button {
-                    guard let last = work.strokes.last else { return }
-                    if work.strokes != redoBase { undoneStrokes.removeAll() }
-                    undoneStrokes.append(last)
-                    work.strokes.removeLast()
-                    redoBase = work.strokes
-                } label: {
+                Button(action: undoStroke) {
                     Label("Undo last stroke", systemImage: "arrow.uturn.backward")
                         .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 }
                 .disabled(work.strokes.isEmpty || !stroke.isEmpty)
-                Button {
-                    guard work.strokes == redoBase, work.strokes.count < TutorBoardWork.maxStrokes,
-                          let restored = undoneStrokes.popLast() else { return }
-                    work.strokes.append(restored)
-                    redoBase = work.strokes
-                } label: {
+                Button(action: redoStroke) {
                     Label("Redo stroke", systemImage: "arrow.uturn.forward")
                         .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 }
@@ -344,15 +409,18 @@ private struct TutorBoardWorkspace: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 }
-                Spacer()
-                Button(action: toggleDrawing) {
-                    Text("Done").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Done drawing")
-            } else {
-                if notebook == nil {
+                if board.kind == "canvas" || figure != nil {
+                    Spacer()
                     Button(action: toggleDrawing) {
-                        Label(board.kind == "canvas" ? "Draw" : "Annotate", systemImage: "pencil.and.scribble")
+                        Text("Done").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Done drawing")
+                    .disabled(reportedInteraction)
+                }
+            } else {
+                if notebook == nil && board.kind == "canvas" {
+                    Button(action: toggleDrawing) {
+                        Label("Draw", systemImage: "pencil.and.scribble")
                             .frame(minWidth: 44, minHeight: 44)
                     }
                 }
@@ -571,9 +639,8 @@ private struct TutorBoardPaper<Tools: View>: View {
                 .onChange(of: decisionVisible || (decisionShown && linesVisible)) { _, visible in
                     onSurfaceVisibility?(visible)
                 }
-            } else if board.kind == "diagram", let onSurfaceVisibility {
-                // Keep Annotate and Done with the nodes even when the
-                // question and instructions occupy several screens.
+            } else if board.kind == "diagram" {
+                // Keep the selector next to the figure, outside the ink surface.
                 VStack(alignment: .leading) {
                     diagramTools()
                     surface.tutorFigureVisibility(onSurfaceVisibility, scrollable: board.sketch == nil)

@@ -239,6 +239,7 @@ private struct TutorLessonView: View {
     @State private var diagramDetail: TutorFigureDetail?
     @State private var notebookHeight: CGFloat = 600
     @State private var referenceHeight: CGFloat = 0
+    @State private var notebookControlHeight: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var graphPromptAllowance: CGFloat = 78
     @State private var conversationWidth: CGFloat = 0
     @State private var loggedQuestion: TutorNotebookQuestion.Cue?
@@ -707,7 +708,7 @@ private struct TutorLessonView: View {
                 }
             }
         } message: { _ in
-            Text("At Finish, up to six images of pages you edit while sharing will be sent for review with the audio. Knowledge keeps the written observations. Turn this off before Finish to discard the images.")
+            Text("At Finish, up to six images of pages you edit while sharing will be sent with the audio for this review only. Knowledge discards the images after use. Turn this off before Finish to discard them now.")
         }
         .onChange(of: voice.awaitingGreeting) { _, awaiting in
             if !awaiting { model.confirmVisibleSurface() }
@@ -1187,6 +1188,11 @@ private struct TutorLessonView: View {
         let item = model.illustration?.board ?? model.notebookLesson.board
         let sketch = model.notebookFigure?.sketch
         let graph = item.kind == "graph" && item.axes != nil
+        let program = model.illustration?.board.sketch?.scene?.program
+        // The notebook normally fills its viewport. Reserve the actual
+        // controls and stack spacing so a forecast can be made in view of
+        // the graph. The page retains its coordinates once writing begins.
+        let controlsHeight = program == nil || graph ? 0 : notebookControlHeight + 8
         let empty = (item.kind == "prompt" || item.kind == "canvas") &&
             (model.illustration?.work ?? model.work).strokes.isEmpty
         let writing = model.notebook.page(for: model.notebookKey)
@@ -1219,7 +1225,7 @@ private struct TutorLessonView: View {
                 guard sketch == model.notebookFigure?.sketch else { return }
                 model.surfaceVisibility(surface, visible: visible)
             }, question: notebookQuestion, questionOnPage: $questionOnPage,
-               questionInConversation: questionInConversation, availableHeight: paperHeight)
+               questionInConversation: questionInConversation, availableHeight: max(0, paperHeight - controlsHeight))
         if graph {
             board.environment(\.tutorNotebook, context)
         } else {
@@ -1228,8 +1234,21 @@ private struct TutorLessonView: View {
             } else if item.kind == "canvas", !item.instructions.isEmpty, item.instructions != TutorCallPrompt.current(model)?.text {
                 TutorBoardText(item.instructions)
             }
+            if let program, program.isSingleChoice { notebookControls(program) }
             TutorNotebookView(surface: context, sketch: sketch, inspectFigure: notebookInspection(surface: surface))
                 .environment(\.tutorFigureDescription, model.notebookFigure?.instructions ?? "")
+            if let program, !program.isSingleChoice { notebookControls(program) }
+        }
+    }
+
+    @ViewBuilder private func notebookControls(_ program: TutorCanvasProgram) -> some View {
+        if let sheet = model.illustration {
+            TutorCanvasControls(program: program, work: model.illustrationBinding(sheet))
+                .id(sheet.board.id)
+                .disabled(!model.canDraw || model.interacting)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: {
+                    notebookControlHeight = $0
+                }
         }
     }
 
@@ -1244,7 +1263,7 @@ private struct TutorLessonView: View {
     }
 
     private func phoneFigure(_ sheet: TutorIllustration, live: Bool = true) -> TutorPhoneFigure? {
-        guard !TutorNotebook.enabled, let sketch = sheet.board.sketch else { return nil }
+        guard !TutorNotebook.enabled, let sketch = sheet.board.sketch?.presenting(sheet.work.canvas) else { return nil }
         let surface = model.surfaceID
         let question = live ? TutorCallPrompt.forPhoneFigure(model) : nil
         let visible = question.map { TutorDisplayedPrompt(text: $0, model: model) }

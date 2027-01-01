@@ -127,6 +127,7 @@ final class TutorVoice {
     @ObservationIgnored private var sharedRecord: String?
     @ObservationIgnored private(set) var receiptToken: String?
     @ObservationIgnored private let transcript = TutorLiveTranscript()
+    @ObservationIgnored private let adviser = TutorLiveAdviser()
     @ObservationIgnored var onPhrase: ((TutorLiveTranscript.Phrase) -> Void)?
     @ObservationIgnored var onFinishRequest: ((TutorLiveTranscript.Phrase) -> Void)?
     @ObservationIgnored var needsTool: ((String) -> Bool)?
@@ -154,15 +155,22 @@ final class TutorVoice {
         let board: String
         var delegation: String?
         var phase: Phase
+        // A generated drawing owns a display request, never the microphone.
+        // Remember the output position so a late receipt cannot start a second reply.
+        var releasedAtOutput: Double?
+        // Only a new sketch of the confirmed setup can outlive its speech
+        // turn. The original stamp still gates every reply and assessment.
+        var setup: (turn: UUID, endMs: Int)?
         var outstanding = Set<String>()
     }
     @ObservationIgnored private var display: Display?
     @ObservationIgnored private var displayDeadline: Task<Void, Never>?
     private var displayInFlight: Bool {
-        guard let display, display.stamp == stamp, display.board == sharedBoard?.id else { return false }
+        guard let display, matchesVisualTurn(display.stamp), display.board == sharedBoard?.id else { return false }
         if case .offered = display.phase { return false }
         return true
     }
+    private var displayHoldsReply: Bool { displayInFlight && display?.releasedAtOutput == nil }
     @ObservationIgnored private var visualRequestPrefix: (id: UUID, text: String, endMs: Int)?
     @ObservationIgnored private var withdrawnVisualStamp: UUID?
     @ObservationIgnored var onResume: ((String) -> Void)?
@@ -233,7 +241,7 @@ final class TutorVoice {
         didSet {
             visibleCheck = nil
             visualRequestPrefix = nil
-            if display != nil || visualQuestion != nil {
+            if display?.setup?.turn != stamp, display != nil || visualQuestion != nil {
                 cancelIllustration()
                 onNewTurn?()
             }
@@ -498,6 +506,31 @@ final class TutorVoice {
         peer.start(preparation: preparation)
     }
 
+    func configureAdviser(for lesson: TutorSession, client: CloudClient, path: String) {
+        adviser.stop()
+        guard active, let policy, policy.usesLiveAdviser, lesson.liveAdviser == true, !lesson.finished, !lesson.outdated,
+              let receiptToken, let version = lesson.current?.version else { return }
+        let stream = connection, board = lesson.board.id
+        adviser.start(onHandoff: policy.advisesOnHandoff) { [weak self] in
+            guard let self else { return false }
+            return self.connection == stream && self.canShareTeachingContext && !self.awaitingAction &&
+                self.sharedBoard?.id == board && self.sharedPromptVersion == version
+        } request: { captions, recent in
+            let body: CloudJSON = .object([
+                "receiptToken": .string(receiptToken), "streamID": .string(stream.uuidString.lowercased()),
+                "boardID": .string(board), "promptVersion": .number(version),
+                "captions": .array(captions), "recent": .array(recent.map(CloudJSON.string))
+            ])
+            let response = try await client.json(path + "/advice", method: "POST", body: body, timeout: 12)
+            return response.text("note")
+        } deliver: { [weak self] note in
+            self?.sendGuidance("Private teaching advice. Use if still relevant. " + note,
+                               label: "Astra adviser · suggested next move.") == true
+        } trace: { [weak self] message in
+            self?.diagnostics?.record("cue", "Astra adviser · " + message, stream: stream)
+        }
+    }
+
     func openingSurfaceVisible() {
         guard !sawOpeningSurface, awaitingGreeting, active || connecting else { return }
         sawOpeningSurface = true
@@ -576,6 +609,7 @@ final class TutorVoice {
     }
 
     func stop(interrupted: Bool = false, immediately: Bool = false) {
+        adviser.stop()
         if immediately {
             closingTransport?.stop(immediately: true)
             transport?.stop(immediately: true)
@@ -662,7 +696,7 @@ final class TutorVoice {
         guard active else { return }
         resumeConversation()
         muted.toggle()
-        if muted { clearReplyWatch() }
+        if muted { adviser.invalidateTurn(); clearReplyWatch() }
         transport?.setMuted(muted)
         recordingMarkers?.mark(muted ? "muted" : "unmuted")
         diagnostics?.record("microphone", muted ? "Muted." : "Unmuted.", stream: connection)
@@ -783,6 +817,7 @@ final class TutorVoice {
     private func sendMedia(_ image: CGImage) {
         guard active, !sharing, let source = media.source else { return }
         if !sendingImage {
+            adviser.invalidateTurn()
             sendingImage = true
             transport?.setSharing(true)
             guard sendingImage else { return }
@@ -1030,6 +1065,9 @@ final class TutorVoice {
         typedTimeout?.cancel()
         typedTimeout = nil
         if !accepted, typedQuestion != nil { replyAudio?.cancel() }
+        if accepted, let question = typedQuestion, !question.image, question.control == nil {
+            adviser.add(role: "student", text: " " + question.words)
+        }
         let callback = typedQuestion?.completion
         typedQuestion = nil
         callback?(accepted)
@@ -1304,7 +1342,7 @@ final class TutorVoice {
     private var canShareTeachingContext: Bool {
         active && natural && !muted && !teachingTurn.waiting &&
             pending == nil && dispatched == nil && !canAcceptPractice && queuedEdit == nil &&
-            !displayInFlight && media.source == nil &&
+            !displayHoldsReply && media.source == nil &&
             hasUnresolvedTransition?() != true && canCoach?(teachingTurn.typed) == true
     }
 
@@ -1517,7 +1555,7 @@ final class TutorVoice {
         } else if usesC21 && phrase.role == "tutor" {
             guard !studentSpeakingLast, lastInput <= Double(phrase.endMs), !muted, !awaitingAction,
                   !teachingTurn.waiting, !sharingAnything, queuedEdit == nil,
-                  !displayInFlight, !canAcceptPractice, hasUnresolvedTransition?() != true else { return }
+                  !displayHoldsReply, !canAcceptPractice, hasUnresolvedTransition?() != true else { return }
             sendGuidance("Private guidance for the next answer only. " + direction,
                          label: "Prepared follow-up while listening.")
         } else if phrase.role == "student", !awaitingAction, typed == teachingTurn.typed {
@@ -1848,6 +1886,7 @@ final class TutorVoice {
             guard active, key == connection else { return }
             let caption = transcript.tutorCaption
             if caption != spokenTurn { spokenTurn = caption }
+            if !muted, media.source == nil { adviser.add(role: role, text: part.text, start: start, end: end) }
             diagnostics?.record(role, part.text, stream: key, start: start, end: end)
             if !student {
                 if part.carriesMeaning { releaseAfterAnswer() }
@@ -1869,12 +1908,12 @@ final class TutorVoice {
                 diagnostics?.record("discarded", "A delegation covered speech already handled.", stream: connection, start: offset)
                 return
             }
-            // A display receipt already owns this turn. A late signal
-            // cannot reuse the original request or block the next answer.
+            // A late delegation can attach to this drawing, but cannot
+            // request another drawing or prompt the same reply twice.
             if natural, offset >= lastInput, lastOutput <= lastInput || offset <= lastOutput,
                displayInFlight {
                 if case .preparing = display?.phase, display?.delegation == nil { display?.delegation = id }
-                diagnostics?.record("discarded", "The current visual request already owns this turn.", stream: connection)
+                diagnostics?.record("discarded", "A visual is already in progress for this turn.", stream: connection)
                 return
             }
             if natural, offset >= lastInput, fragments.isEmpty, returnedToLive == stamp, lastOutput <= lastInput {
@@ -2039,7 +2078,11 @@ final class TutorVoice {
             closePreviousExchange(before: part.start, newSpeech: part.text)
             // A polite trailing word after a visual request does not
             // replace it. The next substantive word still invalidates it.
-            if !continuingVisual(with: part) && (!displayInFlight || !TutorSpeechRouting.visualTail(part.text)) {
+            if let setup = display?.setup, setup.turn == stamp {
+                let next = UUID()
+                if continuesSetup(with: part, after: setup.endMs) { display?.setup?.turn = next }
+                stamp = next
+            } else if !continuingVisual(with: part) && (!displayInFlight || !TutorSpeechRouting.visualTail(part.text)) {
                 stamp = UUID()
             }
         }
@@ -2247,6 +2290,18 @@ final class TutorVoice {
         }
     }
 
+    func matchesVisualTurn(_ expected: UUID) -> Bool {
+        expected == stamp || display?.stamp == expected && display?.setup?.turn == stamp && display?.board == sharedBoard?.id
+    }
+
+    private func continuesSetup(with part: Fragment, after end: Int) -> Bool {
+        guard part.start >= lastInput, part.start - lastInput < 3_000,
+              (fragments.first?.start ?? part.start) - Double(end) < 3_000 else { return false }
+        let tail = (fragments.map(\.text).joined() + part.text).lowercased().replacing("’", with: "'")
+        return tail.utf16.count <= 240 && !TutorSpeechRouting.isConversationControl(tail) &&
+            !tail.contains(/[\d=+*\/^<>|?？؟]|\b(?:actually|instead|rather|cancel|stop|wait|forget|never ?mind|don't|do not|wrong|different|another|new|change|replace|switch|hide|clear|remove|redraw|skip|move on|doch nicht|vergiss|stopp|nein|no|not|but|draw|show|add|move|plot|sketch|make|can you|could you|would you)\b/)
+    }
+
     private func continuingVisual(with part: Fragment) -> Bool {
         guard studentSpeakingLast, let prefix = visualRequestPrefix?.text,
               part.start >= lastInput, part.start - lastInput < 3_000, studentCaption.hasPrefix(prefix) else { return false }
@@ -2307,22 +2362,42 @@ final class TutorVoice {
         return display.delegation
     }
 
-    func preparingIllustration(stamp expected: UUID, prepared: Bool, pageDelegation: String?) {
+    func preparingIllustration(stamp expected: UUID, pageDelegation: String?) {
         guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
         let id = display?.stamp == expected && display?.board == board ? display?.delegation : pageDelegation
         displayDeadline?.cancel()
         display = Display(stamp: expected, board: board, delegation: id, phase: .preparing)
-        if prepared { return }
-        sendGuidance("Visual pending. Wait for display confirmation.",
-                     label: "Requested a supporting visual for the active exercise.")
+    }
+
+    // Thinking updates are silent. Return the delegation immediately through
+    // the instruction channel instead of holding it until the network finishes.
+    func generatingIllustration(for phrase: TutorLiveTranscript.Phrase, stamp expected: UUID, delegatedSetup: Bool) {
+        guard active, natural, expected == stamp, displayInFlight, case .preparing = display?.phase,
+              display?.releasedAtOutput == nil, !muted, !teachingTurn.waiting, !awaitingAction,
+              media.source == nil, lastHandoff != stamp else { return }
+        let delegation = display?.delegation
+        guard delegation != nil || waitingForVisualAnswer(phrase, stamp: expected) else { return }
+        let cue = "Drawing in progress. Continue teaching now using the current givens. Keep the same example, explain the next idea in words and leave the learner a turn. Only refer to the new drawing after display confirmation. No repeat request or sign-off. Yield if the learner is speaking or already has a question to answer."
+        if sendInstruction(cue, id: UUID().uuidString.lowercased(), delegation: delegation, optional: true) {
+            display?.releasedAtOutput = lastOutput
+            if delegatedSetup, phrase.role == "student",
+               phrase.text.lowercased().contains(/\b(?:set[ -]?up|arrangement|layout|aufbau|anordnung)\b/) {
+                display?.setup = (expected, phrase.endMs)
+            }
+            transcript.separateDrawingContinuation(after: phrase)
+            diagnostics?.record("cue", "Returned the conversation to Live while drawing.", stream: connection)
+        }
     }
 
     // The local visibility callback is the authority on what is shown.
     // The reference is untrusted. Keep it off the instructions channel.
     func illustrationResult(_ summary: String, shown: Bool, restored: Bool = false, stamp expected: UUID, continueTurn: Bool,
                             step: TutorBoard.Progression? = nil, onNotebook: Bool = false) {
-        guard active, natural, expected == stamp, let board = sharedBoard?.id else { return }
-        let delegation = display?.stamp == expected && display?.board == board ? display?.delegation : nil
+        guard active, natural, matchesVisualTurn(expected), let board = sharedBoard?.id else { return }
+        let current = displayInFlight ? display : nil
+        let continued = expected != stamp || (current?.releasedAtOutput.map { $0 != lastOutput } ?? false)
+        let shouldResume = continueTurn && !continued
+        let delegation = continued ? nil : current?.delegation
         cancelIllustration()
         guard media.source == nil else { return }
         let id = UUID().uuidString.lowercased()
@@ -2335,7 +2410,7 @@ final class TutorVoice {
                 let partID = UUID().uuidString.lowercased()
                 guard active, send(part, delegation: delegation, speak: false, bestEffort: true,
                                    id: partID, trace: trace?.part(index)) else {
-                    if continueTurn { continueWithoutDisplay(delegation: delegation) }
+                    if shouldResume { continueWithoutDisplay(delegation: delegation) }
                     return
                 }
                 outstanding.insert(partID)
@@ -2352,8 +2427,8 @@ final class TutorVoice {
             : shown && onNotebook
             ? "Drawing visible on the current notebook page. The learner can write on it. Discard older drawings. \(ink) Use a visible label when guiding their next mark."
             : shown ? "Current visual confirmed. Discard older supporting visuals."
-            : "No new visual appeared. Keep the current problem. Use only confirmed givens. No automatic retry."
-        if continueTurn, stamp == expected, !muted, !awaitingAction, lastHandoff != expected {
+            : "No new visual appeared. If the learner expected one, acknowledge that briefly at the next natural moment. Keep the current problem. Use only confirmed givens. No automatic retry."
+        if shouldResume, stamp == expected, !muted, !awaitingAction, lastHandoff != expected {
             display = Display(stamp: expected, board: board, delegation: delegation, phase: .confirming(
                 id: id, shown: shown, prior: lastOutput, input: lastInput, step: step != nil), outstanding: outstanding)
             displayDeadline = Task { [weak self] in
@@ -2451,7 +2526,7 @@ final class TutorVoice {
               expected == stamp, settledReply?.phraseID == reply.id, settledReply?.revision == reply.revision,
               transcript.canSettleReply(reply), !studentSpeakingLast, lastOutput > lastInput,
               lastOutput <= Double(reply.endMs), lastInput <= Double(reply.cleanTailAfterMs ?? reply.startMs),
-              dispatched == nil, typedQuestion == nil, !displayInFlight,
+              dispatched == nil, typedQuestion == nil, !displayHoldsReply,
               media.source == nil, fragments.isEmpty || needsTool?(studentCaption) != true else { return }
         verifiedEndingThrough = Double(reply.endMs)
         guard let pending, pending.boardID == sharedBoard?.id, pending.promptVersion == sharedPromptVersion,
@@ -2469,7 +2544,7 @@ final class TutorVoice {
 
     func stillQuiet(after reply: TutorLiveTranscript.Phrase, stamp expected: UUID) -> Bool {
         active && natural && !teachingTurn.waiting && !studentSpeakingLast && lastOutput > lastInput &&
-            !muted && media.source == nil && !awaitingAction && !displayInFlight && !hasUnpublishedSpeech &&
+            !muted && media.source == nil && !awaitingAction && !displayHoldsReply && !hasUnpublishedSpeech &&
             reply.streamID == connection && stamp == expected && transcript.canSettleReply(reply) &&
             settledReply?.phraseID == reply.id && settledReply?.revision == reply.revision
     }
