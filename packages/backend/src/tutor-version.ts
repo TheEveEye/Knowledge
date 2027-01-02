@@ -11,10 +11,16 @@ export const tutor051 = "0.5.1";
 export const tutor052 = "0.5.2";
 export const tutor053 = "0.5.3";
 export const tutor060 = "0.6.0";
-export const liveTeacherVersions = [tutor060, tutor053, tutor052, tutor051, tutor050, tutor042, tutor041, tutor040, tutor023, tutor022, tutor021, "0.2.0"] as const;
+export const tutor061 = "0.6.1";
+export const tutor062 = "0.6.2";
+export const liveTeacherVersions = [tutor062, tutor061, tutor060, tutor053, tutor052, tutor051, tutor050, tutor042, tutor041, tutor040, tutor023, tutor022, tutor021, "0.2.0"] as const;
+
+export function usesInvestigation(version: unknown) {
+  return version === tutor061 || version === tutor062;
+}
 
 export function advisesOnHandoff(version: unknown) {
-  return version === tutor053 || version === tutor060;
+  return version === tutor053 || version === tutor060 || usesInvestigation(version);
 }
 
 export function usesAdvisedTeaching(version: unknown) {

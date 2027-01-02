@@ -569,7 +569,7 @@ struct CloudSubjectView: View {
                     }
                 }
             }
-            let prepared = library.entries.filter { !$0.isRetired && $0.kind == "topic" && !$0.text("courseID").isEmpty }
+            let prepared = index.preparedTopics
             if !prepared.isEmpty {
                 Section("Learn with Tutor") {
                     ForEach(prepared) { topic in

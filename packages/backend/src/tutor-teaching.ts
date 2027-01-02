@@ -28,7 +28,7 @@ import { connectionAsked, connectionCheck, distinctionCheck, worthDistinguishing
 import type { difficultyGuidance } from "./tutor-difficulty.js";
 
 export type TutorContext = {
-  courseVisit?: { returnCase?: number; voiceVersion?: string };
+  courseVisit?: { returnCase?: number; voiceVersion?: string; reviewed?: boolean };
   teachingPlan?: JSONObject;
   sources?: Omit<import("./lesson-sources.js").LessonInput, "pin"> & { pin?: import("./lesson-sources.js").SourcePin };
   objectives: LearningObjective[];

@@ -25,11 +25,12 @@ private struct PreviewButton: View {
     }
 }
 
-private struct VoiceWaveform: View {
+struct TutorVoiceWaveform: View {
     let index: Int
     let diameter: CGFloat
-    let preview: TutorVoicePreview
+    var preview: TutorVoicePreview?
     let active: Bool
+    var speakerLevels: [CGFloat] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var appearance
 
@@ -44,7 +45,7 @@ private struct VoiceWaveform: View {
     }
 
     var body: some View {
-        let playing = active && !preview.loading
+        let playing = active && preview?.loading != true
         let animate = active && !reduceMotion
         Circle()
             .fill(color.gradient)
@@ -52,19 +53,26 @@ private struct VoiceWaveform: View {
             .scaleEffect(playing ? 1.08 : 0.90)
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: playing)
             .overlay {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tick in
-                    let levels = animate ? preview.waveformLevels() : []
-                    let seconds = tick.date.timeIntervalSinceReferenceDate
-                    HStack(spacing: diameter * 0.04) {
-                        ForEach(Self.heights.indices, id: \.self) { bar in
-                            let height = Self.heights[bar]
-                            let pulse = 0.8 + 0.2 * sin(seconds * 6 - Double(bar))
-                            let length = levels.isEmpty ? height * (animate ? pulse : 1) : 0.09 + levels[bar] * height
-                            Capsule().fill(.black).frame(width: diameter * 0.058, height: diameter * length)
-                        }
+                if let preview {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tick in
+                        bars(animate ? preview.waveformLevels() : [], pulseAt: animate ? tick.date : nil)
                     }
+                } else {
+                    bars(animate ? speakerLevels : [])
+                        .animation(animate ? .linear(duration: 0.14) : nil, value: speakerLevels)
                 }
             }
+    }
+
+    private func bars(_ levels: [CGFloat], pulseAt date: Date? = nil) -> some View {
+        HStack(spacing: diameter * 0.04) {
+            ForEach(Self.heights.indices, id: \.self) { bar in
+                let height = Self.heights[bar]
+                let pulse = date.map { 0.8 + 0.2 * sin($0.timeIntervalSinceReferenceDate * 6 - Double(bar)) } ?? 1
+                let length = levels.indices.contains(bar) ? 0.09 + levels[bar] * height : height * pulse
+                Capsule().fill(.black).frame(width: diameter * 0.058, height: diameter * length)
+            }
+        }
     }
 }
 
@@ -110,7 +118,7 @@ private struct VoiceCarousel: View {
                                     if name != voice { move(to: voice) }
                                     else if canPreview { preview.toggle(sample) }
                                 } label: {
-                                    VoiceWaveform(index: index, diameter: diameter, preview: preview, active: preview.voice == voice)
+                                    TutorVoiceWaveform(index: index, diameter: diameter, preview: preview, active: preview.voice == voice)
                                         .frame(width: width, height: diameter * 1.15)
                                         .contentShape(.rect)
                                 }

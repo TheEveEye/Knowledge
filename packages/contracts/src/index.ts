@@ -3,6 +3,8 @@ export const maximumSourceBytes = 25 * 1024 * 1024;
 export const maximumSourceCharacters = 300_000;
 export type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };
 export type JSONObject = { [key: string]: JSONValue };
+export const courseIDs = ["ap-psychology", "ap-physics-2"] as const;
+export type CourseID = typeof courseIDs[number];
 export const entityKinds = ["concept", "fact", "connection", "topic", "placement", "contribution"] as const;
 // Material records share the revision manifest. Legacy entry clients only
 // see the original kinds. Item reads always go through the visibility filter.

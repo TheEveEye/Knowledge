@@ -6,7 +6,7 @@ After sign-in the app loads an account-scoped display cache. It never opens or u
 
 ## Ownership and contracts
 
-`POST /api/v1/subjects` accepts an optional `course` value of `ap-psychology`. The [course builder](../packages/backend/src/course.ts) creates account-owned entries and a readable Markdown source for citations in the same subject creation transaction. Its text is generated course content. No student upload or import review is required. Archiving that source withdraws the evidence for the prepared objectives until it is restored. Omitting `course` creates an empty subject.
+`POST /api/v1/subjects` accepts an optional `course` value of `ap-psychology` (Unit 3) or `ap-physics-2` ([Unit 9](AP-Physics-2.md)). The [course builder](../packages/backend/src/course.ts) creates account-owned entries and a readable Markdown source for citations in the same subject creation transaction. Its text is generated course content. No student upload or import review is required. Archiving that source withdraws the evidence for the prepared objectives until it is restored. Omitting `course` creates an empty subject.
 
 Native presentation is shared with the original iOS screens. Cloud adapters provide account-scoped chat, import editing, and Recall controllers rather than replacing the established sheets, floating composers, source previews, and study controls. Imports retain field editing, source rechecks, passage acknowledgements, and saved-suggestion undo through versioned, deduplicated server commands. Interactive Recall supports self-reported unknown answers, withdrawal of a pending answer, explanations, and question reports; AI calls remain outside transactions and completion is fenced by the request lease and session version.
 

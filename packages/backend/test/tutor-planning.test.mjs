@@ -94,6 +94,42 @@ test("prior hypotheses stay private, scoped to one active objective, and absent 
   assert.equal(openingNotes({...lesson,settings:{...settings,sourceIDs:[randomUUID()]}}), "");
 });
 
+test("0.6.1 preserves the intended choice through a first visit and both prepared returns", () => {
+  const voiceVersion = "0.6.1";
+  for (const goal of goals) {
+    const c = coursePlan(goal,voiceVersion);
+    const { returnCases } = c.prepared;
+    assert.equal(returnCases.length,2);
+    for (const which of [0,1,2]) {
+      const lesson = newLesson({...settings,voiceVersion},goal,topicOpening({
+        ...settings,courseVisit:{voiceVersion,returnCase:which || 1},previousEvidence:[],restricted:false,
+      },goal,which ? c.firstEncounter.question : undefined));
+      const selected = returnCases[which-1];
+      assert.equal(lesson.current.board.instructions,selected?.question ?? c.firstEncounter.question);
+      if (selected) assert.deepEqual(lesson.current.targetCriterionIDs,[goal.criteria[selected.criterion].id]);
+      const plan = liveTeachingPlan(lesson);
+      assert.equal(plan.exercise.target,c.teacher.independentUse);
+      for (const text of [openingNotes(lesson),lessonNotes({lesson},randomUUID(),[],null,null).focus]) {
+        assert.ok(text.includes(JSON.stringify(plan)));
+        assert.equal(text.includes("Optional investigation"),!which);
+        assert.doesNotMatch(text,/Optional worked contrast/);
+        assert.ok(goal.criteria.every(criterion=>text.includes(criterion.meaning)));
+      }
+      if (goal.courseKey !== "3.7.A") continue;
+      if (selected) assert.equal(selected.criterion,1);
+      else assert.match(openingNotes(lesson),/fresh tone–food pairings overnight/);
+      lesson.preparation = {code:c.code,learner:"Identified extinction after an example.",returnCase:2,
+        from:randomUUID(),teaching:{learn:"Prediction",explain:"Explanation",connect:"Link",retrieve:"Recall",
+          apply:"Same drop, different histories. What caused each?"}};
+      const transition = liveTeachingPlan(lesson);
+      assert.equal(transition.learner,lesson.preparation.learner);
+      assert.equal(transition.exercise.possibleTransfer,lesson.preparation.teaching.apply);
+      assert.ok(!selected || !openingNotes(lesson).includes(c.prepared.investigation));
+      assert.doesNotMatch(openingNotes(lesson),/Two birds gradually stop turning/);
+    }
+  }
+});
+
 test("0.6.0 keeps explanations, prior experience and retrieval available across openings and reconnects", () => {
   const voiceVersion = "0.6.0";
   assert.equal(teachingSchema.properties.plans.maxItems,goals.length);

@@ -1,10 +1,35 @@
 import SwiftUI
 
+private struct PreparedCourse: Identifiable {
+    let id: String
+    let title: String
+    let unit: Int
+    let unitTitle: String
+    let topicCount: Int
+
+    static let courses = [
+        PreparedCourse(id: "ap-psychology", title: "AP Psychology", unit: 3, unitTitle: "Development and Learning", topicCount: 9),
+        PreparedCourse(id: "ap-physics-2", title: "AP Physics 2", unit: 9, unitTitle: "Thermodynamics", topicCount: 6),
+    ]
+
+    func suggestedName(among names: Set<String>) -> String {
+        if !names.contains(title.lowercased()) { return title }
+        let base = "\(title) · Unit \(unit)"
+        var candidate = base
+        var suffix = 2
+        while names.contains(candidate.lowercased()) {
+            candidate = "\(base) (\(suffix))"
+            suffix += 1
+        }
+        return candidate
+    }
+}
+
 struct NewSubjectView: View {
     @Environment(CloudLibraryStore.self) private var library: CloudLibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    @State private var psychology = false
+    @State private var courseID: String?
     @State private var suggestedName = ""
     @State private var error: String?
     @State private var creating = false
@@ -13,40 +38,29 @@ struct NewSubjectView: View {
         NavigationStack {
             Form {
                 Section("Start with a course") {
-                    Button {
-                        nameFocused = false
-                        psychology.toggle()
-                        if psychology && name.trimmed.isEmpty {
-                            let titles = Set(library.subjects.map { $0.name.lowercased() })
-                            var title = "AP Psychology"
-                            if titles.contains(title.lowercased()) { title += " · Unit 3" }
-                            var suffix = 2
-                            while titles.contains(title.lowercased()) {
-                                title = "AP Psychology · Unit 3 (\(suffix))"
-                                suffix += 1
+                    ForEach(PreparedCourse.courses) { course in
+                        let selected = courseID == course.id
+                        Button {
+                            select(selected ? nil : course)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(course.title).font(.headline)
+                                    Text("Unit \(course.unit) · \(course.unitTitle)")
+                                    Text("All \(course.topicCount) topics with interactive Tutor lessons")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer()
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
                             }
-                            suggestedName = title
-                            name = title
-                        } else if !psychology && name == suggestedName {
-                            name = ""
+                            .contentShape(.rect)
                         }
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("AP Psychology").font(.headline)
-                                Text("Unit 3 · Development and Learning")
-                                Text("All 9 topics with interactive Tutor lessons")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer()
-                            Image(systemName: psychology ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .contentShape(.rect)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(psychology ? .isSelected : [])
                 }
                 Section {
                     TextField("Subject name", text: $name)
@@ -68,12 +82,26 @@ struct NewSubjectView: View {
         .onChange(of: library.ready) { _, ready in if !ready { nameFocused = false } }
         .interactiveDismissDisabled(creating)
     }
+
+    private func select(_ course: PreparedCourse?) {
+        nameFocused = false
+        error = nil
+        courseID = course?.id
+        if name.trimmed.isEmpty || name == suggestedName {
+            suggestedName = course?.suggestedName(among: Set(library.subjects.map { $0.name.lowercased() })) ?? ""
+            name = suggestedName
+        }
+    }
+
     private func create() {
         guard !creating else { return }
-        creating = true; error = nil; let input = name
+        creating = true
+        error = nil
+        let input = name
+        let course = courseID
         Task {
             defer { creating = false }
-            do { try await library.createSubject(input, course: psychology ? "ap-psychology" : nil); library.scheduleRefresh(); dismiss() }
+            do { try await library.createSubject(input, course: course); library.scheduleRefresh(); dismiss() }
             catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }

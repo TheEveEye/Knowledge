@@ -1,0 +1,146 @@
+{
+  "9.1.A": {
+    "foundation": "A gas pushes on a container because its moving particles bounce off the walls.",
+    "investigation": "The arrow length stays fixed, so equal speeds can hide different changes in velocity. Follow the component toward the wall. If needed, explain the smooth wall exerts no force along itself.",
+    "afterHelp": "A ball traveling east and downward bounces elastically off a smooth, level floor. Which components of the ball’s momentum change?",
+    "extend": "Can two streams at different angles create the same pressure on equal patches? Design one pair.",
+    "returnCases": [
+      {
+        "question": "In 2 s a beam transfers 8 N·s of normal impulse to a 0.1 m² patch. A second beam delivers twice that impulse over twice the area in the same time. How do the pressures compare?",
+        "criterion": 1
+      },
+      {
+        "question": "A vertical plate can slide freely between two gas chambers at equal pressures. A student says the gas pressure must be zero because the plate stays still. How would you test that claim using a force diagram?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.1.B": {
+    "foundation": "In an ideal gas, particles move at a range of speeds and temperature reflects their average translational kinetic energy.",
+    "investigation": "A low peak could be mistaken for fewer particles. Explain the vertical scale as fraction per unit speed when needed. Use the spread and high-speed tail alongside the most likely speed.",
+    "afterHelp": "Two argon samples have overlapping speed curves. Can the fastest atom in a small cooler sample outrun a particular atom in the warmer one?",
+    "extend": "Draw two gases with different mass at the same temperature. How could a speed graph mislead someone ranking their average translational energies?",
+    "returnCases": [
+      {
+        "question": "Two sealed argon tanks sit at 250 K and 500 K. A student says every atom in the warmer tank must have twice the kinetic energy of every atom in the cooler one. How would you revise the claim?",
+        "criterion": 1
+      },
+      {
+        "question": "The particles in sample B have four times the mass of those in sample A. Both gases are ideal. What temperature ratio would give them equal rms speeds?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.2.A": {
+    "foundation": "In a sealed rigid tank, the amount of gas and its volume stay fixed as the temperature changes.",
+    "investigation": "The straight line extends beyond the available readings. Let the learner locate the intercept. If needed, explain the difference between absolute and gauge pressure, then consider what would change the slope.",
+    "afterHelp": "Two rigid tanks contain the same gas at the same temperature. Tank B has twice the number of particles in the same volume. Sketch its pressure line.",
+    "extend": "Design a graph of two measured variables that would turn an inverse gas relationship into a straight line. What stays fixed?",
+    "returnCases": [
+      {
+        "question": "A 3.0 L tank holds an ideal gas at 200 kPa absolute and 300 K. Use R = 8.31 J/(mol·K). How many moles are present, and which assumption could fail if the gas became dense?",
+        "criterion": 1
+      },
+      {
+        "question": "A sealed piston holds an ideal gas at 300 K. The temperature rises to 450 K and the volume doubles. How would the pressure change?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.3.A": {
+    "foundation": "Objects at different temperatures can exchange energy when a path connects them.",
+    "investigation": "The two readings converge. Distinguish no net transfer from no interactions. If the learner averages the temperatures, ask which assumptions about these particular blocks permit that shortcut.",
+    "afterHelp": "A pan stays at 80 °C in a 20 °C room while its heater runs. What can be said about heat flow between the pan and the room?",
+    "extend": "Describe two scenes with constant thermometer readings. Give one with equilibrium and one with ongoing net energy flow across a boundary.",
+    "returnCases": [
+      {
+        "question": "A hot metal sphere floats in a vacuum chamber with colder walls, without touching them. How can it cool, and what additional transfer paths become possible if air returns?",
+        "criterion": 1
+      },
+      {
+        "question": "A fan and a heater run in a laboratory. A metal sample stays at 45 °C for an hour. What would you need to know before claiming it is in thermal equilibrium with the surrounding air?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.4.A": {
+    "foundation": "In a monatomic ideal gas, the internal energy comes from adding up the random motion energies of all its atoms.",
+    "investigation": "The hotter sample gives each atom more energy on average. Let the student decide how to compare totals. If necessary, separate the number of contributions from their average before multiplying.",
+    "afterHelp": "A tank holds 3 mol of ideal neon at 200 K. How hot must 1 mol of ideal neon be to have the same internal energy?",
+    "extend": "Could two equal-volume monatomic ideal gas samples have equal pressure but different temperatures? Account for their energies.",
+    "returnCases": [
+      {
+        "question": "A sealed helium tank goes from rest to moving with a train. The gas has the same temperature throughout. Which energy changes for an observer on the platform?",
+        "criterion": 0
+      },
+      {
+        "question": "A monatomic ideal gas begins and ends with the same PV, but it gets hotter in between. What does that establish about its net change in internal energy?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.4.B": {
+    "foundation": "When a gas pushes a piston outward, it transfers energy to the piston by doing work.",
+    "investigation": "A steeper path can look harder, even on a segment where the piston cannot move. Let the learner identify the displacement. If needed, establish that pressure is force per area and relate a horizontal leg to work.",
+    "afterHelp": "Reverse both paths to compress the gas from B to A. Which route now adds more energy by work, and what sign does it have?",
+    "extend": "Draw a third route between the same endpoints that would give intermediate work. How must the heat compare?",
+    "returnCases": [
+      {
+        "question": "A sealed gas loses 80 J by cooling while a piston does 120 J of work on it. Using the gas as your system, what happens to its internal energy?",
+        "criterion": 0
+      },
+      {
+        "question": "Two identical ideal gas samples start at the same temperature, expand against pistons and do positive work. One is kept at constant temperature and the other is insulated. How do the heat transfers and final temperatures compare?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.5.A": {
+    "foundation": "Specific heat tells you how much energy it takes to warm one kilogram of a material by one kelvin.",
+    "investigation": "A steeper line means a greater temperature change for the same input. Ask which sample the learner is comparing and why the masses matter. If needed, explain the difference between heat capacity and specific heat.",
+    "afterHelp": "Two samples absorb the same energy and warm equally. One has twice the mass of the other. How do their specific heats compare?",
+    "extend": "How would you measure specific heat with a heater, balance and thermometer? What would happen to your estimate if energy escaped?",
+    "returnCases": [
+      {
+        "question": "A heater delivers 1,200 J to a 0.40 kg solid, raising its temperature from 19 °C to 25 °C without a phase change or losses. What is its specific heat?",
+        "criterion": 0
+      },
+      {
+        "question": "In an insulated container a block with heat capacity 200 J/K at 60 °C touches a block with heat capacity 100 J/K at 15 °C. Only the blocks exchange heat. What common temperature will they reach?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.5.B": {
+    "foundation": "Thermal conduction transfers energy through a material from its warmer side to its cooler side.",
+    "investigation": "The same material can carry different power through different shapes. Compare the length along the flow and the area across it. If needed, model the wider bar as two narrow bars side by side.",
+    "afterHelp": "A new panel has twice the conductivity and twice the thickness of the old one. Area and face temperatures stay fixed. Compare their rates.",
+    "extend": "Design two bars made of different materials that transfer the same energy per second. Each bar connects reservoirs held at 80 °C and 20 °C.",
+    "returnCases": [
+      {
+        "question": "A 0.10 m bar with area 0.0020 m² and conductivity 50 W/(m·K) has ends 30 K apart. Assume steady conduction with insulated sides. How much energy passes through it in 20 s?",
+        "criterion": 1
+      },
+      {
+        "question": "You can measure the heater power needed to keep one end of a bar warm while the other touches a cold reservoir. What else would you measure or control to infer the bar’s thermal conductivity?",
+        "criterion": 2
+      }
+    ]
+  },
+  "9.6.A": {
+    "foundation": "Entropy describes how widely energy and particles can be distributed among available microscopic arrangements.",
+    "investigation": "Energy conservation permits several arrangements. Compare how many positions are available to each particle. If needed, explain why a spread-out state is overwhelmingly more probable for a macroscopic gas.",
+    "afterHelp": "An insulated box holds two blocks at different temperatures. They touch and reach equilibrium. What changes and what stays constant for the entire box?",
+    "extend": "A gas is pushed back to its original state by an external device. What else needs to be included to assess whether the change is reversible?",
+    "returnCases": [
+      {
+        "question": "A sealed cup of warm water cools in a larger insulated box. A student claims the water’s entropy decrease violates the second law. Which system would you examine, and why?",
+        "criterion": 1
+      },
+      {
+        "question": "Two engines each return their working gas to its starting state. One is ideal and reversible. The other wastes energy through friction. How do the entropy changes of each gas and of the corresponding isolated whole compare?",
+        "criterion": 2
+      }
+    ]
+  }
+}

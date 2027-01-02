@@ -80,6 +80,42 @@ const captionInput = lesson => ({
   captions: [{role:"student", text:"I would compare two groups."}], recent: ["Use a fresh comparison."],
 });
 
+test("0.6.1 keeps a fresh investigation with Live even if the adviser passes", async () => {
+  const lesson = start(goals.find(g => g.courseKey === "3.2.D"));
+  const voiceVersion = "0.6.1";
+  lesson.settings = {...lesson.settings,voiceVersion};
+  lesson.preparation = { code:"3.2.D", learner:"They suggested hearing. The teacher supplied movement.",
+    investigation:"What else could delay a step?", afterHelp:"How would you isolate foot movement in braking?",
+    extend:"Could two dancers change in opposite directions?", returnCase:1, from:randomUUID() };
+  const input = captionInput(lesson);
+  assert.ok(currentAdvice(lesson,input));
+  assert.ok(!currentAdvice(lesson,{...input,captions:[...input.captions,{role:"tutor",text:"Already speaking."}]}));
+  const plan = liveTeachingPlan(lesson);
+  assert.equal(plan.investigation,lesson.preparation.investigation);
+  assert.equal(plan.exercise.possibleTransfer,lesson.preparation.afterHelp);
+  assert.match(plan.exercise.whenTeaching,/invent that kind of move themselves/);
+  for (const opening of [true,false]) {
+    const brief = opening ? openingNotes(lesson) : notes(lesson).focus;
+    const live = tutorLiveSession({natural:true,mode:"topic",language:"en",voiceVersion,opening,resuming:!opening,brief});
+    assert.ok(brief.includes(JSON.stringify(plan)));
+    assert.match(live.instructions,/same reply with one manageable decision/);
+    assert.match(live.instructions,/invent it in a different situation/);
+    assert.match(live.instructions,/Skip the invitation for a requested stop/);
+    assert.doesNotMatch(live.instructions,/Reserve designing studies|foot movement/);
+  }
+  const ai = { async respond(owner,model,kind,instructions,messages) {
+    assert.equal(kind,"tutor_live_adviser");
+    assert.equal(model.reasoning,"low");
+    assert.match(instructions,/Never direct the lesson/);
+    assert.match(instructions,/ignore the fragment/);
+    assert.match(instructions,/Leave the key choice and answer out/);
+    assert.ok(messages[0].content.includes(JSON.stringify(plan)));
+    return {text:"PASS"};
+  }};
+  assert.equal(await askAdviser(ai,randomUUID(),lesson,input,AbortSignal.timeout(1000),async()=>{}),null);
+  assert.deepEqual(liveTeachingPlan(lesson),plan);
+});
+
 test("0.6.0 gives both teachers the same idea to explain and keeps the learner handoff", async () => {
   const lesson = start(goals.find(g=>g.courseKey==="3.3.A"));
   lesson.settings = {...lesson.settings,voiceVersion:"0.6.0"};

@@ -1,6 +1,8 @@
 import Foundation
 
 nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
+    case v062 = "0.6.2"
+    case v061 = "0.6.1"
     case v060 = "0.6.0"
     case v053 = "0.5.3"
     case v052 = "0.5.2"
@@ -17,7 +19,7 @@ nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
     case c21, baseline, experimental, c30
 
     // The teacher can change independently of the voice and handoff protocol.
-    var advisesOnHandoff: Bool { self == .v060 || self == .v053 }
+    var advisesOnHandoff: Bool { self == .v062 || self == .v061 || self == .v060 || self == .v053 }
     var usesLiveAdviser: Bool { advisesOnHandoff || self == .v052 }
     var usesCoursePlanning: Bool { usesLiveAdviser || self == .v051 || self == .v050 }
     var uses022Teaching: Bool { usesCoursePlanning || self == .v042 || self == .v041 || self == .v040 || self == .v022 || self == .v023 || self == .v030 }
@@ -36,14 +38,14 @@ nonisolated enum TutorVoiceVersion: String, CaseIterable, Codable, Sendable {
 
     var usesLiveTeacher: Bool {
         switch self {
-        case .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: true
+        case .v062, .v061, .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: true
         case .c21, .baseline, .experimental, .c30: false
         }
     }
 
     var title: String {
         switch self {
-        case .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: "Tutor \(rawValue)"
+        case .v062, .v061, .v060, .v053, .v052, .v051, .v050, .v042, .v041, .v040, .v030, .v023, .v022, .v021, .v020: "Tutor \(rawValue)"
         case .c21: "C21 (baseline)"
         case .baseline: "Legacy baseline"
         case .experimental: "Experimental"

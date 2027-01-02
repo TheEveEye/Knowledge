@@ -1,0 +1,1397 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.4 · The First Law of Thermodynamics",
+  "overview": "A gas can warm because of energy transferred by heating or by mechanical work. Choose the gas as the system and track both transfers to explain how its internal energy changes.",
+  "concepts": [
+    {
+      "id": "internal",
+      "title": "Internal energy",
+      "description": "Internal energy U includes microscopic kinetic energy relative to the bulk motion and potential energy associated with the arrangement of the parts. Accelerating an entire container without changing its internal state adds bulk kinetic energy. A sealed stationary container can gain internal energy while its center of mass stays still."
+    },
+    {
+      "id": "monatomic",
+      "title": "Monatomic ideal gas",
+      "description": "Model the gas as individual atoms with negligible interaction energy between collisions and no internal modes. Its energy is the total random translational kinetic energy. U = 3nRT/2 = 3Nk_BT/2 = 3PV/2 for equilibrium states. More particles at the same temperature mean more total energy."
+    },
+    {
+      "id": "state",
+      "title": "Energy as a state function",
+      "description": "Two paths connecting the same initial and final states give the same ΔU = Ufinal − Uinitial. Heat and work describe energy crossing the boundary along a particular path. For a fixed amount of monatomic ideal gas, ΔU depends only on the temperature change."
+    },
+    {
+      "id": "boundary",
+      "title": "System boundary",
+      "description": "A closed system exchanges energy but no matter. An isolated system exchanges neither and conserves its total energy. Thermal insulation prevents heating or cooling through the boundary. An insulated movable piston still permits work."
+    },
+    {
+      "id": "conservation",
+      "title": "First law and sign convention",
+      "description": "For a closed gas with negligible bulk energy changes, ΔU = Q + W. In this course W means work done on the gas. Energy supplied by heating gives Q positive. Compression gives W positive. If work by the gas is quoted instead, subtract that quantity from Q."
+    },
+    {
+      "id": "work",
+      "title": "Work at a moving boundary",
+      "description": "For constant external pressure, W = −Pext ΔV. The external force Pext A moves a piston by a distance with magnitude |ΔV|/A. Use the volume-weighted average external pressure if it changes. A pressure in kPa times a volume in liters gives joules. Expansion into vacuum costs no boundary work."
+    },
+    {
+      "id": "area",
+      "title": "Pressure–volume diagrams",
+      "description": "For a slow, mechanically balanced process, gas pressure tracks external pressure. The area under the P–V path gives the magnitude of work for one monotonic change in volume. Moving right gives negative work on the gas. Vertical legs contribute zero. In a cycle the enclosed area gives the magnitude of net work."
+    },
+    {
+      "id": "paths",
+      "title": "Constant volume and constant pressure",
+      "description": "For a fixed amount of ideal gas doing only boundary work, an isovolumetric (isochoric) change has ΔV = 0 and W = 0. An isobaric path has constant pressure. At fixed pressure the volume is proportional to absolute temperature. Expansion at constant pressure transfers energy out by work."
+    },
+    {
+      "id": "thermal",
+      "title": "Isothermal and adiabatic changes",
+      "description": "An isotherm for a fixed amount of ideal gas satisfies PV = constant. In isothermal expansion, ΔU = 0 and heating can replace energy lost through work. In an adiabatic process Q = 0. An ideal gas compressed adiabatically by a piston gains internal energy and warms."
+    }
+  ],
+  "connections": [
+    {
+      "from": "internal",
+      "to": "monatomic",
+      "explanation": "The translational model works for a monatomic ideal gas. Real materials can store additional energy in vibrations and interactions."
+    },
+    {
+      "from": "monatomic",
+      "to": "state",
+      "explanation": "Comparing nT or PV at two endpoints gives the energy change of a monatomic ideal gas without knowing its path."
+    },
+    {
+      "from": "state",
+      "to": "conservation",
+      "explanation": "Different heats can produce the same ΔU when work compensates."
+    },
+    {
+      "from": "boundary",
+      "to": "conservation",
+      "explanation": "Specify whether the gas or the entire insulated apparatus is the system before assigning signs."
+    },
+    {
+      "from": "conservation",
+      "to": "work",
+      "explanation": "If an expanding gas receives less heat than the work it does on a piston, its internal energy falls."
+    },
+    {
+      "from": "work",
+      "to": "area",
+      "explanation": "A horizontal segment forms a rectangle of magnitude P times the change in volume."
+    },
+    {
+      "from": "area",
+      "to": "paths",
+      "explanation": "A vertical pressure change alters the state while leaving the boundary in place."
+    },
+    {
+      "from": "paths",
+      "to": "thermal",
+      "explanation": "With a fixed amount of gas, two endpoints can lie on one isotherm even if the temperature varied along the path."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.4.A",
+      "title": "Compare internal energies across gas samples",
+      "lessonPurpose": "Distinguish total microscopic energy from energy per atom and from the motion of the container.",
+      "concepts": [
+        "internal",
+        "monatomic",
+        "state"
+      ],
+      "criteria": [
+        {
+          "meaning": "Relate internal energy to microscopic kinetic and potential energy and separate it from bulk motion.",
+          "support": [
+            "internal",
+            "monatomic"
+          ]
+        },
+        {
+          "meaning": "Compare monatomic ideal gas samples using particle number, moles and absolute temperature.",
+          "support": [
+            "monatomic",
+            "internal"
+          ]
+        },
+        {
+          "meaning": "Calculate the change in internal energy from endpoint states and explain what that leaves unknown.",
+          "support": [
+            "monatomic",
+            "state"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Temperature identifies a typical energy per atom in a monatomic ideal gas. To obtain the whole sample’s internal energy, multiply the mean translational energy by its atom count.",
+        "example": "A stationary tank holds 2.0 mol of helium at 300 K. With R = 8.31 J/(mol·K), its ideal gas energy is 1.5 × 2.0 × 8.31 × 300 J, about 7.5 kJ. The tank walls are outside this system.",
+        "probe": "How would this compare with 1.0 mol of helium at 300 K?",
+        "transfer": "A monatomic ideal gas changes from 100 kPa at 3 L to 200 kPa at 2 L. What can these endpoints tell you about its internal energy?",
+        "solution": "PV rises from 300 J to 400 J. The energy change is 1.5 times this difference, or +150 J. The endpoints alone leave the separate heat and work transfers uncertain."
+      },
+      "reference": {
+        "exampleFocus": "From one particle to the whole tank",
+        "variation": "Compare the original tank with the same one moving smoothly past an observer at constant speed.",
+        "workedFocus": "Energy from two endpoint measurements",
+        "situation": "A monatomic ideal gas changes from 100 kPa at 3 L to 200 kPa at 2 L. What can these endpoints tell you about its internal energy?",
+        "boardInterpretation": "For both versions of B the product nT equals 600 mol·K, twice A’s value. The hotter version of B has twice the average kinetic energy per atom and half the atom count of the cooler version. Their total internal energies agree."
+      },
+      "visual": {
+        "data": "Tank A contains 1 mol at 300 K. Compare 2 mol at 300 K with 1 mol at 600 K in B. Six dots represent one mole. The diagram does not encode particle speed. Both volumes are identical.",
+        "notes": "Ask what is being averaged and what is being added. Avoid equating a larger volume or a larger particle count alone with a higher temperature.",
+        "plan": {
+          "mode": "create",
+          "title": "Energy of the whole gas",
+          "description": "These rigid tanks hold the same kind of monatomic ideal gas. Tank A stays at 1 mole and 300 K. Compare the two versions of B. Which version of B has more internal energy, or do they tie?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "tank0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  160,
+                  35
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Tank A",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "frame0",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  48,
+                  70,
+                  272,
+                  276
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "tank1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  440,
+                  35
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Tank B",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "frame1",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  328,
+                  70,
+                  552,
+                  276
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a0",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  96,
+                  129
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a1",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  159,
+                  129
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a2",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  222,
+                  129
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a3",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  109,
+                  217
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a4",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  172,
+                  217
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "a5",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  235,
+                  217
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "ref",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  160,
+                  310
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "1 mol at 300 K",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "caption",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  370
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Equal volume, dots show relative amounts",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b0",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  376,
+                  101
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b1",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  439,
+                  101
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b2",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  502,
+                  101
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b3",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  389,
+                  149
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b4",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  452,
+                  149
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b5",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  515,
+                  149
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b6",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  376,
+                  197
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b7",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  439,
+                  197
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b8",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  502,
+                  197
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b9",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  389,
+                  245
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b10",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  452,
+                  245
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0b11",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  515,
+                  245
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0label",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  440,
+                  310
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "2 mol at 300 K",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b0",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  376,
+                  129
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b1",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  439,
+                  129
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b2",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  502,
+                  129
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b3",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  389,
+                  217
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b4",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  452,
+                  217
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1b5",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  515,
+                  217
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1label",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  440,
+                  310
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "1 mol at 600 K",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Tank B",
+                  "options": [
+                    "2 mol at 300 K",
+                    "1 mol at 600 K"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Tank B while comparing the number of dots and temperature with A."
+      },
+      "visualTargets": [
+        1
+      ]
+    },
+    {
+      "code": "9.4.B",
+      "title": "Use the first law to account for energy transfers",
+      "lessonPurpose": "Read a pressure–volume diagram and reconcile heat, work and the change in internal energy.",
+      "concepts": [
+        "boundary",
+        "conservation",
+        "work",
+        "area",
+        "state",
+        "paths",
+        "thermal"
+      ],
+      "criteria": [
+        {
+          "meaning": "Select a system and assign consistent signs to heat, work and the change in internal energy.",
+          "support": [
+            "boundary",
+            "conservation",
+            "work"
+          ]
+        },
+        {
+          "meaning": "Read a pressure–volume path, determine work including its sign and compare paths between the same endpoints.",
+          "support": [
+            "area",
+            "work",
+            "state",
+            "conservation"
+          ]
+        },
+        {
+          "meaning": "Identify constant-volume, constant-pressure, constant-temperature and adiabatic conditions and derive their consequences.",
+          "support": [
+            "paths",
+            "thermal",
+            "conservation",
+            "area"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "Take the gas as the system. In ΔU = Q + W, a push that compresses the gas adds energy by work. When the gas expands against the piston, energy goes to the surroundings by work. At constant volume the boundary does no work.",
+        "example": "A gas expands by 0.50 L against 200 kPa and receives 160 J by heating. Since 1 kPa·L = 1 J, the work on it is −100 J. Its internal energy rises by 60 J.",
+        "probe": "How would the sign of the work change if the piston moved back at that pressure?",
+        "transfer": "An insulated piston compresses a sealed ideal gas. The surroundings do 90 J of work on it. Where does that energy go?",
+        "solution": "The insulation gives Q = 0. Work on the gas is positive, so ΔU = +90 J and its temperature rises. This is adiabatic compression."
+      },
+      "reference": {
+        "exampleFocus": "Work on an expanding gas",
+        "variation": "Repeat with a fixed piston and the same heating. Compare the energy changes.",
+        "workedFocus": "An insulated piston",
+        "situation": "An insulated piston compresses a sealed ideal gas. The surroundings do 90 J of work on it. Where does that energy go?",
+        "boardInterpretation": "A is 1 L at 100 kPa. B is 3 L at 300 kPa. The gas does 600 J on the high horizontal leg and 200 J on the low one. Work on the gas is −600 J or −200 J. Both paths give the same ΔU, so the first needs 400 J more heat."
+      },
+      "visual": {
+        "data": "Both paths run from A (1 L, 100 kPa) to B (3 L, 300 kPa). Rise first goes through (1 L, 300 kPa). Expand first goes through (3 L, 100 kPa). Model the piston as frictionless and the paths as quasistatic.",
+        "notes": "Compare piston displacement at the two pressures. The vertical segment has zero volume change. Check whose work the learner describes before correcting a sign.",
+        "plan": {
+          "mode": "create",
+          "title": "Two paths between gas states",
+          "description": "A fixed amount of ideal gas expands slowly from A to B. The vertical axis shows absolute pressure. Switch between the two paths. On which path does the gas do more work on the piston, and why?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "vertical",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  125,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Pressure (kPa)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "horizontal",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  330,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Volume (L)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  550,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  62
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  84,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  199.5,
+                  310,
+                  199.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  199.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "1",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  315,
+                  310,
+                  315,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  315,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  430.5,
+                  310,
+                  430.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  430.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "3",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  546,
+                  310,
+                  546,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  546,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "4",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  310,
+                  84,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  250,
+                  84,
+                  250
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  250
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "100",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  190,
+                  84,
+                  190
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  190
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "200",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  130,
+                  84,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "300",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  70,
+                  84,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "400",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "labelA",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  167.5,
+                  250
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "A",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "labelB",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  462.5,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "B",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "end1",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  199.5,
+                  250
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "end3",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  430.5,
+                  130
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0verticalLeg",
+                "group": "layer0",
+                "kind": "arrow",
+                "xy": [
+                  199.5,
+                  250,
+                  199.5,
+                  130
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0expansion",
+                "group": "layer0",
+                "kind": "arrow",
+                "xy": [
+                  199.5,
+                  130,
+                  430.5,
+                  130
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0path",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  431,
+                  28
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Rise first",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1verticalLeg",
+                "group": "layer1",
+                "kind": "arrow",
+                "xy": [
+                  430.5,
+                  250,
+                  430.5,
+                  130
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1expansion",
+                "group": "layer1",
+                "kind": "arrow",
+                "xy": [
+                  199.5,
+                  250,
+                  430.5,
+                  250
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1path",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  431,
+                  28
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Expand first",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Path",
+                  "options": [
+                    "Rise first",
+                    "Expand first"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Path. Follow the arrows and compare the area beneath each horizontal segment down to zero pressure."
+      },
+      "visualTargets": [
+        1
+      ]
+    }
+  ]
+}

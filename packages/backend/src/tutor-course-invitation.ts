@@ -1,11 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { hash } from "./core.js";
-import { courseID, courseObjectiveID } from "./course.js";
+import { courseIDFor, courseObjectiveID, physicsCourseID } from "./course.js";
 import type { Transaction } from "./database.js";
 import { entities } from "./schema.js";
 import { tutorCatalog } from "./tutor-catalog.js";
 import type { TutorLesson } from "./tutor-lesson.js";
-import { coursePlan, curriculum, plannedTopic } from "./tutor-planning.js";
+import { coursePlan, curriculum, physicsCurriculum, plannedTopic } from "./tutor-planning.js";
 import { usesAdvisedTeaching } from "./tutor-version.js";
 
 // A reason to offer one adjacent idea, never an automatic itinerary.
@@ -27,6 +27,16 @@ const connections: Record<string, { to: string; topic: string; link: string }> =
     link: "What changes if the outcome depends on what someone does?" },
   "3.8": { to: "3.9.A", topic: "learning by observation",
     link: "Can someone learn just by seeing what happens to another person?" },
+  "9.1": { to: "9.2.A", topic: "the ideal gas law",
+    link: "How do all those collisions affect the pressure when a gas is compressed?" },
+  "9.2": { to: "9.3.A", topic: "thermal equilibrium",
+    link: "What happens when gases at different temperatures can exchange energy?" },
+  "9.3": { to: "9.4.A", topic: "the first law of thermodynamics",
+    link: "How else could we change the energy of a gas?" },
+  "9.4": { to: "9.5.A", topic: "specific heat",
+    link: "How far will a given energy transfer raise the temperature of different materials?" },
+  "9.5": { to: "9.6.A", topic: "entropy",
+    link: "Why does energy spread spontaneously in one direction?" },
 };
 
 export type CourseInvitation = {
@@ -45,8 +55,10 @@ export async function planInvitation(tx: Transaction, userID: string, subjectID:
       !plannedTopic(settings)) return;
   const current = coursePlan(objective);
   const connection = connections[objective.courseKey.split(".").slice(0, 2).join(".")];
-  const next = connection && curriculum.find(item => item.code === connection.to);
-  if (!current || !connection || !next) return;
+  const courseID = courseIDFor(objective.courseKey);
+  if (!current || !connection || !courseID || courseIDFor(connection.to) !== courseID) return;
+  const next = (courseID === physicsCourseID ? physicsCurriculum : curriculum).find(item => item.code === connection.to);
+  if (!next) return;
   // A learner may start on a topic or its containing unit. Stay within
   // that same installed course, even if a library folder shares its name.
   const name = sql<string>`${entities.record}#>>'{fields,name}'`;

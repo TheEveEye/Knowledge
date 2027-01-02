@@ -7,6 +7,7 @@ Start with the [Tutor vision](Tutor-Experience.md) for product decisions, [longe
 | Area | Guides |
 | --- | --- |
 | Import | [Processing, review and recovery](Import-Architecture.md) · [Teaching resources](Tutor-Educational-Resources.md) |
+| Courses | [AP Physics 2, Unit 9 · Thermodynamics](AP-Physics-2.md) |
 | Tutor | [Instructions and versions](Tutor-Instructions.md) · [Shared notebook](Tutor-Notebook.md) |
 | Lesson review | [Material delivery diagnostics](Tutor-Educational-Resources.md#reviewing-material-delivery) · [Audio review](Tutor-Audio-Review.md) |
 | Practice | [Independent problems and the home screen](Independent-Practice.md) · [Practice API](../apps/api/README.md#independent-practice) |

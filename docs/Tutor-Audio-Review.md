@@ -2,7 +2,7 @@
 
 A review answers a question from [Tutor Experience](Tutor-Experience.md). What did the learner actually work out, under what conditions, and what remains unclear? A useful observation might say that a learner initially divided run by rise, caught the reversal before a hint, corrected the calculation, and still did not explain how to compare two steepnesses. Another tutor can use that detail to choose the next question.
 
-The optional review runs after the lesson. It leaves grades, practice, gaps and Recall unchanged. For AP Psychology topic lessons in [Tutor 0.6.0](Tutor-Instructions.md#tutor-060) and 0.5.x with a linked ChatGPT account, the accepted observations inform future lessons.
+The optional review runs after the lesson. It leaves grades, practice, gaps and Recall unchanged. For AP Psychology and AP Physics 2 topic lessons in [Tutor 0.6.2](Tutor-Instructions.md#tutor-062), 0.6.1, 0.6.0 and 0.5.x with a linked ChatGPT account, the accepted observations inform future lessons.
 
 ## Development recordings
 
@@ -31,7 +31,7 @@ New voice turns no longer start a Terra assessment, including for comparison. Th
 **Finish** opens the ordinary recap for both kinds of lesson. It can show the goal, conversation, earlier goals, explicit checks and next practice. A purely spoken exchange can have no highlights. There is no pending grade for those turns.
 
 - **With recording**, **Audio review** runs after the linked lesson finishes and its calls close, subject to capture and provider availability. The recap can show an attributed exchange while the review runs. It previews the first accepted observation when ready. Open **Audio review** for the rest. The observations stay out of proficiency records. A missing track or failed observation leaves a gap.
-- **Without recording**, the saved conversation remains available. For eligible 0.6.0 and 0.5.x course lessons, Astra 6.3 Low reviews this visit’s saved exchanges through the linked ChatGPT account. It reads the full turn journal, excludes withdrawn and superseded captions and keeps the opening even when it has left Live’s 40-message history. Otherwise no automatic voice assessment follows. A deliberate check is still available during the lesson.
+- **Without recording**, the saved conversation remains available. For eligible 0.6.x and 0.5.x course lessons, Astra 6.3 Low reviews this visit’s saved exchanges through the linked ChatGPT account. It reads the full turn journal, excludes withdrawn and superseded captions and keeps the opening even when it has left Live’s 40-message history. Otherwise no automatic voice assessment follows. A deliberate check is still available during the lesson.
 
 Live and the optional Astra observer use API funding. An on-demand overview in an eligible Topic lesson uses the learner’s ChatGPT connection. Neither opening the recap nor reading a saved observation runs a model.
 
@@ -41,7 +41,7 @@ To judge the effect, note the learner's last contribution, the help already avai
 
 For trial diagnostics, see the [material and delivery guide](Tutor-Educational-Resources.md#reviewing-material-delivery).
 
-1. Open **Study → Tutor** in a subject with prepared material. Use the usual ChatGPT connection for teaching. Select a topic or **Problem**. Under **Session options**, leave **Sources** at **Supplement as needed**. If you have a different version saved, select **Developer settings → Tutor version → Tutor 0.6.0**. The recording switch requires the server API allowance and a voice-eligible lesson.
+1. Open **Study → Tutor** in a subject with prepared material. Use the usual ChatGPT connection for teaching. Select a topic or **Problem**. Under **Session options**, leave **Sources** at **Supplement as needed**. If you have a different version saved, select **Developer settings → Tutor version → Tutor 0.6.1**. The recording switch requires the server API allowance and a voice-eligible lesson.
 2. Choose **Start and record**. Check the retention notice before starting. Turn off **Session options → Voice → Record for audio review** to skip recording for that lesson. Diagnostics and board video are separate choices.
 3. Aim for 3–6 minutes. Use the session menu to inspect **Audio review** during the lesson. Stopping voice closes that call. Reconnecting in the same lesson adds another pair of tracks. A guided change of goal stays in the same review.
 4. Choose **Finish** soon after you stop voice. If Tutor already closed the lesson, go directly to **Audio review** in the recap. The review starts when the final linked session has finished and all calls have closed. A gap of five minutes after the last call can end temporary capture.

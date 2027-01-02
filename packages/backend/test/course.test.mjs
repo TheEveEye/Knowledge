@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { authoredConnection, courseEntry, courseObjectiveID, currentCourseGoal, prepareCourse } from "../dist/course.js";
+import { authoredConnection, courseEntry, courseIDFor, courseObjectiveID, currentCourseGoal, prepareCourse } from "../dist/course.js";
+import { hash } from "../dist/core.js";
 import { describeWork, validateWork } from "../dist/tutor-board.js";
 import { newLesson, tutorStartSchema } from "../dist/tutor-lesson.js";
 import { topicOpening } from "../dist/tutor-opening.js";
@@ -12,27 +13,40 @@ import { voiceProtocol } from "../dist/tutor-version.js";
 const initial = ["3.1.A", "3.1.B", "3.2.A", "3.2.B", "3.2.C", "3.2.D", "3.3.A"];
 const additional = ["3.4.A", "3.5.A", "3.5.B", "3.6.A", "3.7.A", "3.8.A", "3.9.A", "3.9.B"];
 
-test("the course template creates separate subjects with traceable objectives and no uploaded facts", () => {
+for (const [course, title, unit, count, codes] of [
+  ["ap-psychology", "AP Psychology", 3, 9, [...initial, ...additional]],
+  ["ap-physics-2", "AP Physics 2", 9, 6, ["9.1.A", "9.1.B", "9.2.A", "9.3.A", "9.4.A", "9.4.B", "9.5.A", "9.5.B", "9.6.A"]],
+]) test(title + " creates separate subjects with traceable objectives and no uploaded facts", () => {
   const subjectID = randomUUID();
-  const { records, goals, passages, document } = prepareCourse(subjectID);
+  const { records, goals, passages, document } = prepareCourse(subjectID, [], course);
   const byID = new Map(records.map(r => [r.id, r]));
-  assert.equal(prepareCourse(randomUUID()).records.some(r => byID.has(r.id)), false);
+  assert.equal(prepareCourse(randomUUID(), [], course).records.some(r => byID.has(r.id)), false);
+  assert.deepEqual(prepareCourse(subjectID, records).records, []);
+  assert.ok(document.startsWith("# " + title + " · Knowledge course notes"));
+  assert.ok(document.includes(title + " Course and Exam Description, Unit " + unit + "."));
   assert.equal(records.some(r => r.kind === "fact"), false);
-  assert.deepEqual(goals.map(g => g.courseKey), [...initial, ...additional]);
+  assert.deepEqual(goals.map(g => g.courseKey), codes);
   assert.equal(new Set(passages.map(p => p.id)).size,passages.length);
   const topics = records.filter(r => r.kind === "topic");
-  assert.equal(topics.length,10);
-  assert.ok(topics.slice(1).every(t => t.fields.parentID === topics[0].id));
+  assert.equal(topics.length,count + 1);
+  assert.deepEqual(topics.slice(1).map(t => t.fields.sortOrder),Array.from({ length: count }, (_, i) => i));
+  assert.ok(topics.slice(1).every(t => t.fields.parentID === topics[0].id && t.fields.courseID === course));
+  const partial = prepareCourse(subjectID, topics.filter(t => t !== topics[1]));
+  const missing = partial.records.filter(r => r.kind === "topic");
+  assert.deepEqual(missing.map(t => t.fields), [topics[1].fields]);
   const concepts = records.filter(r => r.kind === "concept");
   assert.deepEqual(new Set(goals.flatMap(g => g.conceptIDs)), new Set(concepts.map(r => r.id)));
   for (const { fields } of records.filter(r => r.kind === "connection")) {
     assert.ok(authoredConnection(fields));
+    assert.equal(fields.courseID, course);
     assert.equal(authoredConnection({...fields, courseID:undefined}), false);
     assert.ok(byID.has(fields.fromConceptID) && byID.has(fields.toConceptID));
   }
   for (const goal of goals) {
     const topic = topics.find(r => r.fields.name === courseEntry(goal).topic.topic);
     assert.equal(goal.id,courseObjectiveID(subjectID,goal.courseKey));
+    assert.equal(courseIDFor(goal.courseKey),course);
+    assert.equal(goal.id,hash([subjectID,course,goal.courseKey]));
     assert.ok(goal.criteria.every(c => c.evidence.length));
     const { spec } = courseEntry(goal);
     assert.equal(new Set(spec.concepts).size, spec.concepts.length);
@@ -50,6 +64,22 @@ test("the course template creates separate subjects with traceable objectives an
     const changed = structuredClone(byID);
     changed.get(goal.conceptIDs.at(-1)).fields.evidence = [];
     assert.equal(currentCourseGoal(goal,subjectID,changed),false);
+  }
+});
+
+test("a physics publication cannot change a Psychology subject or relabel its evidence", () => {
+  const subjectID = randomUUID();
+  const psychology = prepareCourse(subjectID);
+  const physics = prepareCourse(randomUUID(), [], "ap-physics-2");
+  assert.throws(() => prepareCourse(subjectID, psychology.records, "ap-physics-2"), { code: "INVALID_COURSE" });
+  assert.equal(courseIDFor("9.1.unpublished"), undefined);
+  assert.equal(courseEntry({ courseKey: "9.1.unpublished" }), undefined);
+  const psychologyNotes = new Set(psychology.passages.map(p => p.text));
+  assert.ok(physics.passages.every(p => !psychologyNotes.has(p.text)));
+  const other = new Map(physics.records.map(r => [r.id, r]));
+  assert.equal(currentCourseGoal(psychology.goals[0], subjectID, other), false);
+  for (const link of psychology.records.filter(r => r.kind === "connection")) {
+    assert.equal(authoredConnection({ ...link.fields, courseID: "ap-physics-2" }), false);
   }
 });
 

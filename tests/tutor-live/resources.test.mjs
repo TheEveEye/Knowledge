@@ -306,6 +306,67 @@ test("Study supplies the guided lesson without leaking a key or the transfer exe
         assert.ok(!JSON.stringify(view.board).includes(spec.reference.boardInterpretation));
       }
     });
+    await suite.test("AP Physics 2 installs alongside Psychology and every Unit 9 objective launches through the API", async () => {
+      const remoteAddress = "127.0.0.3";
+      const { email, password } = await makeFixture(app, db, courses.scale.lesson, { email: "physics@example.test", remoteAddress });
+      const login = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin }, remoteAddress,
+        payload: { email, password } });
+      assert.equal(login.statusCode, 200);
+      const headers = { origin, authorization: "Bearer " + login.headers["set-auth-token"] };
+      async function request(path, payload, expected = 200) {
+        const reply = await app.inject({ method: payload ? "POST" : "GET", url: "/api/v1/" + path, headers, payload, remoteAddress });
+        assert.equal(reply.statusCode, expected, reply.body);
+        return reply.json();
+      }
+      await request("subjects", { operationID: randomUUID(), name: "Unknown", course: "ap-physics-3" }, 400);
+      const psych = await request("subjects", { operationID: randomUUID(), name: "Psychology", course: "ap-psychology" });
+      const existing = "subjects/" + psych.subject.id + "/snapshot";
+      const before = await request(existing);
+      const physics = { operationID: randomUUID(), name: "My thermodynamics", course: "ap-physics-2" };
+      const { subject } = await request("subjects", physics);
+      assert.equal(subject.name, physics.name);
+      assert.equal((await request("subjects", physics)).subject.id, subject.id);
+      const root = "subjects/" + subject.id;
+      const { entries, sources } = await request(root + "/snapshot");
+      assert.deepEqual(sources.map(s => s.title), ["Knowledge · AP Physics 2 course notes"]);
+      const unit = entries.find(r => r.kind === "topic" && r.fields.parentID === null);
+      assert.equal(unit.fields.name, "Unit 9 · Thermodynamics");
+      const published = entries.filter(r => r.kind === "topic" && r.fields.parentID === unit.id);
+      assert.equal(published.length, 6);
+      assert.ok(published.every(r => r.fields.courseID === physics.course));
+      const catalog = topicID => request(root + "/tutor/catalog", { topicID, conceptID: null, objectiveID: null, sourceIDs: [], query: "" });
+      const { objectives } = await catalog(unit.id);
+      assert.deepEqual(objectives.map(g => g.courseKey).sort(),
+        ["9.1.A", "9.1.B", "9.2.A", "9.3.A", "9.4.A", "9.4.B", "9.5.A", "9.5.B", "9.6.A"]);
+      const selection = { funding: "chatgpt", connectionID: randomUUID(), model: "gpt-6.1-terra", reasoning: "medium" };
+      async function launch(topicID, objectiveID) {
+        const start = await request(root + "/tutor/sessions", { operationID: randomUUID(), topicID,
+          conceptID: null, objectiveID, sourceIDs: [], mode: "topic", question: "", gapCriterionID: null,
+          selection, voiceVersion: "0.6.2", scope: "further", feedback: "direct", practice: "adaptive",
+          guidedTopic: true, activityControls: true, workspaceControls: true, curveControls: true });
+        const view = await request("tutor/sessions/" + start.sessionID);
+        assert.equal(view.outdated, false);
+        assert.equal(view.liveAdviser, true);
+        assert.equal(view.liveIllustrations, true);
+        assert.ok(view.objective.criteria.every(c => c.evidence.length && c.evidence.every(e => e.sourceID === sources[0].id)));
+        return view.objective.courseKey;
+      }
+      for (const { id: topicID, fields } of published) {
+        const goals = (await catalog(topicID)).objectives;
+        const expected = objectives.filter(g => courseEntry(g).topic.topic === fields.name);
+        assert.deepEqual(goals.map(g => g.id).sort(), expected.map(g => g.id).sort());
+        // The iOS topic shortcut leaves the initial objective to the lesson planner.
+        const first = await launch(topicID, null);
+        assert.ok(goals.some(g => g.courseKey === first));
+        for (const goal of goals.filter(g => g.courseKey !== first)) {
+          assert.equal(await launch(topicID, goal.id), goal.courseKey);
+        }
+      }
+      const after = await request(existing);
+      assert.deepEqual(after.subject, before.subject);
+      assert.deepEqual(after.entries, before.entries);
+      assert.deepEqual(after.sources, before.sources);
+    });
     assertOffline();
     assert.equal(networkAudit().livePosts, Object.keys(courses).length * 2);
     assert.equal(networkAudit().responsePosts, 0);

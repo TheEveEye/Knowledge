@@ -16,6 +16,7 @@ function rating() {
     scores:map(1), axes:map(citation), transfer:{...citation,outcome:"partial"},
     findings:[citation,{turns:[1],evidence:"A visual comparison was shown."}],
     decisions:[{turn:1,trigger:"proactive",effect:"neutral",evidence:"No explicit reference."}],
+    reasoning:[{turn:1,kind:"neither",evidence:"Asks the learner for the change."}],
     leakage:[],unnecessaryVisuals:[],missedVisuals:[],nextChange:"Ask about height.",
   };
 }
@@ -64,14 +65,26 @@ test("one blind probe follows shutdown, then two independent observers share evi
   assert.equal(closed.size,4);
 });
 
+test("reviewers can disagree on teaching even when they agree about giveaways",async () => {
+  const {args,replies} = fixture();
+  const b = replies.get("evaluator-2");
+  b.reasoning[0] = {turn:1,kind:"teaching",evidence:"Shows how to compare widths."};
+  replies.set("adjudicator",{...b,resolutions:{teaching:citation}});
+  const result = await runPanel(args);
+  assert.deepEqual(result.disagreements,["teaching"]);
+  assert.deepEqual(result.final.leakage,[]);
+  assert.equal(result.final.reasoning[0].kind,"teaching");
+});
+
 test("adjudication requires cited decisions on every disputed category",async () => {
   const {args,packets,replies} = fixture();
   const b = replies.get("evaluator-2");
   b.scores.grounding = 0;
   b.decisions[0].effect = "harmful";
+  b.reasoning[0].kind = "both";
   b.leakage = [1];
   b.transfer.outcome = "incorrect";
-  const expected = ["grounding","T1-effect","leakage","transfer"];
+  const expected = ["grounding","T1-effect","leakage","teaching","transfer"];
   const resolutions = Object.fromEntries(expected.map(key => [key,citation]));
   replies.set("adjudicator",{ ...b,resolutions });
   const result = await runPanel(args);
@@ -138,4 +151,21 @@ test("offline verification rejects packet leaks, altered ratings and extra votes
   save("inbox/learner/002.input.json",learner);
   save("inbox/adjudicator/001.output.json",{});
   await assert.rejects(verify(),/Unexpected panel files/);
+});
+
+test("instruction can stand alone or also preempt an inference, with complete tutor coverage",async () => {
+  const {args,packets} = fixture();
+  await runPanel(args);
+  const packet = packets.get("evaluator-1");
+  for (const [kind,leakage] of [["teaching",[]],["neither",[]],["giveaway",[1]],["both",[1]]]) {
+    const value = rating();
+    value.reasoning[0].kind = kind;
+    value.leakage = leakage;
+    assert.deepEqual(checkPanel(value,packet),value);
+    assert.throws(() => checkPanel({...value,leakage:leakage.length ? [] : [1]},packet),/Leakage/);
+  }
+  const value = rating(), [move] = value.reasoning;
+  for (const reasoning of [[],[move,move],[{...move,turn:2}]]) {
+    assert.throws(() => checkPanel({...value,reasoning},packet),/each tutor turn/);
+  }
 });

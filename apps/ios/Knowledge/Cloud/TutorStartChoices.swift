@@ -45,7 +45,7 @@ struct TutorStartOptions<Goals: View, Preparation: View>: View {
                 } footer: {
                     if draft.mode == .topic, !draft.restricted,
                        library.tutorVoiceVersion.usesCoursePlanning,
-                       library.entries.contains(where: { $0.text("courseID") == "ap-psychology" }) {
+                       !library.conceptIndex.preparedTopics.isEmpty {
                         if library.tutorVoiceVersion.usesLiveAdviser {
                             Text("During voice lessons, Astra can use live captions through your ChatGPT connection to suggest follow-up questions privately to Tutor.")
                         }
@@ -111,9 +111,9 @@ private struct TutorDeveloperSettings: View {
                     }
                 } footer: {
                     if library.tutorVoiceVersion.usesLiveAdviser {
-                        Text("For AP Psychology topics, Astra 6.3 Low advises Tutor through the selected ChatGPT connection. Voice continues if advice is unavailable.")
+                        Text("For prepared course topics, Astra 6.3 Low advises Tutor through the selected ChatGPT connection. Voice continues if advice is unavailable.")
                     } else if library.tutorVoiceVersion.usesCoursePlanning {
-                        Text("For AP Psychology topics, Astra 6.3 uses written lesson observations through your ChatGPT connection to plan future lessons.")
+                        Text("For prepared course topics, Astra 6.3 uses written lesson observations through your ChatGPT connection to plan future lessons.")
                     }
                 }
             }

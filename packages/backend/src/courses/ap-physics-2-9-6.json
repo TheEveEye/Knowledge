@@ -1,0 +1,756 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.6 · Entropy and the Second Law of Thermodynamics",
+  "overview": "Many changes conserve energy and still have a preferred direction. Follow the boundary of the system, the ways energy can spread, and the states the system can reach.",
+  "concepts": [
+    {
+      "id": "direction",
+      "title": "Entropy and energy dispersal",
+      "description": "Entropy is a property of a thermodynamic state. It is related to the number of microscopic arrangements compatible with that state. Spreading energy among more available arrangements usually increases entropy and can reduce the energy available to do useful work."
+    },
+    {
+      "id": "equilibrium",
+      "title": "Approaching equilibrium",
+      "description": "At fixed energy and other constraints, an isolated system has maximum entropy at equilibrium. A gas released into an empty chamber can occupy vastly more positions when spread through both chambers than when confined to one side. A spontaneous macroscopic return to one side is extraordinarily unlikely."
+    },
+    {
+      "id": "law",
+      "title": "Second law",
+      "description": "For an isolated system, total entropy stays constant in the reversible limit and increases for an irreversible process. Thermal energy passing spontaneously across a finite temperature difference is irreversible. Total energy remains constant, so energy conservation alone cannot predict the direction."
+    },
+    {
+      "id": "state",
+      "title": "Entropy is a state function",
+      "description": "For a specified system, two paths between the same equilibrium states give the same change in entropy. A working gas returning to its initial state in a cycle has zero net entropy change. Its surroundings can still gain entropy during the cycle."
+    },
+    {
+      "id": "boundary",
+      "title": "Local and total changes",
+      "description": "A closed system can exchange energy but no matter. Its entropy can fall as it loses heat. For an isolated whole comprising that system and its surroundings, the total entropy change must be zero or positive. Choose the boundary before making a claim about the second law."
+    }
+  ],
+  "connections": [
+    {
+      "from": "direction",
+      "to": "equilibrium",
+      "explanation": "A gas expanding into empty space gains accessible arrangements even when its total energy stays fixed."
+    },
+    {
+      "from": "equilibrium",
+      "to": "law",
+      "explanation": "Bringing two blocks at different temperatures into contact in an insulated box allows a spontaneous approach to a common temperature."
+    },
+    {
+      "from": "law",
+      "to": "boundary",
+      "explanation": "A refrigerator draws electrical work and releases energy to the room. Include the power source in the accounting for an isolated whole."
+    },
+    {
+      "from": "state",
+      "to": "boundary",
+      "explanation": "Knowing a system’s final state is enough to compare entropy changes from a given initial state. The effect on the surroundings may depend on the route."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.6.A",
+      "title": "Explain the direction of spontaneous change",
+      "lessonPurpose": "Use the second law qualitatively to reconcile changes in entropy with energy conservation for a chosen system.",
+      "concepts": [
+        "equilibrium",
+        "direction",
+        "law",
+        "boundary",
+        "state"
+      ],
+      "criteria": [
+        {
+          "meaning": "Explain the direction of spontaneous change and relate equilibrium to the spread of accessible states.",
+          "support": [
+            "equilibrium",
+            "direction",
+            "law"
+          ]
+        },
+        {
+          "meaning": "Compare the entropy changes of a closed subsystem and a larger isolated whole.",
+          "support": [
+            "boundary",
+            "law"
+          ]
+        },
+        {
+          "meaning": "Use endpoints to reason about entropy changes and distinguish a reversible limit from an irreversible cycle.",
+          "support": [
+            "state",
+            "law",
+            "boundary"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "An isolated system can spread energy through more available arrangements while conserving total energy. At equilibrium its entropy is as large as the constraints allow. When judging a subsystem, also account for the surroundings.",
+        "example": "A warm copper block and a cool one touch in an insulated box. Energy flows to the cooler block. The warmer block loses entropy while the combined entropy rises. Their energy difference becomes less useful for doing work as they approach a common temperature.",
+        "probe": "After both blocks reach the same temperature, which conclusions apply to the whole box?",
+        "transfer": "A refrigerating device returns to the same state each cycle. Must the total entropy of the device, room, contents and power source also return to its starting value?",
+        "solution": "The device’s entropy returns to its initial value because its state repeats. The combined isolated system gains entropy during a real irreversible cycle. The contents can cool while entropy increases elsewhere."
+      },
+      "reference": {
+        "exampleFocus": "A subsystem can lose entropy",
+        "variation": "Trace the same energy transfer first around the hot block alone and then around both blocks together.",
+        "workedFocus": "A cyclic device and its surroundings",
+        "situation": "A refrigerating device returns to the same state each cycle. Must the total entropy of the device, room, contents and power source also return to its starting value?",
+        "boardInterpretation": "The insulated, rigid box receives no heat or work. The gas spreads into the vacuum so it has many more accessible arrangements. Its entropy rises even though total energy is unchanged. For an ideal gas the equilibrium temperature is unchanged too."
+      },
+      "visual": {
+        "data": "Before shows 16 representative dots confined to one half of an insulated box. Later shows the same 16 dots spread through twice the volume. The partition has been removed. The dots are a schematic of a macroscopic gas.",
+        "notes": "No formula for entropy is needed. Distinguish energy crossing an external boundary from the gas gaining internal space. Avoid implying that particles stop at equilibrium.",
+        "plan": {
+          "mode": "create",
+          "title": "Where can the gas go?",
+          "description": "A closed, rigid box has insulated walls. An ideal gas starts on the left, with a vacuum on the right. Removing the partition transfers no energy. Compare Before and Later. Could the total energy stay fixed while entropy changes?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "title",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  34
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Isolated box",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "box",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  48,
+                  76,
+                  552,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "legend",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  364
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Each dot represents a gas particle",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0partition",
+                "group": "layer0",
+                "kind": "line",
+                "xy": [
+                  300,
+                  76,
+                  300,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0void",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  428,
+                  193
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Vacuum",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot0",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  76,
+                  114
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot1",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  129,
+                  125
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot2",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  185,
+                  99
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot3",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  251,
+                  141
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot4",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  275,
+                  97
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot5",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  162,
+                  163
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot6",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  93,
+                  177
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot7",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  245,
+                  191
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot8",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  128,
+                  228
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot9",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  201,
+                  227
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot10",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  269,
+                  247
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot11",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  155,
+                  283
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot12",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  82,
+                  266
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot13",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  226,
+                  284
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot14",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  117,
+                  192
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0dot15",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  211,
+                  146
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot0",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  104,
+                  114
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot1",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  210,
+                  125
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot2",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  322,
+                  99
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot3",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  454,
+                  141
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot4",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  502,
+                  97
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot5",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  276,
+                  163
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot6",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  138,
+                  177
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot7",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  442,
+                  191
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot8",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  208,
+                  228
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot9",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  354,
+                  227
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot10",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  490,
+                  247
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot11",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  262,
+                  283
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot12",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  116,
+                  266
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot13",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  404,
+                  284
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot14",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  186,
+                  192
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1dot15",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  374,
+                  146
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Partition",
+                  "options": [
+                    "Before",
+                    "Later"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Partition from Before to Later and compare the region accessible to each particle."
+      },
+      "visualTargets": [
+        0
+      ]
+    }
+  ]
+}

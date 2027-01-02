@@ -2,7 +2,7 @@ import type { JSONObject, JSONValue } from "@knowledge/contracts";
 import { DomainError, jsonArray, stringValue } from "./core.js";
 import { closingLine } from "./tutor-closing.js";
 import { c21Greeting, c21Instructions } from "./tutor-live-c21.js";
-import { uses023Workspace, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
+import { tutor062, uses023Workspace, uses022Teaching, usesLiveTeacher } from "./tutor-version.js";
 import { teacherInstructions } from "./tutor-live-teacher.js";
 import { plotLabels } from "./tutor-plot.js";
 import { courseConnection, croppedDiagramGuidance, teachingCore, teachingPreferences } from "./tutor-reasoning.js";
@@ -202,6 +202,14 @@ function openingInstruction(context: JSONObject) {
   }
   if (context.voiceVersion === "c21") return c21Greeting(context, language);
   if (context.mode === "topic" && usesLiveTeacher(context.voiceVersion)) {
+    if (context.voiceVersion === tutor062) {
+      return start + "Greet briefly. Name the course topic in ordinary speech and what it helps us understand. If the title gives away the answer, use the broader subject. " +
+        (context.introducePrerequisite === true
+          ? "For unfamiliar material give one concrete starting fact or explain one necessary term. "
+          : "") +
+        "Use the opening context if available. Set up one situation just once. Make the learner’s role, what is known and any hidden rule clear before asking. " +
+        "Keep the introduction to one or two short sentences. Ask the supplied first task once with all givens and the exact target. Leave the inference and any term being tested to the learner. Then listen.";
+    }
     if (uses023Workspace(context.voiceVersion)) {
       return start + "Greet them warmly. In a sentence or two, connect the topic to a concrete situation and say what they’ll learn to do. " +
         (context.introducePrerequisite === true

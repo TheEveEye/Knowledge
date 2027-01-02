@@ -1,0 +1,1164 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.1 · Kinetic Theory of Temperature and Pressure",
+  "overview": "How can a gas press on every wall while the gas as a whole stays still? Track momentum in a single collision, then compare the range of speeds among many particles.",
+  "concepts": [
+    {
+      "id": "collision",
+      "title": "Impulse at a wall",
+      "description": "Gas particles exchange momentum when they collide with one another or a wall. Impulse is the change in momentum, Δp = m(vf − vi). The particle and wall receive equal and opposite impulses. A massive wall can absorb momentum with an imperceptible change in its speed."
+    },
+    {
+      "id": "normal",
+      "title": "Head-on and oblique impacts",
+      "description": "Take the direction toward a smooth, fixed wall as positive. In an elastic bounce the velocity component perpendicular to the wall changes from +v⊥ to −v⊥. The component along the wall stays the same. The wall receives an impulse of magnitude 2mv⊥. An oblique impact at the same speed delivers less."
+    },
+    {
+      "id": "pressure",
+      "title": "Gas pressure",
+      "description": "Pressure P = F⊥/A uses the average total force perpendicular to an area A. A pascal is a newton per square meter. Add the normal impulses delivered to one patch and divide by elapsed time to find its average force. At fixed area, larger impulses or more frequent hits raise the pressure."
+    },
+    {
+      "id": "interior",
+      "title": "Pressure within a gas",
+      "description": "Imagine a small detector inside a still gas. Particles strike both faces. Opposite forces can balance while pressure on each face remains positive. In an isotropic gas at equilibrium, the local pressure is independent of the detector’s orientation."
+    },
+    {
+      "id": "temperature",
+      "title": "Temperature and translation",
+      "description": "Temperature tracks the mean energy of random motion. For an ideal gas the average translational kinetic energy per particle is 3k_BT/2. Here T is absolute temperature in kelvins and k_B ≈ 1.38 × 10⁻²³ J/K is Boltzmann’s constant. At a given temperature, different species have the same mean translational energy."
+    },
+    {
+      "id": "rms",
+      "title": "Root-mean-square speed",
+      "description": "Square each speed, take the mean, then take the square root to obtain vᵣₘₛ. For particles of mass m, ½mvᵣₘₛ² = 3k_BT/2, so vᵣₘₛ = √(3k_BT/m). Quadrupling kelvin temperature doubles this speed. A heavier gas has a lower rms speed at the same temperature."
+    },
+    {
+      "id": "distribution",
+      "title": "Maxwell–Boltzmann speed distribution",
+      "description": "A gas has a spread of speeds. On a speed density graph the area over an interval gives the fraction of particles in that range. For a fixed species, heating shifts the peak to higher speeds, lowers it and broadens the curve while the total area stays fixed. Individual speeds in two samples can overlap."
+    }
+  ],
+  "connections": [
+    {
+      "from": "collision",
+      "to": "normal",
+      "explanation": "Resolve momentum into components to decide what changes even if the speed is constant."
+    },
+    {
+      "from": "normal",
+      "to": "pressure",
+      "explanation": "Two equal streams can strike equally often yet give different pressures if their angles of incidence differ."
+    },
+    {
+      "from": "pressure",
+      "to": "interior",
+      "explanation": "Each side of an internal partition can feel the same pressure and still experience a sizable force."
+    },
+    {
+      "from": "interior",
+      "to": "temperature",
+      "explanation": "A stationary gas can have a large spread of molecular velocities and exert substantial pressure."
+    },
+    {
+      "from": "temperature",
+      "to": "rms",
+      "explanation": "The mean of squared speeds is what enters the energy expression."
+    },
+    {
+      "from": "rms",
+      "to": "distribution",
+      "explanation": "A curve’s peak identifies the most likely speed. The rms speed uses the entire distribution."
+    },
+    {
+      "from": "distribution",
+      "to": "pressure",
+      "explanation": "In a rigid sealed tank, faster random motion increases both normal impulse per typical hit and the rate of collisions with the wall."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.1.A",
+      "title": "Explain gas pressure through particle collisions",
+      "lessonPurpose": "Use the change in a particle’s motion to explain the force a gas exerts on a surface.",
+      "concepts": [
+        "collision",
+        "normal",
+        "pressure",
+        "interior"
+      ],
+      "criteria": [
+        {
+          "meaning": "Draw the momentum components before and after a collision and relate the atom’s impulse to the wall’s.",
+          "support": [
+            "collision",
+            "normal"
+          ]
+        },
+        {
+          "meaning": "Calculate average pressure from collision impulses, elapsed time and area.",
+          "support": [
+            "pressure",
+            "collision"
+          ]
+        },
+        {
+          "meaning": "Explain how a detector inside a gas can feel pressure yet experience zero net force.",
+          "support": [
+            "interior",
+            "pressure"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "At a smooth wall, resolve velocity along and perpendicular to the surface. The normal component reverses. A large number of tiny impulses delivered each second produces a steady average force.",
+        "example": "A stream delivers 6 N·s of normal impulse to a 0.020 m² patch in 3 s. The mean force is 2 N and the pressure is 100 Pa.",
+        "probe": "The same normal impulse arrives in half the time on the same patch. How does the pressure change?",
+        "transfer": "A thin divider of area 0.30 m² separates two gases at 2,000 Pa each. What are the forces on it?",
+        "solution": "Each gas exerts 600 N toward the other side. The two forces cancel. Removing one gas would leave a large unbalanced force."
+      },
+      "reference": {
+        "exampleFocus": "From normal impulse to pressure",
+        "variation": "Double the area as well as the impulse delivered in that interval. Compare pressure with the original.",
+        "workedFocus": "Balanced forces on a divider",
+        "situation": "A thin divider of area 0.30 m² separates two gases at 2,000 Pa each. What are the forces on it?",
+        "boardInterpretation": "The two 180-unit velocity arrows in a head-on impact reverse completely. The slanted arrows have 144 horizontal and 108 downward units. Only the horizontal component reverses. The wall receives 80% of the head-on impulse for the slanted impact."
+      },
+      "visual": {
+        "data": "The wall is vertical. Before and after arrows show equal speeds. Head-on arrows are horizontal. Slanted arrows keep their downward component and reverse the horizontal component.",
+        "notes": "Distinguish speed from change in momentum. A larger impulse in one hit alone says nothing about total pressure without collision rate and area.",
+        "plan": {
+          "mode": "create",
+          "title": "A single bounce",
+          "description": "Watch one gas atom bounce off a smooth, fixed wall without losing speed. Switch from Head-on to Slanted. At the same speed, which collision transfers more momentum to the wall, and why?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "title",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Same atom, same speed",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "wall",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  430,
+                  54,
+                  444,
+                  342
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "divider",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  48,
+                  198,
+                  522,
+                  198
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "wallName",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  510,
+                  156
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Wall",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "before",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  111,
+                  119
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Before",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "after",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  111,
+                  277
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "After",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "key",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  371
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Arrows show velocity",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0in",
+                "group": "layer0",
+                "kind": "arrow",
+                "xy": [
+                  250,
+                  117,
+                  430,
+                  117
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0out",
+                "group": "layer0",
+                "kind": "arrow",
+                "xy": [
+                  430,
+                  279,
+                  250,
+                  279
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0atom",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  250,
+                  117
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0rebound",
+                "group": "layer0",
+                "kind": "point",
+                "xy": [
+                  430,
+                  279
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1in",
+                "group": "layer1",
+                "kind": "arrow",
+                "xy": [
+                  286,
+                  66,
+                  430,
+                  174
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1out",
+                "group": "layer1",
+                "kind": "arrow",
+                "xy": [
+                  430,
+                  222,
+                  286,
+                  330
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1atom",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  286,
+                  66
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1rebound",
+                "group": "layer1",
+                "kind": "point",
+                "xy": [
+                  430,
+                  222
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1up",
+                "group": "layer1",
+                "kind": "dashed",
+                "xy": [
+                  286,
+                  174,
+                  430,
+                  174
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1down",
+                "group": "layer1",
+                "kind": "dashed",
+                "xy": [
+                  286,
+                  222,
+                  430,
+                  222
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Impact",
+                  "options": [
+                    "Head-on",
+                    "Slanted"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Impact between Head-on and Slanted and compare the horizontal spans of the arrows."
+      },
+      "visualTargets": [
+        0
+      ]
+    },
+    {
+      "code": "9.1.B",
+      "title": "Connect temperature to the spread of particle speeds",
+      "lessonPurpose": "Read a molecular speed distribution and use particle mass to relate temperature, kinetic energy and rms speed.",
+      "concepts": [
+        "distribution",
+        "temperature",
+        "rms"
+      ],
+      "criteria": [
+        {
+          "meaning": "Read area and compare the shape, peak and overlap of two speed distributions at different temperatures.",
+          "support": [
+            "distribution",
+            "temperature"
+          ]
+        },
+        {
+          "meaning": "Relate average translational energy to absolute temperature and distinguish a typical particle from an individual one.",
+          "support": [
+            "temperature",
+            "distribution"
+          ]
+        },
+        {
+          "meaning": "Calculate or compare rms speeds when temperature or particle mass changes.",
+          "support": [
+            "rms",
+            "temperature"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A speed distribution shows a range, even at equilibrium. The temperature of an ideal gas measures average translational kinetic energy. When mass stays fixed, rms speed grows with the square root of the temperature in kelvins.",
+        "example": "Four identical particles have speeds of 1, 1, 3 and 3 m/s. The mean squared speed is 5 m²/s² and the rms speed is √5 m/s, slightly above their arithmetic mean of 2 m/s.",
+        "probe": "Which speed, if assigned to all four particles, would preserve their total kinetic energy?",
+        "transfer": "Atoms of gas B are nine times as massive as atoms of gas A. The samples have equal absolute temperature. Compare their average translational energies and rms speeds.",
+        "solution": "The average translational energies agree. Keeping m times the mean squared speed fixed with nine times the mass reduces the rms speed by a factor of three."
+      },
+      "reference": {
+        "exampleFocus": "Why squaring matters",
+        "variation": "Try four particles all moving at 2 m/s and compare the means and the energies.",
+        "workedFocus": "Unequal masses at equal temperature",
+        "situation": "Atoms of gas B are nine times as massive as atoms of gas A. The samples have equal absolute temperature. Compare their average translational energies and rms speeds.",
+        "boardInterpretation": "B is broader and its peak lies farther right. The sample contains a larger proportion of fast particles. The curves overlap, so a randomly selected B atom could move more slowly than a randomly selected A atom."
+      },
+      "visual": {
+        "data": "Both ideal argon samples have unit area under the full speed distribution. The graph shows 0–1440 m/s. A peaks near 350 m/s and B near 500 m/s. The visible right edge omits a small tail.",
+        "notes": "These are model speed densities at 300 K and 600 K for argon. The temperatures are private. Compare peak location with the area in a speed interval. No formula for the curve is required.",
+        "plan": {
+          "mode": "create",
+          "title": "Two argon samples",
+          "description": "Two samples contain the same number of argon atoms. Each curve shows how common different speeds are. Add B to the graph. Which sample is hotter, and what feature of the curves supports your choice?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "vertical",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  125,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Fraction per m/s",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "horizontal",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  330,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Speed (m/s)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  550,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  62
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  84,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  199.5,
+                  310,
+                  199.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  199.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "360",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  315,
+                  310,
+                  315,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  315,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "720",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  430.5,
+                  310,
+                  430.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  430.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "1080",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  546,
+                  310,
+                  546,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  546,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "1440",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "sampleA",
+                "group": "",
+                "kind": "path",
+                "xy": [
+                  84,
+                  310,
+                  91.7,
+                  307.49,
+                  99.4,
+                  300.09,
+                  107.1,
+                  288.2,
+                  114.8,
+                  272.48,
+                  122.5,
+                  253.76,
+                  130.2,
+                  233.02,
+                  137.9,
+                  211.32,
+                  145.6,
+                  189.73,
+                  153.3,
+                  169.26,
+                  161,
+                  150.82,
+                  168.7,
+                  135.18,
+                  176.4,
+                  122.88,
+                  184.1,
+                  114.31,
+                  191.8,
+                  109.62,
+                  199.5,
+                  108.77,
+                  207.2,
+                  111.55,
+                  214.9,
+                  117.6,
+                  222.6,
+                  126.45,
+                  230.3,
+                  137.58,
+                  238,
+                  150.4,
+                  245.7,
+                  164.36,
+                  253.4,
+                  178.91,
+                  261.1,
+                  193.58,
+                  268.8,
+                  207.94,
+                  276.5,
+                  221.66,
+                  284.2,
+                  234.48,
+                  291.9,
+                  246.22,
+                  299.6,
+                  256.77,
+                  307.3,
+                  266.1,
+                  315,
+                  274.22,
+                  322.7,
+                  281.16,
+                  330.4,
+                  287.02,
+                  338.1,
+                  291.89,
+                  345.8,
+                  295.89,
+                  353.5,
+                  299.12,
+                  361.2,
+                  301.7,
+                  368.9,
+                  303.74,
+                  376.6,
+                  305.33,
+                  384.3,
+                  306.55,
+                  392,
+                  307.48,
+                  399.7,
+                  308.18,
+                  407.4,
+                  308.7,
+                  415.1,
+                  309.08,
+                  422.8,
+                  309.35,
+                  430.5,
+                  309.55,
+                  438.2,
+                  309.69,
+                  445.9,
+                  309.79,
+                  453.6,
+                  309.86,
+                  461.3,
+                  309.91,
+                  469,
+                  309.94,
+                  476.7,
+                  309.96,
+                  484.4,
+                  309.97,
+                  492.1,
+                  309.98,
+                  499.8,
+                  309.99,
+                  507.5,
+                  309.99,
+                  515.2,
+                  310,
+                  522.9,
+                  310,
+                  530.6,
+                  310,
+                  538.3,
+                  310,
+                  546,
+                  310
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "aKey",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  336,
+                  28,
+                  370,
+                  28
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "aLabel",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  392,
+                  28
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "A",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0prompt",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  479,
+                  28
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Add B",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1bKey",
+                "group": "layer1",
+                "kind": "line",
+                "xy": [
+                  447,
+                  28,
+                  481,
+                  28
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1bLabel",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  503,
+                  28
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "B",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1sampleB",
+                "group": "layer1",
+                "kind": "path",
+                "xy": [
+                  84,
+                  310,
+                  91.7,
+                  309.11,
+                  99.4,
+                  306.46,
+                  107.1,
+                  302.13,
+                  114.8,
+                  296.24,
+                  122.5,
+                  288.94,
+                  130.2,
+                  280.43,
+                  137.9,
+                  270.94,
+                  145.6,
+                  260.71,
+                  153.3,
+                  250.02,
+                  161,
+                  239.13,
+                  168.7,
+                  228.3,
+                  176.4,
+                  217.79,
+                  184.1,
+                  207.84,
+                  191.8,
+                  198.67,
+                  199.5,
+                  190.47,
+                  207.2,
+                  183.38,
+                  214.9,
+                  177.54,
+                  222.6,
+                  173.01,
+                  230.3,
+                  169.85,
+                  238,
+                  168.06,
+                  245.7,
+                  167.63,
+                  253.4,
+                  168.5,
+                  261.1,
+                  170.59,
+                  268.8,
+                  173.8,
+                  276.5,
+                  178,
+                  284.2,
+                  183.07,
+                  291.9,
+                  188.87,
+                  299.6,
+                  195.25,
+                  307.3,
+                  202.07,
+                  315,
+                  209.19,
+                  322.7,
+                  216.48,
+                  330.4,
+                  223.82,
+                  338.1,
+                  231.11,
+                  345.8,
+                  238.25,
+                  353.5,
+                  245.15,
+                  361.2,
+                  251.75,
+                  368.9,
+                  258,
+                  376.6,
+                  263.87,
+                  384.3,
+                  269.31,
+                  392,
+                  274.33,
+                  399.7,
+                  278.91,
+                  407.4,
+                  283.06,
+                  415.1,
+                  286.79,
+                  422.8,
+                  290.11,
+                  430.5,
+                  293.06,
+                  438.2,
+                  295.65,
+                  445.9,
+                  297.91,
+                  453.6,
+                  299.87,
+                  461.3,
+                  301.56,
+                  469,
+                  303.01,
+                  476.7,
+                  304.23,
+                  484.4,
+                  305.27,
+                  492.1,
+                  306.15,
+                  499.8,
+                  306.87,
+                  507.5,
+                  307.48,
+                  515.2,
+                  307.98,
+                  522.9,
+                  308.38,
+                  530.6,
+                  308.72,
+                  538.3,
+                  308.99,
+                  546,
+                  309.2
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Samples",
+                  "options": [
+                    "A",
+                    "A and B"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Choose A and B to overlay the second distribution on the same axes."
+      },
+      "visualTargets": [
+        0
+      ]
+    }
+  ]
+}

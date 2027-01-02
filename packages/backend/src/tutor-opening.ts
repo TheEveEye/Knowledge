@@ -2,7 +2,8 @@ import type { LearningObjective, ObjectiveActivity, ObjectiveCriterion } from "@
 import { randomUUID } from "node:crypto";
 import { courseEntry } from "./course.js";
 import { coursePlan, teachingCourse } from "./tutor-planning.js";
-import { tutor060 } from "./tutor-version.js";
+import { firstExamples } from "./tutor-course-entry.js";
+import { tutor060, tutor062 } from "./tutor-version.js";
 import { originalCanvasResource } from "./tutor-canvas.js";
 import { DomainError, stringValue } from "./core.js";
 import { openingActivity, requiresTreatmentEvaluation, usableActivity } from "./objectives-design.js";
@@ -322,6 +323,18 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
   const discussed = [...(context.earlierTasks ?? []), ...workedOn];
   const previous = [...opened, ...discussed, ...(lastPrompt ? [lastPrompt] : [])];
   const course = !context.restricted && courseEntry(goal);
+  // A first look can start with one concrete action before interpreting
+  // a display. Keep the display available on a later visit. Unreviewed
+  // work is never treated as proof of familiarity.
+  if (course && context.courseVisit?.voiceVersion === tutor062 && !context.courseVisit.reviewed &&
+      !prior.length && !previous.length) {
+    const example = firstExamples.get(course.spec.code);
+    const target = example && goal.criteria[example.criterion];
+    if (example && target && eligible.includes(target)) {
+      return selected(opening({ task: verbal(example.question, goal, target), focus: target, supplemental: true }, goal),
+        "prepared course introduction");
+    }
+  }
   if (course && context.workspaceControls && context.activityControls) {
     const { visual, visualTargets } = course.spec;
     const targets = visualTargets.map(i => goal.criteria[i]!);
@@ -337,7 +350,7 @@ export function topicOpening(context: TutorContext, goal: LearningObjective, las
   }
   if (course && context.courseVisit) {
     const options = (context.courseVisit.voiceVersion === tutor060
-      ? teachingCourse(goal)?.returnCases : coursePlan(goal)?.prepared.returnCases) ?? [];
+      ? teachingCourse(goal)?.returnCases : coursePlan(goal, context.courseVisit.voiceVersion)?.prepared.returnCases) ?? [];
     const preferred = options[(context.courseVisit.returnCase ?? 1) - 1];
     const cases = preferred ? [preferred, ...options.filter(item => item !== preferred)] : options;
     // Keep an untouched display on the first visit. Once seen, choose a

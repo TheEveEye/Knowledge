@@ -8,7 +8,7 @@ import { z } from "zod";
 import { JobQueue, type ClaimedJob } from "./jobs.js";
 import { evidenceKey, restrictedClaims, withdrawnEvidence } from "./material-evidence.js";
 import { queueSourceFileCleanup } from "./source-lifecycle.js";
-import { authoredConnection, courseID, prepareCourse } from "./course.js";
+import { authoredConnection, type CourseID, prepareCourse } from "./course.js";
 import { FileStore } from "./files.js";
 import { objectivePolicy, type ObjectivePart } from "./objectives-design.js";
 import { objectiveGroups } from "./schema.js";
@@ -224,13 +224,13 @@ export class LibraryService {
   }
   // The caller holds the subject lock. Keep earlier course notes and
   // progress intact when publishing more of the course in a later revision.
-  async publishCourse(tx: Transaction, subject: typeof subjects.$inferSelect, before: LibraryEntity[]) {
+  async publishCourse(tx: Transaction, subject: typeof subjects.$inferSelect, before: LibraryEntity[], course?: CourseID) {
     const { userId, id } = subject;
-    const { sourceID, records, goals, passages: notes, document } = prepareCourse(id, before);
+    const { courseTitle, sourceID, records, goals, passages: notes, document } = prepareCourse(id, before, course);
     if (!records.length) return;
     const added = records.filter(r => r.kind === "topic" && r.fields.courseID).map(r => stringValue(r.fields.name));
-    const title = !before.length ? "AP Psychology" : added.length === 1 ? added[0]!
-      : "AP Psychology · Topics " + added.map(name => name.split(" ")[0]).join(", ");
+    const title = !before.length ? courseTitle : added.length === 1 ? added[0]!
+      : courseTitle + " · Topics " + added.map(name => name.split(" ")[0]).join(", ");
     const stored = await this.files.put(Buffer.from(document));
     await tx.insert(sources).values({ id:sourceID, userId, subjectId:id, title:`Knowledge · ${title} course notes`,
       kind:"markdown", status:"ready", storageKey:stored.key, digest:stored.digest, byteCount:stored.byteCount });
@@ -248,7 +248,7 @@ export class LibraryService {
     }
     return revision;
   }
-  async create(userId: string, operationID: string, name: string, course?: typeof courseID) {
+  async create(userId: string, operationID: string, name: string, course?: CourseID) {
     return mutation(this.db, userId, operationID, { action: "createSubject", name, ...(course && { course }) }, async tx => {
       const normalized = normalizeName(name); if (!normalized || name.trim().length > 160) throw new DomainError("INVALID_NAME", "Give this subject a name of at most 160 characters.");
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId + ":subjects"}, 0))`);
@@ -256,8 +256,8 @@ export class LibraryService {
       const id = randomUUID(), revisionId = randomUUID();
       const row = requireValue((await tx.insert(subjects).values({ id, userId, name: name.trim(), normalizedName: normalized, revisionId }).returning())[0]);
       await tx.insert(revisions).values({ id: revisionId, userId, subjectId: id, operationId: operationID, origin: "baseline", title: "Created subject", summary: "Created subject", manifest: {}, changes: [] });
-      if (course === courseID) {
-        const revision = requireValue(await this.publishCourse(tx,row,[]));
+      if (course !== undefined) {
+        const revision = requireValue(await this.publishCourse(tx,row,[],course));
         row.revisionId = revision.revisionID;
         row.version = revision.version;
       }

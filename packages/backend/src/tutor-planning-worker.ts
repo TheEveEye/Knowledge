@@ -7,18 +7,21 @@ import type { Database, Transaction } from "./database.js";
 import { tutorLessonProfiles as jobs, tutorRecordings as reviews, tutorSessions as sessions } from "./schema.js";
 import type { TutorLesson } from "./tutor-lesson.js";
 import { assessLesson, planningEvidence, profileBinding, type LessonProfile, type ProfileRow as Job } from "./tutor-lesson-profile.js";
-import { completeNote, coursePlan, curriculum, plannedTopic, planningEdition, planningInstructions, planningSchema,
-  teachingCurriculum, teachingInstructions, teachingSchema, validatePlanning, type validateTopicPlan, type SourceStamp } from "./tutor-planning.js";
-import { tutor060 } from "./tutor-version.js";
+import { completeNote, plannedTopic, plannerFor, planningEdition,
+  validatePlanning, type validateTopicPlan, type SourceStamp } from "./tutor-planning.js";
+import { courseIDFor } from "./course.js";
+import { tutor060, tutor062, usesInvestigation } from "./tutor-version.js";
 
 type Owner = { userId: string; subjectId: string };
 type Result = ReturnType<typeof validatePlanning> & {
   edition: string; sources: SourceStamp[]; through?: string;
+  reviewedCodes?: string[];
   topicRefreshes?: Record<string, ReturnType<typeof validateTopicPlan>>;
 };
 
 export async function queuePlanning(tx: Transaction, owner: Owner, sessionId: string, lesson: TutorLesson) {
-  if (!plannedTopic(lesson.settings) || !coursePlan(lesson.objective) ||
+  const courseID = lesson.objective.courseKey && courseIDFor(lesson.objective.courseKey);
+  if (!plannedTopic(lesson.settings) || !courseID ||
       lesson.selection.funding !== "chatgpt" || !lesson.selection.connectionID) return;
   const root = lesson.liveRoot ?? sessionId;
   // A guided move closes a segment. Observe the complete visit once, in
@@ -32,7 +35,7 @@ export async function queuePlanning(tx: Transaction, owner: Owner, sessionId: st
         and ${sessions.state}#>>'{selection,connectionID}' = ${lesson.selection.connectionID}`))
     .orderBy(asc(sessions.createdAt));
   if (members[0]?.id !== root || members.at(-1)?.id !== sessionId ||
-      !members.every(m => curriculum.some(c => c.code === m.code))) return;
+      !members.every(m => courseIDFor(m.code) === courseID)) return;
   const [review] = await tx.select({ id: reviews.id }).from(reviews).where(and(eq(reviews.userId,owner.userId),
     eq(reviews.subjectId,owner.subjectId),eq(reviews.sessionId,root),eq(reviews.latestId,sessionId),
     gt(reviews.expiresAt,new Date()))).for("share");
@@ -71,7 +74,8 @@ async function sources(db: Database, job: Job, connectionID: string) {
 }
 
 async function latest(db: Database | Transaction, owner: Owner, connectionID: string) {
-  const [row] = await db.select({ id: jobs.sessionId, result: jobs.result, date: sessions.createdAt }).from(jobs)
+  const [row] = await db.select({ id: jobs.sessionId, result: jobs.result, date: sessions.createdAt,
+    version: sql<string>`${sessions.state}#>>'{settings,voiceVersion}'` }).from(jobs)
     .innerJoin(sessions, eq(sessions.id, jobs.sessionId))
     .where(and(scope(owner), eq(jobs.status, "ready"),
       sql`${sessions.state}#>>'{selection,connectionID}' = ${connectionID}`))
@@ -80,7 +84,7 @@ async function latest(db: Database | Transaction, owner: Owner, connectionID: st
     .orderBy(desc(sql`coalesce((${jobs.result}->>'plannedAt')::timestamptz, ${sessions.createdAt})`)).limit(1);
   if (!row?.result) return;
   const result = row.result as Result;
-  if (result.edition !== planningEdition(result.plans)) return;
+  if (result.edition !== planningEdition(result.plans, row.version)) return;
   return { from: row.id, result, date:result.through ? new Date(result.through) : row.date };
 }
 
@@ -97,14 +101,20 @@ export async function preparedVisit(db: Database | Transaction, owner: Owner, se
   if (!prior.every(s => valid.get(s.id) === s.version)) return;
   // Each refreshed objective shares the reviewed history but has its own
   // course edition. Preparing another topic leaves existing choices intact.
-  const plans = version === tutor060 && topicRefreshes ? original.map(p => {
+  const plans = (version === tutor060 || usesInvestigation(version)) && topicRefreshes ? original.map(p => {
     const refresh = topicRefreshes[p.code];
     return refresh?.plan.code === p.code && refresh.edition === planningEdition([refresh.plan]) ? refresh.plan : p;
   }) : original;
   const additional = current.filter(row => row.date > ready.date);
-  if (!additional.length) return { from: ready.from, plans };
+  // An entry in the planner exists even for untouched objectives. Only
+  // an intact reviewed source can support referring to a previous encounter.
+  // Older reviews can identify a single objective without inferring which
+  // part of a multi-objective lesson the learner spoke about.
+  const reviewed = version === tutor062 ? new Set(ready.result.reviewedCodes ??
+    current.flatMap(r => r.members.length === 1 && prior.some(s=>s.id===r.sessionId) ? [r.members[0]!.code] : [])) : undefined;
+  if (!additional.length) return { from: ready.from, plans, reviewed };
   const recent = new Set(additional.flatMap(row => row.members.map(m => m.code)));
-  return { from: ready.from, plans: plans.map(p => ({ ...p,
+  return { from: ready.from, reviewed, plans: plans.map(p => ({ ...p,
     learner: "Earlier evidence only. A more recent visit is unreviewed. Check afresh. " + p.learner,
   })).sort((a,b) => Number(recent.has(a.code)) - Number(recent.has(b.code))) };
 }
@@ -151,18 +161,20 @@ async function prepare(db: Database, ai: AIService, job: Job, signal: AbortSigna
   const prior = previous && previous.sources.every(s => retained(s.id))
     ? { understanding:previous.understanding, revision:completeNote(previous.revision) } : undefined;
   const current = async () => hash((await sources(db,job,row.connection)).map(stamp)) === hash(stamps);
-  const teaching = row.version === tutor060;
+  const code = job.members[0]!.code;
+  const { curriculum:course, instructions, schema } = plannerFor(code,row.version);
+  const reviewedCodes = [...new Set(evidence.lessons.flatMap(l => l.observations.flatMap(o => o.linkedCodes)))];
   const response = await ai.respond(job.userId, {
     funding:"chatgpt", connectionID:row.connection, model:"gpt-6.3-astra", reasoning:"xhigh",
-  }, "tutor_planning", teaching ? teachingInstructions : planningInstructions, [{role:"user",content:JSON.stringify({
-    curriculum:teaching ? teachingCurriculum : curriculum, prior, history:evidence.lessons, reviewedVisit,
-  })}], teaching ? teachingSchema : planningSchema, signal, true, undefined, undefined, async () => {
+  }, "tutor_planning", instructions, [{role:"user",content:JSON.stringify({
+    curriculum:course, prior, history:evidence.lessons, reviewedVisit,
+  })}], schema, signal, true, undefined, undefined, async () => {
     await recheck();
     if (!await current()) throw Error("Evidence changed");
   });
-  const result = validatePlanning(JSON.parse(response.text),evidence,row.version);
+  const result = validatePlanning(JSON.parse(response.text),evidence,row.version,code);
   if (!await current()) return;
-  return { stamps, result:jsonObject({ ...result, sources:stamps, edition:planningEdition(result.plans),
+  return { stamps, result:jsonObject({ ...result, reviewedCodes, sources:stamps, edition:planningEdition(result.plans, row.version),
     plannedAt:new Date().toISOString(), through:history.at(-1)!.date.toISOString() }) };
 }
 

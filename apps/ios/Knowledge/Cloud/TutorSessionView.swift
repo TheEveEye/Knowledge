@@ -444,12 +444,14 @@ private struct TutorLessonView: View {
                                 .id(overview.board.id)
                         }
                     }
-                    TutorWorkspaceSection {
-                        if model.usesNotebook {
-                            notebook.id(model.surfaceID)
-                        } else if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
+                    if !model.introducingTopic {
+                        TutorWorkspaceSection {
+                            if model.usesNotebook {
+                                notebook.id(model.surfaceID)
+                            } else if hasBoard, model.illustration?.overviewTitle == nil { board.id(model.surfaceID) }
+                        }
+                        if model.editable { practiceOffer }
                     }
-                    if model.editable { practiceOffer }
                 } else {
                     if !separateConversation { TutorWorkspaceSection { conversation } }
                     TutorWorkspaceSection { activity }
@@ -806,7 +808,7 @@ private struct TutorLessonView: View {
                 if TutorNotebook.enabled {
                     notebookActions
                 }
-                if !lesson.finished {
+                if !lesson.finished && !model.introducingTopic {
                     Button("Conversation", systemImage: "text.bubble") { panel = .conversation }
                 }
                 if lesson.settings.reading == nil, library.supportsPractice, !inCall, !lesson.outdated, lesson.awaitingProblem != true {
@@ -1454,7 +1456,7 @@ struct TutorCallPrompt {
 
     static func current(_ model: TutorSessionController) -> Self? {
         let lesson = model.notebookLesson
-        guard model.editable, !model.earlierFeedback, lesson.suggestion == nil,
+        guard model.editable, !model.introducingTopic, !model.earlierFeedback, lesson.suggestion == nil,
               !lesson.exerciseRetired, model.usesNotebook || model.voice.visualQuestion == nil,
               lesson.wrapped != true, !model.exerciseHidden, model.illustration?.restored != true,
               model.voice.media.source == nil else { return nil }
@@ -1806,14 +1808,29 @@ private struct TutorCallWorkspace: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if voice.media.source != nil, let preview = voice.media.preview {
+            if model.introducingTopic {
+                // Keep captions available. Exclude the prepared exercise
+                // from layout, VoiceOver and display receipts until asked.
+                Button("Show question", systemImage: "text.bubble") {
+                    voice.showOpeningQuestion()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(.primary)
+                .task(id: voice.active) {
+                    // Some tasks are imperatives. A lost final caption should
+                    // not leave the exercise hidden. Never time the reveal
+                    // from a short gap between words in the introduction.
+                    guard voice.active else { return }
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    if model.introducingTopic { voice.showOpeningQuestion() }
+                }
+            } else if voice.media.source != nil, let preview = voice.media.preview {
                 Image(decorative: preview, scale: 1)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 420)
             } else {
-                // The opening exercise is usable as soon as it arrives,
-                // even if the first audible words take longer than usual.
                 if !model.usesNotebook, voice.awaitingGreeting, voice.recoveryHint == nil,
                    lesson.sessionArc?.phase == "orientation", let preview = lesson.sessionArc?.preview {
                     Text(preview)

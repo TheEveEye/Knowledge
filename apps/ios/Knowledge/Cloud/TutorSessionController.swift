@@ -517,6 +517,8 @@ final class TutorSessionController {
         voice.start(client: library.client, path: path, version: lesson.version, localPlan: localPlan, options: voiceOptions,
                     recordingID: lesson.audioReview?.recordingID,
                     illustrations: lesson.liveIllustrations == true, focusedPlan: lesson.livePlan != nil, signoff: lesson.liveSignoff,
+                    introduceTopic: lesson.settings.teachingPolicy == .v062 && lesson.settings.mode == "topic" &&
+                        lesson.settings.reading == nil,
                     preparation: pending) { [weak self] in
             guard let self else { return }
             voice.configureAdviser(for: lesson, client: library.client, path: path)
@@ -1723,6 +1725,14 @@ extension TutorSessionController {
             !lesson.finished && !notebookHistory.entries.isEmpty && action != .finish
     }
 
+    // Hide only the preloaded exercise. A requested drawing, live repair
+    // or follow-up has its own display contract and must remain usable.
+    var introducingTopic: Bool {
+        voice.holdingOpeningQuestion && illustration == nil && voice.visibleCheck == nil &&
+            voice.visualQuestion == nil && voice.media.source == nil && lesson.liveQuestion == nil &&
+            voice.recoveryHint == nil && voice.error == nil
+    }
+
     var usesNotebook: Bool {
         let finishing = action == .finish && finishingOnPaper
         return TutorNotebook.enabled && (voice.connecting || (voice.active && voice.natural) || finishing || notebookPaused) && !exerciseHidden &&
@@ -2434,7 +2444,7 @@ extension TutorSessionController {
 
     func confirmVisibleSurface() {
         defer { updateBoardSharing() }
-        guard visibleSurface == surfaceID, confirmedSurface != surfaceID, !exerciseHidden, visible, !covered,
+        guard visibleSurface == surfaceID, confirmedSurface != surfaceID, !exerciseHidden, !introducingTopic, visible, !covered,
               sceneActive, library.isForeground, voice.active, voice.natural, voice.media.source == nil,
               heldPaper == nil, !lesson.finished else { return }
         let figure = notebookFigure

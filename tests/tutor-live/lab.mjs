@@ -9,11 +9,12 @@ export const strategies = Object.freeze({
   standard: undefined,
   contrast: "When useful, invite the learner to distinguish a pair of related cases that differ in one important way. Leave the reasoning to them. Follow all session instructions.",
   faded: "When help is needed, offer the smallest useful cue and fade it on the next attempt. Follow all session instructions.",
+  handback: "Before explaining, identify what the student is missing and what they could work out once you supply it. Teach the missing part. Leave the next inference to them.",
 });
 
 export const labConfig = z.strictObject({
   includeEditSpeech:z.boolean().optional(),
-  strategy:z.enum(["standard","contrast","faded"]), seed:z.uint32(),
+  strategy:z.enum(Object.keys(strategies)), seed:z.uint32(),
   dynamics:z.unknown().transform(value => {
     assert.ok(value && typeof value === "object","Missing timing profile");
     return dynamicsConfig(value);
@@ -37,7 +38,7 @@ export function cadence(replay) {
 export function labConditions(values) {
   const arms = (values.strategies ?? "standard").split(",");
   assert.ok(new Set(arms).size === arms.length && arms.every(name=>Object.hasOwn(strategies,name)),
-    "Choose distinct strategies from standard, contrast and faded");
+    "Choose distinct strategies from " + Object.keys(strategies).join(", "));
   let timing = values.timing ?? "clean";
   if (timing === "clean") timing = {overlapRate:0,pauseRate:0,jitterMs:0,speed:0};
   else if (!["natural","disrupted"].includes(timing)) {

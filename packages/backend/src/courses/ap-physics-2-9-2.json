@@ -1,0 +1,769 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.2 · The Ideal Gas Law",
+  "overview": "A single relationship connects the pressure, volume, temperature and amount of an ideal gas. Choosing what to hold fixed turns that relationship into predictions you can check.",
+  "concepts": [
+    {
+      "id": "model",
+      "title": "Ideal gas assumptions",
+      "description": "In the classical ideal gas model, particles move randomly, occupy negligible volume and exert appreciable forces only during brief, elastic collisions. A dilute gas far from condensation often approximates this model. At high density or low temperature, finite particle size and attractions can matter."
+    },
+    {
+      "id": "state",
+      "title": "State equation",
+      "description": "PV = nRT = Nk_BT. Use absolute pressure P in pascals, volume V in cubic meters and temperature T in kelvins. Count gas as moles n with R ≈ 8.31 J/(mol·K), or particles N with k_B ≈ 1.38 × 10⁻²³ J/K. One kPa·L equals one joule."
+    },
+    {
+      "id": "absolute",
+      "title": "Absolute temperature and pressure",
+      "description": "Convert a Celsius reading using T(K) = T(°C) + 273.15. A rise of one degree Celsius is a rise of one kelvin. A gauge measuring pressure above the atmosphere needs the atmospheric pressure added to give absolute pressure. Ratios in the ideal gas law use absolute scales."
+    },
+    {
+      "id": "controls",
+      "title": "Gas comparisons",
+      "description": "Divide the ideal gas equation at two equilibrium states of the same sealed sample. Because n is fixed, P₁V₁/T₁ = P₂V₂/T₂. At constant temperature PV is constant. At constant pressure V is proportional to T. At constant volume P is proportional to T. Changes in n require returning to the full equation."
+    },
+    {
+      "id": "plots",
+      "title": "Graphs and extrapolation",
+      "description": "For a fixed amount and volume, plotting absolute P against T in kelvins gives slope nR/V. On a Celsius axis the ideal line reaches P = 0 at −273.15 °C. That intercept is an extrapolation. A real sample may condense far earlier. At fixed T and n, plotting P against 1/V gives a straight line."
+    }
+  ],
+  "connections": [
+    {
+      "from": "model",
+      "to": "state",
+      "explanation": "Random particle collisions provide a microscopic explanation of the measured pressure."
+    },
+    {
+      "from": "state",
+      "to": "controls",
+      "explanation": "Canceling n is justified for a sealed fixed sample. A leaking tank calls for a different comparison."
+    },
+    {
+      "from": "absolute",
+      "to": "plots",
+      "explanation": "Two pressure graphs for the same data have the same slope per degree Celsius or kelvin. Their horizontal intercepts differ."
+    },
+    {
+      "from": "controls",
+      "to": "plots",
+      "explanation": "A second rigid tank with twice as many particles per unit volume gives twice the pressure–temperature slope."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.2.A",
+      "title": "Model a gas using pressure, volume, amount and temperature",
+      "lessonPurpose": "Use a controlled change to predict an ideal gas state and evaluate what a graph can establish.",
+      "concepts": [
+        "plots",
+        "absolute",
+        "model",
+        "state",
+        "controls"
+      ],
+      "criteria": [
+        {
+          "meaning": "Use pressure and temperature data to extrapolate absolute zero and explain the limits of an ideal model.",
+          "support": [
+            "plots",
+            "absolute",
+            "model"
+          ]
+        },
+        {
+          "meaning": "Describe the particle assumptions behind an ideal gas and use either moles or particle count with consistent units.",
+          "support": [
+            "model",
+            "state"
+          ]
+        },
+        {
+          "meaning": "Predict a new state when more than one variable changes and represent the relationship on a graph.",
+          "support": [
+            "controls",
+            "state",
+            "plots",
+            "absolute"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "At constant volume, a fixed number of particles produces more pressure as the temperature rises. Use kelvins in a ratio and check that pressure is measured from vacuum.",
+        "example": "A sealed 2.0 L vessel at 300 K holds an ideal gas at 100 kPa absolute. Here PV = 200 J, so n = PV/(RT) ≈ 0.080 mol. The particle count is N = PV/(k_BT) ≈ 4.8 × 10²².",
+        "probe": "If pressure is in pascals, what unit should you use for volume to get PV in joules?",
+        "transfer": "A gas in a sealed cylinder cools from 600 K to 300 K while its volume shrinks to one quarter. How does the final pressure compare with the initial pressure?",
+        "solution": "For a fixed amount, P scales as T/V. The pressure ratio is (1/2)/(1/4) = 2. The compression outweighs the cooling."
+      },
+      "reference": {
+        "exampleFocus": "One gas, two ways to count",
+        "variation": "Compare the original amount with the result from a pressure reading twice as large at the same volume and temperature.",
+        "workedFocus": "Competing changes in volume and temperature",
+        "situation": "A gas in a sealed cylinder cools from 600 K to 300 K while its volume shrinks to one quarter. How does the final pressure compare with the initial pressure?",
+        "boardInterpretation": "Extending the straight trend reaches zero absolute pressure near −273 °C, or 0 K. That intercept belongs to the ideal model. The tank data alone do not show that the real substance stays gaseous to that point."
+      },
+      "visual": {
+        "data": "Horizontal axis −300 to 200 °C and vertical axis 0–500 kPa absolute. Model readings at 0, 50, 100 and 150 °C give approximately 273, 323, 373 and 423 kPa. The extension is dashed.",
+        "notes": "Separate a measured point from an extrapolation. At constant volume P = (nR/V)T. Let the learner read the horizontal scale before introducing the conversion.",
+        "plan": {
+          "mode": "create",
+          "title": "Where would pressure vanish?",
+          "description": "A sealed, rigid tank of gas has an absolute pressure sensor. Switch from Readings to Extend to follow the ideal gas trend beyond the measurements. Near which Celsius temperature would the model predict zero pressure?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "vertical",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  125,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Pressure (kPa)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "horizontal",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  330,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Temperature (°C)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  550,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  62
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  84,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "-300",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  176.4,
+                  310,
+                  176.4,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  176.4,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "-200",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  268.8,
+                  310,
+                  268.8,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  268.8,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "-100",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  361.2,
+                  310,
+                  361.2,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  361.2,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  453.6,
+                  310,
+                  453.6,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  453.6,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "100",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick5",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  546,
+                  310,
+                  546,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel5",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  546,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "200",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  310,
+                  84,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  262,
+                  84,
+                  262
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  262
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "100",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  214,
+                  84,
+                  214
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  214
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "200",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  166,
+                  84,
+                  166
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  166
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "300",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  118,
+                  84,
+                  118
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  118
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "400",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick5",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  70,
+                  84,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel5",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "500",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "point0",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  361.2,
+                  178.89
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "point50",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  407.4,
+                  154.89
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "point100",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  453.6,
+                  130.89
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "point150",
+                "group": "",
+                "kind": "point",
+                "xy": [
+                  499.8,
+                  106.89
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "trend",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  361.2,
+                  178.89,
+                  499.8,
+                  106.89
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0caption",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  420,
+                  28
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "Measured range",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1caption",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  420,
+                  28
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Model extension",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1extension",
+                "group": "layer1",
+                "kind": "dashed",
+                "xy": [
+                  108.81,
+                  310,
+                  361.2,
+                  178.89
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "View",
+                  "options": [
+                    "Readings",
+                    "Extend"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch View to Extend to inspect the horizontal intercept."
+      },
+      "visualTargets": [
+        0
+      ]
+    }
+  ]
+}

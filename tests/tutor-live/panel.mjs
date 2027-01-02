@@ -65,6 +65,9 @@ function disputes(a,b) {
     const ids = x => [...new Set(x[field])].sort((a,b) => a-b).join(",");
     if (ids(a) !== ids(b)) keys.push(field);
   }
+  // Leakage and teaching are independent. A turn can contain both.
+  const teachingTurns = vote => vote.reasoning.filter(r=>r.kind==="teaching" || r.kind==="both").map(r=>r.turn).join(",");
+  if (teachingTurns(a) !== teachingTurns(b)) keys.push("teaching");
   if (a.transfer.outcome !== b.transfer.outcome) keys.push("transfer");
   return keys;
 }

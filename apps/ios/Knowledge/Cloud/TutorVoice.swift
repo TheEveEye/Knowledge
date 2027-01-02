@@ -267,6 +267,9 @@ final class TutorVoice {
     @ObservationIgnored private var sawOpeningSurface = false
     private var receivedOpeningAudio = false
     private(set) var awaitingGreeting = false
+    // The first word unblocks the plan. The first question unblocks the
+    // exercise. Keeping these separate avoids changing Live's instruction timing.
+    private(set) var holdingOpeningQuestion = false
     // Audio can precede its transcript. Dismiss the waiting indicator
     // without unblocking any lesson actions gated by awaitingGreeting.
     var waitingForTutor: Bool { active && awaitingGreeting && !receivedOpeningAudio }
@@ -319,7 +322,7 @@ final class TutorVoice {
 
     func start(client: CloudClient, path: String, version: Int, localPlan: TutorSession.LivePlan?,
                options: TutorVoiceOptions, recordingID: UUID?, illustrations: Bool, focusedPlan: Bool,
-               signoff: String?, preparation: TutorLivePreparation,
+               signoff: String?, introduceTopic: Bool, preparation: TutorLivePreparation,
                ready: @escaping () -> Void, ended: @escaping () -> Void,
                request: @escaping (Request) -> Void) {
         guard !active, !connecting else { preparation.cancel(); return }
@@ -334,6 +337,7 @@ final class TutorVoice {
         let requestOpening = version == 1 && !heardOpening
         let resume = audioInterrupted && !requestOpening
         awaitingGreeting = requestOpening || resume
+        holdingOpeningQuestion = requestOpening && introduceTopic
         error = nil
         studentCaption = ""
         spokenTurn = nil
@@ -375,6 +379,9 @@ final class TutorVoice {
         }
         transcript.onPhrase = { [weak self] phrase in
             guard let self, self.natural, self.connection == phrase.streamID else { return }
+            if self.holdingOpeningQuestion, phrase.role == "tutor", phrase.text.contains(where: { "?？؟".contains($0) }) {
+                self.showOpeningQuestion()
+            }
             self.onPhrase?(phrase)
         }
         transcript.onFinishRequest = { [weak self] phrase in
@@ -457,6 +464,7 @@ final class TutorVoice {
             self.receiptToken = token
             self.openingIncluded = response.value("opening").flag
             self.awaitingGreeting = self.openingIncluded
+            if !self.openingIncluded || self.policy != .v062 { self.showOpeningQuestion() }
             let plan = response.value("openingPlan")
             let focus = plan.text("focus").isEmpty ? response.text("deferredPlan") : plan.text("focus")
             self.needsOpeningWorkspace = false
@@ -531,8 +539,13 @@ final class TutorVoice {
         }
     }
 
+    func showOpeningQuestion() {
+        holdingOpeningQuestion = false
+    }
+
     func openingSurfaceVisible() {
-        guard !sawOpeningSurface, awaitingGreeting, active || connecting else { return }
+        guard !sawOpeningSurface, !holdingOpeningQuestion, awaitingGreeting || openingIncluded,
+              active || connecting else { return }
         sawOpeningSurface = true
         startup("First exercise visible")
     }
@@ -621,6 +634,7 @@ final class TutorVoice {
         resumeConversation()
         cancelIllustration()
         awaitingGreeting = false
+        showOpeningQuestion()
         // The controller needs the original lesson, media state and receipt
         // token while it captures the last words, even on a failed connection.
         transcript.flush(endingConnection: true)
@@ -700,6 +714,26 @@ final class TutorVoice {
         transport?.setMuted(muted)
         recordingMarkers?.mark(muted ? "muted" : "unmuted")
         diagnostics?.record("microphone", muted ? "Muted." : "Unmuted.", stream: connection)
+    }
+
+    func speakerSample(for stream: UUID) async -> TutorVoiceActivity.Sample? {
+        guard active, stream == connection, let transport else { return nil }
+        return await transport.inboundAudio(.meter)?.meterSample
+    }
+
+    /// GPT-Live accepts a direct interruption instruction. Keep the receiver
+    /// running: buffered speech may still play and the meter should reflect it.
+    func interruptTutor(on stream: UUID) {
+        guard active, natural, stream == connection else { return }
+        let instruction = "The learner tapped Interrupt. Stop speaking now and listen silently. No acknowledgment. Respond normally on the learner’s next turn."
+        guard sendInstruction(instruction, id: UUID().uuidString.lowercased(), delegation: nil, optional: true) else {
+            error = "Couldn’t ask Tutor to stop. You can also interrupt by speaking."
+            return
+        }
+        resumeConversation("learner interrupted Tutor")
+        clearReplyWatch()
+        showOpeningQuestion()
+        diagnostics?.record("cue", "Learner asked Tutor to stop speaking.", stream: connection)
     }
 
     func resumeAutomaticSharing() { automaticSharingPaused = false }
@@ -905,6 +939,7 @@ final class TutorVoice {
     }
 
     func askNaturally(_ text: String, workspace: Bool, completion: @escaping (Bool) -> Void) {
+        showOpeningQuestion()
         awaitingGreeting = false
         deliverOpeningPlan()
         submitTyped(text, image: false, workspace: workspace, completion: completion)
@@ -914,6 +949,7 @@ final class TutorVoice {
     /// transaction. Keep the actual reply in the conversation as usual.
     func requestTeaching(_ action: TutorAction) {
         guard active, natural else { return }
+        showOpeningQuestion()
         awaitingGreeting = false
         deliverOpeningPlan()
         let task: String
@@ -1861,6 +1897,7 @@ final class TutorVoice {
                 startup("First tutor transcript")
             }
             if part.carriesMeaning {
+                if student, holdingOpeningQuestion { showOpeningQuestion() }
                 awaitingGreeting = false
                 deliverOpeningPlan()
             }
@@ -2599,7 +2636,7 @@ final class TutorVoice {
         var previous: TutorLiveTransport.InboundAudio?
         var sampled = false
         while let transport, !Task.isCancelled, started.duration(to: .now) < tail.limit {
-            let current = await transport.inboundAudio(closing: true)
+            let current = await transport.inboundAudio(.closing)
             guard !Task.isCancelled, stillQuiet(after: reply, stamp: stamp) else { return false }
             if sampled {
                 let interval = previous.flatMap { first in current?.isQuiet(since: first) }

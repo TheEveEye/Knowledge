@@ -12,7 +12,7 @@ import { deliveredCourse } from "./course-input.mjs";
 import { auditSession } from "./audit.mjs";
 import { colorLoss, inkLoss } from "./screens.mjs";
 import { verifyPanel } from "./panel.mjs";
-import { labConfig } from "./lab.mjs";
+import { labConfig, strategies } from "./lab.mjs";
 
 const escape = s => String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
   .replaceAll('"',"&quot;").replaceAll("'","&#39;");
@@ -47,7 +47,7 @@ export function strategyPairs(list) {
   }
   const pairs = [];
   for (const {arms,imports} of groups) {
-    const names = imports ? [...arms.keys()].sort() : ["standard","contrast","faded"].filter(k=>arms.has(k));
+    const names = imports ? [...arms.keys()].sort() : Object.keys(strategies).filter(k=>arms.has(k));
     for (const [j,from] of names.entries()) for (const to of names.slice(j+1)) {
       const a = arms.get(from), b = arms.get(to);
       for (let i=0;i<Math.min(a.length,b.length);i++) {
@@ -188,7 +188,10 @@ function comparison(list) {
     ["Outcomes sent to Tutor",r => r.audit.delivered],["Saved attachments",r => r.result.attachments],
     ["Helpful visuals",r => r.rating.decisions.filter(d => d.effect === "helpful").length],
     ["Missed visual opportunities",r => r.rating.missedVisuals.length],
-    ["Unnecessary visuals",r => r.rating.unnecessaryVisuals.length],["Answer leakage",r => r.rating.leakage.length],
+    ["Unnecessary visuals",r => r.rating.unnecessaryVisuals.length],["Teaching only",r => r.rating.reasoning.filter(t=>t.kind==="teaching").length],
+    ["Giveaway only",r => r.rating.reasoning.filter(t=>t.kind==="giveaway").length],
+    ["Teaching and giveaway",r => r.rating.reasoning.filter(t=>t.kind==="both").length],
+    ["Any giveaway",r => r.rating.leakage.length],
   ].map(([label,fn]) => '<tr><th>'+label+'</th>'+list.map(r => '<td>'+fn(r)+'</td>').join("")+'</tr>').join("");
   const hint = list.length > 1 ?
     '<p class="note compare-help">Select a title to see the lesson. Scroll sideways to compare more sessions on smaller screens.</p>' : '';
@@ -339,10 +342,13 @@ function sessionCard(session) {
       frame += '<details><summary>Page actually shared with Tutor before T'+t.index+
         '</summary><img loading="lazy" alt="Shared paper before turn '+t.index+'" src="data:image/png;base64,'+shared+'"></details>';
     }
+    const reasoning = rating.reasoning.find(r=>r.turn===t.index);
+    const explanation = reasoning && reasoning.kind!=="neither"
+      ? '<aside><b>'+({teaching:"Teaching",giveaway:"Giveaway",both:"Teaching and giveaway"})[reasoning.kind]+'</b> '+escape(reasoning.evidence)+'</aside>' : '';
     const observation = evidence ? '<aside><b>'+title(evidence.trigger)+' · '+title(evidence.effect)+'</b> '+escape(evidence.evidence)+'</aside>' : '';
     return '<article id="'+id+'" class="'+t.role+'"><div class="tag">T'+t.index+' · '+title(t.role)+'</div><div><p>'+
       escape(t.words ?? (t.ink ? "Worked silently" : t.action === "finish" ? "Selected Finish" : t.action === "wait" ? "Waited" : "Delegated without speaking"))+
-      '</p><small>'+escape(checks.join(" · "))+'</small>'+(session.panel?turnEvidence(t):'')+observation+paperCue+cue+inkCue+plans+frame+'</div></article>';
+      '</p><small>'+escape(checks.join(" · "))+'</small>'+(session.panel?turnEvidence(t):'')+explanation+observation+paperCue+cue+inkCue+plans+frame+'</div></article>';
   }).join("");
   return '<section id="session_'+run+'"><a href="#top" class="back">Top ↑</a><div class="tag">'+run+' · '+escape(spec.id)+
     '</div><h2>'+escape(opening.title)+'</h2><p class="task">'+escape(lesson.task)+'</p><p class="note">'+result.turns+
@@ -394,6 +400,7 @@ function comparisonData(list,pairs) {
         })),
       }}),
       matchingCases:list.filter(r => r.run!==run && caseKey(r)===caseKey({spec,lesson})).map(r=>r.run),
+      tutorMoves:rating.reasoning.map(({turn,kind})=>({turn,kind})),
       counts,scores:rating.scores,missedVisuals,unnecessaryVisuals,leakage,colorLoss:audit.colorLoss,inkLoss:audit.inkLoss,
       visuals:decisions.map(({turn,trigger,effect}) => {
         const t = lesson.turns.find(e=>e.index===turn);

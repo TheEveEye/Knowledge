@@ -508,7 +508,7 @@ struct TutorStartView: View {
         // The whole-subject carousel can suggest a different starting
         // point when the learner has already chosen a prepared topic.
         if let topicID = draft.focus.topicID,
-           let topic = library.entries.first(where: { $0.id == topicID && !$0.text("courseID").isEmpty }) {
+           let topic = library.conceptIndex.preparedTopics.first(where: { $0.id == topicID }) {
             Text(topic.title)
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -199,6 +199,7 @@ test("comparison links point to real turns, escape speech and omit private role 
     scores:Object.fromEntries(Object.keys(teachingRubric).map(k=>[k,1])),
     decisions:[{turn:1,trigger:"proactive",effect:"neutral",evidence:"Removed before the answer."}],
     findings:[{turns:[2],evidence:"Question was visible."},{turns:[1,3],evidence:"A response followed."}],
+    reasoning:[1,2].map(turn=>({turn,kind:"neither",evidence:"Invites a response."})),
     nextChange:"Ask for a reason.",missedVisuals:[],unnecessaryVisuals:[],leakage:[],
   };
   const stopped = {completed:true,network:result.network};

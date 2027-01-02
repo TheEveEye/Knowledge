@@ -105,7 +105,7 @@ import Observation
         // Respect an explicit comparison choice across upgrades.
         let versionKey = "Knowledge.tutor.voiceVersion.v2.\(originKey).\(userID.uuidString.lowercased())"
         tutorVersionKey = versionKey
-        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .v060
+        tutorVoiceVersion = UserDefaults.standard.string(forKey: versionKey).flatMap(TutorVoiceVersion.init(rawValue:)) ?? .v062
         let files = FileManager.default
         func accountDirectory(in location: FileManager.SearchPathDirectory) throws -> URL {
             let root = try files.url(for: location, in: .userDomainMask, appropriateFor: nil, create: true)

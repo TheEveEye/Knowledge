@@ -26,12 +26,14 @@ In guided Topic lessons the planner chooses a starting goal and up to three rela
 
 ## Comparing the voice versions
 
-Choose **Session options → Developer settings → Tutor version** before starting a new session. The iOS app defaults to **Tutor 0.6.0** when there is no saved choice for this account and server. An existing session keeps its selection across reconnects and guided handoffs. A new lesson started from a review uses the current selection. The text teacher can also use the current course plan.
+Choose **Session options → Developer settings → Tutor version** before starting a new session. The iOS app defaults to **Tutor 0.6.2** when there is no saved choice for this account and server. An existing session keeps its selection across reconnects and guided handoffs. A new lesson started from a review uses the current selection. The text teacher can also use the current course plan.
 
 The catalog exchanges supported versions with the app. If the server lacks the default version and there is no saved choice, the server selects the version. If you explicitly selected an unavailable version, choose another version or update the server. Older apps may omit version labels for newer sessions. The [API contract](../apps/api/README.md#tutor) explains how the server handles older clients and restricted lessons.
 
 | Version | Teaching instructions given to GPT Live 1.2 |
 |---|---|
+| **Tutor 0.6.2** | [Introduce the topic and close the loop](#tutor-062). Teach the investigation as in 0.6.1. |
+| **Tutor 0.6.1** | [Follow an investigation](#tutor-061). If Live supplies the key reasoning, let the learner use it independently in a changed situation. |
 | **Tutor 0.6.0** | [Teach the central idea](#tutor-060), then give the learner a chance to recall and use it in a different situation. |
 | **Tutor 0.5.3** | [Astra advises when Tutor takes the floor](#tutor-053). Live keeps the teaching instructions and exercise from 0.5.2. |
 | **Tutor 0.5.2** | [Astra can suggest a follow-up privately](#tutor-052) while Live teaches. Both have the exercise from the start. |
@@ -56,6 +58,22 @@ The **Experimental** teaching paragraph reads as follows.
 > Respect redirects, skips and stops. Ask before a separate detour unless explicitly requested.
 
 The Baseline, Experimental and C30 counts cover only their interchangeable teaching paragraphs. C21 replaces the complete fixed policy, the opening and the teaching plan. Only the selected version goes to Live. All versions share the model, voice, course preparation, board controls, source and privacy protections and the voice journal. Each connection reports the saved version. History stays in the same learner profile, so prior exposure can change the next exercise.
+
+### Tutor 0.6.2
+
+In a new Topic voice session, give the learner a reason for the example. Name the wider topic and what it explains in one or two sentences. If the title would answer the question, go one level broader. Establish whose perspective matters and what they can observe or change. Ask one question and leave the inference to the learner. The iOS app holds the written question through the greeting.
+
+The [planner](../packages/backend/src/tutor-planning.ts) distinguishes reviewed contributions on the selected objective from a plan prepared in advance. Even on a return, the skill in front of the learner may be new. Give one starting fact when needed. For a first visit to 3.8, compare two familiar responses before interpreting schedules on a graph. The original graph remains available for a later visit. [AP Physics 2](AP-Physics-2.md) uses its own starting facts, diagrams, problems and assessment criteria.
+
+Use the 0.6.1 teaching instructions, handoff timing and private adviser throughout the investigation. At a natural close, connect something the learner actually did to the larger topic and its formal name in one sentence before the usual invitation. Respect stop requests immediately. There is no new terminology requirement during teaching.
+
+### Tutor 0.6.1
+
+Live leads an investigation using the [exercise from 0.5.2](#tutor-052). It can follow the learner’s own idea, explain unfamiliar material directly and use a study when it helps answer the question. If the task is confusing, say what the comparison would settle before asking about measurements. If Live supplies the comparison and the learner predicts the result, the learner has demonstrated a prediction. When choosing the comparison matters, offer a fresh situation where the learner can make that choice. Stop on request and skip work they have already demonstrated.
+
+The [planner](../packages/backend/src/tutor-planning-worker.ts) uses reviewed observations to prepare an investigation, an opportunity after help and an extension. A saved 0.6.0 plan can immediately supply the learner’s earlier reasoning and an application. Only authored questions can open a visit. Both [3.7 return cases](../packages/backend/src/courses/ap-psychology-investigations.json) revisit why responses fade or return.
+
+The [handoff timing from 0.5.3](#tutor-053) stays in place. Astra 6.3 Low may supply a clearer description or a fresh case, leaving the decision open. It should ignore unfinished fragments, avoid repeating a suggestion and leave pacing and closing to Live. Live can use the prepared exercise without waiting for a background response.
 
 ### Tutor 0.6.0
 
@@ -97,7 +115,7 @@ A teacher can want a student to tell what an infant perceives from what the infa
 
 For AP Psychology 3.1 through 3.9, each [teacher brief](../packages/backend/src/courses/ap-psychology-intent.json) specifies a priority, an approach and what independent use would look like. These are editable course defaults. There is no teacher portal yet. Each [shared plan](../packages/backend/src/courses/ap-psychology-plans.json) includes a first investigation, possibilities after help or a strong answer, and two return cases. Astra 6.3 Extra High drafted these plans against the actual course boards. Every fresh Topic lesson can start without waiting for generation.
 
-For 0.5.x and 0.6.0, **Finish** queues a [written profile](../packages/backend/src/tutor-lesson-profile.ts) for the complete visit, including any guided moves. With [audio review](Tutor-Audio-Review.md) on, the profile uses the accepted observations. A failed, missing or revoked review leaves a gap. A successful manual retry can fill a missing assessment for a retained recording. With recording off, Astra 6.3 Low assesses that visit’s saved conversation. The account distinguishes what the learner proposed, what Tutor supplied, independent attempts and what remains uncertain.
+For 0.5.x and 0.6.x, **Finish** queues a [written profile](../packages/backend/src/tutor-lesson-profile.ts) for the complete visit, including any guided moves. With [audio review](Tutor-Audio-Review.md) on, the profile uses the accepted observations. A failed, missing or revoked review leaves a gap. A successful manual retry can fill a missing assessment for a retained recording. With recording off, Astra 6.3 Low assesses that visit’s saved conversation. The account distinguishes what the learner proposed, what Tutor supplied, independent attempts and what remains uncertain.
 
 [Astra 6.3 Extra High](../packages/backend/src/tutor-planning.ts) revises the learner profile and plans future lessons through the same linked ChatGPT account. Its learner evidence consists of numbered assessment observations from recent visits plus the first and latest encounters with each objective. A linked observation identifies which objectives it concerned. Using a strategy in a new setting and remembering it days later are separate questions. It can reconsider a previous interpretation if its evidence remains valid. It receives no audio, notebook images or raw exchanges. Plans refer to observations and the observations link to learner work where available. Grades, gaps and Recall schedules are independent.
 

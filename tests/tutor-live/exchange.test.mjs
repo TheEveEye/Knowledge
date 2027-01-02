@@ -102,11 +102,12 @@ test("single-session cases can repeat with isolated IDs and cannot override tran
 });
 
 test("one lesson requires valid teaching evidence separate from drawing receipts", () => {
-  const sample = { timeline:[{ turn:1 },{ turn:2,delivery:"failed" }], visualTurns:[2] };
+  const sample = { timeline:[{ turn:1,role:"tutor" },{ turn:2,role:"tutor",delivery:"failed" }], visualTurns:[2] };
   const rating = {
     scores:Object.fromEntries(Object.keys(teachingRubric).map(k => [k,k === "visualUse" ? null : 1])),
     findings:[{ turns:[1],evidence:"Asked a question." },{ turns:[2],evidence:"No drawing appeared." }],
     decisions:[{ turn:2,trigger:"requested",effect:"unavailable",evidence:"Empty screen." }],
+    reasoning:[1,2].map(turn=>({turn,kind:"neither",evidence:"Invites a response."})),
     missedVisuals:[], unnecessaryVisuals:[], leakage:[], nextChange:"Acknowledge the missing picture.",
   };
   assert.deepEqual(checkQuality(rating,sample),rating);

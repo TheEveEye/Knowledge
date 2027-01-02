@@ -9,6 +9,7 @@ struct CloudConceptIndex {
     }
 
     let concepts: [CloudEntity]
+    let preparedTopics: [CloudEntity]
     let hierarchy: TopicLibraryIndex
     let rows: [Row]
     let byID: [UUID: Row]
@@ -35,9 +36,13 @@ struct CloudConceptIndex {
     init(entries: [CloudEntity]) {
         let concepts = entries.filter { $0.kind == "concept" && !$0.isRetired }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        let topics = entries.filter { $0.kind == "topic" && !$0.isRetired }.map {
+        // The snapshot is ordered by UUID. Tutor shortcuts follow the authored unit order.
+        let topicEntries = entries.filter { $0.kind == "topic" && !$0.isRetired }
+            .sorted { ($0.fields["sortOrder"]?.int ?? 0) < ($1.fields["sortOrder"]?.int ?? 0) }
+        preparedTopics = topicEntries.filter { !$0.text("courseID").isEmpty }
+        let topics = topicEntries.map {
             TopicRecord(id: $0.id, parentTopicID: UUID(uuidString: $0.text("parentID")), name: $0.title, sortOrder: $0.fields["sortOrder"]?.int ?? 0)
-        }.sorted { $0.sortOrder < $1.sortOrder }
+        }
         let placements = entries.filter { $0.kind == "placement" && !$0.isRetired }.compactMap { entry -> ConceptPlacementRecord? in
             guard let id = UUID(uuidString: entry.text("conceptID")) else { return nil }
             return ConceptPlacementRecord(conceptID: id, topicID: UUID(uuidString: entry.text("topicID")), reason: entry.fields["reason"]?.string)

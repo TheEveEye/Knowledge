@@ -6,7 +6,7 @@ import type { Database } from "@knowledge/backend";
 import { readImportBatch, readingPagesSchema, subjects as jobSubjects } from "@knowledge/backend";
 import { MaterialService, materialAction, materialCatalog, materialEdit, materialScope, materialSelection, savedMaterialEdit } from "@knowledge/backend";
 import { importBatchPreview } from "./import-batch.js";
-import type { ImportSaveRequest } from "@knowledge/contracts";
+import { courseIDs, type ImportSaveRequest } from "@knowledge/contracts";
 import type pg from "pg";
 import type { AccountPreferences, APIError, ImportDraft, Invalidation, JSONObject, LibraryBootstrap, Page, PendingDecision, Source, SubjectSnapshot } from "@knowledge/contracts";
 import type { Authentication } from "../auth/auth.js";
@@ -20,7 +20,7 @@ import { TutorService, tutorCatalogSchema, tutorStartSchema, tutorTurnSchema, tu
 import { VoiceDiagnostics, voiceDiagnosticBatch } from "../voice-diagnostics.js";
 
 const pageSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
-const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160), course: z.literal("ap-psychology").optional() });
+const createSchema = z.strictObject({ operationID: uuid, name: z.string().min(1).max(160), course: z.enum(courseIDs).optional() });
 const materialChange = z.union([
   mutationSchema.extend({ edit: materialEdit }),
   mutationSchema.extend({ selection: materialSelection }),

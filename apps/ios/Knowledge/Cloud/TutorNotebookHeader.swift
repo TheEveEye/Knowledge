@@ -63,6 +63,7 @@ struct TutorNotebookQuestion: View {
     @State private var visibleCue: Cue?
 
     static func current(_ model: TutorSessionController) -> String? {
+        guard !model.introducingTopic else { return nil }
         let voice = model.voice
         let lesson = model.notebookLesson
         if let check = voice.visibleCheck, check == lesson.liveRepair, check.version == lesson.version,
@@ -274,7 +275,9 @@ struct TutorNotebookConversation: View {
     }
 
     @ViewBuilder private var transcript: some View {
-        let messages = model.notebookLesson.dialogue
+        // The preloaded exercise is also the first saved Tutor message.
+        // Until it is asked, only show the actual live captions.
+        let messages = model.introducingTopic ? [] : model.notebookLesson.dialogue
         let latest = messages.last
         let lastTutor = latest?.role == "tutor" ? latest : nil
         let savedCaption = lastTutor.flatMap { Self.caption($0.text, alongside: prompt) }

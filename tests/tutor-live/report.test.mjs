@@ -27,6 +27,8 @@ test("match repeats once per contrast, independently of scores and file order",(
   const pairs = strategyPairs([c,row("d","standard",1),b,a,{spec:{}}]);
   assert.deepEqual(pairs.map(p=>[p.from,p.to,p.deltas.diagnosis]),[["a","b",-1],["a","c",-2],["b","c",-1]]);
   assert.equal(pairs[0].deltas.visualUse,null);
+  const handback = strategyPairs([row("h","handback",2),a]);
+  assert.deepEqual(handback.map(p=>[p.from,p.to]),[["a","h"]]);
   for (const change of [
     v=>v.spec.id="other",v=>v.spec.course.profile="other",v=>v.spec.lab.seed++,
     v=>v.spec.lab.dynamics.speed++,v=>v.state.initial.attention++,v=>v.device="phone",v=>v.result.learnerBudget++,
@@ -107,7 +109,7 @@ for (const imported of [false,true]) test(imported
     delegations:0,confirmed:0,failures:0,plans:0,attachments:0,audio:"unavailable",network};
   const ref = {turns:[1,2],evidence:"<reasoning>"};
   const map = value=>Object.fromEntries(Object.keys(teachingRubric).map(k=>[k,k==="visualUse"?null:value]));
-  const quality = {scores:map(1),findings:[ref,ref],decisions:[],leakage:[],missedVisuals:[],unnecessaryVisuals:[],
+  const quality = {reasoning:[{turn:1,kind:"teaching",evidence:"Explained <idea>."}],scores:map(1),findings:[ref,ref],decisions:[],leakage:[],missedVisuals:[],unnecessaryVisuals:[],
     nextChange:"Ask for another example."};
   const exchange = {end,async ask(role,input){
     if (role==="learner") return record(role,2,input,{action:"say",words:"<script>try</script>"});
@@ -131,6 +133,8 @@ for (const imported of [false,true]) test(imported
   const html = readFileSync(path,"utf8"), data = readFileSync(join(root,"comparison.json"),"utf8");
   assert.match(html,/&lt;script&gt;try/);
   assert.doesNotMatch(html,/<script>|private instruction/);
+  assert.match(html,/Explained &lt;idea&gt;/);
+  assert.deepEqual(JSON.parse(data).sessions[0].tutorMoves,[{turn:1,kind:"teaching"}]);
   assert.doesNotMatch(data,/reasoning|script>|Private key|private instruction|My reason/);
   assert.deepEqual(JSON.parse(data).agreement,{sessions:1,adjudicated:1,transferMatches:0,axisMatches:8,axes:8,bothUnscored:1});
   assert.deepEqual(JSON.parse(data).sessions[0].lab.disagreements,["transfer"]);

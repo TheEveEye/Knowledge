@@ -407,6 +407,11 @@ import UIKit
         fileprivate var hasPackets: Bool { (packets ?? 0) > 0 }
         fileprivate var hasSamples: Bool { (emitted ?? 0) > 0 }
 
+        var meterSample: TutorVoiceActivity.Sample? {
+            guard let energy, let duration else { return nil }
+            return .init(epoch: epoch, stream: key, energy: energy, duration: duration, at: at)
+        }
+
         /// A local guard against cutting off a confirmed closing reply.
         /// RMS uses the interval between two inbound RTP reports. Silence
         /// alone never identifies an ending or confirms speaker playback.
@@ -476,13 +481,19 @@ import UIKit
         read.continuation.resume(returning: value)
     }
 
-    func inboundAudio(closing: Bool = false) async -> InboundAudio? {
-        guard !Task.isCancelled, phase == .active, !muted, disconnected == nil, let peer, let audio else { return nil }
-        // Optional diagnostics must never consume the closing check's slot.
-        if closing && (!audioRunning || peer.connectionState != .connected) { return nil }
+    enum AudioRead { case diagnostic, closing, meter }
+
+    func inboundAudio(_ purpose: AudioRead = .diagnostic) async -> InboundAudio? {
+        // Mute stops the learner's microphone only. The speaker still
+        // plays Tutor, and its meter never takes a closing or diagnostic slot.
+        guard !Task.isCancelled, phase == .active, !muted || purpose == .meter,
+              disconnected == nil, let peer, let audio else { return nil }
+        if purpose == .closing && (!audioRunning || peer.connectionState != .connected) { return nil }
         let now = ContinuousClock.now
-        if let previous = closing ? lastClosingRead : lastReceiverRead, now - previous < .milliseconds(750) { return nil }
-        if closing { lastClosingRead = now } else { lastReceiverRead = now }
+        if purpose != .meter {
+            if let previous = purpose == .closing ? lastClosingRead : lastReceiverRead, now - previous < .milliseconds(750) { return nil }
+            if purpose == .closing { lastClosingRead = now } else { lastReceiverRead = now }
+        }
         let epoch = receiverEpoch, id = UUID()
         let result: InboundAudio? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -503,8 +514,9 @@ import UIKit
         } onCancel: { [weak self] in
             Task { @MainActor [weak self] in self?.completeReceiverRead(id, nil) }
         }
-        guard !Task.isCancelled, phase == .active, !muted, disconnected == nil, receiverEpoch == epoch else { return nil }
-        if closing && (!audioRunning || peer.connectionState != .connected) { return nil }
+        guard !Task.isCancelled, phase == .active, !muted || purpose == .meter,
+              disconnected == nil, receiverEpoch == epoch else { return nil }
+        if purpose == .closing && (!audioRunning || peer.connectionState != .connected) { return nil }
         return result
     }
 

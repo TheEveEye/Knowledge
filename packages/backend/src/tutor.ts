@@ -30,7 +30,7 @@ import { prepareMathActivity } from "./tutor-math-visual.js";
 import { liveAdjustment, liveBrief, liveCoverage, livePlan, openingReference } from "./tutor-live-brief.js";
 import * as c21 from "./tutor-live-c21-brief.js";
 import { lessonNotes, openingNotes, pinLivePurpose } from "./tutor-live-notes.js";
-import { coursePlan, plannedTopic, selectPreparation, teachingBrief } from "./tutor-planning.js";
+import { courseIntroduction, coursePlan, plannedTopic, selectPreparation, teachingBrief } from "./tutor-planning.js";
 import { preparedVisit, queuePlanning } from "./tutor-planning-worker.js";
 import { pinResources, recentExercises, resourceMode } from "./tutor-resources.js";
 import { additionUnavailable, lessonReadings, lessonSources, quotationAccess, readingResolver, resolveLessonSources,
@@ -154,7 +154,7 @@ function strategy(settings: TutorSettings, objectives: LearningObjective[], prep
   return { mode, question, feedback, practice, scope, objectives, restricted: sourceIDs.length > 0, gap, gapCriterionID,
     ...(plannedTopic(settings) && { courseVisit: {
       ...(settings.voiceVersion && { voiceVersion:settings.voiceVersion }),
-      ...(preparation && { returnCase:preparation.returnCase }),
+      ...(preparation && { returnCase:preparation.returnCase, reviewed:preparation.reviewed }),
     } }),
     activityControls: settings.activityControls === true, workspaceControls: settings.workspaceControls === true };
 }
@@ -871,7 +871,7 @@ export class TutorService {
     const reserved: OpeningTrace | undefined = trace ? {} : undefined;
     const visit = plannedTopic(settings) && coursePlan(goal)
       ? await preparedVisit(tx, { userId: userID, subjectId: subjectID }, lesson.selection, settings.voiceVersion) : undefined;
-    const preparation = visit && selectPreparation(visit.plans, goal, visit.from);
+    const preparation = visit && selectPreparation(visit.plans, goal, visit.from, visit.reviewed);
     const { reply: opening, material } = await this.initialExercise(tx, userID, subjectID, goal, {
       ...strategy(settings, [goal], preparation), action: "start", message: "", board: null, work: null, history: [], detour: null,
       earlierTasks: [...guide.earlierPrompts, lesson.current.prompt.text], assistedCriterionIDs: [],
@@ -1029,7 +1029,7 @@ export class TutorService {
       }
       const { goal, history } = target;
       const visit = invitation && await preparedVisit(tx, { userId: userID, subjectId }, selection, settings.voiceVersion);
-      const preparation = saved.guidedNext?.preparation ?? (visit && selectPreparation(visit.plans, goal, visit.from));
+      const preparation = saved.guidedNext?.preparation ?? (visit && selectPreparation(visit.plans, goal, visit.from, visit.reviewed));
       const trace: OpeningTrace | undefined = input.diagnostics && diagnosticStatus(row).enabled &&
         tracesLesson(settings.voiceVersion) && !settings.sourceIDs.length
         ? { previousSessionID: row.id, ...(saved.guidedNext && { path: "reserved handoff" }) } : undefined;
@@ -1158,12 +1158,12 @@ export class TutorService {
         ? await preparedVisit(this.db, { userId: userID, subjectId: subjectID }, input.selection, input.voiceVersion) : undefined;
       // Planning can order verified options within a selected topic. A
       // specific concept or objective always wins over a recommendation.
-      if (visit && input.topicID && !input.objectiveID && !input.conceptID && goals.every(coursePlan)) {
+      if (visit && input.topicID && !input.objectiveID && !input.conceptID && goals.every(goal => coursePlan(goal, input.voiceVersion))) {
         const preferred = visit.plans.find(p => goals.some(g => g.courseKey === p.code));
         if (preferred) goals.sort((a,b) => Number(b.courseKey === preferred.code) - Number(a.courseKey === preferred.code));
       }
       const goal = goals[0]!;
-      const preparation = visit && selectPreparation(visit.plans, goal, visit.from);
+      const preparation = visit && selectPreparation(visit.plans, goal, visit.from, visit.reviewed);
       const context: TutorContext = {
         ...strategy(input, goals, preparation), action: "start", message: "", ...workspace, history: [], detour: null,
         ...(followUp ? { followUp, earlierTasks } : {}),
@@ -1682,7 +1682,9 @@ export class TutorService {
     const topic = opening && natural && settings.mode === "topic" && usesLiveTeacher(settings.voiceVersion)
       ? (uses022Teaching(settings.voiceVersion) && lesson.guide?.title) ||
         lesson.guide?.startTopic || lesson.guide?.title || lesson.objective.title : undefined;
-    const brief = topic ? "Topic " + JSON.stringify(topic) + "\n" + notes : notes;
+    const introduction = topic && !("pendingGoal" in lesson) ? courseIntroduction(lesson) : undefined;
+    const brief = topic ? "Topic " + JSON.stringify(topic) + "\n" +
+      (introduction ? "Opening context " + JSON.stringify(introduction) + "\n" : "") + notes : notes;
     const course = lesson.sourcePin && !lesson.suspended && !lesson.detour && !("pendingGoal" in lesson)
       ? await lessonSources(this.db,userID,row.subjectId,lesson.objective,settings.sourceIDs,signal,lesson.sourcePin,current.targetCriterionIDs)
       : undefined;

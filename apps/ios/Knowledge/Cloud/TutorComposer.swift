@@ -15,6 +15,8 @@ struct TutorVoiceToolbar: ToolbarContent {
     let model: TutorSessionController
     @Binding var usingKeyboard: Bool
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var choosingPhoto = false
+    @Environment(\.horizontalSizeClass) private var width
     private var voice: TutorVoice { model.voice }
 
     var body: some ToolbarContent {
@@ -22,7 +24,6 @@ struct TutorVoiceToolbar: ToolbarContent {
             TutorMicrophoneButton(voice: voice)
         }
         .prioritizeVoiceControl()
-        ToolbarSpacer(.flexible, placement: .bottomBar)
         if voice.sharingAnything && !voice.boardIdle && !(model.usesNotebook && voice.sharing) {
             ToolbarItem(placement: .bottomBar) {
                 Button {
@@ -38,13 +39,11 @@ struct TutorVoiceToolbar: ToolbarContent {
             }
             .prioritizeVoiceControl()
         } else if !voice.sharingAnything || voice.boardIdle {
-            ToolbarItem(placement: .bottomBar) {
-                Button("Share camera", systemImage: "camera") { voice.shareCamera() }
-                    .accessibilityHint("Shows the rear camera to Tutor during this call.")
+            if width == .regular {
+                ToolbarItem(placement: .bottomBar) { camera }
             }
             ToolbarItem(placement: .bottomBar) {
                 photoPicker
-                    .accessibilityHint("Shares the selected photo with Tutor during this call.")
                     .onChange(of: selectedPhoto) { _, item in
                         guard let item else { return }
                         selectedPhoto = nil
@@ -52,15 +51,20 @@ struct TutorVoiceToolbar: ToolbarContent {
                     }
             }
         }
-        if !model.usesNotebook || !voice.sharing || voice.boardIdle {
-            ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            TutorInterruptButton(voice: voice, name: model.voiceOptions.voice)
         }
+        .sharedBackgroundVisibility(.hidden)
+        .prioritizeVoiceControl()
+        ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
             Button("Type a message", systemImage: "keyboard") {
                 usingKeyboard = true
             }
             .accessibilityValue(model.hasText ? "Draft available" : "")
         }
+        .prioritizeVoiceControl()
         ToolbarSpacer(.fixed, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
             Button(role: .destructive) { model.stopVoice() } label: {
@@ -75,15 +79,79 @@ struct TutorVoiceToolbar: ToolbarContent {
         .prioritizeVoiceControl()
     }
 
-    @ViewBuilder private var photoPicker: some View {
-        let picker = PhotosPicker(selection: $selectedPhoto, matching: .images) {
-            Label("Share a photo", systemImage: "photo")
+    private var camera: some View {
+        Button("Share camera", systemImage: "camera") { voice.shareCamera() }
+            .accessibilityHint("Shows the rear camera to Tutor during this call.")
+    }
+
+    @ViewBuilder private var picker: some View {
+        if width == .regular {
+            PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                Label("Share a photo", systemImage: "photo")
+            }
+            .accessibilityHint("Shares the selected photo with Tutor during this call.")
+        } else {
+            // Keep the keyboard and call controls in reach on narrow phones.
+            Menu("Share with Tutor", systemImage: "camera") {
+                camera
+                Button("Share a photo", systemImage: "photo") { choosingPhoto = true }
+            }
+            .photosPicker(isPresented: $choosingPhoto, selection: $selectedPhoto, matching: .images)
         }
+    }
+
+    @ViewBuilder private var photoPicker: some View {
         if #available(iOS 27, *) {
             picker.photosPickerMetadataOptions([.removeLocation, .removeCaptions])
         } else {
             // Tutor shares rendered video frames only. The original photo stays local.
             picker
+        }
+    }
+}
+
+private struct TutorInterruptButton: View {
+    let voice: TutorVoice
+    let name: String
+    @Environment(\.scenePhase) private var phase
+    @State private var levels: [CGFloat] = []
+    @State private var requested = false
+    private static let voices = TutorVoiceOptions.groups.flatMap(\.voices)
+
+    var body: some View {
+        let stream = voice.streamID
+        let speaking = !levels.isEmpty
+        Button {
+            guard speaking, !requested else { return }
+            voice.interruptTutor(on: stream)
+            requested = true
+        } label: {
+            TutorVoiceWaveform(index: Self.voices.firstIndex(of: name) ?? 0, diameter: 44,
+                               active: speaking, speakerLevels: levels)
+                .frame(width: 48, height: 48)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(!speaking || requested)
+        .accessibilityLabel(speaking ? "Interrupt Tutor" : "Tutor voice")
+        .accessibilityValue(requested ? "Interruption requested" : speaking ? "Speaking" : "Quiet")
+        .accessibilityHint(speaking && !requested ? "Ask Tutor to stop speaking and listen." : "")
+        .accessibilityIdentifier("TutorInterrupt")
+        .task(id: phase == .active ? stream : nil) {
+            levels = []
+            requested = false
+            guard phase == .active else { return }
+            // Keep the samples local to this control. The board and captions
+            // should not redraw at the audio meter's refresh rate.
+            var activity = TutorVoiceActivity()
+            while !Task.isCancelled, voice.active, stream == voice.streamID {
+                let sample = await voice.speakerSample(for: stream)
+                guard !Task.isCancelled, voice.active, stream == voice.streamID else { return }
+                let next = activity.update(sample)
+                if levels != next { levels = next }
+                if next.isEmpty && requested { requested = false }
+                do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            }
         }
     }
 }

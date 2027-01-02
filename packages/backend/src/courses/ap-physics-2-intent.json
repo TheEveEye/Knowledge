@@ -1,0 +1,47 @@
+{
+  "9.1.A": {
+    "priority": "Connect pressure to the momentum actually transferred to a surface.",
+    "approach": "Invite a sketch with two velocity arrows. Use a single collision before asking about a crowd of particles.",
+    "independentUse": "Resolve a new collision and predict pressure from both impulse and collision rate."
+  },
+  "9.1.B": {
+    "priority": "Use the whole speed distribution to reason about temperature and distinguish an average from a guarantee about one particle.",
+    "approach": "Ask what changes across curves for the same gas. Introduce a change of mass after the learner establishes what temperature controls.",
+    "independentUse": "Predict a change to an unseen speed distribution and defend a quantitative rms-speed ratio."
+  },
+  "9.2.A": {
+    "priority": "Keep the quantity of gas and the measured scales explicit in every comparison.",
+    "approach": "Use a pressure graph before changing a second variable. Ask the learner to identify what the vessel actually constrains.",
+    "independentUse": "Predict a changed state, justify the units and identify a limit of the model."
+  },
+  "9.3.A": {
+    "priority": "Make the direction of net transfer, the transfer route and the chosen system visible.",
+    "approach": "Use a sketch of the boundary. Follow the learner’s arrows, then consider whether steady readings demand equilibrium.",
+    "independentUse": "Explain how two systems exchange energy and identify the evidence for zero net transfer."
+  },
+  "9.4.A": {
+    "priority": "Keep total energy and mean energy distinct.",
+    "approach": "Use particle count and temperature as two independent controls. Account for the gas separately from its container.",
+    "independentUse": "Construct two monatomic ideal gas samples at different temperatures with equal internal energy and justify their particle counts."
+  },
+  "9.4.B": {
+    "priority": "Relate the moving boundary to the sign of work and separate path-dependent transfers from the state change.",
+    "approach": "Follow the direction of each process on a P–V diagram. Keep the system and sign convention explicit.",
+    "independentUse": "Predict how changing a path affects heat and work between fixed endpoints and defend the answer with areas."
+  },
+  "9.5.A": {
+    "priority": "Connect the slope to heat capacity and separate it from the material property.",
+    "approach": "Ask the learner to choose a comparison on the graph before calculating. Treat heat loss as a possible source of bias.",
+    "independentUse": "Use a heating curve with different masses to determine the material property and explain the assumptions."
+  },
+  "9.5.B": {
+    "priority": "Explain a rate change by identifying which physical factor changed and which ones stayed fixed.",
+    "approach": "Start with the bar geometry, then compare wattage and energy over time.",
+    "independentUse": "Choose dimensions or temperatures to preserve a given rate in a different material and defend the choice."
+  },
+  "9.6.A": {
+    "priority": "Choose the system boundary before applying the second law and explain what can change at fixed total energy.",
+    "approach": "Use a qualitative comparison of particle arrangements. Keep heat, work and entropy distinct.",
+    "independentUse": "Defend a possible local decrease of entropy while predicting what happens to the isolated whole."
+  }
+}

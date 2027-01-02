@@ -1,0 +1,14 @@
+{
+  "3.7.A": {
+    "returnCases": [
+      {
+        "question": "A seal used to salivate when a lamp flashed before feeding. After many flashes alone, it stopped. A week later it salivates at the flash again. A keeper calls this spontaneous recovery. What would you check in the feeding log, and why?",
+        "criterion": 1
+      },
+      {
+        "question": "Two students gradually stop looking up at the same chime. For one, the chime used to announce a favorite show. The other only ever heard it as a new sound in the hall. Why might their reactions fade for different reasons?",
+        "criterion": 1
+      }
+    ]
+  }
+}

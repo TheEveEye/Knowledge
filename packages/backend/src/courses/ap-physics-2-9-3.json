@@ -1,0 +1,468 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.3 · Thermal Energy Transfer and Equilibrium",
+  "overview": "A cup cools and a spoon warms when they exchange energy. The direction of net energy transfer depends on temperature, while the route depends on the physical connection.",
+  "concepts": [
+    {
+      "id": "thermal",
+      "title": "Thermal contact",
+      "description": "Two systems are in thermal contact when a path exists for thermal energy transfer between them. Energy crossing the system boundary because of a temperature difference is heat. Calling the transfer heating or cooling depends on which system you choose."
+    },
+    {
+      "id": "conduct",
+      "title": "Conduction",
+      "description": "A temperature difference in a stationary solid can drive energy transfer by interactions among neighboring particles and, in metals, by mobile electrons. The solid stays in place. A spoon handle warming from its immersed tip is an example of conduction."
+    },
+    {
+      "id": "convection",
+      "title": "Convection",
+      "description": "Moving fluid transports energy. In a pan, warmer, less dense water can rise while cooler water sinks. A fan or pump can drive the flow too. Conduction may still transfer energy where fluid touches a surface."
+    },
+    {
+      "id": "radiate",
+      "title": "Radiation",
+      "description": "Electromagnetic waves carry energy even through a vacuum. Both a hot surface and a cooler one can emit and absorb radiation. The net exchange between them favors the cooler surface. Sunlight warming a spacecraft is an example."
+    },
+    {
+      "id": "microscopic",
+      "title": "Random exchanges",
+      "description": "In a single collision, energy can move either way. Over many encounters between materials at different temperatures, the higher-temperature side typically gives up more energy than it receives. The most probable final state of two thermally connected, isolated bodies has a common temperature."
+    },
+    {
+      "id": "balance",
+      "title": "Thermal equilibrium",
+      "description": "In thermal equilibrium the systems have equal temperatures and no net heat flow between them. Microscopic energy exchanges can continue. A steady temperature can also occur when a heater replaces energy as quickly as it leaves. Check the boundary before inferring equilibrium."
+    }
+  ],
+  "connections": [
+    {
+      "from": "thermal",
+      "to": "conduct",
+      "explanation": "A metal bridge lets energy pass between two objects even when they are some distance apart."
+    },
+    {
+      "from": "conduct",
+      "to": "convection",
+      "explanation": "In a kettle, energy can cross the metal base by conduction and then be carried upward by circulating water."
+    },
+    {
+      "from": "convection",
+      "to": "radiate",
+      "explanation": "Removing the surrounding air removes air currents. Electromagnetic radiation can still leave the surface."
+    },
+    {
+      "from": "radiate",
+      "to": "balance",
+      "explanation": "Equal temperatures can mean equal radiation exchanged in opposite directions."
+    },
+    {
+      "from": "microscopic",
+      "to": "balance",
+      "explanation": "A thermometer averages over a huge number of transfers. Its steady reading need not imply stationary particles."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.3.A",
+      "title": "Explain energy exchange and thermal equilibrium",
+      "lessonPurpose": "Choose a system, identify the transfer mechanism and distinguish net heat flow from microscopic exchanges.",
+      "concepts": [
+        "thermal",
+        "microscopic",
+        "balance",
+        "conduct",
+        "convection",
+        "radiate"
+      ],
+      "criteria": [
+        {
+          "meaning": "Predict the direction of net thermal transfer and explain what continues at equilibrium.",
+          "support": [
+            "thermal",
+            "microscopic",
+            "balance"
+          ]
+        },
+        {
+          "meaning": "Distinguish conduction, convection and radiation by the route energy takes.",
+          "support": [
+            "conduct",
+            "convection",
+            "radiate"
+          ]
+        },
+        {
+          "meaning": "Use system boundaries and temperature evidence to decide whether constant readings establish equilibrium.",
+          "support": [
+            "balance",
+            "thermal"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "A body can be losing energy to one neighbor and gaining energy from another. Use the temperatures to predict net exchange across each boundary. In an isolated pair at equilibrium, the opposing microscopic transfers balance on average.",
+        "example": "A metal ladle rests in soup warming on a stove. Energy travels along the ladle by conduction. Rising soup carries energy by convection. The stove can also transfer energy to a nearby surface by radiation.",
+        "probe": "If the soup stopped circulating, which transfer paths could still operate?",
+        "transfer": "A warm bottle and a cooler block exchange energy inside an insulated box until each reads 35 °C. One student thinks the particles must have stopped moving. How would you assess that claim?",
+        "solution": "The temperature is well above absolute zero. Particle motion and energy exchange continue. Over time each side gives up as much energy as it gains from the other."
+      },
+      "reference": {
+        "exampleFocus": "Finding distinct routes in one kitchen",
+        "variation": "Imagine placing a sheet of insulating material around the ladle handle. Which route into a hand does that change most directly?",
+        "workedFocus": "Microscopic exchange at equilibrium",
+        "situation": "A warm bottle and a cooler block exchange energy inside an insulated box until each reads 35 °C. One student thinks the particles must have stopped moving. How would you assess that claim?",
+        "boardInterpretation": "Energy passes on net from A to B until both reach 60 °C. At the final stage the net transfer vanishes. The common value is halfway here because the blocks have the same constant heat capacity and the pair is insulated."
+      },
+      "visual": {
+        "data": "The blocks have equal mass and constant specific heat. Start shows A at 90 °C and B at 30 °C. Later shows 70 °C and 50 °C. Settled shows 60 °C on both sides. No external heating occurs.",
+        "notes": "The changing temperature gap is the evidence. A steadily warming colder block does not show individual collisions all go one way.",
+        "plan": {
+          "mode": "create",
+          "title": "Two blocks in contact",
+          "description": "Two identical metal blocks touch in an insulated box. Switch from Start to Later to Settled. At which stage is there no net thermal energy transfer between the blocks, and how can you tell?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "title",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Insulated box",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "boundary",
+                "group": "",
+                "kind": "box",
+                "xy": [
+                  40,
+                  64,
+                  560,
+                  334
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "nameA",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  176,
+                  111
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Block A",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "nameB",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  424,
+                  111
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Block B",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "caption",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  370
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Equal masses, same metal",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0block0",
+                "group": "layer0",
+                "kind": "box",
+                "xy": [
+                  58,
+                  143,
+                  300,
+                  303
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0temp0",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  179,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "90 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0block1",
+                "group": "layer0",
+                "kind": "box",
+                "xy": [
+                  300,
+                  143,
+                  542,
+                  303
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0temp1",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  421,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "30 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1block0",
+                "group": "layer1",
+                "kind": "box",
+                "xy": [
+                  58,
+                  143,
+                  300,
+                  303
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1temp0",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  179,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "70 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1block1",
+                "group": "layer1",
+                "kind": "box",
+                "xy": [
+                  300,
+                  143,
+                  542,
+                  303
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1temp1",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  421,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "50 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2block0",
+                "group": "layer2",
+                "kind": "box",
+                "xy": [
+                  58,
+                  143,
+                  300,
+                  303
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2temp0",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  179,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "60 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2block1",
+                "group": "layer2",
+                "kind": "box",
+                "xy": [
+                  300,
+                  143,
+                  542,
+                  303
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2temp1",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  421,
+                  221
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "60 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Stage",
+                  "options": [
+                    "Start",
+                    "Later",
+                    "Settled"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                },
+                {
+                  "target": "layer2",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 2
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Change Stage to compare both thermometers at three times."
+      },
+      "visualTargets": [
+        0
+      ]
+    }
+  ]
+}

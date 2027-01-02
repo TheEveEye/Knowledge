@@ -1,0 +1,1218 @@
+{
+  "unit": "Unit 9 · Thermodynamics",
+  "topic": "9.5 · Specific Heat and Thermal Conductivity",
+  "overview": "Warming a sample and conducting energy through it answer different questions. Specific heat describes how much energy changes a temperature. Thermal conductivity helps determine how rapidly energy crosses a material.",
+  "concepts": [
+    {
+      "id": "heat",
+      "title": "Specific heat",
+      "description": "For a sample with no phase change, negligible work and constant specific heat c, heat transfer Q = mcΔT. Here m is mass and ΔT = Tfinal − Tinitial. With Q in joules and m in kilograms, c has units J/(kg·K). A cooling sample has ΔT and Q negative."
+    },
+    {
+      "id": "capacity",
+      "title": "Heat capacity and material structure",
+      "description": "Specific heat depends on the way a material’s particles are arranged and interact. For a given material we treat c as constant. Heat capacity C = mc belongs to the whole sample, in J/K. Doubling the mass doubles C while c stays the same."
+    },
+    {
+      "id": "lab",
+      "title": "Measuring specific heat",
+      "description": "For a heater of known power, energy delivered is power times elapsed time. Plot temperature rise against energy absorbed. The slope is 1/(mc). Compare equal masses or include mass in the calculation. Energy absorbed by the container or lost to the room can bias the inferred specific heat."
+    },
+    {
+      "id": "balance",
+      "title": "Calorimetry",
+      "description": "For two bodies brought into thermal contact in an insulated vessel, neglect work, changes of phase and the vessel’s heat capacity. Then Q₁ + Q₂ = 0. The body with greater heat capacity changes its temperature less. The final equilibrium temperature lies between the initial values."
+    },
+    {
+      "id": "rate",
+      "title": "Rate of conduction",
+      "description": "For a uniform bar with insulated sides and a steady temperature profile, the magnitude of the conduction rate is Q/Δt = kA(T_h − T_c)/L. Here Q is the positive energy transferred, k is thermal conductivity, A is the cross section, L is length and T_h and T_c are hot and cold end temperatures."
+    },
+    {
+      "id": "conductivity",
+      "title": "Thermal conductivity",
+      "description": "The conductivity k in W/(m·K) depends on the material’s particle arrangement and interactions. A larger area provides more parallel paths for conduction. At fixed end temperatures a thicker barrier reduces the temperature change per meter. Changing geometry alters the rate through the sample while its material k stays fixed."
+    },
+    {
+      "id": "measurement",
+      "title": "Conductivity experiment",
+      "description": "Hold the end temperatures fixed and insulate the sides of bars with measured dimensions. Wait for steady readings. Measure energy delivered to the cold end in a known time. Plot rate against AΔT/L. Under the uniform conduction model the slope is k. Power is energy per time, with 1 W = 1 J/s."
+    }
+  ],
+  "connections": [
+    {
+      "from": "heat",
+      "to": "capacity",
+      "explanation": "Two samples can share a material and warm by different amounts when given equal energy. Compare their masses."
+    },
+    {
+      "from": "capacity",
+      "to": "lab",
+      "explanation": "The reciprocal of the temperature-rise versus energy slope gives the sample heat capacity."
+    },
+    {
+      "from": "lab",
+      "to": "balance",
+      "explanation": "A container that warms too must be included in an experimental energy account."
+    },
+    {
+      "from": "heat",
+      "to": "rate",
+      "explanation": "An energy transfer measured in joules becomes an average rate in watts after division by time."
+    },
+    {
+      "from": "rate",
+      "to": "conductivity",
+      "explanation": "With the same temperature difference and geometry, comparing conduction rates compares the materials’ conductivities."
+    },
+    {
+      "from": "conductivity",
+      "to": "measurement",
+      "explanation": "Matched bars help separate a material property from the effect of geometry."
+    }
+  ],
+  "objectives": [
+    {
+      "code": "9.5.A",
+      "title": "Measure the energy needed to warm a sample",
+      "lessonPurpose": "Use a heating graph to compare materials, design a measurement and account for energy exchanged in an isolated pair.",
+      "concepts": [
+        "heat",
+        "capacity",
+        "lab",
+        "balance"
+      ],
+      "criteria": [
+        {
+          "meaning": "Use mass, temperature change and energy to calculate specific heat or a missing quantity with units.",
+          "support": [
+            "heat",
+            "capacity"
+          ]
+        },
+        {
+          "meaning": "Interpret a heating graph and design a measurement that controls mass and energy loss.",
+          "support": [
+            "lab",
+            "capacity",
+            "heat"
+          ]
+        },
+        {
+          "meaning": "Use energy conservation and the heat capacities of two samples to find their common final temperature.",
+          "support": [
+            "balance",
+            "heat"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "At constant specific heat with no phase change, the temperature rise is proportional to energy absorbed. A kilogram of a high-specific-heat material requires more energy for each kelvin of warming.",
+        "example": "A 0.20 kg piece of metal with c = 500 J/(kg·K) gains 1,000 J as heat. Its heat capacity is 100 J/K, so its temperature rises by 10 K.",
+        "probe": "How would doubling the mass of this metal affect the rise from 1,000 J?",
+        "transfer": "Two blocks touch in an insulated box. Their heat capacities are 100 J/K and 300 J/K and they start at 80 °C and 20 °C respectively. Ignore the box’s heat capacity. What is the equilibrium temperature?",
+        "solution": "The hotter block loses 100(80 − T) J and the cooler one gains 300(T − 20) J, where T is the final Celsius reading. Equating these transfers gives 35 °C, closer to the initial temperature of the block with greater heat capacity."
+      },
+      "reference": {
+        "exampleFocus": "From specific heat to temperature change",
+        "variation": "Compare two different materials with equal total heat capacities but different masses.",
+        "workedFocus": "Two blocks in an insulated box",
+        "situation": "Two blocks touch in an insulated box. Their heat capacities are 100 J/K and 300 J/K and they start at 80 °C and 20 °C respectively. Ignore the box’s heat capacity. What is the equilibrium temperature?",
+        "boardInterpretation": "At 2,000 J, A warms by 10 K and B by 5 K. Each has mass 0.50 kg, so cA = 400 and cB = 800 J/(kg·K). B needs more energy per kilogram per degree. Measuring heating time alone is insufficient if heater powers differ."
+      },
+      "visual": {
+        "data": "The horizontal axis is absorbed energy in joules. Temperature rise is in kelvins. Straight lines start at zero. A reaches 10 K at 2,000 J and B reaches 5 K at the same energy. Each mass is 0.50 kg.",
+        "notes": "The vertical axis gives temperature change. Its slope against energy is the reciprocal of the entire sample’s heat capacity. Compare equal energies before using the formula.",
+        "plan": {
+          "mode": "create",
+          "title": "How much does a joule change?",
+          "description": "Separate heaters deliver equal energy to two 0.50 kg samples. All of it warms the samples without a phase change. Add B to the graph. Which material takes more energy per kilogram for each degree of warming?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "vertical",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  125,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Temperature rise (K)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "horizontal",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  330,
+                  378
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Energy added (J)",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  550,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yAxis",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  62
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  84,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  84,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  199.5,
+                  310,
+                  199.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  199.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "500",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  315,
+                  310,
+                  315,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  315,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "1000",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  430.5,
+                  310,
+                  430.5,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  430.5,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "1500",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  546,
+                  310,
+                  546,
+                  317
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "xLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  546,
+                  337
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2000",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick0",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  310,
+                  84,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel0",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  310
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick1",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  262,
+                  84,
+                  262
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel1",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  262
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "2",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick2",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  214,
+                  84,
+                  214
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel2",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  214
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "4",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick3",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  166,
+                  84,
+                  166
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel3",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  166
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "6",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick4",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  118,
+                  84,
+                  118
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel4",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  118
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "8",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yTick5",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  77,
+                  70,
+                  84,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "yLabel5",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  40,
+                  70
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "10",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "pathA",
+                "group": "",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  546,
+                  70
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "labelA",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  573,
+                  70
+                ],
+                "ink": "blue",
+                "fill": false,
+                "label": "A",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "mass",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  452,
+                  28
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "0.50 kg each",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0addB",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  413,
+                  288
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "Add B to compare",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1pathB",
+                "group": "layer1",
+                "kind": "line",
+                "xy": [
+                  84,
+                  310,
+                  546,
+                  190
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1labelB",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  573,
+                  190
+                ],
+                "ink": "orange",
+                "fill": false,
+                "label": "B",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Samples",
+                  "options": [
+                    "A",
+                    "A and B"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Samples to A and B. Pick a common horizontal coordinate and compare the heights."
+      },
+      "visualTargets": [
+        1
+      ]
+    },
+    {
+      "code": "9.5.B",
+      "title": "Predict the rate of heat conduction",
+      "lessonPurpose": "Distinguish a material’s conductivity from the geometric factors that set the rate of energy transfer.",
+      "concepts": [
+        "rate",
+        "conductivity",
+        "measurement"
+      ],
+      "criteria": [
+        {
+          "meaning": "Rank energy-transfer rates using temperature difference, length and cross section with other variables controlled.",
+          "support": [
+            "rate",
+            "conductivity"
+          ]
+        },
+        {
+          "meaning": "Calculate a steady rate in watts and the energy transferred over a time interval.",
+          "support": [
+            "measurement",
+            "rate"
+          ]
+        },
+        {
+          "meaning": "Plan a measurement of thermal conductivity and choose a graph or calculation that isolates the material property.",
+          "support": [
+            "conductivity",
+            "measurement",
+            "rate"
+          ]
+        }
+      ],
+      "resource": {
+        "explanation": "In steady conduction through a uniform bar, more cross-sectional area offers more parallel routes for transfer. At fixed temperatures, spreading the same temperature drop across twice the length halves the temperature gradient.",
+        "example": "A flat panel of area 2 m² and thickness 0.10 m separates faces 15 K apart. If k = 0.040 W/(m·K), the rate is 0.040 × 2 × 15 / 0.10 = 12 W. In one minute 720 J cross the panel.",
+        "probe": "How much energy crosses in the same time if the thickness doubles and both face temperatures stay fixed?",
+        "transfer": "A test bar carries 3.0 W between faces 30 K apart. It is 0.050 m long with cross section 0.0020 m². Estimate its conductivity assuming steady flow and insulated sides.",
+        "solution": "Rearrange the rate equation to find k = (3.0 W)(0.050 m)/[(0.0020 m²)(30 K)] = 2.5 W/(m·K)."
+      },
+      "reference": {
+        "exampleFocus": "Heat through a panel",
+        "variation": "Double the area and thickness together. Predict the effect on the rate.",
+        "workedFocus": "Measuring a material property",
+        "situation": "A test bar carries 3.0 W between faces 30 K apart. It is 0.050 m long with cross section 0.0020 m². Estimate its conductivity assuming steady flow and insulated sides.",
+        "boardInterpretation": "The temperature difference is 60 K throughout. Relative to Original, Longer halves the rate and Wider doubles it, so Wider transfers energy fastest. The same material in all three has the same k."
+      },
+      "visual": {
+        "data": "The reservoirs stay at 80 °C and 20 °C. Original has length 2 cm and cross section 10 cm². Longer has 4 cm and 10 cm². Wider has 2 cm and 20 cm². The schematic uses a constant depth and separate scales for length and width.",
+        "notes": "Ask which dimension corresponds to distance along the heat flow. Distinguish the effect of a longer bar from a change in conductivity. Convert square centimeters by multiplying by 10⁻⁴ when calculating in SI units.",
+        "plan": {
+          "mode": "create",
+          "title": "A thermal bridge",
+          "description": "A solid bar connects two reservoirs held at 80 °C and 20 °C. Only its ends exchange energy. The material stays the same. Compare the three bars at steady state. Which conducts the most energy each second?",
+          "operations": [
+            {
+              "action": "put",
+              "object": {
+                "id": "title",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  30
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Same material, insulated sides",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "fixed",
+                "group": "",
+                "kind": "text",
+                "xy": [
+                  300,
+                  371
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Steady temperatures at the ends",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0hot",
+                "group": "layer0",
+                "kind": "box",
+                "xy": [
+                  113,
+                  110,
+                  225,
+                  274
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0cold",
+                "group": "layer0",
+                "kind": "box",
+                "xy": [
+                  375,
+                  110,
+                  487,
+                  274
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0tHot",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  169,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "80 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0tCold",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  431,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "20 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0link",
+                "group": "layer0",
+                "kind": "box",
+                "xy": [
+                  225,
+                  164,
+                  375,
+                  220
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0length",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  300,
+                  93
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Length 2 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer0area",
+                "group": "layer0",
+                "kind": "text",
+                "xy": [
+                  300,
+                  311
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Cross section 10 cm²",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1hot",
+                "group": "layer1",
+                "kind": "box",
+                "xy": [
+                  38,
+                  110,
+                  150,
+                  274
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1cold",
+                "group": "layer1",
+                "kind": "box",
+                "xy": [
+                  450,
+                  110,
+                  562,
+                  274
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1tHot",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  94,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "80 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1tCold",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  506,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "20 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1link",
+                "group": "layer1",
+                "kind": "box",
+                "xy": [
+                  150,
+                  164,
+                  450,
+                  220
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1length",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  300,
+                  93
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Length 4 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer1area",
+                "group": "layer1",
+                "kind": "text",
+                "xy": [
+                  300,
+                  311
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Cross section 10 cm²",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2hot",
+                "group": "layer2",
+                "kind": "box",
+                "xy": [
+                  113,
+                  110,
+                  225,
+                  274
+                ],
+                "ink": "orange",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2cold",
+                "group": "layer2",
+                "kind": "box",
+                "xy": [
+                  375,
+                  110,
+                  487,
+                  274
+                ],
+                "ink": "blue",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2tHot",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  169,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "80 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2tCold",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  431,
+                  192
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "20 °C",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2link",
+                "group": "layer2",
+                "kind": "box",
+                "xy": [
+                  225,
+                  136,
+                  375,
+                  248
+                ],
+                "ink": "teal",
+                "fill": true,
+                "label": "",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2length",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  300,
+                  93
+                ],
+                "ink": "primary",
+                "fill": false,
+                "label": "Length 2 cm",
+                "at": []
+              }
+            },
+            {
+              "action": "put",
+              "object": {
+                "id": "layer2area",
+                "group": "layer2",
+                "kind": "text",
+                "xy": [
+                  300,
+                  311
+                ],
+                "ink": "teal",
+                "fill": false,
+                "label": "Cross section 20 cm²",
+                "at": []
+              }
+            },
+            {
+              "action": "interact",
+              "controls": [
+                {
+                  "id": "option",
+                  "label": "Bar",
+                  "options": [
+                    "Original",
+                    "Longer",
+                    "Wider"
+                  ],
+                  "initial": 0
+                }
+              ],
+              "layers": [
+                {
+                  "target": "layer0",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 0
+                    }
+                  ]
+                },
+                {
+                  "target": "layer1",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 1
+                    }
+                  ]
+                },
+                {
+                  "target": "layer2",
+                  "trace": false,
+                  "when": [
+                    {
+                      "control": "option",
+                      "equals": 2
+                    }
+                  ]
+                }
+              ],
+              "comparison": null
+            }
+          ],
+          "help": "givens"
+        },
+        "try": "Switch Bar among Original, Longer and Wider. Read the dimensions above and below each bar."
+      },
+      "visualTargets": [
+        0
+      ]
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import { activeBoundary, displayBeforeAsking, presentationBridge, reservedStep }
 import { teachingNeed } from "./tutor-live-focus.js";
 import { requiresTreatmentEvaluation } from "./tutor-material.js";
 import { sessionOutcome } from "./tutor-session-arc.js";
-import { tutor022, tutor040, tutor041, tutor042, usesAdvisedTeaching, usesCoursePlanning, uses023Workspace, uses022Teaching } from "./tutor-version.js";
+import { tutor022, tutor040, tutor041, tutor042, usesInvestigation, usesAdvisedTeaching, usesCoursePlanning, uses023Workspace, uses022Teaching } from "./tutor-version.js";
 import { liveTeachingPlan } from "./tutor-planning.js";
 import { offeredGoal } from "./tutor-transition-language.js";
 
@@ -128,14 +128,20 @@ function courseContext(lesson: TutorLesson) {
       return c.title + key + " — " + c.description;
     });
     const plan = active && !activeBoundary(lesson) ? liveTeachingPlan(lesson) : undefined;
+    // A solved parallel example can supply both sides of the very
+    // comparison the private plan reserves for independent work.
+    const investigating = usesInvestigation(settings.voiceVersion) && plan;
     const lines = [...(plan ? ["Private teaching plan " + JSON.stringify(plan)] : []),
       "Private course reference. Choose what helps with the learner’s idea.",
       ...(objectives ? ["Learning objectives " + JSON.stringify(objectives)] : []),
       topic.overview, spec.resource.explanation,
       ...links.map(c => c.explanation), ...glossary,
       "Optional illustration — " + ref.exampleFocus, spec.resource.example, ref.variation,
-      "Optional worked contrast — " + ref.workedFocus, ref.situation, spec.resource.solution];
-    if (visible) lines.push("Current display", spec.visual.try, spec.visual.data, ref.boardInterpretation);
+      ...(!investigating ? ["Optional worked contrast — " + ref.workedFocus, ref.situation, spec.resource.solution] : [])];
+    if (visible) {
+      lines.push("Current display", spec.visual.try, spec.visual.data, ref.boardInterpretation);
+      if (investigating) lines.push("Optional investigation", spec.visual.notes);
+    }
     return { brief: active ? { lessonPurpose: spec.lessonPurpose } : undefined, lines, indexed };
   }
   const brief = active && settings.voiceVersion === tutor040

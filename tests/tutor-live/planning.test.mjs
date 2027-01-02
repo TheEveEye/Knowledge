@@ -8,7 +8,7 @@ import { connectDatabase, CredentialVault, entities, LibraryService, TutorServic
 import { tutorLiveSession } from "../../packages/backend/dist/tutor-live.js";
 import { liveEventSchema } from "../../packages/backend/dist/tutor-live-history.js";
 import { processPlanning, preparedVisit } from "../../packages/backend/dist/tutor-planning-worker.js";
-import { curriculum as course, teachingCurriculum, validateTopicPlan } from "../../packages/backend/dist/tutor-planning.js";
+import { curriculum as course, investigationCurriculum, orientedCurriculum, plannerFor, teachingCurriculum, validateTopicPlan } from "../../packages/backend/dist/tutor-planning.js";
 import { recordingBinding } from "../../packages/backend/dist/tutor-recording-media.js";
 import { profileBinding } from "../../packages/backend/dist/tutor-lesson-profile.js";
 import { assertOffline } from "./offline.mjs";
@@ -69,6 +69,19 @@ const ai = {
     assert.doesNotMatch(JSON.stringify(history),/uncertain phrase|shallow side|I predict|conversation|hidden caption|moments|startMs|sessionID/);
     const student = history.at(-1).observations.at(-1);
     assert.ok(student.observation && student.ref);
+    if (curriculum[0].code === "9.1.A") {
+      assert.equal(prior, undefined);
+      assert.equal(history.length, 1);
+      assert.deepEqual(student.linkedCodes,["9.2.A"]);
+      assert.match(_instructions,/AP Physics 2/);
+      assert.doesNotMatch(_instructions,/psycholog/i);
+      assert.deepEqual(curriculum,plannerFor("9.2.A","0.6.2").curriculum);
+      const refs = [student.ref];
+      return {text:JSON.stringify({observations:[{finding:"Predicted a pressure.",refs}],
+        revision:"New physics evidence.",understanding:"The learner reasoned about gas pressure.",
+        plans:curriculum.map(c=>({code:c.code,learner:"Physics note " + c.code,refs,returnCase:1,
+          investigation:"Compare two gases.", afterHelp:"Change one condition.",extend:"Consider another constraint."}))})};
+    }
     if (++requests === 2) assert.equal(prior.understanding, "Working idea 1");
     if (changeDuringReview) await changeDuringReview();
     const refs = [missing ? 99999 : student.ref];
@@ -82,6 +95,9 @@ const ai = {
         plans:curriculum.map(c=>({code:c.code,learner:"Updated understanding of " + c.code,refs,returnCase:2,
           teaching:{...teaching,explain:c.explanation}}))})};
     }
+    if (_instructions.includes("A previous visit can still leave a new skill")) assert.deepEqual(curriculum,orientedCurriculum);
+    else if (_instructions.includes("preserve that same decision")) assert.deepEqual(curriculum,investigationCurriculum);
+    else assert.deepEqual(curriculum,course);
     const plans = curriculum.map(c => ({ code:c.code, learner:"Working note " + requests + " for " + c.code,
       refs, returnCase:2, investigation:"Probe the proposed comparison.", afterHelp:"Change one condition.",
       extend:"Have them design a test." })).sort((a,b) => Number(b.code === "3.2.B") - Number(a.code === "3.2.B"));
@@ -331,6 +347,23 @@ try {
   assert.equal(lastEvidence.at(-1).codes.length,2);
   assert.equal((await current()).from,terminal.sessionID);
 
+  const firstOperant = await start("3.8.A","0.6.2");
+  assert.equal(firstOperant.view.settings.teacherVersion,"0.6.2");
+  assert.equal(firstOperant.view.board.kind, "prompt");
+  assert.match(firstOperant.text,/Opening context/);
+  assert.match(firstOperant.text,/Do not assume prior familiarity/);
+  assert.match(firstOperant.text,/In operant conditioning/);
+  assert.match(firstOperant.text,/Pip the dog/);
+  assert.doesNotMatch(firstOperant.text,/early taps count toward eight/);
+  await firstOperant.finish("I predict the dog will press more often at the second feeder because pressing earns a meal.");
+  assert.equal(await run(),true);
+  const visited = await preparedVisit(db,{userId:owner,subjectId},selection,"0.6.2");
+  assert.equal(visited.reviewed.has("3.8.A"),true);
+  assert.equal(visited.reviewed.has("3.9.B"),false);
+  const nextOperant = await start("3.8.A","0.6.2");
+  assert.match(nextOperant.text,/prior work documented/);
+  assert.doesNotMatch(nextOperant.view.board.instructions,/Pip the dog/);
+
   // Fill the curriculum before revisiting a topic. A first-visit quota
   // must never hide the latest visit once there are 12+ different goals.
   for (const { code } of course.filter(c => !c.code.startsWith("3.2.") && c.code !== "3.3.A")) {
@@ -415,6 +448,49 @@ try {
   assert.match(refreshed.text,/Updated understanding of 3.3.A/);
   assert.doesNotMatch(refreshed.text,/Plan from both reviewed sessions/);
   assert.equal(refreshed.view.board.instructions,teachingCurriculum.find(c=>c.code==="3.3.A").returnCases[1].question);
+  const beforeInvestigation = requests;
+  const investigation = await start("3.7.A","0.6.1");
+  assert.equal(requests,beforeInvestigation);
+  assert.equal(investigation.view.settings.teacherVersion,"0.6.1");
+  assert.match(investigation.text,/Updated understanding of 3.7.A/);
+  assert.ok(investigation.text.includes(teaching.apply));
+  assert.match(investigation.text,/possibleTransfer/);
+  assert.doesNotMatch(investigation.text,/Optional worked contrast/);
+  await investigation.finish("I predict the sound that used to signal food would matter.");
+  assert.equal(await run(),true);
+  assert.equal(requests,beforeInvestigation+1);
+  const prepared = await current();
+  assert.equal(prepared.from,investigation.sessionID);
+  assert.equal(prepared.plans.length,course.length);
+  const nextInvestigation = await start("3.2.D","0.6.1");
+  assert.match(nextInvestigation.text,/Working note .* for 3.2.D/);
+  assert.match(nextInvestigation.text,/possibleTransfer/);
+
+  // The same account can study a different course. A physics visit must
+  // produce only physics plans and leave the psychology review in place.
+  const other = (await library.create(owner, randomUUID(), randomUUID(), "ap-physics-2")).subject.id;
+  const installed = await db.select().from(entities).where(eq(entities.subjectId,other));
+  const gas = installed.find(r => r.kind === "topic" && r.record.fields.name.startsWith("9.2 "));
+  const input = tutorStartSchema.parse({ operationID:randomUUID(), selection, mode:"topic", guidedTopic:true,
+    conceptID:null, topicID:gas.id, sourceIDs:[], objectiveID:null, gapCriterionID:null, question:"",
+    voiceVersion:"0.6.2", scope:"further", feedback:"direct", practice:"adaptive", workspaceControls:true,
+    activityControls:true, curveControls:true });
+  const firstGas = await open(await tutor.start(owner, other, input, signal()));
+  assert.equal(firstGas.view.objective.courseKey, "9.2.A");
+  assert.equal(firstGas.view.board.kind, "diagram");
+  assert.equal(firstGas.view.liveGoal.automatic, false);
+  assert.match(firstGas.view.liveGoal.question,/thermal equilibrium/i);
+  assert.match(firstGas.text,/Opening context/);
+  assert.doesNotMatch(firstGas.text,/conditioned response|operant conditioning|3.8.A/i);
+  await firstGas.finish("I predict the pressure increases if the gas is heated at constant volume.");
+  assert.equal(await run(),true);
+  const physics = await preparedVisit(db,{userId:owner,subjectId:other},selection,"0.6.2");
+  assert.deepEqual([...physics.reviewed],["9.2.A"]);
+  assert.equal(physics.plans.length,9);
+  assert.equal((await current()).from,investigation.sessionID);
+  const retryGas = await open(await tutor.start(owner, other, {...input,operationID:randomUUID()}, signal()));
+  assert.match(retryGas.text,/Physics note 9.2.A/);
+  assert.match(retryGas.text,/prior work documented/);
   assertOffline();
   console.log("Passed cold start, replay, guided move, reconnect, revision, isolation, controls, stale and invalid evidence, assessment gating, overlap, withdrawal, cross-topic transfer and late recovery across", course.length, "objectives");
 } finally {

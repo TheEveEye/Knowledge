@@ -66,8 +66,6 @@ Subject development establishes what there is to learn across the course. Lesson
 
 Give Tutor the objective, the reasoning behind the plan and the relevant resources from the start. A learner's own example may reveal more than the prepared exercise. Tutor can follow it, change the explanation or move on when the student has already shown the intended ability.
 
-**Lesson startup must take at most 10 seconds.** Measure from pressing Start to the first useful question, explanation or activity. A greeting or loading message alone doesn't count. Prepare reusable material in advance and update personal plans between visits. If a personal plan is missing or out of date, start from the course material and learn from the first exchange. A student working on one chapter should never have to wait for the rest of the course.
-
 ## Three ways to start the same conversation
 
 > I think adaptive. I want to be able to pick a topic and have the tutor figure out what I need to learn, but also be able to come in with a specific question or problem and have it work through that with me.
